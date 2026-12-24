@@ -25,12 +25,13 @@ enum OwnerFlowData {
     }
 
     enum Step: String, CaseIterable, Sendable {
-        case storyboard, shotPlanning, references, shotList, sanity, frames, renderReview, render, filmReview
+        case storyboard, shotPlanning, references, shotList, sanity, frames, renderReview, take, render, filmReview
 
-        /// The phase this step's data belongs to; `advance` approves it after the step. Film review follows the approved Render.
+        /// The phase this step's data belongs to; `advance` approves it after the step. The take is part of Render, and
+        /// film review follows the approved Render.
         var phase: String? {
             switch self {
-            case .filmReview: nil
+            case .take, .filmReview: nil
             case .storyboard: "storyboard"
             case .shotPlanning: "shot_planning"
             case .references: "bible"
@@ -78,6 +79,8 @@ enum OwnerFlowData {
         var generatedShot: PipelineProductionPlanWriter.ShotProposal?
         var takeID: String?
         var rangeID: String?
+        /// The generated shot's sketches come from the native sketch pass of the Shot List section.
+        var sketchesGeneratedShotNatively = false
     }
 
     // MARK: - Chain
@@ -98,7 +101,7 @@ enum OwnerFlowData {
         case .storyboard:
             _ = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
             // Natively the generated shot's sketches come from the later sketch pass; without a provider they are attached here.
-            _ = try await ProductionPlanningAcceptanceFixture.attachSketches(in: context)
+            try await attachSketches(in: context, skippingFirstShot: state.sketchesGeneratedShotNatively && state.variant.generatesFirstShot)
         case .shotPlanning:
             _ = try await writeShotPlanning(in: context, variant: state.variant)
             try await assignImportedSources(state.sourceVideo, in: context, skippingFirstShot: state.variant.generatesFirstShot)
@@ -122,8 +125,10 @@ enum OwnerFlowData {
         case .renderReview:
             let review = try await PipelineRenderReviewWriter.capture(editor: context.editor)
             _ = try await PipelineRenderReviewWriter.recordNativeReview(snapshot: review, findings: [], editor: context.editor)
+        case .take:
+            try await take(state: &state, context: context)
         case .render:
-            try await render(state: &state, context: context)
+            try await assemble(in: context)
         case .filmReview:
             try await reviewFilm(in: context)
             try await reviewStyle(in: context)
@@ -131,6 +136,20 @@ enum OwnerFlowData {
     }
 
     // MARK: - Storyboard
+
+    static func attachSketches(in context: Context, skippingFirstShot: Bool) async throws {
+        var board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
+        let targets = board.timing.shots.enumerated().dropFirst(skippingFirstShot ? 1 : 0)
+            .flatMap { index, shot in shot.moments.map { (index, shot.id, $0.id) } }
+        for (index, shotID, momentID) in targets {
+            let source = FileManager.default.temporaryDirectory.appendingPathComponent("Sketch-\(UUID().uuidString).png")
+            try ProductionPlanningAcceptanceFixture.imageBytes(index: index % 2).write(to: source)
+            defer { try? FileManager.default.removeItem(at: source) }
+            board = try await PipelineStoryboardEditor.attachImage(from: source, shotID: shotID, momentID: momentID,
+                expectedFingerprint: board.fingerprint, editor: context.editor)
+        }
+        await context.editor.refreshEngineState()
+    }
 
     // MARK: - Shot Planning
 

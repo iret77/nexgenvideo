@@ -10,6 +10,15 @@ enum ProductionV2PlanningAcceptance {
                     beforeShotPlanningApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context, ProductionVisualSourcesDriver) async throws -> Void)? = nil) async throws -> ShotPlanningDraftV1 {
         let visual = try await runStoryboard(context: context, sourceVideo: sourceVideo, driver: driver,
             generatesFirstShotSketches: sketchGeneration != nil)
+        return try await runShotPlanning(context: context, visual: visual, sourceVideo: sourceVideo, driver: driver,
+            generatedFirstShot: generatedFirstShot, continuity: continuity, beforeShotPlanningApproval: beforeShotPlanningApproval)
+    }
+
+    /// Shot Planning on the approved Storyboard: the draft as data, then native source choice, ranges, Undo and approval.
+    static func runShotPlanning(context: ProductionPlanningAcceptanceFixture.Context, visual: StoryboardBundleSnapshot, sourceVideo: URL,
+                                driver: ProductionVisualSourcesDriver, generatedFirstShot: Bool,
+                                continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1],
+                                beforeShotPlanningApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context, ProductionVisualSourcesDriver) async throws -> Void)? = nil) async throws -> ShotPlanningDraftV1 {
         let editor = context.editor, window = driver.window, root = context.dataRoot
         let draft = try await OwnerFlowData.writeShotPlanning(in: context, lookOnFirstShot: generatedFirstShot, continuity: continuity)
         try await driver.waitForPresentation(of: window, control: "pipeline.overview.select.shot_planning") {

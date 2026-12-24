@@ -301,8 +301,8 @@ extension OwnerFlowData {
         await context.editor.refreshEngineState()
     }
 
-    /// Render: the generated take through its batch, review and range, the performance alignment, then the cut.
-    static func render(state: inout State, context: Context) async throws {
+    /// The Render takes: the generated take through its batch, review and range, then the performance alignment.
+    static func take(state: inout State, context: Context) async throws {
         if state.variant.generatesFirstShot {
             guard let simulator = state.simulator else { throw GateBlocked("The generated take needs the isolated HTTP provider.") }
             let take = try await generateTake(context: context, simulator: simulator, sourceVideo: state.sourceVideo,
@@ -311,6 +311,5 @@ extension OwnerFlowData {
             state.rangeID = try await reviewTake(take.takeID, context: context)
             if state.variant.timingAudio { try await alignPerformance(in: context) }
         }
-        try await assemble(in: context)
     }
 }

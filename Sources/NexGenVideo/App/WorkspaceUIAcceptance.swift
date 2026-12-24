@@ -219,7 +219,7 @@ enum WorkspaceUIAcceptance {
                         result["evidenceDirectory"] = name
                         emit("production-performance-roles", scale: scale, fields: result)
                     } catch { fail("Technical performer/voice binding: " + error.localizedDescription, scale: scale) }
-                case "corefilmreview": await captureProductionOwner(kind: .core, evidenceURL: evidenceURL, scale: scale)
+                case "corefilmreview": await captureProductionSection(variant: .core, evidenceURL: evidenceURL, scale: scale)
                 default: fail("unknown native acceptance case", scale: scale)
                 }
                 emit("completed", scale: scale, fields: ["case": scenario])
@@ -4665,6 +4665,23 @@ extension WorkspaceUIAcceptance {
             "gatesUnchanged": gatesAfter == gatesBefore,
             "gatesSHA256Before": FileDigest.sha256(of: gatesBefore), "gatesSHA256After": FileDigest.sha256(of: gatesAfter),
             "screenshots": [blockedImage, diagnosticImage]]
+    }
+
+    /// One section of a migrated owner flow, named by the lane in NGV_WORKSPACE_UI_SECTION.
+    private static func captureProductionSection(variant: OwnerFlowData.Variant, evidenceURL: URL, scale: Double) async {
+        let name = ProcessInfo.processInfo.environment["NGV_WORKSPACE_UI_SECTION"] ?? ""
+        guard let section = ProductionV2SectionAcceptance.Section(rawValue: name) else {
+            fail("Native V2 \(variant.rawValue) owner flow runs as sections; name one in NGV_WORKSPACE_UI_SECTION.", scale: scale)
+        }
+        do {
+            let directory = "scale-\(scaleLabel(scale))-owner-v2-\(variant.rawValue)-\(section.rawValue)"
+            var result = try await ProductionV2SectionAcceptance.run(section, variant: variant,
+                output: evidenceURL.appendingPathComponent(directory, isDirectory: true))
+            result["evidenceDirectory"] = directory
+            emit("production-v2-section", scale: scale, fields: result)
+        } catch {
+            fail("Native V2 \(variant.rawValue) owner section \(section.rawValue): \(error.localizedDescription)", scale: scale)
+        }
     }
 
     private static func captureProductionOwner(kind: ProductionV2OwnerAcceptance.Kind, evidenceURL: URL, scale: Double, performance: Bool = false) async {

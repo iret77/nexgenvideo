@@ -67,6 +67,11 @@ enum ProductionV2PreRenderAcceptance {
     @discardableResult
     static func review(context: ProductionPlanningAcceptanceFixture.Context,
                        driver: ProductionVisualSourcesDriver) async throws -> Bool {
+        try await approveShotList(context: context, driver: driver)
+        return try await preRender(context: context, driver: driver)
+    }
+
+    static func approveShotList(context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
         let root = context.dataRoot, window = driver.window
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
@@ -74,12 +79,14 @@ enum ProductionV2PreRenderAcceptance {
         try driver.capture("resolved-production-plan", target: window)
         try await ProductionV2PlanningAcceptance.approve("shotlist", artifact: ProductionPlanProjectionV1.versionPath(projection.header.revision),
             next: "sanity", context: context, driver: driver)
-        try await ProductionPlanningAcceptanceFixture.prepareImportedSanity(in: context)
-        let sanity = try await Task.detached { try SanityArtifactStore.load(dataRoot: root) }.value
-        guard sanity.errors.isEmpty else {
-            throw GateBlocked("The actual Sanity audit reported blocking errors: "
-                + sanity.errors.map { "\($0.code)@\($0.shotId ?? "plan")" }.joined(separator: ", "))
-        }
+    }
+
+    /// Sanity, Frames and the native input review of the approved Shot List.
+    @discardableResult
+    static func preRender(context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws -> Bool {
+        let root = context.dataRoot
+        let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
+        try await OwnerFlowData.runSanity(in: context)
         try await ProductionV2PlanningAcceptance.selectPhase("sanity", context: context, driver: driver)
         try await ProductionV2PlanningAcceptance.approve("sanity", artifact: PipelineLayout.sanityReportFile,
             next: "frames", context: context, driver: driver)
