@@ -25,11 +25,12 @@ enum OwnerFlowData {
     }
 
     enum Step: String, CaseIterable, Sendable {
-        case storyboard, shotPlanning, references, shotList, sanity, frames, renderReview, render
+        case storyboard, shotPlanning, references, shotList, sanity, frames, renderReview, render, filmReview
 
-        /// The phase this step's data belongs to; `advance` approves it after the step.
-        var phase: String {
+        /// The phase this step's data belongs to; `advance` approves it after the step. Film review follows the approved Render.
+        var phase: String? {
             switch self {
+            case .filmReview: nil
             case .storyboard: "storyboard"
             case .shotPlanning: "shot_planning"
             case .references: "bible"
@@ -84,9 +85,10 @@ enum OwnerFlowData {
     /// Runs `step` and approves its phase the way `NativeGateWriter` does for a native click.
     static func advance(_ step: Step, state: inout State, context: Context) async throws {
         try await prepare(step, state: &state, context: context)
-        try await ProductionPlanningAcceptanceFixture.approve(step.phase, in: context)
-        guard context.editor.projectState?.phases.first(where: { $0.phase == step.phase })?.approved == true else {
-            throw GateBlocked("Approving \(step.phase) after the \(step.rawValue) data did not persist.")
+        guard let phase = step.phase else { return }
+        try await ProductionPlanningAcceptanceFixture.approve(phase, in: context)
+        guard context.editor.projectState?.phases.first(where: { $0.phase == phase })?.approved == true else {
+            throw GateBlocked("Approving \(phase) after the \(step.rawValue) data did not persist.")
         }
     }
 
@@ -121,6 +123,9 @@ enum OwnerFlowData {
             _ = try await PipelineRenderReviewWriter.recordNativeReview(snapshot: review, findings: [], editor: context.editor)
         case .render:
             try await render(state: &state, context: context)
+        case .filmReview:
+            try await reviewFilm(in: context)
+            try await reviewStyle(in: context)
         }
     }
 

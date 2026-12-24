@@ -20,9 +20,10 @@ struct OwnerFlowDataTests {
     private func chain(_ variant: OwnerFlowData.Variant) async throws {
         let route = try OwnerFlowData.Route()
         let (opened, startedAt) = try await startup(variant, route: route)
-        defer { opened.document.close() }
         let context = Context(document: opened.document, packageURL: opened.packageURL, dataRoot: opened.dataRoot,
             executor: route.executor(editor: opened.editor), presentation: .editorSession)
+        var documentOpen = true
+        defer { if documentOpen { context.document.close() } }
         #expect(context.document.windowControllers.isEmpty)
         let video = try await ProductionPlanningAcceptanceFixture.makeSourceVideo()
         defer { try? FileManager.default.removeItem(at: video) }
@@ -40,10 +41,18 @@ struct OwnerFlowDataTests {
             }
             Self.recordDuration(variant, step.rawValue, since: begin)
         }
-        let last = Self.steps(variant).last?.phase
-        #expect(context.editor.projectState?.phases.first(where: { $0.phase == last })?.approved == true)
-        #expect(context.editor.projectState?.phases.prefix(while: { $0.phase != last }).allSatisfy(\.approved) == true)
+        #expect(context.editor.projectState?.isComplete == true)
+        #expect(context.editor.projectState?.phases.allSatisfy(\.approved) == true)
         #expect(context.document.windowControllers.isEmpty)
+        let before = try OwnerFlowData.canonicalEvidence(dataRoot: context.dataRoot)
+        let begin = ContinuousClock.now
+        documentOpen = false
+        let reopened = try await OwnerFlowData.saveAndReopen(context, executor: { route.executor(editor: $0) })
+        defer { reopened.document.close() }
+        Self.recordDuration(variant, "reopen", since: begin)
+        #expect(try OwnerFlowData.canonicalEvidence(dataRoot: reopened.dataRoot) == before)
+        #expect(reopened.editor.projectState?.isComplete == true)
+        #expect(reopened.document.windowControllers.isEmpty)
     }
 
     /// One line per step, so the native sections can be planned from measured preparation times.

@@ -319,15 +319,7 @@ enum ProductionV2OwnerAcceptance {
 
     private static func canonicalEvidence(context: ProductionPlanningAcceptanceFixture.Context) async throws -> [String: String] {
         let root = context.dataRoot
-        return try await Task.detached {
-            let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-            let board = try PlanningWriterIO.storyboard(dataRoot: root)
-            let paths = [ScriptV1.currentPath, StoryboardV2.currentPath, StoryboardTimingV1.currentPath,
-                ShotPlanningDraftV1.currentPath, ProductionPlanProjectionV1.versionPath(projection.header.revision),
-                RenderReviewV1.currentPath, ProductionPlanAssemblyProofV1.relativePath, ProductionSequenceReviewV2.relativePath,
-                PipelineLayout.gatesFile, TimelineStyleReview.relativePath] + board.timing.shots.flatMap { $0.moments.compactMap(\.asset).flatMap { [$0.image.path, $0.proof.path] } }
-            return try Dictionary(uniqueKeysWithValues: Set(paths).map { ($0, try FileDigest.sha256(of: ProjectLocalFile.resolve($0, dataRoot: root))) })
-        }.value
+        return try await Task.detached { try OwnerFlowData.canonicalEvidence(dataRoot: root) }.value
     }
 
     private static func writeSong(to url: URL, duration: Double) throws {
