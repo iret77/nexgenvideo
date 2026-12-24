@@ -42,13 +42,22 @@ enum ProductionV2AudioAcceptance {
         await MediaImportFlow.importItems([source.url], into: nil, editor: editor)
         let imported = editor.mediaAssets.filter { !existing.contains($0.id) }
         let importedURL = imported.first?.url
-        guard imported.count == 1, let asset = imported.first, asset.type == .audio, let importedURL,
+        guard imported.count == 1, let importedAsset = imported.first, importedAsset.type == .audio, let importedURL,
               try await Task.detached(operation: { try FileDigest.sha256(of: importedURL) }).value == source.sha256 else {
             throw GateBlocked("The effect import did not add exactly one audio source with the written bytes.")
         }
         editor.setWorkspaceFocus(.edit)
         editor.seekToFrame(0)
-        editor.selectMediaAsset(asset)
+        editor.selectMediaAsset(importedAsset)
+        // The import reads the effect's duration after adding it; Insert becomes available once the source is placeable,
+        // which the native driver waits for on the Insert control.
+        func current() -> MediaAsset? { editor.mediaAssets.first { $0.id == importedAsset.id } }
+        guard await WorkspaceUIAcceptance.waitUntil(timeout: .seconds(30), {
+            current().map { editor.sourceEditUnavailableReason(for: $0) == nil } == true
+        }), let asset = current() else {
+            throw GateBlocked("The imported effect did not become placeable: "
+                + (current().flatMap { editor.sourceEditUnavailableReason(for: $0) } ?? "it left the library") + ".")
+        }
         let range = sourceRange(fps: editor.timeline.fps)
         // The source playhead at each frame, then Mark In and Mark Out, as the scrubber clicks and buttons do.
         editor.seekSourceToFrame(range.first)
