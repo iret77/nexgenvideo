@@ -78,10 +78,9 @@ enum TreatmentVariantAcceptance {
     private static func recordTechnique(context: ProductionPlanningAcceptanceFixture.Context,
                                         driver: ProductionVisualSourcesDriver) async throws {
         let service = context.editor.agentService
-        let reason = "Separate camera, lighting and color instructions keep the chosen look consistent."
+        let reason = OwnerFlowData.promptTechniqueReason
         let count = service.messages.count
-        _ = try await ProductionPlanningAcceptanceFixture.run("record_prompt_technique",
-            args: ["technique": "B", "reason": reason], in: context)
+        try await OwnerFlowData.recordPromptTechnique(in: context)
         guard service.pendingDialog == nil, service.messages.count == count,
               let state = try ProductionTechniqueStoreV1.load(dataRoot: context.dataRoot), let decision = state.current,
               state.decisions.count == 1, decision.technique == .blockStructure, decision.status == .assumed,

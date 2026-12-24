@@ -6,20 +6,12 @@ enum ProductionV2PlanningAcceptance {
     static func run(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,
                     driver: ProductionVisualSourcesDriver, generatedFirstShot: Bool,
                     sketchGeneration: ProductionV2GenerationAcceptance? = nil,
+                    continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] = ProductionPlanningAcceptanceFixture.emptyContinuity,
                     beforeShotPlanningApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context, ProductionVisualSourcesDriver) async throws -> Void)? = nil) async throws -> ShotPlanningDraftV1 {
         let visual = try await runStoryboard(context: context, sourceVideo: sourceVideo, driver: driver,
             generatesFirstShotSketches: sketchGeneration != nil)
         let editor = context.editor, window = driver.window, root = context.dataRoot
-        let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: context)
-        if generatedFirstShot {
-            let proposal = draft.shots.enumerated().map { index, shot in
-                ShotPlanningDraftV1.ShotIntent(shotID: shot.shotID, sourceMode: shot.sourceMode, camera: shot.camera,
-                    obligations: index == 0 ? [.init(id: "look", kind: .look, subject: "Approved side lighting",
-                        requirement: "Use the actual approved Production Design reference.", required: true)] : [])
-            }
-            try await ProductionPlanningAcceptanceFixture.run("write_shot_planning_draft", args: [
-                "origin": "agentRevision", "shots": try ProductionPlanningAcceptanceFixture.object(proposal)], in: context)
-        }
+        let draft = try await OwnerFlowData.writeShotPlanning(in: context, lookOnFirstShot: generatedFirstShot, continuity: continuity)
         try await driver.waitForPresentation(of: window, control: "pipeline.overview.select.shot_planning") {
             let readiness = editor.phaseApprovalReadiness
             let status = driver.text("pipeline.overview.select.shot_planning", in: window)

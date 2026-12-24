@@ -15,6 +15,7 @@ enum ProductionV2OwnerAcceptance {
         }
         guard !performanceAlignment || (kind == .musicvideo && flow == nil) else { throw GateBlocked("Performance acceptance requires its own actual Music Video startup.") }
         let mixed = flow == nil
+        let variant: OwnerFlowData.Variant = kind == .core ? .core : !mixed ? .musicvideo : performanceAlignment ? .performance : .mixed
         let generation = try ProductionV2GenerationAcceptance()
         defer { generation.close() }
         let coreRuntime = ProductionV2RecordingRuntime()
@@ -92,23 +93,15 @@ enum ProductionV2OwnerAcceptance {
                 source = output.appendingPathComponent("private-song-moving-source.mov")
                 try await FullflowAcceptanceFixture.writeVideo(to: source, duration: seconds, fps: 30, warm: true)
             }
-            _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver, generatedFirstShot: mixed, sketchGeneration: mixed ? generation : nil)
+            _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver, generatedFirstShot: mixed, sketchGeneration: mixed ? generation : nil,
+                continuity: { OwnerFlowData.continuity($0, variant: variant) })
             let additionalAudio = kind == .musicvideo ? try await ProductionV2AudioAcceptance.insert(context: context, driver: driver) : nil
             try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver, additionalAudioPath: additionalAudio?.path,
                 requiresNativeLook: mixed, typedBibleGeneration: mixed ? generation : nil)
             if mixed { try await ProductionV2PlanningAcceptance.sketchPass(context: context, generation: generation, driver: driver) }
             let generated: PipelineProductionPlanWriter.ShotProposal?
             if mixed { generated = try await generation.proposal(context: context, timingAudio: performanceAlignment) } else { generated = nil }
-            var music: MusicvideoProductionPlanDraftV1?
-            if let additionalAudio {
-                let base = try await ProductionPlanningAcceptanceFixture.musicvideoPlan(in: context)
-                music = try await ProductionV2AudioAcceptance.bind(additionalAudio, in: base, context: context)
-            } else { music = nil }
-            if performanceAlignment {
-                guard let base = music else { throw GateBlocked("The performance scenario has no actual Music Video plan.") }
-                music = try await ProductionPerformanceAlignmentAcceptance.bind(base, context: context)
-            }
-            _ = try await ProductionPlanningAcceptanceFixture.promoteImported(in: context, generatedShots: generated.map { [$0] } ?? [], musicvideoPlan: music)
+            try await OwnerFlowData.writeShotList(in: context, variant: variant, generatedShot: generated, additionalAudio: additionalAudio)
             if kind == .core && mixed {
                 try await ProductionTechnicalOwnerAcceptance.run(context: context, driver: driver)
             }

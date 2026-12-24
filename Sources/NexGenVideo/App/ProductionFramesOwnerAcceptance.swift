@@ -120,6 +120,8 @@ enum ProductionFramesOwnerAcceptance {
             context.document.close(); originalOpen = false
             let reopened = try await VideoProject.load(from: context.packageURL, agentService: ProductionV2RecordingRuntime().service())
             defer { reopened.close() }
+            // The document adopts its working copy when its window controllers are made, as on an ordinary open.
+            NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers(); reopened.showWindows()
             guard let reopenedHome = reopened.editorViewModel.workingRoot,
                   let reopenedRoot = DataRootResolver.dataRoot(of: reopenedHome) else { throw failed("The saved project did not reopen.") }
             await reopened.editorViewModel.refreshEngineState()
@@ -261,10 +263,19 @@ enum ProductionFramesOwnerAcceptance {
         try await reveal(item, context: context, driver: driver)
         try await driver.wait("actual candidate shown") { driver.state("frames.use." + item.id, in: driver.window) == true }
         try await driver.inspect("production.input.image.open." + item.id, in: driver.window)
+        let before = try await snapshot(shotID: shot, role: role, context: context)
+        let root = context.dataRoot, decisions = before.index.decisions.count
         try await driver.click("frames.use." + item.id, in: driver.window)
-        try await driver.wait("candidate selection published") { driver.text("frames.current.\(shot).\(role)", in: driver.window) == item.id && !busy(context.editor) }
+        // A role's first archived candidate is already current, so only the decision this Use appends proves the click.
+        try await driver.wait("candidate selection published") {
+            guard let index = try? PipelineProductionFrameCandidates.load(shotID: shot, role: role,
+                project: before.index.project, dataRoot: root) else { return false }
+            return index.decisions.count == decisions + 1 && index.decisions.last?.candidateID == item.id && index.active == item.id
+                && driver.text("frames.current.\(shot).\(role)", in: driver.window) == item.id && !busy(context.editor)
+        }
         let selected = try await snapshot(shotID: shot, role: role, context: context)
-        guard selected.index.active == item.id, selected.index.decisions.last?.candidateID == item.id else { throw failed("Use did not persist this exact candidate.") }
+        guard selected.index.active == item.id, selected.index.decisions.count == decisions + 1,
+              selected.index.decisions.last?.candidateID == item.id else { throw failed("Use did not persist this exact candidate.") }
         try driver.capture("selected-" + role + "-" + String(selected.index.decisions.count), target: driver.window)
     }
 
@@ -328,6 +339,8 @@ enum ProductionFramesOwnerAcceptance {
             "observation_receipt": observation], context: context)
         await context.editor.refreshEngineState()
         let prefix = receipt.shotID + "." + receipt.role
+        // The form must open through this click, not remain from an earlier review.
+        guard driver.text("frames.audit.reason." + prefix, in: driver.window) == nil else { throw failed("The frame deviation form was already open.") }
         try await driver.click("frames.audit.open." + prefix, in: driver.window)
         try await driver.wait("actual frame deviation form") { driver.text("frames.audit.reason." + prefix, in: driver.window) != nil }
         guard driver.state("frames.audit.accept." + prefix, in: driver.window) == false else { throw failed("A deviation can be accepted without a reason.") }
