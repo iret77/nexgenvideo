@@ -143,8 +143,7 @@ struct ProductionRenderReviewView: View {
             if let model = shot.modelID { Text(model).foregroundStyle(AppTheme.Text.secondaryColor) }
             if let prompt = shot.compiledPrompt {
                 Text("Final direction").fontWeight(AppTheme.FontWeight.medium)
-                Text(prompt).textSelection(.enabled)
-                    .reviewAcceptanceProbe("render-review.final-direction.\(shot.shotID)", text: prompt)
+                PromptTextBlock(text: prompt, probe: "render-review.final-direction.\(shot.shotID)", subject: shot.shotID)
             }
             if let source = shot.sourceInput {
                 ProductionInputPreview(reference: source, dataRoot: root, title: "Original source · selected range",

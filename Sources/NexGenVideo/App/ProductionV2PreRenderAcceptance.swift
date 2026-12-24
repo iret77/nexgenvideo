@@ -149,6 +149,12 @@ enum ProductionV2PreRenderAcceptance {
             }
             if let prompt = shot.compiledPrompt {
                 let id = "render-review.final-direction." + shot.shotID
+                let toggle = id + ".expand"
+                try await driver.reveal(toggle, in: window)
+                if driver.text(toggle, in: window) != "expanded" {
+                    try await driver.click(toggle, in: window)
+                    try await driver.wait("final direction expanded") { driver.text(toggle, in: window) == "expanded" }
+                }
                 try await ProductionNativeReadingAcceptance.read(id, expected: prompt, driver: driver)
             }
             try await driver.click("render-review.inspected." + shot.shotID, in: window, enabled: false)
