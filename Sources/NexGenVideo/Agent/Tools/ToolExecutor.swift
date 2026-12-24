@@ -410,6 +410,9 @@ final class ToolExecutor {
             }
             try validateToolInput(in: args, against: schema, path: tool.rawValue)
             let resolved = try expandingIdPrefixes(in: args, editor: editor)
+            if let reason = try productionV2Refusal(tool: tool, args: resolved, editor: editor) {
+                throw ToolError(reason)
+            }
             if tool == .getRenderReviewInputs {
                 let root = try resolveDataRoot(resolved, editor: editor)
                 try await PipelineRenderReviewWriter.waitForNativeCapture(editor: editor, root: root)
