@@ -427,7 +427,9 @@ class NativeQualificationTests(unittest.TestCase):
                           if name != "embeddedtools" or scale == 1.5} - {(name, 1.25) for name in LONG_CASES})
         from workspace_ui_sections import SECTIONS
         # Each migrated case runs as its sections instead of one entry per scale.
-        self.assertEqual(len(entries), len(ALL_CASES) * 3 - 2 - 6 + sum(2 * (len(names) - 1) for names in SECTIONS.values()))
+        from workspace_ui_acceptance import case_scales
+        self.assertEqual(len(entries), len(ALL_CASES) * 3 - 2 - 6
+                         + sum(len(case_scales(case)) * (len(names) - 1) for case, names in SECTIONS.items()))
         self.assertEqual(len({row['id'] for row in entries}), len(entries))
         self.assertEqual(LONG_CASES, {'filmreview', 'hoststates', 'corefilmreview', 'performance', 'frames', 'performanceroles'})
         self.assertTrue(plan['batch']); self.assertTrue(plan['fullWorkspaceRequested'])
@@ -1351,7 +1353,7 @@ class NativeLaneRunnerTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.runner = self.root / 'runner'; self.runner.mkdir()
         self.plan_file = self.root / 'plan.json'
-        self.plan = ci.native_plan('all', 'planning,performance,generationbatch')
+        self.plan = ci.native_plan('all', 'medialibrary,performance,generationbatch')
         self.plan_file.write_text(json.dumps(self.plan))
         self.identity = {'sourceSHA': 'a' * 40, 'archiveSHA256': 'b' * 64, 'validatorSHA256': 'c' * 64,
                          'planSHA256': ci.sha(self.plan_file)}
@@ -1398,17 +1400,17 @@ class NativeLaneRunnerTests(unittest.TestCase):
         return code, run, leftovers, models, killpg
 
     def test_lane_runs_every_entry_isolated_and_archives_each_after_failures(self):
-        self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performance-100', 'generationbatch', 'planning-100'])
-        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performance-150', 'planning-150', 'planning-125'])
+        self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performance-100', 'generationbatch', 'medialibrary-150'])
+        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performance-150', 'medialibrary-100', 'medialibrary-125'])
         launched = []
-        code, run, leftovers, models, killpg = self.run_lane(1, launched, {'performance-100': 1, 'planning-100': 'hang'})
+        code, run, leftovers, models, killpg = self.run_lane(1, launched, {'performance-100': 1, 'medialibrary-150': 'hang'})
         self.assertEqual(code, 1)
         publication = self.runner / 'native-lane-publication'
         record = json.loads((publication / 'lane-result.json').read_text())
         self.assertEqual((record['lane'], record['runID'], record['attempt']), (1, 77, 2))
         self.assertEqual([row['id'] for row in record['entries']], [row['id'] for row in self.lane(1)['entries']])
         self.assertEqual({row['id']: row['exitCode'] for row in record['entries']},
-                         {'performance-100': 1, 'generationbatch': 0, 'planning-100': 124})
+                         {'performance-100': 1, 'generationbatch': 0, 'medialibrary-150': 124})
         import signal
         killpg.assert_called_once_with(4002, signal.SIGTERM)
         homes = [item['env']['HOME'] for item in launched]
@@ -1429,7 +1431,7 @@ class NativeLaneRunnerTests(unittest.TestCase):
                          str(self.executable), str(launched[1]['evidence'])])
         self.assertEqual(commands['performance-100'][0], str(self.root / 'bible/bin/python'))
         self.assertEqual(commands['performance-100'][4:], ['--case', 'performance', '--scale', '1.0'])
-        self.assertEqual(commands['planning-100'][0], sys.executable)
+        self.assertEqual(commands['medialibrary-150'][0], sys.executable)
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'])
         self.assertEqual(run.call_args.kwargs['env']['HOME'], homes[1])
@@ -1442,7 +1444,7 @@ class NativeLaneRunnerTests(unittest.TestCase):
             self.assertIn('| ' + row['id'] + ' |', summary)
 
     def test_lane_refuses_entries_or_plan_other_than_the_frozen_identity(self):
-        for listed in ('planning-100', 'planning-125,performance-150,planning-100', ''):
+        for listed in ('medialibrary-150', 'medialibrary-125,performance-150,medialibrary-150', ''):
             with self.subTest(listed=listed), self.assertRaisesRegex(ValueError, 'frozen plan'):
                 self.run_lane(2, [], {}, listed=listed)
         with self.assertRaisesRegex(ValueError, 'identity changed'):

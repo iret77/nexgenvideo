@@ -3516,12 +3516,16 @@ extension WorkspaceUIAcceptance {
             guard await WorkspaceUIAcceptance.waitUntil(timeout: .seconds(10), predicate) else { throw ToolError(message) }
         }
 
+        /// A new approval request for the artifact's current bytes; an existing or mismatched request proves nothing.
         func requestApproval(_ phase: String, path: String) throws {
             let root = fixture.dataRoot
-            _ = try editor.agentService.requestGateApproval(.init(phase: phase, dataRoot: root,
+            let request = try editor.agentService.requestGateApproval(.init(phase: phase, dataRoot: root,
                 declaredProductionContract: .current,
                 artifactFingerprint: .init(path: path, sha256: FileDigest.sha256(of: root.appendingPathComponent(path)),
                     lineageSHA256: FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile)), phase: phase)))
+            guard request.isNew, request.matchesRequestedApproval else {
+                throw ToolError("The \(phase) approval request was not new for the current artifact.")
+            }
         }
 
         func approvedPhases() throws -> [String] {
@@ -3561,12 +3565,25 @@ extension WorkspaceUIAcceptance {
         try await section.activate("script.scene.edit.red")
         try await section.require({ window.attachedSheet != nil }, "Edit Script did not open a native sheet.")
         guard let sheet = window.attachedSheet, let content = sheet.contentView else { throw ToolError("The Script sheet disappeared.") }
-        try await section.require({ findProbe(in: content, identifier: "script.scene.title") != nil }, "The Script sheet has no scene title.")
-        func titleFocused() -> Bool {
-            guard let title = findProbe(in: content, identifier: "script.scene.title"),
-                  let responder = sheet.firstResponder as? NSView else { return false }
-            return responder is NSTextView && responder.isDescendant(of: title)
+        try await section.require({ probeFrame(identifier: "script.scene.title", in: sheet) != nil }, "The Script sheet has no scene title.")
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        // The title is the one editable text field inside its probe; focus means the sheet's first responder is its editor.
+        func titleField() -> NSTextField? {
+            guard let frame = probeFrame(identifier: "script.scene.title", in: sheet) else { return nil }
+            let fields = views(content).compactMap { $0 as? NSTextField }.filter { field in
+                field.isEditable && !field.isHiddenOrHasHiddenAncestor
+                    && frame.insetBy(dx: -1, dy: -1).contains(field.convert(field.bounds, to: content))
+            }
+            return fields.count == 1 ? fields[0] : nil
         }
+        func titleFocused() -> Bool {
+            guard let field = titleField(), let fieldEditor = field.currentEditor() else { return false }
+            return sheet.firstResponder === fieldEditor
+        }
+        guard titleField() != nil else { throw ToolError("The scene title has no single editable field.") }
+        // A sheet may focus its first field by itself; the click must be what focuses the title.
+        sheet.makeFirstResponder(nil)
+        try await section.require({ !titleFocused() }, "The scene title kept its automatic focus.")
         let titleFocusedBeforeClick = titleFocused()
         try await section.activate("script.scene.title", in: sheet)
         try await section.require(titleFocused, "The scene title did not receive keyboard focus.")
@@ -3636,21 +3653,35 @@ extension WorkspaceUIAcceptance {
             .contextMenu("storyboard.moment.\(moment.id)", path: ["Open in Animatic"], in: window)
         try await section.require({ probeText(identifier: "animatic.image", in: window) == "\(moment.id):\(image.sha256)" },
             "The Animatic did not show the assigned first sketch.")
+        guard let playback = editor.storyboardAnimaticPlayback, !playback.isPlaying else {
+            throw ToolError("The Animatic is not open and stopped before Play.")
+        }
+        let startTick = playback.tick, endTick = playback.endTick
         try await section.activate("animatic.play")
-        try await section.require({ editor.storyboardAnimaticPlayback?.isPlaying == true && (editor.storyboardAnimaticPlayback?.tick ?? 0) > 0 },
+        try await section.require({ playback.isPlaying && playback.tick > startTick },
             "The Animatic did not advance after native Play.")
-        let playedTick = editor.storyboardAnimaticPlayback?.tick ?? 0
+        let playedTick = playback.tick
         try await section.activate("animatic.play")
-        try await section.require({ editor.storyboardAnimaticPlayback?.isPlaying == false }, "The Animatic did not pause.")
-        let pausedTick = editor.storyboardAnimaticPlayback?.tick ?? 0
-        let animaticPlayedAndPaused = playedTick > 0 && editor.storyboardAnimaticPlayback?.isPlaying == false
+        try await section.require({ !playback.isPlaying }, "The Animatic did not pause.")
+        let pausedTick = playback.tick
+        // Only a pause before the end proves the click; the natural end also stops playback.
+        let animaticPlayedAndPaused = playedTick > startTick && pausedTick >= playedTick && pausedTick < endTick
+            && playback.failure == nil && editor.storyboardAnimaticPlayback === playback
         screenshots.append(try section.capture("animatic"))
         let viewBeforeBoard = probeText(identifier: "storyboard.view", in: window) ?? ""
         try await ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "scale-\(scaleLabel(scale))-planning-storyboard-view")
             .segment("storyboard.view", title: "Board", titles: ["Board", "Animatic"], expected: "board", in: window)
         try await section.require({ probeText(identifier: "storyboard.view", in: window) == "board"
             && editor.storyboardAnimaticPlayback == nil }, "The Board switch did not return to sketches.")
+        // After Later, only the changed board can be requested again.
+        try section.requestApproval("storyboard", path: StoryboardV2.currentPath)
+        try await section.require({ probeState(identifier: "agent.gate.approve", in: window) == true },
+            "The sketched Storyboard could not be approved again after Later.")
+        let storedFingerprint = try PlanningWriterIO.storyboard(dataRoot: fixture.dataRoot).fingerprint
+        let reapprovableAfterSketches = storedFingerprint == board.fingerprint
+            && probeState(identifier: "agent.gate.approve", in: window) == true
         section.emit("storyboard", ["approvableWithoutSketch": approvableWithoutSketch, "laterPostponed": laterPostponed,
+            "reapprovableAfterSketches": reapprovableAfterSketches, "startTick": startTick, "endTick": endTick,
             "nativeSketchAssignment": shownSketchSHA256 == image.sha256, "assignedSketchSHA256": image.sha256,
             "shownSketchSHA256": shownSketchSHA256, "storyboardFingerprint": board.fingerprint,
             "animaticPlayedAndPaused": animaticPlayedAndPaused, "playedTick": playedTick, "pausedTick": pausedTick,
@@ -3661,12 +3692,18 @@ extension WorkspaceUIAcceptance {
     /// The Storyboard approval stays clear of the AI activity, advances the actual workflow and opens Shot Planning.
     private static func capturePlanningBoard(evidenceURL: URL, scale: Double) async throws {
         var prepared: StoryboardBundleSnapshot?
-        var scriptRevision = 0
+        var scriptSHA256 = ""
         let section = try await PlanningSection.open(evidenceURL: evidenceURL, scale: scale) { fixture in
+            // The edited Script of the script section, through the editor call its Apply button makes.
+            let script = try PlanningWriterIO.script(dataRoot: fixture.dataRoot)
+            guard let red = script.scenes.first else { throw ToolError("The planning Script has no scene.") }
+            try PipelineScriptEditor.replaceScene(.init(id: red.id, title: "Red circle in side light", adaptation: red.adaptation,
+                events: red.events), in: script, editor: fixture.editor)
+            await fixture.editor.refreshEngineState()
+            scriptSHA256 = FileDigest.sha256(of: try Data(contentsOf: fixture.dataRoot.appendingPathComponent(ScriptV1.currentPath)))
             try await ProductionPlanningAcceptanceFixture.approve("script", in: fixture)
             _ = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: fixture)
             prepared = try await ProductionPlanningAcceptanceFixture.attachSketches(in: fixture)
-            scriptRevision = try PlanningWriterIO.script(dataRoot: fixture.dataRoot).header.revision
         }
         defer { section.fixture.document.close() }
         guard let board = prepared else { throw ToolError("The sketched Storyboard was not prepared.") }
@@ -3689,9 +3726,11 @@ extension WorkspaceUIAcceptance {
         try await section.require({ editor.projectState?.nextPhaseName == "shot_planning" && editor.agentService.pendingGateApproval == nil },
             "The visible Storyboard approval did not advance the actual workflow.")
         let phaseAfterApproval = editor.projectState?.nextPhaseName ?? ""
+        guard let firstShot = board.timing.shots.first?.id else { throw ToolError("The sketched Storyboard has no shot.") }
+        // The approval itself may select Shot Planning; only the written draft can show its per-shot controls.
+        let applyShownBefore = findProbe(in: host, identifier: "shot-planning.apply.\(firstShot)") != nil
         let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: fixture)
         editor.showsAgentActivity = false
-        let workspaceShownBefore = findProbe(in: host, identifier: "shot-planning.workspace") != nil
         editor.revealCockpit(.shotPlanning)
         try await section.require({ findProbe(in: host, identifier: "shot-planning.workspace") != nil
             && findProbe(in: host, identifier: "shot-planning.apply.\(draft.shots[0].shotID)") != nil },
@@ -3706,14 +3745,16 @@ extension WorkspaceUIAcceptance {
         }
         let storedScript = try PlanningWriterIO.script(dataRoot: fixture.dataRoot)
         let storedBoard = try PlanningWriterIO.storyboard(dataRoot: fixture.dataRoot)
-        let actualToolWriters = storedScript.header.revision == scriptRevision && storedBoard.fingerprint == board.fingerprint
-            && storedBoard.timing.shots.map(\.id) == draft.shots.map(\.shotID)
+        let storedScriptSHA256 = FileDigest.sha256(of: try Data(contentsOf: fixture.dataRoot.appendingPathComponent(ScriptV1.currentPath)))
+        let actualToolWriters = storedScript.header.revision == 2 && storedScript.scenes.first?.title == "Red circle in side light"
+            && storedScriptSHA256 == scriptSHA256 && storedBoard.fingerprint == board.fingerprint
+            && storedBoard.timing.shots.map(\.id) == draft.shots.map(\.shotID) && draft.shots.first?.shotID == firstShot
         section.emit("board", ["actualToolWriters": actualToolWriters, "storyboardFingerprint": storedBoard.fingerprint,
             "activityDoesNotCoverApproval": activityDoesNotCoverApproval,
             "approvalFrame": frameDescription(button), "activityFrame": frameDescription(activity),
             "nativeApprovalAdvancedPhase": nativeApprovalAdvancedPhase, "phaseBeforeApproval": phaseBeforeApproval,
             "phaseAfterApproval": phaseAfterApproval, "approvedPhases": approvedPhases,
-            "shotPlanningShownBefore": workspaceShownBefore,
+            "scriptRevision": storedScript.header.revision, "applyShownBefore": applyShownBefore,
             "shotIDsPreserved": board.timing.shots.map(\.id) == draft.shots.map(\.shotID), "screenshots": screenshots])
     }
 

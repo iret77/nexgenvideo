@@ -57,7 +57,8 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
         if section == "storyboard":
             return self.section("storyboard", approvableWithoutSketch=True, laterPostponed=True, nativeSketchAssignment=True,
                 assignedSketchSHA256="1" * 64, shownSketchSHA256="1" * 64, storyboardFingerprint="board1",
-                animaticPlayedAndPaused=True, playedTick=12, pausedTick=12, viewBeforeBoard="animatic", boardShown=True,
+                animaticPlayedAndPaused=True, startTick=0, playedTick=12, pausedTick=12, endTick=240,
+                viewBeforeBoard="animatic", boardShown=True, reapprovableAfterSketches=True,
                 generatedSketchesTested=False,
                 screenshots=[self.image(f"scale-150-planning-{name}.png") for name in ("missing-sketch", "sketches", "animatic")])
         return self.section("board", actualToolWriters=True, storyboardFingerprint="board1", activityDoesNotCoverApproval=True,
@@ -65,7 +66,7 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
             activityFrame={"x": 100, "y": 10, "width": 200, "height": 300},
             nativeApprovalAdvancedPhase=True, phaseBeforeApproval="storyboard", phaseAfterApproval="shot_planning",
             approvedPhases=["project_init", "brief", "production_design", "treatment", "script", "storyboard"],
-            shotPlanningShownBefore=False, shotIDsPreserved=True,
+            applyShownBefore=False, scriptRevision=2, shotIDsPreserved=True,
             screenshots=[self.image(f"scale-150-planning-{name}.png") for name in ("approval-with-activity", "shot-planning")])
 
     def assert_defects(self, section, defects):
@@ -125,6 +126,8 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
             "Later not recorded": change("laterPostponed", False),
             "other sketch shown": change("shownSketchSHA256", "2" * 64),
             "Animatic never advanced": change("playedTick", 0),
+            "paused only at the natural end": change("pausedTick", 240),
+            "not approvable again after the sketches": change("reapprovableAfterSketches", False),
             "Board shown before its click": change("viewBeforeBoard", "board"),
             "Board not shown": change("boardShown", False),
             "screenshot missing": lambda changed: changed[0]["screenshots"].pop(),
@@ -137,7 +140,8 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
             "approval did not advance": change("phaseAfterApproval", "storyboard"),
             "approval history differs": change("approvedPhases", ["project_init", "brief", "script", "storyboard"]),
             "tool writers differ": change("actualToolWriters", False),
-            "Shot Planning shown before": change("shotPlanningShownBefore", True),
+            "Shot Planning controls shown before the draft": change("applyShownBefore", True),
+            "edited Script revision lost": change("scriptRevision", 1),
             "shot ids lost": change("shotIDsPreserved", False),
         })
 
@@ -150,6 +154,9 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
         failed = self.rows("script") + [{"event": "failed", "scale": 1.5, "reason": "broken on purpose"}]
         self.assertFalse(validate_section("planning", "script", failed, self.root, 1.5)[0])
         self.assertFalse(validate_section("planning", "unknown", script, self.root, 1.5)[0])
+        foreign = script + [{"event": "completed", "case": "frames", "scale": 1.5}]
+        self.assertFalse(validate_section("planning", "script", foreign, self.root, 1.5)[0])
+        self.assertFalse(validate_section("planning", "script", script, self.root, 1.1)[0])
 
 
 if __name__ == "__main__":

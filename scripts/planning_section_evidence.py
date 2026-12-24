@@ -1,18 +1,16 @@
 """The planning case as independent sections: each runs in its own process and project and is judged alone."""
 from pathlib import Path
 
-SECTIONS = ('legacylocation', 'documents', 'script', 'storyboard', 'board')
+from workspace_native_evidence import valid_image
+from workspace_ui_sections import SECTIONS as REGISTERED, label
+
+SECTIONS = REGISTERED['planning']
 LOCATIONS = (('main_street', 9), ('sheriff_office', 9), ('desert_cliff', 8))
 APPROVED_BEFORE_SHOT_PLANNING = ['project_init', 'brief', 'production_design', 'treatment', 'script', 'storyboard']
 
 
-def label(scale):
-    return str(round(scale * 100))
-
-
 def images_present(output, names):
-    return all((output / name).is_file() and (output / name).stat().st_size > 1000
-               and (output / name).read_bytes().startswith(b'\x89PNG\r\n\x1a\n') for name in names)
+    return all(valid_image(output, name) for name in names)
 
 
 def sha256_string(value):
@@ -73,10 +71,11 @@ def script(row, output, scale):
 def storyboard(row, output, scale):
     images = [f'scale-{label(scale)}-planning-{name}.png' for name in ('missing-sketch', 'sketches', 'animatic')]
     valid = (all(row.get(key) is True for key in ('approvableWithoutSketch', 'laterPostponed', 'nativeSketchAssignment',
-                                                  'animaticPlayedAndPaused', 'boardShown'))
+                                                  'animaticPlayedAndPaused', 'boardShown', 'reapprovableAfterSketches'))
+             and all(type(row.get(key)) is int for key in ('startTick', 'playedTick', 'pausedTick', 'endTick'))
+             and row['startTick'] < row['playedTick'] <= row['pausedTick'] < row['endTick']
              and sha256_string(row.get('assignedSketchSHA256')) and row.get('shownSketchSHA256') == row['assignedSketchSHA256']
              and isinstance(row.get('storyboardFingerprint'), str) and row['storyboardFingerprint']
-             and type(row.get('playedTick')) is int and row['playedTick'] > 0
              and row.get('viewBeforeBoard') == 'animatic' and row.get('generatedSketchesTested') is False
              and row.get('screenshots') == images and images_present(output, images))
     return valid, images
@@ -92,18 +91,21 @@ def board(row, output, scale):
              and not (approval[0] < activity[0] + activity[2] and activity[0] < approval[0] + approval[2]
                       and approval[1] < activity[1] + activity[3] and activity[1] < approval[1] + approval[3])
              and row.get('phaseBeforeApproval') == 'storyboard' and row.get('phaseAfterApproval') == 'shot_planning'
-             and row.get('approvedPhases') == APPROVED_BEFORE_SHOT_PLANNING and row.get('shotPlanningShownBefore') is False
+             and row.get('approvedPhases') == APPROVED_BEFORE_SHOT_PLANNING and row.get('applyShownBefore') is False
+             and row.get('scriptRevision') == 2
              and row.get('screenshots') == images and images_present(output, images))
     return valid, images
 
 
 def validate(section, rows, output, scale):
     """(valid, screenshots) of one planning section run."""
+    from workspace_ui_acceptance import SCALES
     output = Path(output)
-    if section not in SECTIONS:
+    if section not in SECTIONS or scale not in SCALES:
         return False, []
-    completions = [row for row in rows if row.get('event') == 'completed' and row.get('case') == 'planning']
-    if len(completions) != 1 or completions[0].get('scale') != scale or any(row.get('event') == 'failed' for row in rows):
+    completions = [row for row in rows if row.get('event') == 'completed']
+    if (len(completions) != 1 or completions[0].get('case') != 'planning' or completions[0].get('scale') != scale
+            or any(row.get('event') == 'failed' for row in rows)):
         return False, []
     legacy = [row for row in rows if row.get('event') == 'legacy-location-mapping']
     sections = [row for row in rows if row.get('event') == 'planning-section']
