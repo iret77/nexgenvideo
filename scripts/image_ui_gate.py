@@ -95,9 +95,10 @@ def first_parent(candidate, cwd):
 
 def row_id(row):
     case, scale = row.get('case'), row.get('scale')
-    if not isinstance(case, str) or isinstance(scale, bool) or not isinstance(scale, (int, float)):
-        raise ValueError('its qualification result has a row without a case and scale')
-    percent = SCALE_PERCENT.get(scale) if type(scale) is float else None
+    if (not isinstance(case, str) or not re.fullmatch(r'[a-z]+', case) or isinstance(scale, bool)
+            or not isinstance(scale, (int, float))):
+        raise ValueError('its qualification result has a row without a plain case and a scale')
+    percent = SCALE_PERCENT.get(scale)
     if 'id' not in row:
         # Rows before section ids existed carry only their case and scale; other rows (the batch) never name a section.
         return f'{case}-{percent}' if percent else f'{case}@{scale}'
@@ -166,6 +167,7 @@ def qualify_run(github, run_id, ancestry, workspace, cwd):
             continue
         if (len(built) != 1 or built[0].get('name') != name or built[0].get('workflow_run', {}).get('id') != run_id
                 or built[0].get('workflow_run', {}).get('head_sha') != head
+                or not re.fullmatch(r'sha256:[0-9a-f]{64}', built[0].get('digest') or '')
                 or built[0].get('digest') != identity.get(key.replace('ID', 'Digest'))):
             raise ValueError(f'its tested runtime is not the {name} artifact this run built')
     if recorded.get('schema') != product_fingerprint.SCHEMA or recorded.get('commit') != head:

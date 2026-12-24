@@ -23,15 +23,16 @@ class FakeGitHub:
         self.runs[run_id] = dict({'id': run_id, 'repository': {'full_name': gate.REPOSITORY}, 'path': gate.WORKFLOW,
                                   'event': 'workflow_dispatch', 'status': 'completed', 'head_sha': head,
                                   'run_attempt': attempt, 'run_number': number}, **run_fields)
-        summary = {'schema': 'nexgenvideo/native-summary/1', 'completed': all(rows.values()),
+        if isinstance(rows, dict):
+            rows = [{'id': name, 'case': name.split('.')[0].rsplit('-', 1)[0], 'scale': 1.0, 'completed': passed}
+                    for name, passed in rows.items()]
+        summary = {'schema': 'nexgenvideo/native-summary/1', 'completed': all(row['completed'] for row in rows),
                    'identity': identity or {'schema': 'nexgenvideo/native-input/1', 'sourceSHA': head,
                                             'runtimeRunID': run_id, 'runtimeArtifactName': gate.RUNTIME_ARTIFACT,
                                             'runtimeArtifactID': run_id * 10 + 1, 'runtimeArtifactDigest': DIGEST,
                                             'runtimeReceiptsArtifactID': run_id * 10 + 2,
                                             'runtimeReceiptsArtifactDigest': DIGEST},
-                   'results': [dict(row, completed=passed) if isinstance(row, dict) else
-                               {'id': row, 'case': row.split('.')[0].rsplit('-', 1)[0], 'scale': 1.0, 'completed': passed}
-                               for row, passed in rows.items()] if isinstance(rows, dict) else rows, 'errors': []}
+                   'results': rows, 'errors': []}
         self.files[run_id] = (artifact_attempt or attempt, summary, recorded)
         self.job_lists[run_id] = jobs if jobs is not None else [
             {'name': 'build', 'conclusion': 'success', 'status': 'completed', 'run_attempt': 1, 'head_sha': head},
@@ -159,7 +160,7 @@ class ImageGateTests(unittest.TestCase):
     def test_a_row_whose_id_disagrees_with_its_case_or_scale_is_refused(self):
         for row in ({'id': 'frames.sketches-100', 'case': 'planning', 'scale': 1.0},
                     {'id': 'frames.sketches-100', 'case': 'frames', 'scale': 1.5},
-                    {'case': 'frames', 'scale': 1.004}):
+                    {'case': 'frames', 'scale': 1.004}, {'case': 'frames.sketches', 'scale': 1.0}):
             with self.subTest(row=row):
                 self.github = FakeGitHub()
                 rows = [dict(row, completed=True)] + [{'id': name, 'case': name.split('.')[0].rsplit('-', 1)[0],
@@ -168,6 +169,11 @@ class ImageGateTests(unittest.TestCase):
                 report = self.evaluate([1])
                 self.assertFalse(report['accepted'])
                 self.assertNotEqual(self.states(report)['frames.sketches-100'], 'green')
+
+    def test_an_integer_scale_still_names_its_section(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True))
+        self.add(2, self.first, [{'case': 'performance', 'scale': 1, 'completed': False}])
+        self.assertEqual(self.states(self.evaluate([1, 2]))['performance-100'], 'red')
 
     def test_the_generation_batch_row_is_no_section(self):
         rows = [{'id': name, 'case': name.split('.')[0].rsplit('-', 1)[0], 'scale': 1.0, 'completed': True}
