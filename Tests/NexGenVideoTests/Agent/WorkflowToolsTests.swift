@@ -2143,6 +2143,20 @@ struct WorkflowToolsTests {
         }
     }
 
+    @Test("Only Music Video versions with the output-folder gate take a namespaced lighting anchor")
+    func namespacedLightingAnchorNeedsCurrentGate() {
+        func key(_ packID: String?, _ version: String?, _ contract: String) -> HostWorkflowKey {
+            HostWorkflowKey(packID: packID, packVersion: version, projectSchema: "musicvideo/3.0.0",
+                manifestSchema: "test", contractID: contract, engineContract: 13)
+        }
+        #expect(!key("musicvideo", "0.7.2", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
+        #expect(key("musicvideo", "0.7.3", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
+        #expect(key("musicvideo", "0.8.0", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
+        #expect(key(nil, nil, "core.production.v2").acceptsNamespacedLightingAnchor)
+        #expect(!key("musicvideo", "0.7.3", "musicvideo.pipeline.v1").acceptsNamespacedLightingAnchor)
+        #expect(!key("fixture-fiction", "9.0.0", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
+    }
+
     @Test("Outside production V2 the lighting anchor keeps its fixed path")
     func lightingAnchorKeepsFixedPathOutsideV2() async throws {
         let (h, dataRoot, cleanup) = try scaffold()

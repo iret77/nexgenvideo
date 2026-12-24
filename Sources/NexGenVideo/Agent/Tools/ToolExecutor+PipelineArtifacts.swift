@@ -250,16 +250,21 @@ extension ToolExecutor {
                 field: "lighting_anchor"
             )
             if ProductionWorkflowRecoveryMigration.hasOutputNamespace(dataRoot: root) {
+                let declaration = try mutationPackDeclaration(editor, dataRoot: root)
+                let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
+                    expectedProductionContract: declaration.productionContract)
+                let namespaced = workflow?.acceptsNamespacedLightingAnchor == true
                 guard design.lightingAnchor == Self.fixedLightingAnchorPath
-                    || ProductionWorkflowRecoveryMigration.isNamespacedOutput(
+                    || (namespaced && ProductionWorkflowRecoveryMigration.isNamespacedOutput(
                         design.lightingAnchor,
                         area: Self.lightingAnchorArea,
                         dataRoot: root
-                    ) else {
-                    throw ToolError(
-                        "lighting_anchor must be the path copy_project_file returned for an image staged in "
+                    )) else {
+                    throw ToolError(namespaced
+                        ? "lighting_anchor must be the path copy_project_file returned for an image staged in "
                             + "production_design/lighting/: '\(design.lightingAnchor)'."
-                    )
+                        : "This production's Music Video version accepts only \(Self.fixedLightingAnchorPath) "
+                            + "as lighting_anchor: '\(design.lightingAnchor)'.")
                 }
             }
         }

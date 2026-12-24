@@ -749,10 +749,16 @@ extension ToolExecutor {
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
             expectedProductionContract: declaration.productionContract)
-        if workflow?.isProductionV2 == true {
+        if let workflow, workflow.isProductionV2 {
             try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: root)
             let lightingRequest = requestedTo == Self.fixedLightingAnchorPath
                 || requestedTo.hasPrefix(Self.lightingAnchorArea + "/")
+            if lightingRequest, !workflow.acceptsNamespacedLightingAnchor {
+                throw ToolError(
+                    "This production's Music Video version keeps its lighting anchor path fixed, so copy_project_file "
+                        + "can't write it. Stage the image under production_design/refs/ as a look reference instead."
+                )
+            }
             do {
                 toRel = try ProductionWorkflowRecoveryMigration.namespacedNewOutput(
                     requestedTo == Self.fixedLightingAnchorPath
