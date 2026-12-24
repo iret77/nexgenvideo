@@ -105,7 +105,16 @@ enum ArtifactDocumentAcceptance {
             // SwiftUI text is visible only to a public accessibility client, which starts from the AX window element.
             var notesRead: (snapshot: NativeButtonAccessibility.Snapshot?, evidence: [String: Any]) = (nil, [:])
             var notesHeadings: [NativeButtonAccessibility.Node] = []
-            var notesComplete = false, notesReadable = false, notesReads = 0
+            var notesComplete = false, notesReadable = false, notesBlockRead = false, notesReads = 0
+            // The just revealed Notes text is in the read when one of its text elements lies inside the block's own frame.
+            func notesBlockShown(_ snapshot: NativeButtonAccessibility.Snapshot) -> Bool {
+                guard let screen = NSScreen.screens.first else { return false }
+                return snapshot.nodes.contains { node in
+                    guard NativeButtonAccessibility.textRoles.contains(node.role ?? ""), let frame = node.frame, frame.valid else { return false }
+                    let rect = NSRect(x: frame.x, y: screen.frame.maxY - frame.y - frame.height, width: frame.width, height: frame.height)
+                    return driver.probeFraction(ofScreenRect: rect, "brief.notes.block.1", in: window) != nil
+                }
+            }
             let notesDeadline = ProcessInfo.processInfo.systemUptime + 10
             repeat {
                 try Task.checkCancellation()
@@ -113,8 +122,9 @@ enum ArtifactDocumentAcceptance {
                 notesReads += 1
                 notesComplete = notesRead.snapshot.map(NativeButtonAccessibility.qualified) ?? false
                 notesReadable = notesRead.snapshot.map(NativeButtonAccessibility.staticTextsReadable) ?? false
-                // Only an unusable read is repeated; the first complete, readable read decides the count.
-                if notesComplete && notesReadable {
+                notesBlockRead = notesRead.snapshot.map(notesBlockShown) ?? false
+                // Only an unusable or early read is repeated; the first complete, readable read with the block decides the count.
+                if notesComplete && notesReadable && notesBlockRead {
                     // Notes is the Brief card's disclosure: one button, and no second static "Notes" beside it.
                     if let snapshot = notesRead.snapshot {
                         let buttons = NativeButtonAccessibility.buttons(snapshot, title: "Notes", inside: snapshot.request.windowFrame)
@@ -130,10 +140,10 @@ enum ArtifactDocumentAcceptance {
                 }
                 try await Task.sleep(for: .milliseconds(50))
             } while ProcessInfo.processInfo.systemUptime < notesDeadline
-            let notesFound = notesComplete && notesReadable && notesHeadings.count == 1
+            let notesFound = notesComplete && notesReadable && notesBlockRead && notesHeadings.count == 1
             var notesFields: [String: Any] = ["count": notesHeadings.count, "matches": notesHeadings.map(\.evidence),
                 "visited": notesRead.snapshot?.nodes.count ?? 0, "complete": notesComplete,
-                "staticTextsReadable": notesReadable, "reads": notesReads, "found": notesFound,
+                "staticTextsReadable": notesReadable, "notesBlockInRead": notesBlockRead, "reads": notesReads, "found": notesFound,
                 "failure": notesRead.evidence["readerFailure"] ?? notesRead.evidence["failure"] ?? NSNull()]
             if !notesFound { notesFields["reader"] = notesRead.evidence }
             try driver.record("Brief Notes heading", fields: notesFields)
