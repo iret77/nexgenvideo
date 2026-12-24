@@ -72,7 +72,8 @@ enum PipelinePhaseAccess {
             packName = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectURL,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
         } catch {
             throw GateBlocked(error.localizedDescription)
@@ -393,7 +394,8 @@ final class PipelineAgentHarness {
         guard let packName = try resolvedPack(
             dataRoot: dataRoot,
             declaredPack: editor.declaredPluginName,
-            declaredBinding: editor.declaredPluginBinding
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract
         ) else {
             throw ToolError("The workflow contract is unavailable. Reopen the project and try again.")
         }
@@ -486,7 +488,8 @@ final class PipelineAgentHarness {
             guard let packName = try resolvedPack(
                 dataRoot: dataRoot,
                 declaredPack: editor.declaredPluginName,
-                declaredBinding: editor.declaredPluginBinding
+                declaredBinding: editor.declaredPluginBinding,
+                declaredProductionContract: editor.declaredProductionContract
             ) else {
                 return Reconciliation(
                     isReady: true,
@@ -550,7 +553,8 @@ final class PipelineAgentHarness {
                     _ = try ProjectPackGate.requireLiveMutation(
                         projectURL: FrameInventory.projectHome(of: dataRoot),
                         declaredPack: editor.declaredPluginName,
-                        declaredBinding: editor.declaredPluginBinding
+                        declaredBinding: editor.declaredPluginBinding,
+                        declaredProductionContract: editor.declaredProductionContract
                     )
                     if let key = editor.openWorkingCopyKey {
                         try ProjectWorkingCopy.markDirty(key: key)
@@ -643,7 +647,8 @@ final class PipelineAgentHarness {
         let packName = try resolvedPack(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         let registry = PackCatalog.registry(activePack: packName)
         let contract = try PhaseContractRuntime.contract(activePack: packName)
@@ -729,7 +734,8 @@ final class PipelineAgentHarness {
         guard let packName = try resolvedPack(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         ) else { return nil }
         let context = try loadContext(dataRoot: dataRoot, packName: packName)
         guard let phase = context.phase else {
@@ -779,6 +785,8 @@ final class PipelineAgentHarness {
             dataRoot: dataRoot,
             declaredPack: nil,
             declaredBinding: nil,
+            // Without a mutation binding only the project's own pack is read, never written.
+            declaredProductionContract: nil,
             requireMutationBinding: false
         ) else { return try genericStylePrompt(dataRoot: dataRoot) }
         return try loadContext(
@@ -816,6 +824,7 @@ final class PipelineAgentHarness {
             dataRoot: dataRoot,
             declaredPack: declaredPack,
             declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract,
             requireMutationBinding: true
         ) else {
             return RuntimeContext(
@@ -1376,6 +1385,7 @@ final class PipelineAgentHarness {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?,
         requireMutationBinding: Bool = true
     ) throws -> String? {
         do {
@@ -1383,7 +1393,8 @@ final class PipelineAgentHarness {
                 return try ProjectPackGate.requireLiveMutation(
                     projectURL: FrameInventory.projectHome(of: dataRoot),
                     declaredPack: declaredPack,
-                    declaredBinding: declaredBinding
+                    declaredBinding: declaredBinding,
+                    declaredProductionContract: declaredProductionContract
                 )
             }
             return try ProjectPluginSettings.resolvedPlugin(

@@ -428,7 +428,8 @@ struct PipelineAgentContractTests {
         _ = try PipelineShotlistWriter.write(
             shotlist,
             dataRoot: dataRoot,
-            declaredPack: nil
+            declaredPack: nil,
+            declaredProductionContract: nil
         )
         #expect(latestShotlistVersion(dataRoot: dataRoot) == 1)
 
@@ -437,7 +438,8 @@ struct PipelineAgentContractTests {
             _ = try PipelineShotlistWriter.write(
                 shotlist,
                 dataRoot: dataRoot,
-                declaredPack: nil
+                declaredPack: nil,
+                declaredProductionContract: nil
             )
         }
         #expect(latestShotlistVersion(dataRoot: dataRoot) == 1)

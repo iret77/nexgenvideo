@@ -109,7 +109,7 @@ struct GenerationReferencePreflightTests {
         try PipelineProductionInputsWriter.write(graph: graph, demandSets: [demandSet], templates: [
             .init(id: "inputs-\(shotID)", projectID: projectID, shotID: shotID,
                 coreInputs: .init(firstFrameModeID: mode)),
-        ], dataRoot: root)
+        ], dataRoot: root, declaredProductionContract: nil)
         let matches = try ProductionRequirementResolverV1.matchingRoutes(requirement: requirement, demandSet: demandSet,
             assetGraph: graph, dataRoot: root, candidates: [candidate.candidate])
         let route = try #require(matches.first?.route)

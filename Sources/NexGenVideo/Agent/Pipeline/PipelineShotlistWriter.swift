@@ -9,6 +9,7 @@ enum PipelineShotlistWriter {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         disciplineSidecar: ProductionDisciplineSidecarV1? = nil,
         spatialPlan: SpatialProductionPlanDraftV1? = nil,
         musicvideoPlan: MusicvideoProductionPlanDraftV1? = nil
@@ -18,6 +19,7 @@ enum PipelineShotlistWriter {
             dataRoot: dataRoot,
             declaredPack: declaredPack,
             declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract,
             disciplineSidecar: disciplineSidecar
         )
         if shotlist.shots.map(\.id) == executionInputs.map(\.id) {
@@ -59,7 +61,8 @@ enum PipelineShotlistWriter {
             try requirePackMutation(
                 dataRoot: dataRoot,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
             try FileManager.default.createDirectory(
                 at: shotlistURL.deletingLastPathComponent(),
@@ -110,7 +113,8 @@ enum PipelineShotlistWriter {
                 templates: draft.inputTemplates,
                 dataRoot: dataRoot,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
             _ = try PipelineExecutionPlanWriter.write(
                 plan: draft.plan,
@@ -198,6 +202,7 @@ enum PipelineShotlistWriter {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         disciplineSidecar: ProductionDisciplineSidecarV1? = nil
     ) throws -> URL {
         try validate(
@@ -205,13 +210,15 @@ enum PipelineShotlistWriter {
             dataRoot: dataRoot,
             declaredPack: declaredPack,
             declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract,
             disciplineSidecar: disciplineSidecar
         )
         do {
             try requirePackMutation(
                 dataRoot: dataRoot,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
             return try saveShotlist(shotlist, to: dataRoot)
         } catch {
@@ -224,7 +231,8 @@ enum PipelineShotlistWriter {
         to mode: SourceMode,
         dataRoot: URL,
         declaredPack: String?,
-        declaredBinding: ProjectPackBinding? = nil
+        declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> Bool {
         try changeSourceMode(
             shotId: shotId,
@@ -232,6 +240,7 @@ enum PipelineShotlistWriter {
             dataRoot: dataRoot,
             declaredPack: declaredPack,
             declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract,
             persist: true
         )
     }
@@ -241,7 +250,8 @@ enum PipelineShotlistWriter {
         to mode: SourceMode,
         dataRoot: URL,
         declaredPack: String?,
-        declaredBinding: ProjectPackBinding? = nil
+        declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?
     ) -> Bool {
         (try? changeSourceMode(
             shotId: shotId,
@@ -249,6 +259,7 @@ enum PipelineShotlistWriter {
             dataRoot: dataRoot,
             declaredPack: declaredPack,
             declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract,
             persist: false
         )) == true
     }
@@ -259,12 +270,14 @@ enum PipelineShotlistWriter {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?,
         persist: Bool
     ) throws -> Bool {
         try requirePackMutation(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         guard var shotlist = try loadShotlist(dataRoot: dataRoot),
               let index = shotlist.shots.firstIndex(where: { $0.id == shotId }),
@@ -343,6 +356,7 @@ enum PipelineShotlistWriter {
             dataRoot: dataRoot,
             declaredPack: declaredPack,
             declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract,
             spatialPlan: spatialPlan,
             musicvideoPlan: musicvideoPlan
         )
@@ -354,12 +368,14 @@ enum PipelineShotlistWriter {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         disciplineSidecar: ProductionDisciplineSidecarV1? = nil
     ) throws {
         try requirePackMutation(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         do {
             try shotlist.validate()
@@ -610,13 +626,15 @@ enum PipelineShotlistWriter {
     private static func requirePackMutation(
         dataRoot: URL,
         declaredPack: String?,
-        declaredBinding: ProjectPackBinding?
+        declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         do {
             _ = try ProjectPackGate.requireMutation(
                 projectURL: FrameInventory.projectHome(of: dataRoot),
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
         } catch {
             throw ToolError(error.localizedDescription)

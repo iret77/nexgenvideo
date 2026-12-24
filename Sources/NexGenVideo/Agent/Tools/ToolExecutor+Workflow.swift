@@ -582,7 +582,8 @@ extension ToolExecutor {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: home,
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
         } catch {
             throw ToolError(error.localizedDescription, kind: .reopenProject)
@@ -592,7 +593,8 @@ extension ToolExecutor {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: home,
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             let dataRoot = try ProjectScaffold.initProject(
                 home: home, name: name, mode: mode, budgetEur: budget, extraDirs: extraDirs
@@ -989,7 +991,8 @@ extension ToolExecutor {
         _ = try ProjectPackGate.requireLiveMutation(
             projectURL: FrameInventory.projectHome(of: root),
             declaredPack: declaration.packName,
-            declaredBinding: declaration.binding
+            declaredBinding: declaration.binding,
+            declaredProductionContract: declaration.productionContract
         )
         guard let result = try ConfirmedIdentityAssetStoreV1
             .recoverLegacyAdoptions(dataRoot: root) else {
@@ -1840,7 +1843,8 @@ extension ToolExecutor {
                     phase: phase,
                     dataRoot: root,
                     declaredPack: declaration.packName,
-                    declaredBinding: declaration.binding
+                    declaredBinding: declaration.binding,
+                    declaredProductionContract: declaration.productionContract
                 )
                 productionRouting = try PipelineProductionRouting.resolveAndWrite(
                     shotID: shotId,
@@ -3892,7 +3896,8 @@ extension ToolExecutor {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: FrameInventory.projectHome(of: root),
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             // Dedicated assembly video track — reused across runs, cleared before each rebuild.
             let videoTrackId = ensureAssemblyTrack(editor, existingId: sidecar.videoTrackId, type: .video)
@@ -4041,7 +4046,8 @@ extension ToolExecutor {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: FrameInventory.projectHome(of: root),
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             guard let videoTrackID = sidecar.videoTrackId else {
                 throw ToolError("The assembly video track is unavailable.")

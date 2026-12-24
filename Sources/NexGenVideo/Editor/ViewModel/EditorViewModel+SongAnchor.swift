@@ -88,11 +88,13 @@ extension EditorViewModel {
         defer { songAttachInProgress = false }
 
         let projectHome = FrameInventory.projectHome(of: dataRoot)
+        let trustedContract = declaredProductionContract
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: trustedContract
             )
         } catch {
             throw SongAnchorError.formatChanged(error.localizedDescription)
@@ -138,7 +140,8 @@ extension EditorViewModel {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: trustedContract
             )
         } catch {
             prepared.discard(removeDurableCopy: prepared.durableCopy.created)
@@ -189,7 +192,8 @@ extension EditorViewModel {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: trustedContract
             )
             if existing == nil {
                 mediaAssets.append(song)
@@ -208,7 +212,8 @@ extension EditorViewModel {
                 _ = try ProjectPackGate.requireLiveMutation(
                     projectURL: projectHome,
                     declaredPack: declaredPack,
-                    declaredBinding: declaredBinding
+                    declaredBinding: declaredBinding,
+                    declaredProductionContract: trustedContract
                 )
                 _ = try FileManager.default.replaceItemAt(
                     prepared.audioDirectory,

@@ -64,7 +64,7 @@ enum ProjectPackGate {
         projectURL: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> String? {
         try ProjectPluginSettings.requireProductionContract(projectURL: projectURL,
             declared: declaredProductionContract, declaredPack: declaredPack)
@@ -151,7 +151,7 @@ enum ProjectPackGate {
         projectURL: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> String? {
         let resolved = try requireMutation(
             projectURL: projectURL,

@@ -509,7 +509,8 @@ struct WorkflowToolsTests {
             executionInputs: inputs,
             referenceCheck: .activatedRoutes([], discoveryComplete: true),
             dataRoot: dataRoot,
-            declaredPack: nil
+            declaredPack: nil,
+            declaredProductionContract: nil
         )
         return inputs
     }
@@ -3703,7 +3704,7 @@ struct WorkflowToolsTests {
         shotlist.shots[0].characterBlocking = [try CharacterBlocking(characterRef: "performer",
             position: "near the doorway", pose: "standing", gaze: "toward the yard", relationToSet: "beside the doorway")]
         try PipelineShotlistWriter.validate(shotlist, dataRoot: dataRoot,
-            declaredPack: binding.id, declaredBinding: binding)
+            declaredPack: binding.id, declaredBinding: binding, declaredProductionContract: nil)
 
         var invalid = shotlist
         let expected: String
@@ -3724,7 +3725,7 @@ struct WorkflowToolsTests {
         }
         do {
             try PipelineShotlistWriter.validate(invalid, dataRoot: dataRoot,
-                declaredPack: binding.id, declaredBinding: binding)
+                declaredPack: binding.id, declaredBinding: binding, declaredProductionContract: nil)
             Issue.record("Expected the active production profile to reject \(defect).")
         } catch let error as ToolError {
             #expect(error.localizedDescription.contains(expected), "\(error.localizedDescription)")
@@ -4326,7 +4327,7 @@ struct WorkflowToolsTests {
         let shotlist = try #require(try loadShotlist(dataRoot: dataRoot))
         #expect(shotlist.shots.map(\.id) == Self.referenceShots.map { $0.id })
         try PipelineShotlistWriter.validate(shotlist, dataRoot: dataRoot,
-            declaredPack: project.binding?.id, declaredBinding: project.binding)
+            declaredPack: project.binding?.id, declaredBinding: project.binding, declaredProductionContract: nil)
         try PipelineExecutionPlanWriter.requireCurrentShotlistBinding(dataRoot: dataRoot)
         let readiness = await NativeGateWriter.controlReadiness(
             projectDir: FrameInventory.projectHome(of: dataRoot),
@@ -4681,7 +4682,7 @@ struct WorkflowToolsTests {
         let binding = try activatePack("musicvideo", dataRoot: dataRoot)
         let home = FrameInventory.projectHome(of: dataRoot)
         #expect(try ProjectPackGate.requireMutation(projectURL: home,
-            declaredPack: "musicvideo", declaredBinding: binding) == "musicvideo")
+            declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil) == "musicvideo")
         try Data("{broken".utf8).write(to: home.appendingPathComponent(ProjectPluginSettings.filename))
         #expect(ProjectPluginSettings.bindingResolution(projectURL: home) == .unreadable)
 
@@ -4690,7 +4691,8 @@ struct WorkflowToolsTests {
                 try minimalShotlist(),
                 dataRoot: dataRoot,
                 declaredPack: "musicvideo",
-                declaredBinding: binding
+                declaredBinding: binding,
+                declaredProductionContract: nil
             )
             Issue.record("The writer accepted unreadable live format settings.")
         } catch let error as ToolError {
@@ -4719,7 +4721,8 @@ struct WorkflowToolsTests {
                 try minimalShotlist(),
                 dataRoot: dataRoot,
                 declaredPack: trusted.id,
-                declaredBinding: trusted
+                declaredBinding: trusted,
+                declaredProductionContract: nil
             )
         }
         #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
@@ -4737,7 +4740,8 @@ struct WorkflowToolsTests {
             _ = try PipelineShotlistWriter.write(
                 try minimalShotlist(),
                 dataRoot: dataRoot,
-                declaredPack: nil
+                declaredPack: nil,
+                declaredProductionContract: nil
             )
         }
         #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)

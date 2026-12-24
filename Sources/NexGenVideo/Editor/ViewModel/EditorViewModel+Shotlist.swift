@@ -21,13 +21,15 @@ extension EditorViewModel {
         }
         let trustedPack = declaredPluginName
         let trustedBinding = declaredPluginBinding
+        let trustedContract = declaredProductionContract
         return await Task.detached {
             PipelineShotlistWriter.canSetSourceMode(
                 shotId: shotId,
                 to: mode,
                 dataRoot: dataRoot,
                 declaredPack: trustedPack,
-                declaredBinding: trustedBinding
+                declaredBinding: trustedBinding,
+                declaredProductionContract: trustedContract
             )
         }.value
     }
@@ -81,6 +83,7 @@ extension EditorViewModel {
         }
         let trustedPack = declaredPluginName
         let trustedBinding = declaredPluginBinding
+        let trustedContract = declaredProductionContract
         let result: Result<Bool, ToolError>
         do {
             result = .success(try ProjectWorkingCopy.transactChange(
@@ -89,7 +92,8 @@ extension EditorViewModel {
                     _ = try ProjectPackGate.requireMutation(
                         projectURL: currentRoot,
                         declaredPack: trustedPack,
-                        declaredBinding: trustedBinding
+                        declaredBinding: trustedBinding,
+                        declaredProductionContract: trustedContract
                     )
                 }
             ) { stagingRoot in
@@ -105,7 +109,8 @@ extension EditorViewModel {
                     to: mode,
                     dataRoot: stagingDataRoot,
                     declaredPack: trustedPack,
-                    declaredBinding: trustedBinding
+                    declaredBinding: trustedBinding,
+                    declaredProductionContract: trustedContract
                 )
                 if changed {
                     try PipelinePhaseMutationRecorder.record(

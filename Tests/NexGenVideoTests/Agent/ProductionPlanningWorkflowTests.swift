@@ -7,6 +7,27 @@ import Testing
 @MainActor
 @Suite("Production planning through real writers and approval gates")
 struct ProductionPlanningWorkflowTests {
+    /// A Core production project passes every mutation gate its own session declares (#1539).
+    @Test func aCoreProjectPassesTheGatesWithItsTrustedProductionContract() async throws {
+        let fixture = try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession, pinsCurrentKnowledge: true)
+        defer { fixture.document.close() }
+        let editor = fixture.editor, home = try #require(editor.workingRoot)
+        #expect(editor.declaredProductionContract == .current)
+        _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        // Leaving the contract out is a different session's trust and is refused.
+        #expect(throws: ProjectFormatSettingsUnavailableError.self) {
+            _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
+                declaredBinding: editor.declaredPluginBinding, declaredProductionContract: nil)
+        }
+        for (tool, args) in [("init_project", ["name": ProductionPlanningAcceptanceFixture.projectName] as [String: Any]),
+                             ("recover_confirmed_identity_provenance", [:])] {
+            let result = await fixture.executor.execute(name: tool, args: args)
+            let text = result.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n")
+            #expect(!text.contains("do not match the production workflow trusted by this session"), "\(tool): \(text)")
+        }
+    }
+
     @Test func changedSketchBlocksStoryboardApprovalButRemainsRepairable() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makeScript()
         defer { fixture.document.close() }

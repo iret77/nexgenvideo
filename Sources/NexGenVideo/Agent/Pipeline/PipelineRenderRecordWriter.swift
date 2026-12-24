@@ -680,7 +680,7 @@ enum PipelineRenderRecordWriter {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         _ = try ProjectPackGate.requireMutation(
             projectURL: FrameInventory.projectHome(of: dataRoot),

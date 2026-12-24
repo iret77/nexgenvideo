@@ -94,12 +94,14 @@ enum PipelineProductionRouting {
             throw PipelineProductionRoutingError.selectedCatalogModelMissing
         }
         if try isProductionV2(dataRoot: dataRoot) { return selection }
+        // Only a workflow before Production V2 publishes its route here; a production contract is V2 and returned above.
         try publish(
             route: selection.route,
             referencePlan: selection.referencePlan,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: nil
         )
         return selection
     }
@@ -124,12 +126,14 @@ enum PipelineProductionRouting {
             throw PipelineProductionRoutingError.selectedCatalogModelMissing
         }
         if try isProductionV2(dataRoot: dataRoot) { return selection }
+        // Only a workflow before Production V2 publishes its route here; a production contract is V2 and returned above.
         try publish(
             route: selection.route,
             referencePlan: selection.referencePlan,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: nil
         )
         return selection
     }
@@ -1404,12 +1408,14 @@ enum PipelineProductionRouting {
         referencePlan: ReferencePlanV2,
         dataRoot: URL,
         declaredPack: String?,
-        declaredBinding: ProjectPackBinding?
+        declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         try requirePackMutation(
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         let routeData = try ReferencePlanCanonicalCodecV2.encode(route)
         let planData = try ReferencePlanCanonicalCodecV2.encode(referencePlan)
@@ -1455,7 +1461,8 @@ enum PipelineProductionRouting {
             try requirePackMutation(
                 dataRoot: dataRoot,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
             canonicalWritesStarted = true
             try Data(contentsOf: stagedRoute).write(to: routeURL, options: .atomic)
@@ -1505,12 +1512,14 @@ enum PipelineProductionRouting {
     private static func requirePackMutation(
         dataRoot: URL,
         declaredPack: String?,
-        declaredBinding: ProjectPackBinding?
+        declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         _ = try ProjectPackGate.requireMutation(
             projectURL: FrameInventory.projectHome(of: dataRoot),
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
     }
 

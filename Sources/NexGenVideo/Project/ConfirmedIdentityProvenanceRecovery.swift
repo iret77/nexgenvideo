@@ -125,7 +125,8 @@ enum ConfirmedIdentityProvenanceRecovery {
         _ = try ProjectPackGate.requireLiveMutation(
             projectURL: projectDir,
             declaredPack: editor.declaredPluginName,
-            declaredBinding: editor.declaredPluginBinding
+            declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract
         )
         try requireCompatibleBinding(editor.declaredPluginBinding)
         try ProjectWorkingCopy.markDirty(key: key)
