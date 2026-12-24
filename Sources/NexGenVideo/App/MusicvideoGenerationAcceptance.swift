@@ -690,8 +690,9 @@ final class MusicvideoGenerationHTTP: URLProtocol, @unchecked Sendable {
     static func submittedEnvelopeMatches(duration: Int, timingAudio: Bool = false, imageCount: Int = 1) -> Bool {
         guard let body = requests.first(where: { $0.url.hasPrefix("https://queue.fal.run/") && $0.method == "POST" })?.body,
               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+        // Uploads run in parallel, so a staged name says nothing about the input position.
         return json["duration"] as? String == String(duration)
-            && json["image_urls"] as? [String] == (0..<imageCount).map { "https://media.invalid/" + stageName($0) }
+            && (json["image_urls"] as? [String])?.sorted() == (0..<imageCount).map { "https://media.invalid/" + stageName($0) }.sorted()
             && (timingAudio ? json["audio_urls"] as? [String] == ["https://media.invalid/phrase.wav"] : json["audio_urls"] == nil)
             && json["generate_audio"] as? Bool == false
             && json["resolution"] as? String == "720p"
@@ -713,6 +714,9 @@ final class MusicvideoGenerationHTTP: URLProtocol, @unchecked Sendable {
                 "upload_url": "https://upload.invalid/" + stageName(index), "file_url": "https://media.invalid/" + stageName(index)]))
         }
         state.withLock {
+            // Only the staged uploads answer: a further image initiation is unexpected.
+            $0.responses.removeValue(forKey: "https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3")
+            $0.uploads.removeValue(forKey: "image")
             $0.imageUploads = uploads
             for index in 0..<count {
                 $0.responses["https://upload.invalid/" + stageName(index)] = Response(method: "PUT", type: "application/octet-stream", bytes: Data())

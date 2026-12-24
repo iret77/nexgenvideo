@@ -264,12 +264,16 @@ enum CurrentMusicvideoFixture {
         lightingAnchor: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> String)? = nil,
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow,
-        pinsCurrentKnowledge: Bool = false
+        pinsCurrentKnowledge: Bool = false,
+        // Existing unit tests examine the state before a technique is recorded; the owner flows record it.
+        recordsPromptTechnique: Bool = false,
+        beforeTreatmentApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         try await MusicvideoStartupAcceptance.makeScript(analysis: .seeded(seedAnalysis),
             activate: { try CurrentMusicvideoFixture.activate(at: $0) }, finalResolution: finalResolution,
             stopBeforeBrief: stopBeforeBrief, beforeDesignWrite: beforeDesignWrite, lightingAnchor: lightingAnchor,
-            makeExecutor: makeExecutor, presentation: presentation, pinsCurrentKnowledge: pinsCurrentKnowledge)
+            makeExecutor: makeExecutor, presentation: presentation, pinsCurrentKnowledge: pinsCurrentKnowledge,
+            recordsPromptTechnique: recordsPromptTechnique, beforeTreatmentApproval: beforeTreatmentApproval)
     }
     @MainActor
     static func makeStoryboard() async throws -> ProductionPlanningAcceptanceFixture.Context {

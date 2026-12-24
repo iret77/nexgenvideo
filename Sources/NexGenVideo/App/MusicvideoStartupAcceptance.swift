@@ -45,7 +45,9 @@ enum MusicvideoStartupAcceptance {
         lightingAnchor: (@MainActor (Context) async throws -> String)? = nil,
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .editorSession,
-        pinsCurrentKnowledge: Bool = false
+        pinsCurrentKnowledge: Bool = false,
+        recordsPromptTechnique: Bool = true,
+        beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil
     ) async throws -> Context {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
         let root = try ProjectScaffold.initProject(home: home, name: projectName, mode: .section,
@@ -125,7 +127,12 @@ enum MusicvideoStartupAcceptance {
             "color_script": [], "lighting_anchor": anchor,
         ], in: context)
         try await ProductionPlanningAcceptanceFixture.approve("production_design", in: context)
-        try await ProductionPlanningAcceptanceFixture.writeTreatmentAndScript(in: context)
+        try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
+        // The agent records the pinned prompt technique in Treatment; only a test of the state without it opts out.
+        if recordsPromptTechnique { try await OwnerFlowData.recordPromptTechnique(in: context) }
+        try await beforeTreatmentApproval?(context)
+        try await ProductionPlanningAcceptanceFixture.approve("treatment", in: context)
+        try await ProductionPlanningAcceptanceFixture.writeScript(in: context)
         ready = true
         return context
     }
