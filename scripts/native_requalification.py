@@ -83,9 +83,11 @@ def origin_run(github, run_id):
     return run, jobs
 
 
-def lane_attempts(jobs, lanes, attempts):
-    """The newest attempt of each lane's job that completed."""
+def lane_attempts(jobs, artifacts, lanes, attempts):
+    """Each lane's newest attempt that ran its job and published its evidence. A job that a rerun of failed jobs
+    only copied has no artifact of its own attempt, so its original attempt stays the source."""
     latest = {}
+    published = {item.get('name') for item in artifacts}
     for job in jobs:
         match = re.fullmatch(r'(?:.* / )?Native lane ([1-9][0-9]*)', job.get('name', ''))
         if match is None or int(match[1]) not in lanes or job.get('status') != 'completed':
@@ -93,6 +95,8 @@ def lane_attempts(jobs, lanes, attempts):
         attempt = job.get('run_attempt')
         require(type(attempt) is int and 1 <= attempt <= attempts, 'A native lane job has an invalid attempt')
         lane = int(match[1])
+        if f'native-lane-{lane}-a{attempt}' not in published:
+            continue
         if lane not in latest or latest[lane][0] < attempt:
             latest[lane] = (attempt, job)
     return latest
@@ -119,11 +123,16 @@ def judge(row, record, folder, identity, origin, attempt, work):
             and result.get('case') == case and result.get('scale') == scale, 'the case result belongs to another entry')
     # Only the evidence is judged again: the app process itself must have finished cleanly.
     require(type(result.get('exitCode')) is int and result['exitCode'] == 0, 'the app process did not exit 0')
+    require('error' not in result, 'the origin driver failed: ' + str(result.get('error')))
+    require(not (target / 'crash-reports').exists() and not any(target.rglob('crash.log')), 'the evidence holds a crash report')
+    exits = [json.loads(path.read_text()) for path in target.rglob('dialog-native-exit-*.json')]
+    require(all(item.get('returncode') == 0 and item.get('pid') == result.get('processID') for item in exits),
+            'the file dialog client observed another app exit')
     if case == 'generationbatch':
         log = target / 'generation-batch-review.log'
         return log.read_text().splitlines().count('SELFTEST_GENERATION_BATCH_REVIEW_OK') == 1
     rows = parse_events((target / f'scale-{round(scale * 100)}.log').read_text())
-    require(not result.get('events') or result['events'] == rows, 'the recorded events differ from the retained log')
+    require(rows and result.get('events') == rows, 'the recorded events differ from the retained log')
     return validate_processes(case, rows, scale) and validate_case(case, rows, target, scale)[0]
 
 
@@ -153,7 +162,7 @@ def requalify(origin, output, github=None, validator_commit=None):
         lanes = {item['lane']: item for item in plan.get('lanes', [])}
         placed = [row['id'] for item in lanes.values() for row in item['entries']]
         require(placed and len(placed) == len(set(placed)), 'The origin plan places an entry twice')
-        latest = lane_attempts(jobs, set(lanes), run['run_attempt'])
+        latest = lane_attempts(jobs, artifacts, set(lanes), run['run_attempt'])
         for lane, plan_lane in sorted(lanes.items()):
             attempt, job = latest.get(lane, (None, None))
             rows = {}
@@ -167,7 +176,9 @@ def requalify(origin, output, github=None, validator_commit=None):
                 record = json.loads((folder / 'lane-result.json').read_text())
                 require(record.get('schema') == 'nexgenvideo/native-lane/1' and record.get('lane') == lane
                         and record.get('runID') == origin and record.get('attempt') == attempt
-                        and isinstance(record.get('entries'), list), 'the lane result belongs to another run or attempt')
+                        and record.get('identitySHA256') == sha(source / 'identity.json')
+                        and record.get('planSHA256') == sha(source / 'plan.json')
+                        and isinstance(record.get('entries'), list), 'the lane result belongs to another run, attempt or input')
                 for entry in record['entries']:
                     require(isinstance(entry, dict) and entry.get('id') in {row['id'] for row in plan_lane['entries']}
                             and entry['id'] not in rows, 'the lane result lists an unexpected or repeated entry')
@@ -176,8 +187,7 @@ def requalify(origin, output, github=None, validator_commit=None):
                 errors += [f"{row['id']}: {error}" for row in plan_lane['entries']]
                 folder = None
             for row in plan_lane['entries']:
-                outcome = {'id': f"{row['case']}-{round(row['scale'] * 100)}" if row['case'] != 'generationbatch'
-                           else 'generationbatch', 'case': row['case'], 'scale': row['scale'], 'completed': False,
+                outcome = {'id': row['id'], 'case': row['case'], 'scale': row['scale'], 'completed': False,
                            'originRunID': origin, 'originAttempt': attempt, 'originJobID': (job or {}).get('id')}
                 if folder is not None:
                     try:

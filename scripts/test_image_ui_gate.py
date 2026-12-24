@@ -55,7 +55,7 @@ class FakeGitHub:
                  'digest': DIGEST, 'workflow_run': origin},
                 {'id': run_id * 10 + 1, 'name': gate.RUNTIME_ARTIFACT, 'expired': True, 'digest': DIGEST,
                  'workflow_run': origin},
-                {'id': run_id * 10 + 2, 'name': 'workspace-ui-receipts', 'expired': True, 'digest': DIGEST,
+                {'id': run_id * 10 + 2, 'name': 'workspace-ui-receipts', 'expired': False, 'digest': DIGEST,
                  'workflow_run': origin}]
 
     def download(self, artifact, archive):
@@ -277,6 +277,36 @@ class ImageGateTests(unittest.TestCase):
             with self.subTest(record=record):
                 self.requalify(2, 1, head, {'frames.sketches-100': True}, requalification=record)
                 self.assertFalse(self.evaluate([2])['accepted'])
+
+    def test_a_requalification_of_an_origin_that_ran_again_is_refused(self):
+        self.add(1, self.first, {'frames.sketches-100': False}, attempt=2)
+        self.requalify(2, 1, self.first, {'frames.sketches-100': True})
+        self.assertIn('ran again', self.evaluate([2])['refusedRuns'][0]['reason'])
+
+    def test_expired_build_receipts_are_refused(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True))
+        listed = self.github.artifacts
+        self.github.artifacts = lambda run_id: [dict(item, expired=True) if item['name'] == 'workspace-ui-receipts' else item
+                                                for item in listed(run_id)]
+        self.assertFalse(self.evaluate([1])['accepted'])
+
+    def test_a_skipped_qualification_job_is_refused(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True), jobs=[
+            {'name': 'build', 'conclusion': 'success', 'status': 'completed', 'run_attempt': 1, 'head_sha': self.first},
+            {'name': 'qualification', 'conclusion': 'skipped', 'status': 'completed', 'run_attempt': 1,
+             'head_sha': self.first}])
+        self.assertFalse(self.evaluate([1])['accepted'])
+
+    def test_only_the_second_parent_of_a_merge_counts_as_a_pull_request_head(self):
+        heads = []
+        for name in ('one', 'two'):
+            self.repository.git('checkout', '-q', '-b', name, self.first)
+            heads.append(self.repository.write({f'docs/{name}.md': name + '\n'}, name))
+        self.repository.git('checkout', '-q', 'main')
+        self.repository.git('-c', 'core.editor=true', 'merge', '-q', '--no-ff', '-m', 'octopus', 'one', 'two')
+        states = gate.merged_states(self.repository.head(), self.repository.root)
+        self.assertNotIn(heads[0], states)
+        self.assertNotIn(heads[1], states)
 
     def test_a_requalification_needs_its_completed_job(self):
         self.add(1, self.first, {'frames.sketches-100': False})

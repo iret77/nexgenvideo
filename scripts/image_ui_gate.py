@@ -98,7 +98,8 @@ def merged_states(candidate, cwd):
     for line in listing:
         commit, *parents = line.split()
         states.add(commit)
-        states.update(parents[1:])
+        if len(parents) == 2:
+            states.add(parents[1])
     return states
 
 
@@ -173,7 +174,8 @@ def bind_runtime(run, jobs, artifacts, identity):
         named = [item for item in artifacts if item.get('name') == name]
         if not built and not named and not required:
             continue
-        if (len(built) != 1 or built[0].get('name') != name or built[0].get('workflow_run', {}).get('id') != run_id
+        if (len(built) != 1 or built[0].get('name') != name or (required and built[0].get('expired') is not False)
+                or built[0].get('workflow_run', {}).get('id') != run_id
                 or built[0].get('workflow_run', {}).get('head_sha') != head
                 or not re.fullmatch(r'sha256:[0-9a-f]{64}', built[0].get('digest') or '')
                 or built[0].get('digest') != identity.get(key.replace('ID', 'Digest'))):
@@ -207,9 +209,12 @@ def qualify_run(github, run_id, states, workspace, cwd):
             bind_runtime(product, origin_jobs, origin_artifacts, identity)
         except ValueError as error:
             raise ValueError(f"its origin run {requalification['originRunID']} does not count: {error}") from None
+        if requalification.get('originAttempt') != product['run_attempt']:
+            raise ValueError(f"its origin run {product['id']} ran again after it was judged")
         origin = product['id']
     if not any(item.get('name') == job and item.get('run_attempt') == run['run_attempt']
-               and item.get('status') == 'completed' and item.get('head_sha') == head for item in jobs):
+               and item.get('status') == 'completed' and item.get('conclusion') in ('success', 'failure')
+               and item.get('head_sha') == head for item in jobs):
         raise ValueError(f'its latest attempt {run["run_attempt"]} has no completed {job} job')
     commit = product['head_sha']
     if recorded.get('schema') != product_fingerprint.SCHEMA or recorded.get('commit') != commit:

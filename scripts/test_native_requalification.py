@@ -72,14 +72,16 @@ class RequalificationTests(unittest.TestCase):
         self.identity = {'schema': 'nexgenvideo/native-input/1', 'sourceSHA': HEAD, 'runtimeRunID': ORIGIN,
                          'runtimeArtifactName': 'workspace-ui-app', 'runtimeReceiptsArtifactID': 5,
                          'planSHA256': hashlib.sha256(plan_bytes).hexdigest()}
-        self.github.publish(f'native-input-{ORIGIN}-1', zipped({'identity.json': json.dumps(self.identity),
+        self.identity_bytes = json.dumps(self.identity).encode()
+        self.plan_bytes = plan_bytes
+        self.github.publish(f'native-input-{ORIGIN}-1', zipped({'identity.json': self.identity_bytes,
                                                                  'plan.json': plan_bytes}))
 
     def tearDown(self):
         self.directory.cleanup()
 
     def lane(self, *, app_exit=0, driver_exit=1, events=None, log_events=None, identity=None, name='native-lane-1-a1',
-             **fields):
+             attempt=1, extra=None, result_fields=None, **fields):
         """A lane artifact built with the harness's own evidence archiver."""
         evidence, publication = self.root / 'evidence', self.root / 'publication'
         for path in (evidence, publication):
@@ -92,13 +94,19 @@ class RequalificationTests(unittest.TestCase):
         (evidence / 'scale-100.log').write_text('\n'.join(json.dumps(row) for row in rows) + '\n')
         (evidence / 'case-result.json').write_text(json.dumps({
             'schema': 'nexgenvideo/native-case/1', 'case': 'frames', 'scale': 1.0, 'identity': identity or self.identity,
-            'completed': False, 'exitCode': app_exit, 'events': rows if events is None else events}))
+            'completed': False, 'exitCode': app_exit, 'events': rows if events is None else events, 'processID': 7,
+            **(result_fields or {})}))
+        for path, data in (extra or {}).items():
+            (evidence / path).parent.mkdir(parents=True, exist_ok=True)
+            (evidence / path).write_text(data)
         identity_file = self.root / 'identity.json'
         identity_file.write_text(json.dumps(identity or self.identity))
-        with mock.patch.dict(os.environ, GITHUB_RUN_ID=str(ORIGIN), GITHUB_RUN_ATTEMPT='1'):
+        with mock.patch.dict(os.environ, GITHUB_RUN_ID=str(ORIGIN), GITHUB_RUN_ATTEMPT=str(attempt)):
             native.archive_evidence(evidence, identity_file, 'frames', 1.0, publication / 'frames-100')
         manifest = publication / 'frames-100/evidence-manifest.json'
-        record = {'schema': 'nexgenvideo/native-lane/1', 'lane': 1, 'runID': ORIGIN, 'attempt': 1, 'entries': [
+        record = {'schema': 'nexgenvideo/native-lane/1', 'lane': 1, 'runID': ORIGIN, 'attempt': attempt,
+                  'identitySHA256': hashlib.sha256(self.identity_bytes).hexdigest(),
+                  'planSHA256': hashlib.sha256(self.plan_bytes).hexdigest(), 'entries': [
             {'id': 'frames-100', 'case': 'frames', 'scale': 1.0, 'exitCode': driver_exit,
              'manifestSHA256': native.sha(manifest)}]}
         self.github.publish(name, zipped({
@@ -144,6 +152,25 @@ class RequalificationTests(unittest.TestCase):
     def test_recorded_events_that_differ_from_the_log_stay_red(self):
         self.lane(events=[{'event': 'completed', 'case': 'frames', 'scale': 1.0}])
         self.assertEqual(self.state(self.run_requalification()), {'frames-100': False})
+
+    def test_a_failed_driver_a_crash_or_another_observed_exit_stays_red(self):
+        for fields in ({'result_fields': {'error': 'client.finish failed'}},
+                       {'extra': {'crash-reports/0-NexGenVideo.ips': 'crash'}},
+                       {'extra': {'dialogs-frames/dialog-native-exit-7.json': json.dumps({'pid': 7, 'returncode': -6})}},
+                       {'events': []}):
+            with self.subTest(fields=fields):
+                self.github.listing = self.github.listing[:1]
+                self.lane(**fields)
+                self.assertEqual(self.state(self.run_requalification()), {'frames-100': False})
+
+    def test_a_lane_job_only_copied_by_a_rerun_keeps_its_original_attempt(self):
+        self.github.run_record['run_attempt'] = 2
+        self.github.job_list.append({'name': 'Native lane 1', 'conclusion': 'failure', 'status': 'completed',
+                                     'run_attempt': 2, 'head_sha': HEAD, 'id': 78})
+        self.lane()
+        report = self.run_requalification()
+        self.assertEqual(self.state(report), {'frames-100': True})
+        self.assertEqual(report['results'][0]['originAttempt'], 1)
 
     def test_evidence_of_another_runtime_stays_red(self):
         self.lane(identity=dict(self.identity, runtimeRunID=1))
