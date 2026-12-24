@@ -90,7 +90,9 @@ def fixture(directory, forged_frame_package=False, forged_sketch_package=False):
     def candidate(index, role):
         image = b"\x89PNG\r\n\x1a\n" + bytes([index + 10]) * 100
         prompt = "unit compiled frame " + str(index)
-        plan = {"bindings": [{"sha256": reference_sha}]}
+        # The remix binds every source; its references upload concurrently, so arrival order differs from plan order.
+        references = [reference_sha, digest(b"unit remix source " + bytes([index]))] if index == 2 else [reference_sha]
+        plan = {"bindings": [{"sha256": value} for value in references]}
         plan_hash = digest(encoded(plan))
         payload = {"prompt": prompt, "target": {"endpoint": "unit-image-model"}, "generationInput": {"frameReferencePlan": plan},
                    "binding": {"frameReferencePlanSHA256": plan_hash}}
@@ -106,7 +108,7 @@ def fixture(directory, forged_frame_package=False, forged_sketch_package=False):
             frame_file(identifier + suffix, data)
         observed = {"role": role, "shotID": "shot", "providerRequestID": "request", "modelEndpoint": "unit-image-model", "candidateID": identifier, "assetID": output["assetID"], "packageSHA256": package["id"],
             "imageSHA256": digest(image), "planSHA256": plan_hash, "promptSHA256": digest(prompt.encode()),
-            "referenceSHA256": [reference_sha], "uploadedSHA256": [reference_sha], "itemID": "item-" + str(index),
+            "referenceSHA256": references, "uploadedSHA256": list(reversed(references)), "itemID": "item-" + str(index),
             "requestsBeforeApproval": 0, "approvedUnpricedItemIDs": ["item-" + str(index)], "liveProvider": False}
         generated[identifier] = observed
         candidates[identifier] = value
@@ -355,6 +357,16 @@ class FrameOwnerEvidenceTests(unittest.TestCase):
         for key, value in (("requestsBeforeApproval", 1), ("approvedUnpricedItemIDs", []), ("approvedUnpricedItemIDs", ["other"])):
             changed = copy.deepcopy(self.report)
             next(row["evidence"] for row in changed["nativeEvidence"]["interactions"] if row.get("label") == "actual generated frame")[key] = value
+            self.write_progress(changed)
+            self.assertFalse(validate(changed, self.directory, 1))
+
+    def test_uploads_must_be_exactly_the_planned_references(self):
+        remix = self.report["frames"]["candidateIDs"][2]
+        for uploaded in (lambda refs: refs[:1], lambda refs: refs + refs[:1], lambda refs: refs[:1] + ["e" * 64]):
+            changed = copy.deepcopy(self.report)
+            row = next(row["evidence"] for row in changed["nativeEvidence"]["interactions"]
+                       if row.get("label") == "actual generated frame" and row["evidence"]["candidateID"] == remix)
+            row["uploadedSHA256"] = uploaded(row["referenceSHA256"])
             self.write_progress(changed)
             self.assertFalse(validate(changed, self.directory, 1))
 
