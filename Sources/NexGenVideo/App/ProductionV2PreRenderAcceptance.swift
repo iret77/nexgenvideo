@@ -13,8 +13,7 @@ enum ProductionV2PreRenderAcceptance {
         }
         let design = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(ProductionDesign.self, at: PipelineLayout.productionDesignFile) }.value
         guard let reference = design.refs.first else { throw GateBlocked("The real Production Design has no image candidate.") }
-        try await ProductionPlanningAcceptanceFixture.run("prepare_production_assets", args: [
-            "assets": try OwnerFlowData.referenceAssets(dataRoot: root, additionalAudioPath: additionalAudioPath)], in: context)
+        try await OwnerFlowData.prepareReferences(in: context, additionalAudioPath: additionalAudioPath)
         // The look stays for the native confirmation below; continuity sheets are assigned as data.
         try await OwnerFlowData.resolveObligations(in: context, includingLook: false)
         try await ProductionV2PlanningAcceptance.selectPhase("bible", context: context, driver: driver)

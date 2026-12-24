@@ -4,9 +4,10 @@ import NexGenEngine
 
 @MainActor
 final class ProductionV2GenerationAcceptance {
-    let route: OwnerFlowData.Route
-    let session: URLSession
+    let simulator: OwnerFlowData.Simulator
     private(set) var nativeBatchApprovals: [Bool] = []
+    var route: OwnerFlowData.Route { simulator.route }
+    var session: URLSession { simulator.session }
     var catalog: ModelCatalog { route.catalog }
     var activation: ProviderActivation { route.activation }
     var modelID: String { route.modelID }
@@ -14,14 +15,10 @@ final class ProductionV2GenerationAcceptance {
 
     init(modelID: String = "bytedance/seedance-2.5/reference-to-video", catalog: ModelCatalog = ModelCatalog()) throws {
         guard WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested else { throw GateBlocked("The HTTP simulator requires explicit native UI acceptance.") }
-        route = try OwnerFlowData.Route(modelID: modelID, catalog: catalog)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [MusicvideoGenerationHTTP.self]
-        configuration.timeoutIntervalForRequest = 10
-        session = URLSession(configuration: configuration)
+        simulator = OwnerFlowData.Simulator(route: try OwnerFlowData.Route(modelID: modelID, catalog: catalog))
     }
 
-    func close() { session.invalidateAndCancel(); MusicvideoGenerationHTTP.clear() }
+    func close() { simulator.close() }
 
     func discoverImages(driver: ProductionVisualSourcesDriver) async throws {
         let evidence = try await ManualGenerationDiscovery.images(session: session, catalog: catalog)
@@ -30,16 +27,7 @@ final class ProductionV2GenerationAcceptance {
 
     func executor(editor: EditorViewModel) -> ToolExecutor { route.executor(editor: editor) }
 
-    func configure(editor: EditorViewModel) {
-        editor.generationService.reconciliation = ProviderRunReconciliation(session: session,
-            providerKey: { $0 == .fal ? "simulator-only-key" : nil }, falCharge: { _, _, _ in nil })
-        editor.generationBatchCoordinator.catalogReadiness = {}
-        editor.generationBatchCoordinator.providerActivation = { self.activation }
-        editor.generationBatchCoordinator.modelCatalog = catalog
-        editor.generationBatchCoordinator.quoteLoader = { _, _ in
-            throw GenerationBackendError.transport("The isolated native acceptance provider has no live price.")
-        }
-    }
+    func configure(editor: EditorViewModel) { simulator.configure(editor: editor) }
 
     func proposal(context: ProductionPlanningAcceptanceFixture.Context, timingAudio: Bool = false,
                   frameBoundaries: Bool = false) async throws -> PipelineProductionPlanWriter.ShotProposal {
@@ -59,8 +47,10 @@ final class ProductionV2GenerationAcceptance {
         guard let shot = projection.shots.first, shot.sourceMode == .generated else { throw GateBlocked("The first canonical shot is not generated.") }
         try await ProductionPlanningAcceptanceFixture.requireNextFinalShot(shot.id, in: context)
         let outputBytes = try await Task.detached { try Data(contentsOf: sourceVideo) }.value
-        if timingAudio { try MusicvideoGenerationHTTP.installPerformance(endpoint: modelID, output: outputBytes) }
-        else { try MusicvideoGenerationHTTP.install(endpoint: modelID, output: outputBytes) }
+        // The look and every continuity sheet the shot shows are uploaded as their own reference images.
+        let imageDemands = shot.generationRequirement?.referenceDemandIDs.count ?? 0
+        if timingAudio { try MusicvideoGenerationHTTP.installPerformance(endpoint: modelID, output: outputBytes, imageCount: imageDemands) }
+        else { try MusicvideoGenerationHTTP.install(endpoint: modelID, output: outputBytes, imageCount: imageDemands) }
         let executor = executor(editor: editor)
         let selection = try PipelineProductionRouting.resolveAndWrite(shotID: shot.id, dataRoot: root,
             activation: activation, candidateProvider: { _ in self.candidates },
@@ -144,12 +134,16 @@ final class ProductionV2GenerationAcceptance {
             throw GateBlocked(stored.journal.executions.first?.detail ?? "The real provider path lost its immutable output package.")
         }
         let events = editor.generationLog.spendEvents.filter { $0.transactionId == transaction }
+        let images = selection.referencePlan.bindings.filter { $0.modality == .image }
+        let uploaded = MusicvideoGenerationHTTP.uploadedReferences
+        let expectedImages = try images.map { try Data(contentsOf: ProjectLocalFile.requireHash($0.sha256, at: $0.path, dataRoot: root)) }
         guard events.map(\.kind) == [.reserved, .submitted, .settled], events.allSatisfy({ $0.money == nil }),
               events.first(where: { $0.kind == .submitted })?.providerRequestId == MusicvideoGenerationHTTP.requestID,
-              MusicvideoGenerationHTTP.submittedPrompt == compiled.text, MusicvideoGenerationHTTP.submittedEnvelopeMatches(duration: 8, timingAudio: timingAudio),
-              MusicvideoGenerationHTTP.unexpectedRequests.isEmpty,
-              let binding = selection.referencePlan.bindings.first(where: { $0.modality == .image }), selection.referencePlan.bindings.count == (timingAudio ? 2 : 1),
-              MusicvideoGenerationHTTP.uploadedReference == (try Data(contentsOf: ProjectLocalFile.requireHash(binding.sha256, at: binding.path, dataRoot: root))) else {
+              MusicvideoGenerationHTTP.submittedPrompt == compiled.text,
+              MusicvideoGenerationHTTP.submittedEnvelopeMatches(duration: 8, timingAudio: timingAudio, imageCount: images.count),
+              MusicvideoGenerationHTTP.unexpectedRequests.isEmpty, !images.isEmpty, images.count == imageDemands,
+              selection.referencePlan.bindings.count == images.count + (timingAudio ? 1 : 0),
+              uploaded.count == expectedImages.count, Set(uploaded) == Set(expectedImages) else {
             throw GateBlocked("The HTTP path differs from its approved prompt, reference bytes, duration or spend evidence.")
         }
         if timingAudio {

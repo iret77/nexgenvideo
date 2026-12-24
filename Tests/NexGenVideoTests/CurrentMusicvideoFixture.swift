@@ -262,11 +262,13 @@ enum CurrentMusicvideoFixture {
         beforeDesignWrite: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil,
         lightingAnchor: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> String)? = nil,
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
-        presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow
+        presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow,
+        pinsCurrentKnowledge: Bool = false
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
         let root = try ProjectScaffold.initProject(home: home, name: "demo", mode: .section,
             extraDirs: ["audio", "lyrics", "analysis"])
+        if pinsCurrentKnowledge { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root) }
         try Fixtures.prepareProjectPackage(at: home)
         try activate(at: home)
         try seedAnalysis(root)

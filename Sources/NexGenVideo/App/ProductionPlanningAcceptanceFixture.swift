@@ -52,12 +52,14 @@ enum ProductionPlanningAcceptanceFixture {
                            beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            documentFixture: Bool = false,
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
-                           stopBeforeTreatment: Bool = false) async throws -> Context {
+                           stopBeforeTreatment: Bool = false, pinsCurrentKnowledge: Bool = false) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
         diagnosticStage("scaffold.before")
         let root = try ProjectScaffold.initProject(home: home, name: projectName, mode: .generic)
+        // A project created in the app pins the current production knowledge right after its pipeline.
+        if pinsCurrentKnowledge { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root) }
         diagnosticStage("scaffold.after")
         do {
             diagnosticStage("startup.timeline.before")
@@ -114,11 +116,7 @@ enum ProductionPlanningAcceptanceFixture {
             executor: ToolExecutor(editor: editor), presentation: presentation)
         try await approve("project_init", in: context)
         try PipelineStorySourceWriter.confirmGreenfield(editor: editor)
-        var briefArguments: [String: Any] = [
-            "mission": "single_release", "target_platform": "Native acceptance film", "aspect_ratio": "16:9",
-            "project_mode": "generic", "concept_type": "abstract", "visual_medium": "live_action_realistic",
-            "figures": "none", "lyrics_integration": "literal",
-        ]
+        var briefArguments = coreBrief
         if documentFixture {
             let modelID = "google/nano-banana-3"
             let image = CatalogEntry(id: modelID, kind: .image, displayName: "Nano Banana 3",
@@ -158,6 +156,13 @@ enum ProductionPlanningAcceptanceFixture {
         ready = true
         return context
     }
+
+    /// The Brief of the abstract Core film.
+    static let coreBrief: [String: Any] = [
+        "mission": "single_release", "target_platform": "Native acceptance film", "aspect_ratio": "16:9",
+        "project_mode": "generic", "concept_type": "abstract", "visual_medium": "live_action_realistic",
+        "figures": "none", "lyrics_integration": "literal",
+    ]
 
     static func writeTreatmentAndScript(in context: Context) async throws {
         try await writeTreatment(in: context)
