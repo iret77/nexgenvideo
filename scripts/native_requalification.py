@@ -140,7 +140,9 @@ def requalify(origin, output, github=None, validator_commit=None):
         inputs = [item for item in artifacts if re.fullmatch(rf'native-input-{origin}-[1-9][0-9]*', item.get('name', ''))]
         require(inputs, 'The origin run has no native input artifact')
         identity_name = max(inputs, key=lambda item: int(item['name'].rsplit('-', 1)[1]))['name']
-        source = fetch(github, bound_artifact(artifacts, identity_name, run), work, {'identity.json', 'plan.json'})
+        # The runtime job also retains the in-run bpy source validation beside identity and plan.
+        source = fetch(github, bound_artifact(artifacts, identity_name, run), work,
+                       {'identity.json', 'plan.json', 'bpy-source-in-run.json'}, required={'identity.json', 'plan.json'})
         identity = json.loads((source / 'identity.json').read_text())
         plan = json.loads((source / 'plan.json').read_text())
         require(sha(source / 'plan.json') == identity.get('planSHA256'), 'The origin plan differs from its identity')
