@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// A server-run tool step (tool search) kept byte-exact so later requests replay it unchanged.
 struct AnthropicServerToolBlock: Codable, Sendable, Equatable {
@@ -57,16 +58,28 @@ enum AnthropicToolSearch {
     static let toolType = "tool_search_tool_regex_20251119"
     static let toolName = "tool_search_tool_regex"
 
-    // No Models API flag exists; documented support only (Haiku 4.5 omitted: the docs disagree on it).
-    private static let documentedModels: Set<String> = [
-        "claude-fable-5-1", "claude-mythos-5-1", "claude-fable-5", "claude-mythos-5",
-        "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5",
-        "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6",
-        "claude-opus-4-5", "claude-opus-4-5-20251101", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929",
-    ]
+    private static let rejectedModels = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
-    static func isDocumented(modelID: String) -> Bool {
-        documentedModels.contains(modelID)
+    /// On for every model from Claude 4.5 (the documented floor) and for ids without a readable
+    /// version, because the Models API has no flag for it. Off once the provider rejected it.
+    static func isSupported(modelID: String) -> Bool {
+        guard !rejectedModels.withLock({ $0.contains(modelID) }) else { return false }
+        guard let version = parsedVersion(fromID: modelID) else { return true }
+        return !version.lexicographicallyPrecedes([4, 5])
+    }
+
+    /// Kept for this launch only, so a restart tries the model again.
+    static func recordRejection(modelID: String) {
+        rejectedModels.withLock { _ = $0.insert(modelID) }
+    }
+
+    /// Longer digit runs are snapshot dates, not versions.
+    private static func parsedVersion(fromID id: String) -> [Int]? {
+        let numbers = id.split(whereSeparator: { $0 == "-" || $0 == "." })
+            .filter { $0.count <= 2 }
+            .compactMap { Int($0) }
+        guard let major = numbers.first else { return nil }
+        return [major, numbers.dropFirst().first ?? 0]
     }
 
     /// Tools that stay loaded up front, or nil when every tool loads directly without search.
