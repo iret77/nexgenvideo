@@ -15,10 +15,7 @@ struct OwnerFlowDataTests {
     @Test func mixed() async throws { try await chain(.mixed) }
     @Test func performance() async throws { try await chain(.performance) }
 
-    /// The generated take still needs its native batch approval, so those flows end with the approved Render Review.
-    static func steps(_ variant: OwnerFlowData.Variant) -> [OwnerFlowData.Step] {
-        OwnerFlowData.Step.allCases.filter { $0 != .render || !variant.generatesFirstShot }
-    }
+    static func steps(_ variant: OwnerFlowData.Variant) -> [OwnerFlowData.Step] { OwnerFlowData.Step.allCases }
 
     private func chain(_ variant: OwnerFlowData.Variant) async throws {
         let route = try OwnerFlowData.Route()
@@ -29,7 +26,10 @@ struct OwnerFlowDataTests {
         #expect(context.document.windowControllers.isEmpty)
         let video = try await ProductionPlanningAcceptanceFixture.makeSourceVideo()
         defer { try? FileManager.default.removeItem(at: video) }
-        var state = OwnerFlowData.State(variant: variant, route: route, sourceVideo: video)
+        let simulator = OwnerFlowData.Simulator(route: route)
+        defer { simulator.close() }
+        simulator.configure(editor: context.editor)
+        var state = OwnerFlowData.State(variant: variant, route: route, sourceVideo: video, simulator: simulator)
         try await ProductionPlanningAcceptanceFixture.approve("script", in: context)
         Self.recordDuration(variant, "startup", since: startedAt)
         for step in Self.steps(variant) {

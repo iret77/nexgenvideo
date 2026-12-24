@@ -72,7 +72,11 @@ enum OwnerFlowData {
         let variant: Variant
         let route: Route
         let sourceVideo: URL
+        /// The isolated HTTP provider of a generating variant's take.
+        var simulator: Simulator?
         var generatedShot: PipelineProductionPlanWriter.ShotProposal?
+        var takeID: String?
+        var rangeID: String?
     }
 
     // MARK: - Chain
@@ -116,10 +120,7 @@ enum OwnerFlowData {
             let review = try await PipelineRenderReviewWriter.capture(editor: context.editor)
             _ = try await PipelineRenderReviewWriter.recordNativeReview(snapshot: review, findings: [], editor: context.editor)
         case .render:
-            guard !state.variant.generatesFirstShot else {
-                throw GateBlocked("The generated take needs the native batch approval; its data step is not headless yet.")
-            }
-            _ = try await ProductionPlanningAcceptanceFixture.assembleImported(in: context)
+            try await render(state: &state, context: context)
         }
     }
 
