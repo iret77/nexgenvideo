@@ -751,24 +751,11 @@ extension ToolExecutor {
             try asset($0, editor: editor)
         }
         let isProductionDesignDestination = toRel.hasPrefix("production_design/")
+        var identityLookReference: ConfirmedIdentityAssetV1?
         if isProductionDesignDestination, let fromRel {
-            let confirmedIdentity = try ConfirmedIdentityAssetStoreV1.currentEntry(
+            identityLookReference = try ConfirmedIdentityAssetStoreV1.currentEntry(
                 fromRel,
                 dataRoot: root
-            )
-            if confirmedIdentity != nil {
-                throw ToolError(
-                    "Prepared character and location references are reserved for Bible identity."
-                )
-            }
-        }
-        if isProductionDesignDestination,
-           let sourceAsset,
-           let assignedRole = editor.mediaManifest.intakeRoleByAssetID[sourceAsset.id],
-           assignedRole != "style" {
-            throw ToolError(
-                "Media '\(sourceAsset.name)' is assigned as \(assignedRole), not style. "
-                    + "Use the matching prepared asset in Bible."
             )
         }
         let from: URL
@@ -803,6 +790,17 @@ extension ToolExecutor {
             throw ToolError("Copy sources must remain inside the open project.")
         }
         try Self.requireAgentCopyOwnership(String(physicalSource.path.dropFirst(home.path.count + 1)))
+        if isProductionDesignDestination,
+           let sourceAsset,
+           let assignedRole = editor.mediaManifest.intakeRoleByAssetID[sourceAsset.id],
+           assignedRole != "style" {
+            identityLookReference = try Self.confirmedIdentityLookReference(
+                mediaName: sourceAsset.name,
+                assignedRole: assignedRole,
+                sourceURL: physicalSource,
+                dataRoot: root
+            )
+        }
         let carriesConfirmedIdentity = if let fromRel {
             try ConfirmedIdentityAssetStoreV1.prepareAdoption(
                 from: fromRel,
@@ -858,7 +856,8 @@ extension ToolExecutor {
                     sourceRelativePath: fromRel,
                     destinationRelativePath: toRel,
                     destinationURL: to,
-                    dataRoot: root
+                    dataRoot: root,
+                    identityLookReference: identityLookReference
                 )
                 if carriesConfirmedIdentity, let fromRel {
                     confirmedIdentityProvenance = try ConfirmedIdentityAssetStoreV1
@@ -891,7 +890,36 @@ extension ToolExecutor {
             "to": toRel,
             "generated_provenance": proofRecorded,
             "confirmed_identity_provenance": confirmedIdentityProvenance,
+            "identity_look_reference_provenance": identityLookReference != nil,
         ])
+    }
+
+    private static func confirmedIdentityLookReference(
+        mediaName: String,
+        assignedRole: String,
+        sourceURL: URL,
+        dataRoot: URL
+    ) throws -> ConfirmedIdentityAssetV1 {
+        guard let role = ConfirmedIdentityAssetRoleV1(rawValue: assignedRole) else {
+            throw ToolError(
+                "Media '\(mediaName)' is assigned as \(assignedRole), which cannot become a look reference. "
+                    + "Use a style, unassigned, generated, or confirmed character/location image instead."
+            )
+        }
+        let sourceSHA256 = try FileDigest.sha256(of: sourceURL)
+        let manifest = try ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot)
+        for path in manifest.entries.keys.sorted() {
+            guard let entry = try ConfirmedIdentityAssetStoreV1.currentEntry(path, dataRoot: dataRoot),
+                  entry.path == entry.originalPath,
+                  entry.role == role,
+                  entry.sha256 == sourceSHA256 else { continue }
+            return entry
+        }
+        throw ToolError(
+            "Media '\(mediaName)' is assigned as a \(assignedRole) reference, but no current confirmed "
+                + "\(assignedRole) intake holds these exact bytes. Stage the confirmed copy from import/ "
+                + "instead, or ask the user to confirm this image in the \(assignedRole) intake first."
+        )
     }
 
     func recoverConfirmedIdentityProvenanceTool(
@@ -954,15 +982,16 @@ extension ToolExecutor {
         sourceRelativePath: String?,
         destinationRelativePath: String,
         destinationURL: URL,
-        dataRoot: URL
+        dataRoot: URL,
+        identityLookReference: ConfirmedIdentityAssetV1?
     ) throws -> Bool {
         guard let scope = ["production_design", "bible"].first(where: {
             destinationRelativePath == $0
                 || destinationRelativePath.hasPrefix($0 + "/")
         }) else { return false }
-        var proof: PipelineAssetProof
+        var document: PipelineAssetProofDocument
         do {
-            proof = try loadPipelineAssetProof(
+            document = try PipelineAssetProofDocument.load(
                 dataRoot: dataRoot,
                 scope: scope
             )
@@ -971,6 +1000,7 @@ extension ToolExecutor {
                 "Couldn't read \(scope) generation provenance: \(error)"
             )
         }
+        let proof = document.proof
         guard proof.schema == pipelineAssetProofSchemaVersion,
               proof.scope == scope,
               proof.project == (FrameInventory.projectName(of: dataRoot)
@@ -1011,12 +1041,34 @@ extension ToolExecutor {
             entry = nil
         }
         if let entry {
-            proof.entries[destinationRelativePath] = entry
+            document.proof.entries[destinationRelativePath] = entry
         } else {
-            proof.entries.removeValue(forKey: destinationRelativePath)
+            document.proof.entries.removeValue(forKey: destinationRelativePath)
+        }
+        if let identityLookReference, scope == "production_design" {
+            let sha256 = try FileDigest.sha256(of: destinationURL)
+            guard sha256 == identityLookReference.sha256 else {
+                throw ToolError(
+                    "The staged look reference no longer matches its confirmed "
+                        + "\(identityLookReference.role.rawValue) image."
+                )
+            }
+            document.sourceRecords[destinationRelativePath] = PipelineAssetSourceRecord(
+                path: destinationRelativePath,
+                sha256: sha256,
+                sourceKind: .identityLookReference,
+                sourcePath: identityLookReference.path,
+                sourceConfirmationID: identityLookReference.id,
+                role: identityLookReference.role,
+                identityName: identityLookReference.identityName,
+                identitySlug: identityLookReference.identitySlug,
+                recordedAt: currentTimestamp()
+            )
+        } else {
+            document.sourceRecords.removeValue(forKey: destinationRelativePath)
         }
         do {
-            try savePipelineAssetProof(proof, dataRoot: dataRoot)
+            try document.save(dataRoot: dataRoot)
         } catch {
             throw ToolError(
                 "Couldn't save \(scope) generation provenance: \(error)"

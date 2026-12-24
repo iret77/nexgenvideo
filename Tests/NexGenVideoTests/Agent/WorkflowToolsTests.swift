@@ -1785,14 +1785,58 @@ struct WorkflowToolsTests {
             ]) as? [String: Any])
             #expect((list["files"] as? [String])?.contains("import/characters/mouse/face.png") == true)
 
-            let forbiddenStylePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "production_design/refs", leaf: "mouse.png", dataRoot: dataRoot)
-            let identityAsStyle = await h.runRaw("copy_project_file", args: [
+            let intakeURL = dataRoot.appendingPathComponent(PipelineLayout.confirmedIdentityAssetsFile)
+            let adoptionsURL = dataRoot.appendingPathComponent(PipelineLayout.confirmedIdentityAdoptionsFile)
+            let gatesURL = dataRoot.appendingPathComponent(PipelineLayout.gatesFile)
+            let intakeBefore = try Data(contentsOf: intakeURL)
+            let adoptionsBefore = try? Data(contentsOf: adoptionsURL)
+            let gatesBefore = try Data(contentsOf: gatesURL)
+            let confirmed = try #require(try ConfirmedIdentityAssetStoreV1.currentEntry(
+                "import/characters/mouse/face.png",
+                dataRoot: dataRoot
+            ))
+            let lookPath = try ProductionWorkflowRecoveryMigration.outputPath(area: "production_design/refs", leaf: "mouse.png", dataRoot: dataRoot)
+            let identityAsLook = try #require(try await h.runOK("copy_project_file", args: [
                 "project_dir": dataRoot.path,
                 "from": "import/characters/mouse/face.png",
-                "to": forbiddenStylePath,
+                "to": lookPath,
+            ]) as? [String: Any])
+            #expect(identityAsLook["identity_look_reference_provenance"] as? Bool == true)
+            #expect(identityAsLook["confirmed_identity_provenance"] as? Bool == false)
+            let lookURL = dataRoot.appendingPathComponent(lookPath)
+            #expect(try Data(contentsOf: lookURL) == Data(contentsOf: importDir.appendingPathComponent("face.png")))
+            let lookProof = try PipelineAssetProofDocument.load(dataRoot: dataRoot, scope: "production_design")
+            let lookRecord = try #require(lookProof.sourceRecords[lookPath])
+            #expect(lookRecord.sourceKind == .identityLookReference)
+            let lookSHA256 = try FileDigest.sha256(of: lookURL)
+            #expect(lookRecord.sha256 == lookSHA256)
+            #expect(lookRecord.sourcePath == "import/characters/mouse/face.png")
+            #expect(lookRecord.sourceConfirmationID == confirmed.id)
+            #expect(lookRecord.role == .character)
+            #expect(lookProof.proof.entries[lookPath] == nil)
+            let rawLookProof = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: dataRoot.appendingPathComponent(
+                PipelineLayout.assetProofFile(scope: "production_design")
+            ))) as? [String: Any])
+            #expect(((rawLookProof["source_records"] as? [String: Any])?[lookPath] as? [String: Any])?["source_kind"] as? String
+                == "identity_look_reference")
+            #expect(try Data(contentsOf: intakeURL) == intakeBefore)
+            #expect((try? Data(contentsOf: adoptionsURL)) == adoptionsBefore)
+            #expect(try Data(contentsOf: gatesURL) == gatesBefore)
+            #expect(try ConfirmedIdentityAssetStoreV1.currentEntry(
+                "import/characters/mouse/face.png",
+                dataRoot: dataRoot
+            ) == confirmed)
+            #expect(try !ConfirmedIdentityAssetStoreV1.isCurrent(lookPath, dataRoot: dataRoot))
+
+            let identityOutsideRefs = await h.runRaw("copy_project_file", args: [
+                "project_dir": dataRoot.path,
+                "from": "import/characters/mouse/face.png",
+                "to": "production_design/mouse.png",
             ])
-            #expect(identityAsStyle.isError)
-            #expect(ToolHarness.textOf(identityAsStyle).contains("reserved for Bible identity"))
+            #expect(identityOutsideRefs.isError)
+            #expect(ToolHarness.textOf(identityOutsideRefs).contains("writes only Production Design or Bible image assets"))
+            #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/mouse.png").path))
+            #expect(try Data(contentsOf: intakeURL) == intakeBefore)
 
             let styleURL = dataRoot.appendingPathComponent("import/western.png")
             try FullflowAcceptanceFixture.writeReference(to: styleURL)
