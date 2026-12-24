@@ -115,7 +115,7 @@ class InternalTestSelectionTests(unittest.TestCase):
     long_view = 'Sources/NexGenVideo/Inspector/Cockpit/ReviewPanelView.swift'
     long_store = 'Sources/NexGenVideo/Agent/Pipeline/PipelineReviewStore.swift'
 
-    def long_change(self, path, cases=('filmreview',)):
+    def long_change(self, path, cases=('frames',)):
         return {path: dict(symbols=['Review'], reason='Review', suites=['SidebarTests'], nativeCases=list(cases),
                            nativeReason='Film review reads the review panel')}
 
@@ -125,24 +125,24 @@ class InternalTestSelectionTests(unittest.TestCase):
 
     def test_a_view_change_selects_150_and_100_for_a_long_case(self):
         result = self.native(self.long_change(self.long_view), sources=self.long_sources())
-        self.assertEqual(result['cases'], ['filmreview-100', 'filmreview-150'])
+        self.assertEqual(result['cases'], ['frames-100', 'frames-150'])
         reasons = {entry['id']: entry['reason'] for entry in result['entries']}
-        self.assertEqual(reasons['filmreview-150'], 'long case: 150 % always runs; selected by ' + self.long_view)
-        self.assertEqual(reasons['filmreview-100'],
+        self.assertEqual(reasons['frames-150'], 'long case: 150 % always runs; selected by ' + self.long_view)
+        self.assertEqual(reasons['frames-100'],
                          'long case: 100 % because the change touches layout-relevant ' + self.long_view + ' (imports SwiftUI)')
         self.assertEqual([(entry['case'], entry['scale']) for entry in result['entries']],
-                         [('filmreview', 1.0), ('filmreview', 1.5)])
+                         [('frames', 1.0), ('frames', 1.5)])
         self.assertTrue(result['byPath'][self.long_view]['layout'])
-        self.assertEqual([run['entries'] for run in result['runs']], [['filmreview-150', 'filmreview-100']])
+        self.assertEqual([run['entries'] for run in result['runs']], [['frames-150', 'frames-100']])
 
     def test_a_logic_only_change_selects_only_150_for_a_long_case(self):
-        result = self.native(self.long_change(self.long_store, ('filmreview', 'hoststates')), sources=self.long_sources())
-        self.assertEqual(result['cases'], ['filmreview-150', 'hoststates-150'])
+        result = self.native(self.long_change(self.long_store, ('frames', 'hoststates')), sources=self.long_sources())
+        self.assertEqual(result['cases'], ['frames-150', 'hoststates-150'])
         self.assertFalse(result['byPath'][self.long_store]['layout'])
         # One layout-relevant file in the change adds 100 % to every selected long case, also one it does not select.
-        both = {**self.long_change(self.long_store, ('filmreview', 'hoststates')), **self.long_change(self.long_view, ('planning',))}
+        both = {**self.long_change(self.long_store, ('frames', 'hoststates')), **self.long_change(self.long_view, ('planning',))}
         self.assertEqual(self.native(both, sources=self.long_sources())['cases'],
-                         ['filmreview-100', 'filmreview-150', 'hoststates-100', 'hoststates-150'] + self.planning)
+                         ['frames-100', 'frames-150', 'hoststates-100', 'hoststates-150'] + self.planning)
         for long_case in ('filmreview', 'hoststates', 'corefilmreview', 'performance', 'frames', 'performanceroles'):
             with self.subTest(case=long_case):
                 selected = self.native(self.long_change(self.long_view, (long_case,)), sources=self.long_sources())

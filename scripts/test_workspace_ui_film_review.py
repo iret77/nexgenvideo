@@ -414,20 +414,37 @@ class FilmReviewEvidenceTests(unittest.TestCase):
     def write_film_images(self):
         owner_fixture(self.output)
 
-    def test_film_scope_runs_its_long_case_scales_without_claiming_full_workspace_acceptance(self):
-        self.output = self.output / "fresh-scope"
+    def film_section_launch(self, calls, code=0, start=True):
+        """One app process per film section; each reports its section result and completes."""
         def launch(command, **kwargs):
             self.assertEqual(command, ["fixture-app", "-ApplePersistenceIgnoreState", "YES",
                                        "-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
-            self.assertEqual(kwargs["env"]["NGV_WORKSPACE_UI_CASE"], "filmreview")
-            self.assertEqual(kwargs["timeout"], 2400)
-            scale = float(kwargs["env"]["NGV_WORKSPACE_UI_SCALE"])
-            started = {"event": "started", "case": "filmreview", "scale": scale, "restorationIgnored": True}
-            return SimpleNamespace(returncode=0, stdout="\n".join(map(json.dumps, [started] + self.film_rows(scale))))
+            environment = kwargs["env"]
+            self.assertEqual(environment["NGV_WORKSPACE_UI_CASE"], "filmreview")
+            scale = float(environment["NGV_WORKSPACE_UI_SCALE"])
+            calls.append((scale, environment["NGV_WORKSPACE_UI_SECTION"], kwargs["timeout"]))
+            rows = ([{"event": "started", "case": "filmreview", "scale": scale, "restorationIgnored": True}] if start else []) + [
+                {"event": "production-v2-section", "section": environment["NGV_WORKSPACE_UI_SECTION"], "scale": scale},
+                {"event": "completed", "case": "filmreview", "scale": scale}]
+            return SimpleNamespace(returncode=code, stdout="\n".join(map(json.dumps, rows)))
+        return launch
 
-        with patch("workspace_ui_acceptance.subprocess.run", side_effect=launch) as process, patch("sys.stdout", new=io.StringIO()):
+    def test_film_scope_runs_each_section_at_its_long_case_scales_without_claiming_full_workspace_acceptance(self):
+        from workspace_native_case import SECTION_TIMEOUT_SECONDS
+        from workspace_ui_sections import SECTIONS
+        self.output = self.output / "fresh-scope"
+        calls = []
+        judged = []
+        def section(case, name, rows, output, scale):
+            judged.append((case, name, scale))
+            return True, [f"scale-{round(scale * 100)}-owner-v2-mixed-{name}/actual-window.png"]
+        with patch("workspace_ui_acceptance.subprocess.run", side_effect=self.film_section_launch(calls)), \
+                patch("production_section_evidence.validate_section", side_effect=section), patch("sys.stdout", new=io.StringIO()):
             self.assertEqual(main(["fixture-app", str(self.output), "--scope", "filmreview"]), 0)
-        self.assertEqual(process.call_count, 2)
+        expected = [(scale, name) for scale in (1.0, 1.5) for name in SECTIONS["filmreview"]]
+        self.assertEqual([(scale, name) for scale, name, _ in calls], expected)
+        self.assertTrue(all(timeout == SECTION_TIMEOUT_SECONDS for _, _, timeout in calls))
+        self.assertEqual(judged, [("filmreview", name, scale) for scale, name in expected])
         report = json.loads((self.output / "result.json").read_text())
         self.assertTrue(report["completed"])
         self.assertFalse(report["fullWorkspaceAcceptance"])
@@ -437,56 +454,27 @@ class FilmReviewEvidenceTests(unittest.TestCase):
         self.assertEqual([run["scale"] for run in report["runs"]], [1.0, 1.5])
         for run in report["runs"]:
             self.assertEqual(run["scope"], "filmreview")
-            self.assertGreaterEqual(len(run["screenshots"]), 43)
-            for suffix in ("character", "ensemble", "prop", "look", "generation-approval"):
-                self.assertEqual(sum(image.endswith("-typed-bible-" + suffix + ".png") for image in run["screenshots"]), 1)
+            self.assertEqual(len(run["screenshots"]), len(SECTIONS["filmreview"]))
 
-    def test_film_scope_requires_exit_completion_native_actions_and_all_delivery_files(self):
-        for failure in ("exit", "missing-completion", "wrong-case", "wrong-scale", "duplicate-review",
-                        "failed-event", "native-action", "film-image", "gate-image", "movie", "receipt", "legacy-report"):
+    def test_film_scope_requires_every_section_to_start_exit_and_pass(self):
+        from workspace_ui_sections import SECTIONS
+        for failure in ("exit", "missing-start", "one-section"):
             with self.subTest(failure=failure):
-                rows = self.film_rows()
-                directory = self.output / rows[0]["evidenceDirectory"]
-                code = 1 if failure == "exit" else 0
-                if failure == "missing-completion":
-                    rows.pop()
-                elif failure == "wrong-case":
-                    rows[-1]["case"] = "workspace"
-                elif failure == "wrong-scale":
-                    rows[-1]["scale"] = 1.5
-                elif failure == "duplicate-review":
-                    rows.append(copy.deepcopy(rows[0]))
-                elif failure == "failed-event":
-                    rows.append({"event": "failed", "scale": 1.0})
-                elif failure == "native-action":
-                    rows[0]["nativeEvidence"]["interactions"].pop(0)
-                elif failure == "movie":
-                    (directory / "owner-v2-film.mp4").write_bytes(b"changed")
-                elif failure == "receipt":
-                    (directory / "owner-v2-delivery.json").write_text("{}")
-                elif failure == "film-image":
-                    (directory / rows[0]["nativeEvidence"]["screenshots"][0]).write_bytes(b"invalid")
-                elif failure == "gate-image":
-                    (directory / rows[0]["nativeGateApprovals"][0]["screenshots"][0]).write_bytes(b"invalid")
-                elif failure == "legacy-report":
-                    rows[0] = {**self.row, "event": "musicvideo-film-review", "scale": 1.0}
-                started = {"event": "started", "case": "filmreview", "scale": 1.0, "restorationIgnored": True}
-                output = "\n".join(map(json.dumps, [started] + rows))
-                with patch("workspace_ui_acceptance.subprocess.run", return_value=SimpleNamespace(returncode=code, stdout=output)):
+                calls = []
+                rejected = "take" if failure == "one-section" else None
+                with patch("workspace_ui_acceptance.subprocess.run", side_effect=self.film_section_launch(
+                        calls, code=1 if failure == "exit" else 0, start=failure != "missing-start")), \
+                        patch("production_section_evidence.validate_section",
+                              side_effect=lambda case, name, *args: (name != rejected, [])):
                     result = run_scale("fixture-app", self.output, 1.0, "filmreview")
                 self.assertFalse(result["completed"])
+                # A failing section does not stop the others from running.
+                self.assertEqual([name for _, name, _ in calls], list(SECTIONS["filmreview"]))
 
     def test_scope_rejects_retained_evidence_before_launch(self):
         with patch("workspace_ui_acceptance.subprocess.run") as process, self.assertRaises(ValueError):
             main(["fixture-app", str(self.output), "--scope", "filmreview"])
         process.assert_not_called()
-
-    def test_scope_requires_real_process_start_even_with_valid_film_evidence(self):
-        rows = self.film_rows()
-        with patch("workspace_ui_acceptance.subprocess.run", return_value=SimpleNamespace(
-            returncode=0, stdout="\n".join(map(json.dumps, rows)))):
-            result = run_scale("fixture-app", self.output, 1.0, "filmreview")
-        self.assertFalse(result["completed"])
 
     def test_filmflow_uses_the_full_phase_timeout(self):
         with patch("workspace_ui_acceptance.subprocess.run", return_value=SimpleNamespace(returncode=1, stdout="")) as process:
@@ -527,8 +515,10 @@ class FilmReviewEvidenceTests(unittest.TestCase):
         self.assertEqual(set(envelopes), set(ALL_CASES) - {"embeddedtools"})
         self.assertEqual(result["scope"], "all")
         self.assertFalse(result["completed"])
+        # The same launches pass for the film alone once its sections are judged valid: the full scope failed on the other cases.
         with patch("workspace_ui_acceptance.subprocess.run", return_value=SimpleNamespace(
-                returncode=0, stdout=case_output("filmreview"))):
+                returncode=0, stdout=case_output("filmreview"))), \
+                patch("production_section_evidence.validate_section", return_value=(True, [])):
             positive = run_scale("fixture-app", self.output, 1.0, "filmreview")
         self.assertTrue(positive["completed"])
 
