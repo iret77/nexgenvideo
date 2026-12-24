@@ -404,7 +404,8 @@ jobs:
             ${{ runner.temp }}/workspace-transfer/workspace-ui-input.json
             ${{ runner.temp }}/workspace-transfer/bpy-source-receipt.json
           if-no-files-found: error
-          retention-days: 3
+          # As long as the qualification result: the image gate binds that result to these build receipts.
+          retention-days: 14
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
       - name: Run selected unit regressions

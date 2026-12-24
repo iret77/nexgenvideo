@@ -203,12 +203,16 @@ The first steps of `release-gate`, before any build step, run
 `scripts/image_ui_gate.py`. It requires a green result for every section in
 `IMAGE_GATE_SECTIONS` of `scripts/workspace_ui_acceptance.py` (`<case>.<section>-100`; until that
 list exists, the cases planning, frames, filmreview, corefilmreview and performance at 100 %).
-For each section the newest named run that lists it decides, through the qualification artifact
-of its latest attempt, so a newer red result overrides an older green one. A named run is refused
-outright unless it is a dispatched `workspace-ui-acceptance.yml` run of this repository on a commit
-of the candidate's first-parent history, built its app from that head commit (a run given
-`runtime_artifact`, `runtime_run_id` or `runtime_source_sha` does not count), and recorded the
-product fingerprint of that commit. The gate names every refused run and every missing, red or
+For each section the newest named run (by run number) that lists it decides, through the
+qualification artifact of its latest attempt, so a newer red result overrides an older green one
+and a later rerun of an older run never overrides a newer run. A named run is refused outright
+unless it is a dispatched `workspace-ui-acceptance.yml` run of this repository on a commit of the
+candidate's first-parent history, its own `build` job succeeded on that commit, the runtime it
+tested is bound to that run's build receipts artifact (a run given `runtime_artifact`,
+`runtime_run_id` or `runtime_source_sha` does not count), its latest attempt completed its
+qualification job, and it recorded the product fingerprint of that commit. The build receipts are
+kept 14 days, as long as the qualification result, so evidence older than that cannot be named.
+The section list may split the five flows into sections but must cover each of them at 100 %. The gate names every refused run and every missing, red or
 mismatching section.
 
 The product fingerprint (`scripts/product_fingerprint.py`) hashes the git tree entries of

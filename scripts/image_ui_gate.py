@@ -26,15 +26,25 @@ REPORT_SCHEMA = 'nexgenvideo/image-ui-gate/1'
 FALLBACK_CASES = ('planning', 'frames', 'filmreview', 'corefilmreview', 'performance')
 
 
-def required_sections():
-    import workspace_ui_acceptance
-    sections = getattr(workspace_ui_acceptance, 'IMAGE_GATE_SECTIONS', None)
+REQUIRED_CASES = FALLBACK_CASES
+SECTION_ID = re.compile(r'([a-z]+)(?:\.[a-z0-9_]+(?:-[a-z0-9_]+)*)?-(100|125|150)')
+SCALE_PERCENT = {1.0: '100', 1.25: '125', 1.5: '150'}
+
+
+def required_sections(module=None):
+    if module is None:
+        import workspace_ui_acceptance as module
+    sections = getattr(module, 'IMAGE_GATE_SECTIONS', None)
     if sections is None:
         sections = tuple(case + '-100' for case in FALLBACK_CASES)
     sections = tuple(sections)
     if not sections or len(set(sections)) != len(sections) or not all(
-            isinstance(name, str) and re.fullmatch(r'[a-z]+(\.[a-z0-9_-]+)?-(100|125|150)', name) for name in sections):
-        raise ValueError('The required image sections are not a list of unique section ids')
+            isinstance(name, str) and SECTION_ID.fullmatch(name) and name.endswith('-100') for name in sections):
+        raise ValueError('The required image sections are not a list of unique section ids at 100 %')
+    # The list may split a case into sections, never drop one of the five flows.
+    covered = {SECTION_ID.fullmatch(name).group(1) for name in sections}
+    if not set(REQUIRED_CASES) <= covered:
+        raise ValueError('The required image sections omit ' + ', '.join(sorted(set(REQUIRED_CASES) - covered)))
     return sections
 
 
@@ -63,6 +73,16 @@ class GitHub:
                 return found
             page += 1
 
+    def jobs(self, run_id):
+        from workspace_native_ci import api
+        found, page = [], 1
+        while True:
+            body = api(f'/actions/runs/{run_id}/jobs?filter=all&per_page=100&page={page}')
+            found += body['jobs']
+            if len(body['jobs']) < 100:
+                return found
+            page += 1
+
     def download(self, artifact, archive):
         from workspace_native_ci import download_artifact
         download_artifact(artifact['id'], artifact['digest'], archive)
@@ -74,16 +94,25 @@ def first_parent(candidate, cwd):
 
 
 def row_id(row):
-    if 'id' in row:
+    case, scale = row.get('case'), row.get('scale')
+    if not isinstance(case, str) or isinstance(scale, bool) or not isinstance(scale, (int, float)):
+        raise ValueError('its qualification result has a row without a case and scale')
+    percent = SCALE_PERCENT.get(scale) if type(scale) is float else None
+    if 'id' not in row:
+        # Rows before section ids existed carry only their case and scale; other rows (the batch) never name a section.
+        return f'{case}-{percent}' if percent else f'{case}@{scale}'
+    match = SECTION_ID.fullmatch(row['id']) if isinstance(row['id'], str) else None
+    if percent is None and match is None:
         return row['id']
-    # Rows before section ids existed carry only their case and scale.
-    return f"{row['case']}-{round(row['scale'] * 100)}"
+    if match is None or match.group(1) != case or match.group(2) != percent:
+        raise ValueError('its qualification result has a row whose id disagrees with its case or scale')
+    return row['id']
 
 
-def read_evidence(github, run, workspace):
+def read_evidence(github, run, artifacts, workspace):
     """The latest attempt's qualification summary and fingerprint record, from the exact artifact bytes."""
     name = f"native-qualification-a{run['run_attempt']}"
-    matches = [item for item in github.artifacts(run['id']) if item.get('name') == name]
+    matches = [item for item in artifacts if item.get('name') == name]
     if len(matches) != 1:
         raise ValueError(f'its latest attempt {run["run_attempt"]} has no single {name} artifact')
     artifact = matches[0]
@@ -94,8 +123,9 @@ def read_evidence(github, run, workspace):
     archive = workspace / f'{run["id"]}.zip'
     github.download(artifact, archive)
     with zipfile.ZipFile(archive) as bundle:
-        names = set(bundle.namelist())
-        if not {'result.json', 'product-fingerprint.json'} <= names:
+        listed = bundle.namelist()
+        names = set(listed)
+        if len(listed) != len(names) or not {'result.json', 'product-fingerprint.json'} <= names:
             raise ValueError('its qualification artifact lacks result.json or product-fingerprint.json')
         return json.loads(bundle.read('result.json')), json.loads(bundle.read('product-fingerprint.json'))
 
@@ -110,7 +140,15 @@ def qualify_run(github, run_id, ancestry, workspace, cwd):
     head = run.get('head_sha', '')
     if head not in ancestry:
         raise ValueError(f'its commit {head[:12]} is not on the first-parent history of the candidate')
-    summary, recorded = read_evidence(github, run, workspace)
+    jobs = github.jobs(run_id)
+    if not any(job.get('name') == 'build' and job.get('conclusion') == 'success' and job.get('head_sha') == head
+               for job in jobs):
+        raise ValueError('it has no successful build job of its own head commit')
+    if not any(job.get('name') == 'qualification' and job.get('run_attempt') == run['run_attempt']
+               and job.get('status') == 'completed' and job.get('head_sha') == head for job in jobs):
+        raise ValueError(f'its latest attempt {run["run_attempt"]} has no completed qualification job')
+    artifacts = github.artifacts(run_id)
+    summary, recorded = read_evidence(github, run, artifacts, workspace)
     identity = summary.get('identity') or {}
     if summary.get('schema') != 'nexgenvideo/native-summary/1' or not isinstance(summary.get('results'), list):
         raise ValueError('its qualification result has an unknown schema')
@@ -119,6 +157,17 @@ def qualify_run(github, run_id, ancestry, workspace, cwd):
             or not identity.get('runtimeReceiptsArtifactID')
             or any(key in identity for key in ('retainedRelease', 'packaging', 'harnessSourceSHA', 'mountedInternalImage'))):
         raise ValueError('it tested a supplied app instead of the app it built from its own head commit')
+    # The receipts live as long as the qualification result; the app archive expires after three days.
+    for name, key, required in ((RUNTIME_ARTIFACT, 'runtimeArtifactID', False),
+                                ('workspace-ui-receipts', 'runtimeReceiptsArtifactID', True)):
+        built = [item for item in artifacts if item.get('id') == identity.get(key)]
+        named = [item for item in artifacts if item.get('name') == name]
+        if not built and not named and not required:
+            continue
+        if (len(built) != 1 or built[0].get('name') != name or built[0].get('workflow_run', {}).get('id') != run_id
+                or built[0].get('workflow_run', {}).get('head_sha') != head
+                or built[0].get('digest') != identity.get(key.replace('ID', 'Digest'))):
+            raise ValueError(f'its tested runtime is not the {name} artifact this run built')
     if recorded.get('schema') != product_fingerprint.SCHEMA or recorded.get('commit') != head:
         raise ValueError('its product fingerprint record names another commit')
     computed = product_fingerprint.fingerprint(head, cwd)
@@ -131,7 +180,7 @@ def qualify_run(github, run_id, ancestry, workspace, cwd):
         if row_id(row) in rows:
             raise ValueError('its qualification result lists ' + row_id(row) + ' twice')
         rows[row_id(row)] = row['completed']
-    return {'runID': run_id, 'attempt': run['run_attempt'], 'commit': head, 'startedAt': run.get('run_started_at') or '',
+    return {'runID': run_id, 'runNumber': run['run_number'], 'attempt': run['run_attempt'], 'commit': head,
             'fingerprint': computed, 'sections': rows}
 
 
@@ -148,7 +197,8 @@ def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sect
             except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile, urllib.error.URLError,
                     subprocess.CalledProcessError, json.JSONDecodeError) as error:
                 refused.append({'runID': run_id, 'reason': str(error) or type(error).__name__})
-    newest_first = sorted(runs, key=lambda item: (item['startedAt'], item['runID']), reverse=True)
+    # The newest run decides, not the newest attempt: a later rerun of an older run never overrides a newer run.
+    newest_first = sorted(runs, key=lambda item: (item['runNumber'], item['runID']), reverse=True)
     verdicts = []
     for section in sections:
         decider = next((item for item in newest_first if section in item['sections']), None)

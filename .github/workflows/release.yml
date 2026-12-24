@@ -200,7 +200,8 @@ jobs:
               echo "::error::Internal images require the reviewed RC branch and artifact-only dry-run mode"
               exit 1
             fi
-            if [ -z "${VERIFIED_UI_RUNS//[[:space:],]/}" ]; then
+            ui_runs="${VERIFIED_UI_RUNS:-}"
+            if [ -z "${ui_runs//[[:space:],]/}" ]; then
               echo "::error::Internal images require verified_ui_run_ids: Workspace UI Acceptance runs on the same product sources"
               exit 1
             fi
