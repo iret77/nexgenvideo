@@ -11,17 +11,12 @@ enum ProductionV2PreRenderAcceptance {
         if let typedBibleGeneration {
             try await ProductionBibleEntityAcceptance.prepareAndInspect(context: context, generation: typedBibleGeneration, driver: driver)
         }
-        let draft = try await Task.detached {
-            try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: PlanningWriterIO.storyboard(dataRoot: root))
-        }.value
         let design = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(ProductionDesign.self, at: PipelineLayout.productionDesignFile) }.value
         guard let reference = design.refs.first else { throw GateBlocked("The real Production Design has no image candidate.") }
-        var assets = Set(draft.shots.compactMap { $0.source?.path }).sorted().map {
-            ["path": $0, "modality": "video", "allowed_use_ids": []] as [String: Any]
-        }
-        if let additionalAudioPath { assets.append(["path": additionalAudioPath, "modality": "audio", "allowed_use_ids": []]) }
-        assets.append(["path": reference.path, "modality": "image", "allowed_use_ids": [CoreReferenceSemanticJobIDV1.styleReference]])
-        try await ProductionPlanningAcceptanceFixture.run("prepare_production_assets", args: ["assets": assets], in: context)
+        try await ProductionPlanningAcceptanceFixture.run("prepare_production_assets", args: [
+            "assets": try OwnerFlowData.referenceAssets(dataRoot: root, additionalAudioPath: additionalAudioPath)], in: context)
+        // The look stays for the native confirmation below; continuity sheets are assigned as data.
+        try await OwnerFlowData.resolveObligations(in: context, includingLook: false)
         try await ProductionV2PlanningAcceptance.selectPhase("bible", context: context, driver: driver)
         try await driver.choice("bible.section", title: "Shot references", titles: BiblePanelView.Section.allCases.map(\.rawValue), in: window)
         let snapshot = try await Task.detached { try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root) }.value

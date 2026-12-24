@@ -21,24 +21,12 @@ enum ProductionBibleEntityAcceptance {
         }.value
         let sheet = try await generateSheet(context: context, generation: generation, driver: driver, session: session)
         var assigned: [String: CanonicalArtifactReferenceV1] = [:]
-        for id in [performerID, ensembleID, propID] {
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "typed-" + id + ".png", dataRoot: root)
+        for id in OwnerFlowData.typedEntityIDs {
+            let path = try OwnerFlowData.typedSheetPath(id, dataRoot: root)
             try await ProductionPlanningAcceptanceFixture.run("copy_project_file", args: ["media": sheet.id, "to": path], in: context)
             assigned[id] = .init(id: sheet.id, role: sheet.role, path: path, sha256: sheet.sha256)
         }
-        guard let performer = assigned[performerID], let ensemble = assigned[ensembleID], let prop = assigned[propID] else {
-            throw failed("The actual typed source assignments are missing.")
-        }
-        var candidate = original
-        candidate.characters.append(try .init(id: performerID, name: "Reference performer",
-            visualPrompt: "Controlled geometric stand-in for typed reference navigation, not a human identity-quality claim.",
-            attributes: ["fixture": "geometric stand-in"], referenceImages: [performer.path], sheets: ["front": performer.path]))
-        candidate.ensembles.append(try Ensemble(id: ensembleID, name: "Reference ensemble",
-            visualPrompt: "Two controlled geometric stand-ins sharing the same reference palette.", memberCount: 2,
-            membersDescription: "Two explicit fixture members.", referenceImages: [ensemble.path], sheets: ["group_wide": ensemble.path]))
-        candidate.props.append(try Prop(id: propID, name: "Reference prop",
-            visualPrompt: "Controlled geometric reference prop for typed source navigation.",
-            referenceImages: [prop.path], sheets: ["front": prop.path]))
+        var candidate = try OwnerFlowData.typedEntities(adding: assigned.mapValues(\.path), to: original)
         if let question = editor.generatedImageQuestion {
             for (index, name) in ["Western main street", "Sheriff's office interior", "Desert cliff at dusk"].enumerated() {
                 var sheets: [String: String] = [:]

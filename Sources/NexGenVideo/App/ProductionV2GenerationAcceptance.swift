@@ -4,23 +4,21 @@ import NexGenEngine
 
 @MainActor
 final class ProductionV2GenerationAcceptance {
-    let catalog: ModelCatalog
-    let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
-    let modelID: String
+    let route: OwnerFlowData.Route
     let session: URLSession
     private(set) var nativeBatchApprovals: [Bool] = []
-    var candidates: [CatalogProductionRouteCandidate] { catalog.productionRouteCandidates(activation: activation).filter { $0.modelID == modelID } }
+    var catalog: ModelCatalog { route.catalog }
+    var activation: ProviderActivation { route.activation }
+    var modelID: String { route.modelID }
+    var candidates: [CatalogProductionRouteCandidate] { route.candidates }
 
     init(modelID: String = "bytedance/seedance-2.5/reference-to-video", catalog: ModelCatalog = ModelCatalog()) throws {
-        self.modelID = modelID
-        self.catalog = catalog
         guard WorkspaceUIAcceptance.isRequested || MusicvideoHostFlowAcceptance.isRequested else { throw GateBlocked("The HTTP simulator requires explicit native UI acceptance.") }
-        catalog.load(entries: ModelCatalog.launchEntries)
+        route = try OwnerFlowData.Route(modelID: modelID, catalog: catalog)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MusicvideoGenerationHTTP.self]
         configuration.timeoutIntervalForRequest = 10
         session = URLSession(configuration: configuration)
-        guard !candidates.isEmpty else { throw GateBlocked("The actual reference-video catalog route is unavailable.") }
     }
 
     func close() { session.invalidateAndCancel(); MusicvideoGenerationHTTP.clear() }
@@ -30,12 +28,7 @@ final class ProductionV2GenerationAcceptance {
         try driver.record("actual image catalog via isolated HTTP", fields: evidence)
     }
 
-    func executor(editor: EditorViewModel) -> ToolExecutor {
-        ToolExecutor(editor: editor, providerActivation: { self.activation }, modelCatalog: catalog,
-            productionRouteCandidates: { _ in self.candidates }, catalogReadiness: { true },
-            modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true },
-            generationQuoteLoader: { _, _ in throw GenerationBackendError.transport("The isolated native acceptance provider has no live price.") })
-    }
+    func executor(editor: EditorViewModel) -> ToolExecutor { route.executor(editor: editor) }
 
     func configure(editor: EditorViewModel) {
         editor.generationService.reconciliation = ProviderRunReconciliation(session: session,
@@ -50,70 +43,7 @@ final class ProductionV2GenerationAcceptance {
 
     func proposal(context: ProductionPlanningAcceptanceFixture.Context, timingAudio: Bool = false,
                   frameBoundaries: Bool = false) async throws -> PipelineProductionPlanWriter.ShotProposal {
-        let root = context.dataRoot
-        let board = try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root) }.value
-        let state = try await Task.detached { try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root) }.value
-        guard let intent = state.draft.shots.first, let planned = board.timing.shots.first,
-              intent.shotID == planned.id, intent.sourceMode == .generated,
-              let resolution = state.resolutions.first(where: { $0.shotID == intent.shotID && $0.obligationID == "look" }),
-              case .asset(let assetID, _) = resolution.outcome,
-              let candidate = candidates.first,
-              let mode = candidate.candidate.inputSlots.first(where: {
-                  $0.id == (frameBoundaries ? CoreReferenceInputSlotIDV1.firstFrame : CoreReferenceInputSlotIDV1.referenceImage)
-              })?.modeIDs.first else {
-            throw GateBlocked("The generated proposal needs its actual native reference choice and available provider offering.")
-        }
-        if frameBoundaries {
-            guard !timingAudio, candidate.candidate.inputSlots.contains(where: {
-                $0.id == CoreReferenceInputSlotIDV1.lastFrame && $0.modeIDs.contains(mode)
-            }) else { throw GateBlocked("The actual chosen video offering cannot accept both boundary frames in this mode.") }
-        }
-        if timingAudio {
-            guard candidate.candidate.inputSlots.contains(where: { $0.id == CoreReferenceInputSlotIDV1.audioTiming && $0.modeIDs.contains(mode) }) else {
-                throw GateBlocked("The actual provider offering has no timing-audio slot in the selected video mode.")
-            }
-        }
-        let steps = Dictionary(uniqueKeysWithValues: board.storyboard.steps.map { ($0.id, $0) })
-        let action = try planned.stepIDs.map { id in
-            guard let step = steps[id] else { throw GateBlocked("The generated proposal lost a canonical story step.") }
-            return step.action
-        }.joined(separator: "\n")
-        let nativeSeconds = 8.0
-        guard board.timing.timebase.seconds(for: planned.durationTicks) + 2 <= nativeSeconds else {
-            throw GateBlocked("This bounded acceptance source must contain both real handles around the planned cut.")
-        }
-        let demands = frameBoundaries ? [] : [ReferenceDemandV1(id: "look-" + intent.shotID, assetID: assetID, modality: .image,
-            semanticJobID: CoreReferenceSemanticJobIDV1.styleReference, isRequired: true, priority: 0,
-            inputSlotID: CoreReferenceInputSlotIDV1.referenceImage, modeID: mode)]
-        let performerID = ProductionBibleEntityAcceptance.performerID
-        let performer = try await Task.detached {
-            try loadBible(dataRoot: root)?.characters.first { $0.id == performerID }?.id
-        }.value
-        // Sanity refuses generated character blocking without a set anchor; the approved look asset is that set.
-        let blocking: [ExecutionBlockingV1] = performer.map {
-            [.init(entityID: $0, anchorAssetID: assetID, relation: "The geometric stand-in occupies the planned composition.")]
-        } ?? []
-        let shot = ExecutionShotV1(id: intent.shotID, sourceMode: .generated,
-            startState: .init(summary: "The pale background is unobstructed."),
-            endState: .init(summary: "The approved moving shape reaches its planned composition."),
-            primaryAction: action, camera: .init(movementID: intent.camera.movement.rawValue,
-                movementDetail: intent.camera.movementDetail, framingID: intent.camera.framing.scale,
-                placement: frameBoundaries ? "Camera level with the centre of the shape." : nil,
-                endpoint: frameBoundaries ? "Camera level with the centre of the shape." : nil),
-            blocking: blocking,
-            renderability: .green, acceptance: [.init(id: "composition", requirement: "Preserve the approved composition and side lighting.", severity: "error")],
-            generationRequirement: .init(modalityID: "video", modeIDs: [mode], visibleEntityCount: performer == nil ? 0 : 1,
-                referenceDemandIDs: demands.map(\.id), requiresFirstFrame: frameBoundaries, requiresLastFrame: frameBoundaries,
-                duration: .init(preferredSeconds: nativeSeconds,
-                    minimumSeconds: nativeSeconds, maximumSeconds: nativeSeconds), resolution: "720p", aspectRatio: "16:9"))
-        return .init(execution: shot, nativeDurationTicks: 8 * board.timing.timebase.ticksPerSecond,
-            sourceInTicks: board.timing.timebase.ticksPerSecond, sourceInputRange: nil,
-            coreInputs: .init(firstFrameModeID: frameBoundaries ? mode : nil, lastFrameModeID: frameBoundaries ? mode : nil,
-                audioTimingModeID: timingAudio ? mode : nil),
-            referenceDemands: demands, selectedModelID: modelID, selectedOffering: candidate.candidate.capabilities.offering,
-            endFrameBoundary: frameBoundaries ? .init(characterCount: 0, characterPositions: "", gaze: "",
-                visibleZones: [intent.camera.framing.composition], framing: intent.camera.framing.scale,
-                cameraAngle: intent.camera.framing.cameraView, cameraHeight: "Level with the centre of the shape.") : nil)
+        try await OwnerFlowData.generatedShot(context: context, route: route, timingAudio: timingAudio, frameBoundaries: frameBoundaries)
     }
 
     func render(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,

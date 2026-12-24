@@ -334,12 +334,13 @@ enum ProductionPlanningAcceptanceFixture {
         shots.map { .init(targetID: $0.shotID, shows: []) }
     }
 
-    static func writeShotPlanning(in context: Context) async throws -> ShotPlanningDraftV1 {
+    static func writeShotPlanning(in context: Context,
+                                  continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] = emptyContinuity) async throws -> ShotPlanningDraftV1 {
         let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot)
         let shots = board.timing.shots.map { ShotPlanningDraftV1.ShotIntent(shotID: $0.id, sourceMode: .generated,
             camera: .init(framing: $0.framing, movement: .static), obligations: []) }
         try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(shots),
-            "continuity": try object(emptyContinuity(shots))], in: context)
+            "continuity": try object(continuity(shots))], in: context)
         return try ProductionPlanningStoreV1.readShotPlanning(dataRoot: context.dataRoot, storyboard: board)
     }
 
