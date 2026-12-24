@@ -46,6 +46,10 @@ from color_reference_evidence import validate as validate_color_reference
 from postproduction_rendered_evidence import validate as rendered_postproduction_evidence
 
 from model_choice_evidence import model_choice_evidence
+from workspace_ui_sections import SECTIONS, image_gate_sections
+
+# The entry ids the image gate requires: the sections of migrated cases and the whole-case id of the others.
+IMAGE_GATE_SECTIONS = image_gate_sections()
 
 ALL_CASES = ("embeddedtools", "phasestates", "decisions", "modelchoice", "filmflow", "ledger", "captionrevision", "exportformats", "exportrecovery", "workspace", "cards", "analysis", "provenance", "musicvideo", "hoststates", "storyboard", "filmreview", "planning", "genericnle", "corefilmreview", "medialibrary", "animationaudio", "manualgeneration", "performance", "performanceroles", "textcaptions", "generationrecovery", "appnle", "mediabrowser", "sourceoperations", "manualvideomodes", "frames", "chronologynegative", "sanitynegative", "animatedstill", "aienhanced", "framecontinuation", "nativeextension", "timelineediting", "layeredtimeline")
 # Long cases run at 150 and 100 %; 125 % never caught a defect of its own there.
@@ -1918,16 +1922,19 @@ def main(argv=None):
     parser.add_argument("--scope", choices=ACCEPTANCE_SCOPES, default="all")
     parser.add_argument("--case", choices=ALL_CASES)
     parser.add_argument("--scale", type=float, choices=SCALES)
+    parser.add_argument("--section")
     args = parser.parse_args(argv)
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     if args.case is not None:
         if args.scope != "all" or args.scale is None:
             parser.error("--case requires --scale and cannot be combined with --scope")
+        if (args.section is None) != (args.case not in SECTIONS) or (args.section and args.section not in SECTIONS[args.case]):
+            parser.error("A migrated case runs exactly one of its sections; any other case runs whole")
         from workspace_native_case import run_case
-        return run_case(Path(args.executable), output, args.case, args.scale)
-    if args.scale is not None:
-        parser.error("--scale requires --case")
+        return run_case(Path(args.executable), output, args.case, args.scale, section=args.section)
+    if args.scale is not None or args.section is not None:
+        parser.error("--scale and --section require --case")
     if any(output.iterdir()):
         raise ValueError("Each native scope requires a fresh evidence directory")
     if any(name.startswith("NGV_EXAMPLE_") for name in os.environ):

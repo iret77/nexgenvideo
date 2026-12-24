@@ -132,9 +132,12 @@ def validate_processes(case, rows, scale):
             and row.get('restorationIgnored') is True for row in starts))
 
 
-def run_case(executable, output, case, scale):
+def run_case(executable, output, case, scale, section=None):
+    from workspace_ui_sections import SECTIONS
     if case not in ALL_CASES or scale not in case_scales(case):
         raise ValueError('Unknown native case or scale')
+    if (section is None) != (case not in SECTIONS) or (section is not None and section not in SECTIONS[case]):
+        raise ValueError('A migrated case runs exactly one of its sections; any other case runs whole')
     if any(name.startswith('NGV_EXAMPLE_') for name in os.environ):
         raise ValueError('Private example inputs cannot enter public native evidence')
     output.mkdir(parents=True, exist_ok=True)
@@ -143,6 +146,8 @@ def run_case(executable, output, case, scale):
     identity = json.loads(Path(os.environ['NGV_NATIVE_IDENTITY_FILE']).read_text())
     result = {'schema': 'nexgenvideo/native-case/1', 'case': case, 'scale': scale,
               'completed': False, 'exitCode': None, 'identity': identity, 'screenshots': [], 'events': []}
+    if section is not None:
+        result['section'] = section
     result_path = output / 'case-result.json'
     atomic_json(result_path, result)
     log_path = output / f'scale-{round(scale * 100)}.log'
@@ -165,8 +170,12 @@ def run_case(executable, output, case, scale):
             environment = {**os.environ, 'NGV_WORKSPACE_UI_ACCEPTANCE': '1',
                            'NGV_WORKSPACE_UI_EVIDENCE': str(output.resolve()), 'NGV_WORKSPACE_UI_SCALE': str(scale),
                            'NGV_WORKSPACE_UI_CASE': case, 'NGV_INSPECTOR_UI_ACCEPTANCE': '1'}
+            if section is not None:
+                environment['NGV_WORKSPACE_UI_SECTION'] = section
             scenario = case if case in {'analysis', 'appnle', 'corefilmreview', 'filmreview', 'frames', 'genericnle',
                                         'hoststates', 'performance', 'performanceroles'} else None
+            if scenario and section is not None:
+                scenario = case + '.' + section
             with session(Path(executable).parents[2], environment, output, scenario, scale=round(scale * 100)) as client, log_path.open('w') as log:
                 if scenario and client is None:
                     raise ValueError(f'The {scenario} case requires the file dialog XCTest from the app producer')
@@ -196,7 +205,11 @@ def run_case(executable, output, case, scale):
                                 process.kill(); process.wait(timeout=10)
             text = log_path.read_text(errors='replace')
         rows = parse_events(text)
-        valid, images = validate_case(case, rows, output, scale)
+        if section is None:
+            valid, images = validate_case(case, rows, output, scale)
+        else:
+            from production_section_evidence import validate_section
+            valid, images = validate_section(case, section, rows, output, scale)
         result.update(events=rows, screenshots=images,
                       completed=code == 0 and validate_processes(case, rows, scale) and valid)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:

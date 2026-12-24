@@ -92,20 +92,23 @@ def sketch_inspected(entry, moment):
             and entry.get("item") == "Inspect sketch")
 
 
-def validate_auto_sketches(native, directory):
+def validate_auto_sketches(native, directory, *, storyboard=True, discovery=True):
+    """The generated shot's two sketches. A section without the Storyboard review or the References image catalog
+    leaves those to the sections that ran them."""
     try:
         interactions = native["interactions"]
         if not isinstance(interactions, list) or any(not isinstance(row, dict) for row in interactions):
             return False
-        if not storyboard_review(interactions):
+        if storyboard and not storyboard_review(interactions):
             return False
         generated = states(interactions, "automatic Storyboard sketch through actual tools")
         clicks = Counter(row.get("id") for row in interactions if row.get("kind") == "pointer")
-        discovery = states(interactions, "actual image catalog via isolated HTTP")
+        catalog = states(interactions, "actual image catalog via isolated HTTP")
         if (len(generated) != 2 or len({row["momentID"] for row in generated}) != 2
-            or len({row["shotID"] for row in generated}) != 1 or len({row["assetID"] for row in generated}) != 2 or not discovery
+            or len({row["shotID"] for row in generated}) != 1 or len({row["assetID"] for row in generated}) != 2
+            or (discovery and not catalog)
             or clicks["generation-batch.approve"] < 2
-            or any(row.get("liveProvider") is not False for row in discovery)):
+            or any(row.get("liveProvider") is not False for row in catalog)):
             return False
         previous = -1
         for position, event in enumerate(interactions):

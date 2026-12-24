@@ -51,8 +51,15 @@ enum ProductionV2SectionAcceptance {
             guard context.editor.projectState?.phases.map(\.phase) == expectedCorePhases else {
                 throw GateBlocked("The actual owner workflow differs from the independent V2 phase sequence.")
             }
+            let startup = try JSONSerialization.jsonObject(with: Data(contentsOf: output.appendingPathComponent("core-enrollment-result.json"))) as? [String: Any]
             result["coreStartup"] = "core-enrollment-result.json"
             result["phases"] = expectedCorePhases
+            result["nativeGateApprovals"] = (startup?["interactions"] as? [[String: Any]] ?? []).compactMap { row -> [String: Any]? in
+                guard row["kind"] as? String == "verified-state", (row["label"] as? String)?.hasPrefix("native approval ") == true else { return nil }
+                return row["evidence"] as? [String: Any]
+            }
+            try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
+                .write(to: output.appendingPathComponent("section-result.json"), options: .atomic)
             return result
         }
         let session = try await open(section, variant: variant, output: output)
@@ -137,7 +144,8 @@ enum ProductionV2SectionAcceptance {
             dataRoot: original.dataRoot, executor: generation.executor(editor: editor))
         var ready = false
         defer { if !ready { generation.close(); context.document.close() } }
-        let dialogCase = ["corefilmreview", "performance", "filmreview"].contains(ProcessInfo.processInfo.environment["NGV_FILE_DIALOG_TEST_CASE"] ?? "")
+        // The supervised dialog test of a section opens this exact source movie.
+        let dialogCase = ProcessInfo.processInfo.environment["NGV_FILE_DIALOG_TEST_CASE"]?.hasPrefix("corefilmreview.") == true
         let source = try await ProductionPlanningAcceptanceFixture.makeSourceVideo(durationSeconds: 8,
             destination: dialogCase ? output.appendingPathComponent("Moving shapes with tone.mov") : nil)
         var state = OwnerFlowData.State(variant: variant, route: generation.route, sourceVideo: source, simulator: generation.simulator)
