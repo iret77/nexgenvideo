@@ -148,7 +148,7 @@ enum ProductionV2AudioAcceptance {
         try driver.capture("additional-audio-native-range-and-level", target: window)
         try driver.record("native additional Music Video audio", fields: ["mediaID": asset.id, "trackID": track.id,
             "clipID": final.id, "sourceSHA256": hash, "firstFrame": first, "endFrame": end,
-            "startFrame": final.startFrame, "volume": final.volume])
+            "startFrame": final.startFrame, "volume": final.volume, "fps": editor.timeline.fps])
         try await driver.click("editor.workspace.production", in: window, enabled: false)
         try await driver.wait("return to approved audio planning") { editor.workspaceFocus == .production }
         return .init(path: path, sha256: hash, mediaID: asset.id, trackID: track.id, clip: final)

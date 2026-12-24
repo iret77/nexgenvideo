@@ -8,7 +8,8 @@ from workspace_ui_sections import SECTIONS, VARIANTS
 
 def audio():
     states = {"native additional Music Video audio": {"mediaID": "media-1", "trackID": "track-1", "clipID": "clip-1",
-        "sourceSHA256": "a" * 64, "firstFrame": 12, "endFrame": 36, "startFrame": 0, "volume": 10 ** (-6 / 20)}}
+        "sourceSHA256": "a" * 64, "firstFrame": 12, "endFrame": 36, "startFrame": 0, "volume": 10 ** (-6 / 20),
+        "fps": 24}}
     row = {"additionalAudio": {"path": "bible/refs/native-effect.wav", "sha256": "a" * 64, "mediaID": "media-1",
                                "trackID": "track-1", "clipID": "clip-1"}}
     return states, row
@@ -52,7 +53,7 @@ class MusicvideoRecordTests(unittest.TestCase):
         states, row = audio()
         self.assertTrue(sections._audio(states, row))
         for key, value in (("sourceSHA256", "b" * 64), ("clipID", "clip-2"), ("startFrame", 1), ("firstFrame", 0),
-                           ("endFrame", 12), ("volume", 1.0)):
+                           ("endFrame", 12), ("volume", 1.0), ("fps", 30)):
             with self.subTest(key=key):
                 changed = copy.deepcopy(states)
                 changed["native additional Music Video audio"][key] = value

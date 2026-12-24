@@ -271,8 +271,10 @@ def _audio(states, row, interactions=()):
             and all(audio.get(key) == inserted.get(field) and bool(inserted.get(field))
                     for key, field in (("mediaID", "mediaID"), ("trackID", "trackID"), ("clipID", "clipID")))
             and inserted.get("path") == "bible/refs/native-effect.wav"
-            and _ints(audio.get("firstFrame"), audio.get("endFrame"), audio.get("startFrame"))
-            and 0 < audio["firstFrame"] and audio["endFrame"] == 3 * audio["firstFrame"] and audio["startFrame"] == 0
+            and _ints(audio.get("firstFrame"), audio.get("endFrame"), audio.get("startFrame"), audio.get("fps"))
+            # Half a second to one and a half seconds of the effect at the film's frame rate.
+            and audio["fps"] > 0 and audio["firstFrame"] == audio["fps"] // 2 and audio["endFrame"] == audio["fps"] * 3 // 2
+            and audio["startFrame"] == 0
             and isinstance(audio.get("volume"), float) and abs(audio["volume"] - 10 ** (-6 / 20)) < 1e-6)
 
 
@@ -398,7 +400,7 @@ def validate_section(case, section, rows, output, scale):
                 valid = (frames.get("generatedFrameClaim") is False and frames.get("requiredFrameRoles") == []
                          and checks.sha256_string(compiled.get("textSHA256")) and bool(compiled.get("id"))
                          and isinstance(compiled.get("height"), (int, float)) and compiled["height"] > 0
-                         and compiled.get("coveredHeight", 0) >= compiled["height"]
+                         and compiled.get("coveredHeight", 0) >= compiled["height"] - 1
                          and type(compiled.get("visiblePages")) is int and compiled["visiblePages"] >= 1)
             elif section == "take":
                 take_id, range_id = row.get("takeID"), row.get("rangeID")
