@@ -184,9 +184,10 @@ struct ProductionDesignSummaryView: View {
     private var fullDesign: some View {
         if !summary.document.isEmpty {
             DisclosureSection("Full design", probe: "production-design.full", isExpanded: $expanded) {
-                ArtifactDocumentView(text: summary.document, probePrefix: "production-design.document",
+                MarkdownDocumentView(text: summary.document, sections: analysis?.sections ?? [],
+                                     factSections: summary.colorSections, factSectionsHeading: "Color script",
+                                     probePrefix: "production-design.document",
                                      stripsInternalMarkers: true)
-                    .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
             }
         }
     }
@@ -206,6 +207,8 @@ struct ProductionDesignSummary: Equatable, Sendable {
     let rows: [Row]
     /// Style description, the whole color script in song order, reference notes and notes, markers removed.
     let document: String
+    /// The color-script labels in `document` that name exactly one song section.
+    var colorSections: [String: AnalysisSurfaceData.Section] = [:]
 
     static func make(design: ProductionDesign, sections: [AnalysisSurfaceData.Section]) -> Self {
         let song = sections
@@ -234,10 +237,16 @@ struct ProductionDesignSummary: Equatable, Sendable {
         var parts: [String] = []
         let style = cleaned(design.visualMediumNotes)
         if !style.isEmpty { parts.append("## Style\n\n" + style) }
+        var colorSections: [String: AnalysisSurfaceData.Section] = [:]
         let colors = ordered.compactMap { key -> String? in
             let value = oneLine(design.colorScript[key] ?? "")
-            return value.isEmpty ? nil : "**\(label(key)):** \(value)"
+            guard !value.isEmpty else { return nil }
+            let matched = song.filter { keys[$0.index] == key }
+            if matched.count == 1 { colorSections[label(key)] = matched[0] }
+            return "**\(label(key)):** \(value)"
         }
+        let labels = ordered.filter { !oneLine(design.colorScript[$0] ?? "").isEmpty }.map(label)
+        for name in Set(labels) where labels.filter({ $0 == name }).count > 1 { colorSections[name] = nil }
         if !colors.isEmpty { parts.append("## Color script\n\n" + colors.joined(separator: "\n")) }
         let notes = design.refs.enumerated().compactMap { index, reference -> String? in
             let value = oneLine(reference.note)
@@ -249,7 +258,7 @@ struct ProductionDesignSummary: Equatable, Sendable {
 
         return Self(medium: design.visualMedium.rawValue.replacingOccurrences(of: "_", with: " ").capitalized,
                     look: TreatmentDisplayText.firstSentence(TreatmentDisplayText.withoutRoleLabels(design.visualMediumNotes)),
-                    rows: rows, document: parts.joined(separator: "\n\n"))
+                    rows: rows, document: parts.joined(separator: "\n\n"), colorSections: colorSections)
     }
 
     /// The color-script key for each song section index: the section's label, with its occurrence number when the

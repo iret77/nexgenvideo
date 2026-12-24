@@ -41,7 +41,7 @@ def fixture(directory, scale=1.5):
     result = {"scale": scale, "viewport": {"width": 960, "height": 640, "textScale": scale}, "shownModels": MODELS.copy(),
               "mission": "Single release", "mode": "Standard", "notesHeadings": 1, "openPointsShown": False,
               "premise": PREMISE, "sections": ["Keep the final image still.", "The square stays.", "Let the glow fade."],
-              "shownTimes": {"4": "0:00–0:06 · Red circle", "7": "0:06–0:12 · Blue square"},
+              "shownTimes": {"4": "0:00.00 – 0:06.00", "7": "0:06.00 – 0:12.00"},
               "treatmentSHA256": digest(files["treatment.md"]),
               "briefSHA256": digest(files["brief.yaml"]), "reviewSHA256": digest(files["review.json"]),
               "native": {"screenshots": images, "interactions": interactions}}

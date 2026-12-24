@@ -361,11 +361,7 @@ struct BibleEntityCard: View {
 
             if presentation == .inspector, !entity.visualPrompt.trimmingCharacters(in: .whitespaces).isEmpty {
                 labeledBlock(label: "VISUAL PROMPT") {
-                    Text(entity.visualPrompt)
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    PromptTextBlock(text: entity.visualPrompt, subject: entity.id)
                 }
             }
 

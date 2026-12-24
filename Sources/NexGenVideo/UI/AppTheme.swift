@@ -414,6 +414,8 @@ enum AppTheme {
         static let treatmentReadingMaxWidth: CGFloat = 560
         static let treatmentMediaColumnWidth: CGFloat = 500
         static let treatmentStoryColumnMinWidth: CGFloat = 360
+        /// Measure of an expanded document (Treatment, Script, Production Design) at the reading font.
+        static let documentColumnMaxWidth: CGFloat = 640
         static let packSurfaceRowHeight: CGFloat = 68
         static let analysisTimelineViewportHeight: CGFloat = 320
         // Badge masters are 728×193 (~3.77) — a wide header band. 224pt keeps them ≤ native @2x.

@@ -253,6 +253,14 @@ enum TreatmentDisplayText {
         return clean(joined).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Text without markdown emphasis and line breaks; every other character stays.
+    static func inline(_ markdown: String) -> String {
+        let joined = markdown.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        return clean(joined.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "`", with: "")).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func firstSentence(_ markdown: String) -> String? {
         let text = plain(markdown)
         guard !text.isEmpty else { return nil }
