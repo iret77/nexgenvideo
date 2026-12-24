@@ -191,6 +191,44 @@ journey at 100%. Publication and publication recovery require that journey's
 success for the same source and DMG hash. A failed GUI job resumes against the
 existing DMG without repeating compilation, signing or notarization.
 
+### Internal image UI gate
+
+The native UI acceptance runs before the internal image, never after it. The order is: merge the
+candidate's last product change into the RC delivery branch, dispatch `workspace-ui-acceptance.yml`
+on that branch (it builds its own app), rerun only the red sections after a correction, then
+dispatch `release.yml` with `internal_image_only=true` and `verified_ui_run_ids` listing every
+UI run that holds the evidence (comma or space separated). There is no override input.
+
+The first steps of `release-gate`, before any build step, run
+`scripts/image_ui_gate.py`. It requires a green result for every section in
+`IMAGE_GATE_SECTIONS` of `scripts/workspace_ui_acceptance.py` (`<case>.<section>-100`; until that
+list exists, the cases planning, frames, filmreview, corefilmreview and performance at 100 %).
+For each section the newest named run (by run number) that lists it decides, through the
+qualification artifact of its latest attempt, so a newer red result overrides an older green one
+and a later rerun of an older run never overrides a newer run. A named run is refused outright
+unless it is a dispatched `workspace-ui-acceptance.yml` run of this repository on a commit of the
+candidate's first-parent history, its own `build` job succeeded on that commit, the runtime it
+tested is bound to that run's build receipts artifact (a run given `runtime_artifact`,
+`runtime_run_id` or `runtime_source_sha` does not count), its latest attempt completed its
+qualification job, and it recorded the product fingerprint of that commit. The build receipts are
+kept 14 days, as long as the qualification result, so evidence older than that cannot be named.
+The section list may split the five flows into sections but must cover each of them at 100 %. The gate names every refused run and every missing, red or
+mismatching section.
+
+The product fingerprint (`scripts/product_fingerprint.py`) hashes the git tree entries of
+everything that ends up in the app, pack and image: `Sources`, `Engine`, `plugins`, `Runtime`,
+`Metal`, `Vendor`, `assets`, the Xcode selection, the package manifests and every script the
+bundling entry points reach. Acceptance drivers (`Sources/NexGenVideo/App/*Acceptance*`) and the UI
+acceptance scripts are left out, so a correction limited to them keeps green sections valid. The
+drivers that product code calls outside an acceptance switch (the switches and probe hooks in
+`WorkspaceUIAcceptance`, `MusicvideoHostFlowAcceptance` and `GenericNLEAcceptance`, the launch
+switches of the pack-recovery, Settings and Smart Search drivers, and the gate writer's planning
+diagnostics) count as product; `test_product_fingerprint.py` fails when product code reaches
+another driver or a bundling script reaches an unlisted file. The UI run records the fingerprint in
+its qualification artifact; the gate recomputes it from git for the run's commit and for the
+candidate and accepts a section only when the recorded, the recomputed and the candidate's values
+agree. A version bump changes `Info.plist` and therefore the fingerprint, so the UI run follows it.
+
 ### Release checkpoints and notarization continuation
 
 App and DMG submissions first retain an immutable payload intent in Actions.
