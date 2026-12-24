@@ -732,7 +732,8 @@ extension ToolExecutor {
                 dataRoot: stagingRoot,
                 captureLineage: true,
                 declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             return (
                 path: relativePath(url, dataRoot: stagingRoot),

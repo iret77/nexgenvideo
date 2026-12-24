@@ -16,7 +16,8 @@ struct ProductionPhaseTransitionTests {
         let root = try #require(editor.workingRoot)
 
         try await NativeGateWriter.approve(projectDir: root, phase: "project_init",
-            declaredPack: nil, executionCoordinator: editor.pipelinePhaseRunCoordinator)
+            declaredPack: nil,
+            declaredProductionContract: nil, executionCoordinator: editor.pipelinePhaseRunCoordinator)
         await editor.refreshEngineState()
 
         #expect(editor.projectState?.nextPhaseName == "brief")
@@ -67,7 +68,8 @@ struct ProductionPhaseTransitionTests {
         let root = try #require(editor.workingRoot)
 
         try await NativeGateWriter.approve(projectDir: root, phase: "project_init",
-            declaredPack: nil, executionCoordinator: editor.pipelinePhaseRunCoordinator)
+            declaredPack: nil,
+            declaredProductionContract: nil, executionCoordinator: editor.pipelinePhaseRunCoordinator)
         await editor.refreshEngineState()
 
         #expect(editor.projectState?.nextPhaseName == "brief")

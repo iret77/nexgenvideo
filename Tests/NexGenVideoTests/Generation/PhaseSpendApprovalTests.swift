@@ -60,7 +60,8 @@ struct PhaseSpendApprovalTests {
 
     private func scope(_ fixture: Fixture, phase: String) -> SpendPipelineScope {
         SpendPipelineScope(dataRoot: fixture.dataRoot, phase: phase, tool: .generateImage,
-            declaredPack: nil, bindingResolution: .absent)
+            declaredPack: nil,
+            declaredProductionContract: nil, bindingResolution: .absent)
     }
 
     private func waitUntil(_ predicate: @MainActor () -> Bool) async {

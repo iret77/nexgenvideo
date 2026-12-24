@@ -51,17 +51,18 @@ struct StoryboardReviewTests {
         #expect(requested.sha256 == FileDigest.sha256(of: requested.bytes))
         let fingerprint = GateArtifactFingerprint(path: PipelineLayout.storyboardCurrentFile,
             sha256: requested.sha256, lineageSHA256: nil, phase: "storyboard")
-        let approval = GateApproval(phase: "storyboard", dataRoot: root, artifactFingerprint: fingerprint)
+        let approval = GateApproval(phase: "storyboard", dataRoot: root, declaredProductionContract: nil, artifactFingerprint: fingerprint)
 
         #expect(StoryboardReviewBinding.resolve(approval: approval, dataRoot: root, shown: requested) == .current)
         #expect(StoryboardReviewBinding.resolve(approval: nil, dataRoot: root, shown: requested) == .unrelated)
-        #expect(StoryboardReviewBinding.resolve(approval: GateApproval(phase: "bible", dataRoot: root,
+        #expect(StoryboardReviewBinding.resolve(approval: GateApproval(phase: "bible", dataRoot: root, declaredProductionContract: nil,
             artifactFingerprint: fingerprint), dataRoot: root, shown: requested) == .unrelated)
         #expect(StoryboardReviewBinding.resolve(approval: approval,
             dataRoot: root.appendingPathComponent("other"), shown: requested) == .unrelated)
         #expect(StoryboardReviewBinding.resolve(approval: GateApproval(phase: "storyboard", dataRoot: root,
-            action: .rewind(gatesSHA256: "gates", phases: ["storyboard"])), dataRoot: root, shown: requested) == .unrelated)
-        #expect(StoryboardReviewBinding.resolve(approval: GateApproval(phase: "storyboard", dataRoot: root),
+            action: .rewind(gatesSHA256: "gates", phases: ["storyboard"]),
+            declaredProductionContract: nil), dataRoot: root, shown: requested) == .unrelated)
+        #expect(StoryboardReviewBinding.resolve(approval: GateApproval(phase: "storyboard", dataRoot: root, declaredProductionContract: nil),
             dataRoot: root, shown: requested) == .changed)
 
         _ = try StoryboardStore.save(storyboard("Revised", version: 2), to: root)
@@ -99,7 +100,7 @@ struct StoryboardReviewTests {
 
         _ = try StoryboardStore.save(storyboard("Approved", version: 1), to: dataRoot)
         let requested = try StoryboardReviewSnapshot.read(root: dataRoot)
-        let approval = GateApproval(phase: "storyboard", dataRoot: dataRoot,
+        let approval = GateApproval(phase: "storyboard", dataRoot: dataRoot, declaredProductionContract: nil,
             artifactFingerprint: GateArtifactFingerprint(path: PipelineLayout.storyboardCurrentFile,
                 sha256: requested.sha256, lineageSHA256: nil, phase: "storyboard"))
         let loaded = await CockpitDataService.storyboard(projectDir: home, approval: approval)

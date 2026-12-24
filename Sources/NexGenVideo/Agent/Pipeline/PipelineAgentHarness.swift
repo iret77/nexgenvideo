@@ -60,7 +60,7 @@ enum PipelinePhaseAccess {
         dataRoot: URL,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> Prepared {
         if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
             expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
@@ -130,7 +130,7 @@ enum PipelinePhaseAccess {
         dataRoot: URL,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         try requireCurrentPhaseAndIntake(
             phase,
@@ -637,7 +637,7 @@ final class PipelineAgentHarness {
         dataRoot: URL,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws {
         if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
             expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
@@ -659,7 +659,8 @@ final class PipelineAgentHarness {
                 phase,
                 dataRoot: dataRoot,
                 declaredPack: declaredPack,
-                declaredBinding: declaredBinding
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
         } catch let blocked as GateBlocked {
             throw ToolError(blocked.message, kind: .agentCorrection)
@@ -707,7 +708,7 @@ final class PipelineAgentHarness {
         dataRoot: URL,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> String? {
         if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
             expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
@@ -751,7 +752,8 @@ final class PipelineAgentHarness {
             phase: phase,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
-            declaredBinding: declaredBinding
+            declaredBinding: declaredBinding,
+            declaredProductionContract: declaredProductionContract
         )
         if !context.contract.allowsSupporting(tool, phase: phase) {
             throw ToolError(
@@ -799,7 +801,7 @@ final class PipelineAgentHarness {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         timeline: Timeline? = nil,
         resolver: MediaResolver? = nil,
         preparedProduction: PipelineProductionRuntimeContext.Prepared? = nil
@@ -1296,7 +1298,7 @@ final class PipelineAgentHarness {
         captureLineage: Bool = true,
         declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil
+        declaredProductionContract: HostProductionContractBinding?
     ) async throws {
         try await Task.detached(priority: .utility) {
             try PipelinePhaseMutationRecorder.record(

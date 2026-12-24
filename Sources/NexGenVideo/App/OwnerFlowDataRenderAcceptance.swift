@@ -72,7 +72,7 @@ extension OwnerFlowData {
         let executor = route.executor(editor: editor)
         let selection = try PipelineProductionRouting.resolveAndWrite(shotID: shot.id, dataRoot: root,
             activation: route.activation, candidateProvider: { _ in route.candidates },
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)
+            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let libraryBeforePreflight = editor.mediaAssets.map(\.id)
         let inputs = try await executor.productionVideoInputs(selection: selection, editor: editor, dataRoot: root)
         guard editor.mediaAssets.map(\.id) == libraryBeforePreflight else {

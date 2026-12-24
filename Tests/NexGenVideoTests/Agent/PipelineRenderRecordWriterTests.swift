@@ -75,6 +75,7 @@ struct PipelineRenderRecordWriterTests {
                 dataRoot: fixture.dataRoot,
                 declaredPack: trusted.id,
                 declaredBinding: trusted,
+                declaredProductionContract: nil,
                 failureProbe: { point in
                     guard point == .transactionStarted else { return }
                     try ProjectPluginSettings.setActivePlugin(
@@ -140,7 +141,8 @@ struct PipelineRenderRecordWriterTests {
             preparedLastFrame: nil,
             additionalArtifacts: [semanticProofPath: semanticProof],
             expectedPublicationTransactionID: nil,
-            dataRoot: fixture.dataRoot
+            dataRoot: fixture.dataRoot,
+            declaredProductionContract: nil
         )
 
         #expect(publication.renderProof == nil)
@@ -223,7 +225,8 @@ struct PipelineRenderRecordWriterTests {
             replacingShotID: "s001",
             preparedLastFrame: nil,
             expectedPublicationTransactionID: nil,
-            dataRoot: fixture.dataRoot
+            dataRoot: fixture.dataRoot,
+            declaredProductionContract: nil
         )
         let provenancePublicationPath = RenderShotProvenancePublicationV1.artifactPath(
             phase: "frames"
@@ -289,6 +292,7 @@ struct PipelineRenderRecordWriterTests {
                 preparedLastFrame: nil,
                 expectedPublicationTransactionID: initialPublication.transactionID,
                 dataRoot: fixture.dataRoot,
+                declaredProductionContract: nil,
                 failureProbe: { point in
                     if point == .publication { throw InjectedFailure.stop }
                 }
@@ -381,7 +385,8 @@ struct PipelineRenderRecordWriterTests {
             preparedLastFrame: .init(proof: firstProof, data: firstFrameData),
             completedTake: .init(eventID: "event-one", generationInput: takeInput),
             expectedPublicationTransactionID: nil,
-            dataRoot: fixture.dataRoot
+            dataRoot: fixture.dataRoot,
+            declaredProductionContract: nil
         )
         let frameURL = fixture.home.appendingPathComponent(lastFramePath)
         let publicationPath = RenderRecordPublicationV1.artifactPath(phase: "preview")
@@ -409,7 +414,7 @@ struct PipelineRenderRecordWriterTests {
                 _ = try PipelineRenderRecordWriter.publish(manifest: manifest, proof: proof, routingProof: routing,
                     framesManifest: nil, replacingShotID: shotID, preparedLastFrame: .init(proof: firstProof, data: firstFrameData),
                     completedTake: .init(eventID: "event-two", generationInput: takeInput),
-                    expectedPublicationTransactionID: initialPublication.transactionID, dataRoot: fixture.dataRoot,
+                    expectedPublicationTransactionID: initialPublication.transactionID, dataRoot: fixture.dataRoot, declaredProductionContract: nil,
                     failureProbe: { point in
                         if point == boundary { reachedBoundary = true; throw InjectedFailure.stop }
                     })
@@ -445,6 +450,7 @@ struct PipelineRenderRecordWriterTests {
                 ),
                 expectedPublicationTransactionID: initialPublication.transactionID,
                 dataRoot: fixture.dataRoot,
+                declaredProductionContract: nil,
                 failureProbe: { point in
                     if point == .renderManifest { throw InjectedFailure.stop }
                 }
@@ -563,13 +569,15 @@ struct PipelineRenderRecordWriterTests {
             replacingShotID: "s001",
             preparedLastFrame: nil,
             expectedPublicationTransactionID: nil,
-            dataRoot: fixture.dataRoot
+            dataRoot: fixture.dataRoot,
+            declaredProductionContract: nil
         )
 
         let after = try PipelineRenderRecordWriter.reconcilePhasePreparation(
             shotlist: try importedOnlyShotlist(),
             phase: "frames",
-            dataRoot: fixture.dataRoot
+            dataRoot: fixture.dataRoot,
+            declaredProductionContract: nil
         )
 
         #expect(after.transactionID != before.transactionID)
@@ -645,13 +653,15 @@ struct PipelineRenderRecordWriterTests {
             replacingShotID: "shot-001",
             preparedLastFrame: nil,
             expectedPublicationTransactionID: nil,
-            dataRoot: fixture.dataRoot
+            dataRoot: fixture.dataRoot,
+            declaredProductionContract: nil
         )
 
         let after = try PipelineRenderRecordWriter.reconcilePhasePreparation(
             shotlist: try importedOnlyShotlist(project: "project-001"),
             phase: "final",
-            dataRoot: fixture.dataRoot
+            dataRoot: fixture.dataRoot,
+            declaredProductionContract: nil
         )
 
         #expect(after.transactionID != before.transactionID)
@@ -691,7 +701,7 @@ struct PipelineRenderRecordWriterTests {
         guard descriptor >= 0 else { return }
         defer { _ = Darwin.close(descriptor) }
         #expect(throws: PipelineRenderRecordError.transactionInProgress("frames")) {
-            try PipelineRenderRecordWriter.loadMutationSnapshot(dataRoot: fixture.dataRoot, phase: "frames")
+            try PipelineRenderRecordWriter.loadMutationSnapshot(dataRoot: fixture.dataRoot, phase: "frames", declaredProductionContract: nil)
         }
         #expect(FileManager.default.fileExists(atPath: lockURL.path))
         #expect(try Data(contentsOf: lockURL).isEmpty)
@@ -734,7 +744,8 @@ struct PipelineRenderRecordWriterTests {
 
         let snapshot = try PipelineRenderRecordWriter.loadMutationSnapshot(
             dataRoot: fixture.dataRoot,
-            phase: "frames"
+            phase: "frames",
+            declaredProductionContract: nil
         )
 
         #expect(snapshot.manifest.phase == "frames")
@@ -801,14 +812,16 @@ struct PipelineRenderRecordWriterTests {
             replacingShotID: shotID,
             preparedLastFrame: nil,
             expectedPublicationTransactionID: nil,
-            dataRoot: fixture.dataRoot
+            dataRoot: fixture.dataRoot,
+            declaredProductionContract: nil
         )
 
         #expect(throws: PipelineRenderRecordError.self) {
             _ = try PipelineRenderRecordWriter.reconcilePhasePreparation(
                 shotlist: try chainedShotlist(),
                 phase: "final",
-                dataRoot: fixture.dataRoot
+                dataRoot: fixture.dataRoot,
+                declaredProductionContract: nil
             )
         }
         #expect(
@@ -906,7 +919,8 @@ struct PipelineRenderRecordWriterTests {
                     data: lastFrameData
                 ),
                 expectedPublicationTransactionID: publicationTransactionID,
-                dataRoot: fixture.dataRoot
+                dataRoot: fixture.dataRoot,
+                declaredProductionContract: nil
             )
             publicationTransactionID = publication.transactionID
 

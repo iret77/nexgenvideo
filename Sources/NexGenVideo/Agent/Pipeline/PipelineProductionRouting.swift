@@ -83,7 +83,8 @@ enum PipelineProductionRouting {
             ModelCatalog.shared.productionRouteCandidates(activation: $0)
         },
         declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil
+        declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> PipelineProductionRouteSelection {
         guard let selection = try resolveOptions(
             shotID: shotID,
@@ -93,15 +94,16 @@ enum PipelineProductionRouting {
         ).first else {
             throw PipelineProductionRoutingError.selectedCatalogModelMissing
         }
-        if try isProductionV2(dataRoot: dataRoot) { return selection }
-        // Only a workflow before Production V2 publishes its route here; a production contract is V2 and returned above.
+        // The session's own declaration decides the workflow, so a contract that disappears on disk cannot reopen the old route.
+        if try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract)?.isProductionV2 == true { return selection }
         try publish(
             route: selection.route,
             referencePlan: selection.referencePlan,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
             declaredBinding: declaredBinding,
-            declaredProductionContract: nil
+            declaredProductionContract: declaredProductionContract
         )
         return selection
     }
@@ -115,7 +117,8 @@ enum PipelineProductionRouting {
             ModelCatalog.shared.productionRouteCandidates(activation: $0)
         },
         declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil
+        declaredBinding: ProjectPackBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> PipelineProductionRouteSelection {
         guard let selection = try resolveOptions(
             shotID: shotID,
@@ -125,15 +128,16 @@ enum PipelineProductionRouting {
         ).first(where: { $0.target == target }) else {
             throw PipelineProductionRoutingError.selectedCatalogModelMissing
         }
-        if try isProductionV2(dataRoot: dataRoot) { return selection }
-        // Only a workflow before Production V2 publishes its route here; a production contract is V2 and returned above.
+        // The session's own declaration decides the workflow, so a contract that disappears on disk cannot reopen the old route.
+        if try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract)?.isProductionV2 == true { return selection }
         try publish(
             route: selection.route,
             referencePlan: selection.referencePlan,
             dataRoot: dataRoot,
             declaredPack: declaredPack,
             declaredBinding: declaredBinding,
-            declaredProductionContract: nil
+            declaredProductionContract: declaredProductionContract
         )
         return selection
     }

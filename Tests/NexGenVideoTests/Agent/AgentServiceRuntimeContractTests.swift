@@ -22,7 +22,7 @@ struct AgentServiceRuntimeContractTests {
         let oldSession = try #require(runtime.startRequests.first ?? runtime.resumeRequests.first)
         let origin = ToolCallOrigin.embeddedRuntime(chatSessionID: first.sessionID,
             runtimeGenerationID: oldSession.runtimeGenerationID)
-        let request = try service.requestGateApproval(GateApproval(phase: "brief"), origin: origin)
+        let request = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil), origin: origin)
         runtime.emit(.terminal(.completed(.endTurn)), for: first); runtime.finish(first)
         await waitUntil { !service.isStreaming }
         #expect(await service.resolveGate(.declined, approvalID: request.approval.id)?.isError == false)
@@ -128,7 +128,7 @@ struct AgentServiceRuntimeContractTests {
         service.cancel()
         service.isStreaming = true
         let origin = ToolCallOrigin.inAppChat(sessionID: try #require(service.currentSessionId))
-        _ = try service.requestGateApproval(GateApproval(phase: "bible", dataRoot: liveRoot), origin: origin)
+        _ = try service.requestGateApproval(GateApproval(phase: "bible", dataRoot: liveRoot, declaredProductionContract: nil), origin: origin)
         let result = await service.resolveGate(.approved, approvalID: service.pendingGateApproval?.id ?? "missing")
         #expect(result?.isError == false)
         #expect(try YAMLArtifactStore(dataRoot: liveRoot).load(Gates.self, at: PipelineLayout.gatesFile).get("bible").approved)

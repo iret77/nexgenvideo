@@ -146,7 +146,7 @@ struct HardGateTests {
 
     @Test("written bytes remain explicit when phase mutation recording fails")
     func phaseRecordFailureIsNotApprovalReady() async throws {
-        let (h, dir, cleanup) = try scaffold { _, _, _, _, _, _ in
+        let (h, dir, cleanup) = try scaffold { _, _, _, _, _, _, _ in
             throw ToolError("injected phase record failure")
         }
         defer {

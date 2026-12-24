@@ -4598,7 +4598,7 @@ extension WorkspaceUIAcceptance {
             throw ToolError("The native Bible sidebar action is not reachable.")
         }
         let readiness = await NativeGateWriter.controlReadiness(projectDir: home, phase: "bible",
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
         guard !readiness.approval.isReady, let diagnostic = readiness.approval.blocker,
               diagnostic.contains(missingReference), readiness.artifact == .readable,

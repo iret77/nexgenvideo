@@ -410,6 +410,7 @@ struct CostGuardTests {
                 phase: nil,
                 tool: .generateImage,
                 declaredPack: nil,
+                declaredProductionContract: nil,
                 bindingResolution: .absent
             ),
             execute: { _, _ in .ok("unexpected") }
@@ -489,6 +490,7 @@ struct CostGuardTests {
                 phase: nil,
                 tool: .generateImage,
                 declaredPack: nil,
+                declaredProductionContract: nil,
                 bindingResolution: .absent
             ),
             execute: { _, _ in
@@ -567,6 +569,7 @@ struct CostGuardTests {
                 phase: nil,
                 tool: .generateImage,
                 declaredPack: nil,
+                declaredProductionContract: nil,
                 bindingResolution: .absent
             ),
             execute: { _, _ in
@@ -623,6 +626,7 @@ struct CostGuardTests {
                 phase: nil,
                 tool: .generateImage,
                 declaredPack: nil,
+                declaredProductionContract: nil,
                 bindingResolution: .absent
             ),
             execute: { _, _ in
@@ -1231,6 +1235,7 @@ struct CostGuardTests {
                 phase: nil,
                 tool: .generateImage,
                 declaredPack: nil,
+                declaredProductionContract: nil,
                 bindingResolution: .absent
             ),
             cancel: { _ in cancellationCount += 1 },
@@ -1538,7 +1543,7 @@ struct CostGuardTests {
     @Test func gateApprovalBlocksSpendWithoutAddingOrReplacingACard() throws {
         let editor = EditorViewModel()
         let service = editor.agentService
-        _ = try service.requestGateApproval(GateApproval(phase: "brief"))
+        _ = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
         let selected = option(modelId: "m1", name: "Model One", provider: .fal)
         let approval = SpendApproval(
             id: "blocked-by-gate",
@@ -1628,7 +1633,7 @@ struct CostGuardTests {
         }
         #expect(service.pendingSpendApproval?.id == first.id)
         #expect(throws: ToolError.self) {
-            try service.requestGateApproval(GateApproval(phase: "brief"))
+            try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
         }
         #expect(service.pendingSpendApproval?.id == first.id)
         let dialog = AgentDialog(

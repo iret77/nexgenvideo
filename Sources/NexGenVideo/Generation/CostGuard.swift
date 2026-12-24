@@ -155,7 +155,7 @@ struct SpendPipelineScope: Equatable, Sendable {
         tool: ToolName,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding? = nil,
+        declaredProductionContract: HostProductionContractBinding?,
         bindingResolution: ProjectPluginSettings.BindingResolution
     ) {
         self.dataRoot = dataRoot

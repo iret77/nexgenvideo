@@ -1081,7 +1081,8 @@ struct WorkflowToolsTests {
         #expect(throws: PhaseArtifactFailure.self) { try rawGate(root) }
         let home = FrameInventory.projectHome(of: root)
         try await NativeGateWriter.approve(projectDir: home, phase: "bible", declaredPack: binding.id,
-            declaredBinding: binding, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
+            declaredBinding: binding,
+            declaredProductionContract: nil, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
         let after = try store.load(Gates.self, at: PipelineLayout.gatesFile)
         #expect(after.get("bible").approved)
         #expect(after.get("storyboard") == approved)
@@ -1126,7 +1127,7 @@ struct WorkflowToolsTests {
         try rawGate(root)
         let home = FrameInventory.projectHome(of: root)
         let readiness = await NativeGateWriter.controlReadiness(projectDir: home, phase: "storyboard",
-            declaredPack: binding.id, declaredBinding: binding, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
+            declaredPack: binding.id, declaredBinding: binding, declaredProductionContract: nil, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
         #expect(!readiness.approval.isReady)
         #expect(readiness.approval.blocker?.contains("planned_location_ids") == true)
         var proposal = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(board)) as? [String: Any])
@@ -1180,7 +1181,8 @@ struct WorkflowToolsTests {
         }
         try valid.write(to: canonical); try valid.write(to: version)
         try await NativeGateWriter.approve(projectDir: home, phase: "storyboard", declaredPack: binding.id,
-            declaredBinding: binding, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
+            declaredBinding: binding,
+            declaredProductionContract: nil, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
         #expect(try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile).get("storyboard").approved)
     }
 
@@ -1388,13 +1390,13 @@ struct WorkflowToolsTests {
             #expect(state.isError)
             #expect(h.editor.agentService.pendingGateApproval == nil)
             let readiness = await NativeGateWriter.controlReadiness(
-                projectDir: home, phase: phase, declaredPack: nil,
+                projectDir: home, phase: phase, declaredPack: nil, declaredProductionContract: nil,
                 executionCoordinator: h.editor.pipelinePhaseRunCoordinator
             ).approval
             #expect(!readiness.isReady)
             do {
                 try await NativeGateWriter.approve(
-                    projectDir: home, phase: phase, declaredPack: nil,
+                    projectDir: home, phase: phase, declaredPack: nil, declaredProductionContract: nil,
                     executionCoordinator: h.editor.pipelinePhaseRunCoordinator
                 )
                 Issue.record("Native approval accepted the non-current phase \(phase)")
@@ -1452,6 +1454,7 @@ struct WorkflowToolsTests {
             phase: "analysis",
             declaredPack: "musicvideo",
             declaredBinding: binding,
+            declaredProductionContract: nil,
             executionCoordinator: h.editor.pipelinePhaseRunCoordinator
         )
         #expect(!nativeReadiness.approval.isReady)
@@ -1470,6 +1473,7 @@ struct WorkflowToolsTests {
                 phase: "analysis",
                 declaredPack: "musicvideo",
                 declaredBinding: binding,
+                declaredProductionContract: nil,
                 executionCoordinator: h.editor.pipelinePhaseRunCoordinator
             )
             Issue.record("Native approval ignored its blocked readiness")
@@ -1521,6 +1525,7 @@ struct WorkflowToolsTests {
             phase: "analysis",
             declaredPack: "musicvideo",
             declaredBinding: binding,
+            declaredProductionContract: nil,
             executionCoordinator: h.editor.pipelinePhaseRunCoordinator
         ).approval
         #expect(ready.isReady)
@@ -1562,7 +1567,8 @@ struct WorkflowToolsTests {
             phase: "analysis",
             dataRoot: dataRoot,
             declaredPack: "musicvideo",
-            declaredBinding: binding
+            declaredBinding: binding,
+            declaredProductionContract: nil
         )
         let latch = PhaseRunnerLatch()
         async let phaseRun = h.editor.pipelinePhaseRunCoordinator.run(
@@ -1615,6 +1621,7 @@ struct WorkflowToolsTests {
             phase: "analysis",
             declaredPack: "musicvideo",
             declaredBinding: binding,
+            declaredProductionContract: nil,
             executionCoordinator: h.editor.pipelinePhaseRunCoordinator
         ).approval
         #expect(!nativeReadiness.isReady)
@@ -1635,6 +1642,7 @@ struct WorkflowToolsTests {
                 projectDir: FrameInventory.projectHome(of: dataRoot),
                 targetPhase: "project_init",
                 declaredPack: nil,
+                declaredProductionContract: nil,
                 executionCoordinator: h.editor.pipelinePhaseRunCoordinator
             )
             Issue.record("The native gate writer rewound an active phase")
@@ -1651,6 +1659,7 @@ struct WorkflowToolsTests {
             phase: "analysis",
             declaredPack: "musicvideo",
             declaredBinding: binding,
+            declaredProductionContract: nil,
             executionCoordinator: h.editor.pipelinePhaseRunCoordinator
         )
         #expect(settledReadiness.mutations.isReady)
@@ -1672,6 +1681,7 @@ struct WorkflowToolsTests {
             projectDir: FrameInventory.projectHome(of: dataRoot),
             phase: nil,
             declaredPack: nil,
+            declaredProductionContract: nil,
             executionCoordinator: h.editor.pipelinePhaseRunCoordinator
         )
 
@@ -1686,12 +1696,12 @@ struct WorkflowToolsTests {
         defer { try? FileManager.default.removeItem(at: cleanup) }
         let coordinator = h.editor.pipelinePhaseRunCoordinator, home = FrameInventory.projectHome(of: dataRoot)
         let id = try #require(coordinator.beginMutation(projectRoot: dataRoot, label: "Edit Shot Planning"))
-        let busy = await NativeGateWriter.controlReadiness(projectDir: home, phase: nil, declaredPack: nil,
+        let busy = await NativeGateWriter.controlReadiness(projectDir: home, phase: nil, declaredPack: nil, declaredProductionContract: nil,
             executionCoordinator: coordinator)
         #expect(busy.activeOperation == "Edit Shot Planning")
         #expect(PhaseControlReadiness(busy) == .busy("Edit Shot Planning"))
         coordinator.endMutation(projectRoot: dataRoot, id: id)
-        let settled = await NativeGateWriter.controlReadiness(projectDir: home, phase: nil, declaredPack: nil,
+        let settled = await NativeGateWriter.controlReadiness(projectDir: home, phase: nil, declaredPack: nil, declaredProductionContract: nil,
             executionCoordinator: coordinator)
         #expect(PhaseControlReadiness(settled) == .ready)
     }
@@ -1731,7 +1741,7 @@ struct WorkflowToolsTests {
         #expect(h.editor.agentService.pendingDialog?.title == "Existing story")
         let intakeReadiness = await NativeGateWriter.controlReadiness(
             projectDir: FrameInventory.projectHome(of: dataRoot), phase: "brief",
-            declaredPack: h.editor.declaredPluginName, declaredBinding: h.editor.declaredPluginBinding,
+            declaredPack: h.editor.declaredPluginName, declaredBinding: h.editor.declaredPluginBinding, declaredProductionContract: h.editor.declaredProductionContract,
             executionCoordinator: h.editor.pipelinePhaseRunCoordinator
         ).approval
         #expect(!intakeReadiness.isReady)
@@ -2578,6 +2588,7 @@ struct WorkflowToolsTests {
                 targetPhase: "project_init",
                 declaredPack: trusted.id,
                 declaredBinding: trusted,
+                declaredProductionContract: nil,
                 executionCoordinator: h.editor.pipelinePhaseRunCoordinator
             )
         }
@@ -2687,6 +2698,7 @@ struct WorkflowToolsTests {
                 projectDir: workingHome,
                 targetPhase: "project_init",
                 declaredPack: pack,
+                declaredProductionContract: nil,
                 executionCoordinator: h.editor.pipelinePhaseRunCoordinator
             )
         }
@@ -2696,6 +2708,7 @@ struct WorkflowToolsTests {
                 phase: "project_init",
                 state: .needsRevision,
                 declaredPack: pack,
+                declaredProductionContract: nil,
                 executionCoordinator: h.editor.pipelinePhaseRunCoordinator
             )
         }
@@ -2966,7 +2979,7 @@ struct WorkflowToolsTests {
 
         try saveBrief(conceptType: .performance)
         let performanceContext = try PipelineAgentHarness().runtimeContext(
-            dataRoot: dataRoot, declaredPack: "musicvideo", declaredBinding: binding)
+            dataRoot: dataRoot, declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
         #expect(performanceContext.currentPhase == "shot_planning")
         let performancePrompt = try #require(performanceContext.instructions)
         #expect(performancePrompt.contains("Core production profile: generative_film"))
@@ -2976,7 +2989,7 @@ struct WorkflowToolsTests {
 
         try saveBrief(conceptType: .narrative)
         let narrativeContext = try PipelineAgentHarness().runtimeContext(
-            dataRoot: dataRoot, declaredPack: "musicvideo", declaredBinding: binding)
+            dataRoot: dataRoot, declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
         #expect(narrativeContext.currentPhase == "shot_planning")
         let narrativePrompt = try #require(narrativeContext.instructions)
         #expect(narrativePrompt.contains("Core production profile: generative_film"))
@@ -2988,7 +3001,7 @@ struct WorkflowToolsTests {
             to: PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
         )
         #expect(throws: ToolError.self) {
-            _ = try PipelineAgentHarness().runtimeContext(dataRoot: dataRoot, declaredPack: "musicvideo", declaredBinding: binding).instructions
+            _ = try PipelineAgentHarness().runtimeContext(dataRoot: dataRoot, declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil).instructions
         }
     }
 
@@ -4292,7 +4305,7 @@ struct WorkflowToolsTests {
         let home = try #require(context.editor.workingRoot)
         let binding = try CurrentMusicvideoFixture.binding
         let readiness = await NativeGateWriter.controlReadiness(projectDir: home,
-            phase: "shotlist", declaredPack: "musicvideo", declaredBinding: binding,
+            phase: "shotlist", declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil,
             editor: context.editor, executionCoordinator: context.editor.pipelinePhaseRunCoordinator).approval
         #expect(readiness.isReady, "\(readiness.blocker ?? "")")
     }
@@ -4334,6 +4347,7 @@ struct WorkflowToolsTests {
             phase: "shotlist",
             declaredPack: project.binding?.id,
             declaredBinding: project.binding,
+            declaredProductionContract: nil,
             executionCoordinator: h.editor.pipelinePhaseRunCoordinator
         ).approval
         #expect(readiness.isReady, "\(readiness.blocker ?? "")")
@@ -5108,7 +5122,8 @@ struct WorkflowToolsTests {
                 data: lastFrameData
             ),
             expectedPublicationTransactionID: nil,
-            dataRoot: dataRoot
+            dataRoot: dataRoot,
+            declaredProductionContract: nil
         )
 
         let next = try await h.runOK(
@@ -6590,12 +6605,12 @@ extension WorkflowToolsTests {
         let first = try #require(options.first)
         let second = try #require(options.first(where: { $0.modelID != first.modelID }))
         _ = try PipelineProductionRouting.resolveAndWrite(shotID: "s001", dataRoot: root,
-            target: first.target, activation: activation, candidateProvider: candidates)
+            target: first.target, activation: activation, candidateProvider: candidates, declaredProductionContract: nil)
         let compiled = try await PromptCompiler.compile(intent: "A quiet empty stage remains still.",
             modelId: first.modelID, modality: .video, editor: h.editor, shotId: "s001",
             shot: try PromptCompiler.currentShotProjection(editor: h.editor, shotId: "s001"), modelCatalog: catalog)
         let selected = try PipelineProductionRouting.resolveAndWrite(shotID: "s001", dataRoot: root,
-            target: second.target, activation: activation, candidateProvider: candidates)
+            target: second.target, activation: activation, candidateProvider: candidates, declaredProductionContract: nil)
         await #expect(throws: (any Error).self) {
             _ = try await PromptCompiler.recompile(token: compiled.token, text: compiled.text,
                 for: second.modelID, editor: h.editor, modelCatalog: catalog)

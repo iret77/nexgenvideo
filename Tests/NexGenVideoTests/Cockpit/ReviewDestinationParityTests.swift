@@ -93,7 +93,7 @@ struct ReviewDestinationParityTests {
         #expect(row.destinationLabel == CockpitTab.storyboard.displayName)
         #expect(PipelineSurfaceRouting.reviewPaneTitle(for: "storyboard") == row.destinationLabel)
 
-        _ = try editor.agentService.requestGateApproval(GateApproval(phase: "storyboard", dataRoot: dataRoot))
+        _ = try editor.agentService.requestGateApproval(GateApproval(phase: "storyboard", dataRoot: dataRoot, declaredProductionContract: nil))
         let executor = ToolExecutor(editor: editor, enforceHardGates: false)
         let result = await executor.execute(name: "approve_gate", args: ["phase": "project_init"])
         let json = try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(result).utf8))

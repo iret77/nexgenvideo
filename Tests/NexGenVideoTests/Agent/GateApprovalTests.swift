@@ -12,7 +12,7 @@ struct GateApprovalTests {
 
     @Test("GateApproval carries the human phase label, not the raw id")
     func carriesHumanPhaseLabel() {
-        let approval = GateApproval(phase: "brief", notes: "looks good")
+        let approval = GateApproval(phase: "brief", notes: "looks good", declaredProductionContract: nil)
         #expect(approval.phase == "brief")
         #expect(approval.phaseLabel == PhaseDisplay.label("brief"))
         #expect(approval.phaseLabel == "Brief")
@@ -20,18 +20,18 @@ struct GateApprovalTests {
         #expect(approval.sourceToolName == ToolName.approveGate.rawValue)
 
         // A snake_case id resolves to its curated title, never leaking the raw key to the card.
-        #expect(GateApproval(phase: "production_design").phaseLabel == "Production Design")
+        #expect(GateApproval(phase: "production_design", declaredProductionContract: nil).phaseLabel == "Production Design")
     }
 
     @Test("gate approvals preserve the requesting tool for diagnostics")
     func preservesSourceTool() {
         let approval = GateApproval(
-            phase: "brief",
+            phase: "brief", declaredProductionContract: nil,
             sourceToolName: ToolName.setGateState.rawValue
         )
 
         #expect(approval.scoped(to: UUID()).sourceToolName == ToolName.setGateState.rawValue)
-        #expect(!approval.matchesRequest(GateApproval(phase: "brief")))
+        #expect(!approval.matchesRequest(GateApproval(phase: "brief", declaredProductionContract: nil)))
     }
 
     @Test("Only the approving states surface a user confirmation")
@@ -47,7 +47,8 @@ struct GateApprovalTests {
         let request = try PhaseReopenRequest(change: "Show the street from the doorway.",
                                              reason: "The audience needs to see where the singer is going.")
         let approval = GateApproval(phase: "storyboard", reopen: request,
-            action: .rewind(gatesSHA256: "unchanged", phases: ["storyboard", "shot_planning"]))
+            action: .rewind(gatesSHA256: "unchanged", phases: ["storyboard", "shot_planning"]),
+            declaredProductionContract: nil)
         let text = try #require(approval.scoped(to: UUID()).reopenSummary)
         #expect(text.contains("Show the street from the doorway."))
         #expect(text.contains("The audience needs to see where the singer is going."))
@@ -73,7 +74,7 @@ struct GateApprovalTests {
         let editor = EditorViewModel()
         let service = editor.agentService
 
-        let request = try service.requestGateApproval(GateApproval(phase: "brief"))
+        let request = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
         #expect(request.isNew)
         #expect(service.pendingGateApproval?.phase == "brief")
     }
@@ -83,8 +84,8 @@ struct GateApprovalTests {
         let editor = EditorViewModel()
         let service = editor.agentService
 
-        let first = try service.requestGateApproval(GateApproval(phase: "brief"))
-        let retry = try service.requestGateApproval(GateApproval(phase: "brief"))
+        let first = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
+        let retry = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
 
         #expect(retry.isNew == false)
         #expect(retry.matchesRequestedApproval)
@@ -97,8 +98,8 @@ struct GateApprovalTests {
         let editor = EditorViewModel()
         let service = editor.agentService
 
-        let first = try service.requestGateApproval(GateApproval(phase: "brief"))
-        let competing = try service.requestGateApproval(GateApproval(phase: "analysis"))
+        let first = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
+        let competing = try service.requestGateApproval(GateApproval(phase: "analysis", declaredProductionContract: nil))
 
         #expect(competing.isNew == false)
         #expect(competing.matchesRequestedApproval == false)
@@ -139,7 +140,7 @@ struct GateApprovalTests {
         try service.presentDialog(dialog)
 
         #expect(throws: ToolError.self) {
-            try service.requestGateApproval(GateApproval(phase: "brief"))
+            try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
         }
         #expect(service.pendingGateApproval == nil)
         #expect(service.pendingDialog?.id == dialog.id)
@@ -152,7 +153,7 @@ struct GateApprovalTests {
         let mutationID = try #require(service.beginNativeGateMutation())
 
         #expect(throws: ToolError.self) {
-            try service.requestGateApproval(GateApproval(phase: "brief"))
+            try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
         }
         let option = SpendOption(
             modelId: "model",
@@ -181,7 +182,7 @@ struct GateApprovalTests {
         }
 
         service.endNativeGateMutation(mutationID)
-        #expect(try service.requestGateApproval(GateApproval(phase: "brief")).isNew)
+        #expect(try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil)).isNew)
         #expect(service.beginNativeGateMutation() == nil)
     }
 
@@ -190,7 +191,7 @@ struct GateApprovalTests {
         let editor = EditorViewModel()
         let service = editor.agentService
 
-        _ = try service.requestGateApproval(GateApproval(phase: "brief"))
+        _ = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
         service.cancel()
 
         #expect(service.pendingGateApproval?.phase == "brief")
@@ -201,7 +202,7 @@ struct GateApprovalTests {
         let editor = EditorViewModel()
         let service = editor.agentService
 
-        _ = try service.requestGateApproval(GateApproval(phase: "brief"))
+        _ = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
         let result = await service.resolveGate(.declined, approvalID: service.pendingGateApproval?.id ?? "missing")
 
         #expect(result?.isError == false)
@@ -212,9 +213,9 @@ struct GateApprovalTests {
     func delayedDecisionKeepsReplacement(decision: GateDecision) async throws {
         let editor = EditorViewModel()
         let service = editor.agentService
-        let original = try service.requestGateApproval(GateApproval(phase: "brief")).approval
+        let original = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil)).approval
         _ = await service.resolveGate(.declined, approvalID: original.id)
-        let replacement = try service.requestGateApproval(GateApproval(phase: "analysis")).approval
+        let replacement = try service.requestGateApproval(GateApproval(phase: "analysis", declaredProductionContract: nil)).approval
         let result = await service.resolveGate(decision, approvalID: original.id)
         #expect(result == nil)
         #expect(service.pendingGateApproval?.id == replacement.id)
@@ -234,7 +235,7 @@ struct GateApprovalTests {
         )
 
         _ = try service.requestGateApproval(
-            GateApproval(phase: "brief"),
+            GateApproval(phase: "brief", declaredProductionContract: nil),
             origin: origin
         )
         _ = await service.resolveGate(.declined, approvalID: service.pendingGateApproval?.id ?? "missing")
@@ -253,7 +254,7 @@ struct GateApprovalTests {
         let editor = EditorViewModel()
         let service = editor.agentService
 
-        _ = try service.requestGateApproval(GateApproval(phase: "brief"))
+        _ = try service.requestGateApproval(GateApproval(phase: "brief", declaredProductionContract: nil))
         _ = await service.resolveGate(.declined, approvalID: service.pendingGateApproval?.id ?? "missing")
         await Task.yield()
 
@@ -272,7 +273,7 @@ struct GateApprovalTests {
         let externalSession = UUID()
 
         _ = try service.requestGateApproval(
-            GateApproval(phase: "brief"),
+            GateApproval(phase: "brief", declaredProductionContract: nil),
             origin: .externalMCP(sessionID: externalSession)
         )
         #expect(service.pendingGateApproval?.sessionId == nil)
@@ -280,7 +281,7 @@ struct GateApprovalTests {
         #expect(!service.messages.contains { $0.role == .user })
 
         _ = try service.requestGateApproval(
-            GateApproval(phase: "brief"),
+            GateApproval(phase: "brief", declaredProductionContract: nil),
             origin: .embeddedRuntime(
                 chatSessionID: unrelatedChat,
                 runtimeGenerationID: UUID()
@@ -446,7 +447,8 @@ struct GateApprovalTests {
         let liveRoot = try #require(h.editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
         let request = try service.requestGateApproval(GateApproval(
             phase: "project_init",
-            dataRoot: liveRoot
+            dataRoot: liveRoot,
+            declaredProductionContract: nil
         ))
         try FileManager.default.removeItem(at: liveRoot)
         let review = GateReviewModel()
@@ -480,7 +482,7 @@ struct GateApprovalTests {
             blocks: [.toolUse(id: "competing", name: "approve_gate", inputJSON: "{}")]
         )]
         _ = try service.requestGateApproval(
-            GateApproval(phase: "brief"),
+            GateApproval(phase: "brief", declaredProductionContract: nil),
             origin: origin
         )
 
@@ -547,7 +549,8 @@ struct GateApprovalTests {
         service.isStreaming = true
         _ = try service.requestGateApproval(GateApproval(
             phase: "project_init",
-            dataRoot: dataRoot
+            dataRoot: dataRoot,
+            declaredProductionContract: nil
         ), origin: .inAppChat(sessionID: try #require(service.currentSessionId)))
         service.isStreaming = false
 
@@ -635,7 +638,7 @@ struct GateApprovalTests {
         let origin = ToolCallOrigin.externalMCP(sessionID: UUID())
 
         _ = try h.editor.agentService.requestGateApproval(
-            GateApproval(phase: "brief"),
+            GateApproval(phase: "brief", declaredProductionContract: nil),
             origin: origin
         )
         _ = await h.editor.agentService.resolveGate(.declined, approvalID: h.editor.agentService.pendingGateApproval?.id ?? "missing")
@@ -667,7 +670,7 @@ struct GateApprovalTests {
         )
 
         _ = try h.editor.agentService.requestGateApproval(
-            GateApproval(phase: "brief"),
+            GateApproval(phase: "brief", declaredProductionContract: nil),
             origin: origin
         )
         _ = await h.editor.agentService.resolveGate(.declined, approvalID: h.editor.agentService.pendingGateApproval?.id ?? "missing")
@@ -702,7 +705,7 @@ struct GateApprovalTests {
         let origin = ToolCallOrigin.inAppChat(sessionID: chatID)
 
         _ = try service.requestGateApproval(
-            GateApproval(phase: "brief"),
+            GateApproval(phase: "brief", declaredProductionContract: nil),
             origin: origin
         )
         _ = await service.resolveGate(.declined, approvalID: service.pendingGateApproval?.id ?? "missing")
@@ -729,6 +732,7 @@ struct GateApprovalTests {
         let origin = ToolCallOrigin.externalMCP(sessionID: UUID())
         let approval = GateApproval(phase: "storyboard", reopen: try PhaseReopenRequest(change: "Widen the opening shot.", reason: "The doorway is out of frame."),
             action: .rewind(gatesSHA256: "unchanged", phases: ["storyboard", "bible"]),
+            declaredProductionContract: nil,
             sourceToolName: ToolName.rewind.rawValue)
         let first = try service.requestGateApproval(approval, origin: origin)
         #expect(service.toolCallBlockReason(tool: .rewind,
@@ -953,7 +957,7 @@ struct GateApprovalTests {
         h.editor.onPipelineChanged = {
             observedCommit = service.gateApprovalIsWriting
             service.loadSessions(from: nil)
-            do { _ = try service.requestGateApproval(GateApproval(phase: "analysis")) }
+            do { _ = try service.requestGateApproval(GateApproval(phase: "analysis", declaredProductionContract: nil)) }
             catch is ToolError { replacementBlocked = true }
             catch { Issue.record("Unexpected replacement refusal: \(error)") }
         }
@@ -963,7 +967,7 @@ struct GateApprovalTests {
         #expect(observedCommit)
         #expect(replacementBlocked)
         #expect(!service.gateApprovalIsWriting)
-        let replacement = try service.requestGateApproval(GateApproval(phase: "analysis")).approval
+        let replacement = try service.requestGateApproval(GateApproval(phase: "analysis", declaredProductionContract: nil)).approval
         #expect(service.pendingGateApproval?.id == replacement.id)
         #expect(service.gateApprovalError == nil)
     }
