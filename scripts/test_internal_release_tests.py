@@ -55,6 +55,9 @@ class InternalReleaseTests(unittest.TestCase):
             self.assertEqual(internal.dispatch(request, True), (200, TEST_RUN))
         consumer = dict(request, internal_tests_only='false', internal_release_tests_run_id=str(TEST_RUN))
         self.assertEqual(internal.dispatch(consumer, False), (200, TEST_RUN))
+        self.assertEqual(internal.dispatch(dict(consumer, verified_ui_run_ids='51611634706'), False), (200, TEST_RUN))
+        with patch.dict(os.environ, GITHUB_RUN_ID=str(TEST_RUN)), self.assertRaises(ValueError):
+            internal.dispatch(dict(request, verified_ui_run_ids='51611634706'), True)
         for change in (dict(internal_tests_only='true'), dict(internal_image_only='false'), dict(dry_run='false'),
                        dict(artifact_only='false'), dict(internal_release_tests_run_id='0'), dict(signed_build_run_id='5'),
                        dict(completed_engine_tests_run_id='5'), dict(verified_pr_run_id=''), dict(compiler_checkpoint_run_id='5')):

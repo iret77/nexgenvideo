@@ -30,6 +30,9 @@ def dispatch(inputs, producing):
     require(selector == '' if producing else re.fullmatch('[1-9][0-9]*', selector),
             'Select either the original tests or their verified result')
     allowed = set(expected) | {'version', 'verified_pr_run_id', 'internal_release_tests_run_id'}
+    if not producing:
+        # The image that reuses the tests is gated on its UI runs; the tests-only producer never names them.
+        allowed.add('verified_ui_run_ids')
     baseline = inputs.get('internal_test_baseline_id', '')
     if baseline:
         require(producing and re.fullmatch('[1-9][0-9]*', baseline),

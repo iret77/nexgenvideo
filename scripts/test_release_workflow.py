@@ -567,8 +567,10 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         steps = self.workflow()['jobs']['release-gate']['steps']
         validate = next(step['run'] for step in steps if step.get('name') == 'Validate release input')
         inputs = dict(REL_VERSION=APP_VERSION, INTERNAL_IMAGE_ONLY='true', ARTIFACT_ONLY='true', DRY_RUN='true',
-                      DEFER_PRIVATE_AUDIO='false', VERIFIED_PR_RUN='123', GITHUB_REF_NAME='iret77/rc-delivery-base-795')
+                      DEFER_PRIVATE_AUDIO='false', VERIFIED_PR_RUN='123', GITHUB_REF_NAME='iret77/rc-delivery-base-795',
+                      VERIFIED_UI_RUNS='51611634706, 51394702681')
         for change in ({}, {'ARTIFACT_ONLY': 'false'}, {'DRY_RUN': 'false'}, {'VERIFIED_PR_RUN': ''},
+                       {'VERIFIED_UI_RUNS': ''}, {'VERIFIED_UI_RUNS': ' , '},
                        {'DEFER_PRIVATE_AUDIO': 'true'}, {'GITHUB_REF_NAME': 'main'}, {'COMPILED_APP_TARGETS': '{}'},
                        {'RETAINED_PRODUCT_SOURCE': 'old'}, {'RELEASE_TEST_RUN': '124'}, {'RELEASE_ENGINE_RUN': '125'}):
             with self.subTest(change=change):
@@ -576,11 +578,35 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                                         capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode == 0, not change, result.stdout + result.stderr)
 
+    def test_ui_run_ids_belong_only_to_an_internal_image(self):
+        steps = self.workflow()['jobs']['release-gate']['steps']
+        validate = next(step['run'] for step in steps if step.get('name') == 'Validate release input')
+        inputs = dict(REL_VERSION=APP_VERSION, INTERNAL_IMAGE_ONLY='false', ARTIFACT_ONLY='true', DRY_RUN='true',
+                      DEFER_PRIVATE_AUDIO='false')
+        for change, accepted in (({}, True), ({'VERIFIED_UI_RUNS': '51611634706'}, False)):
+            with self.subTest(change=change):
+                result = subprocess.run(['bash', '-c', validate], env={**os.environ, **inputs, **change},
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+
+    def test_the_image_ui_gate_runs_before_every_build_step(self):
+        workflow = self.workflow()
+        self.assertNotIn('override', ' '.join(workflow[True]['workflow_dispatch']['inputs']).lower())
+        steps = workflow['jobs']['release-gate']['steps']
+        names = [step.get('name') or step.get('uses', '') for step in steps]
+        gate = names.index("Require green Workspace UI Acceptance sections on the candidate's product sources")
+        self.assertEqual(steps[gate]['if'], 'inputs.internal_image_only')
+        self.assertIn('scripts/image_ui_gate.py', steps[gate]['run'])
+        self.assertIn('verified_ui_run_ids', steps[gate]['env']['VERIFIED_UI_RUNS'])
+        checkout = next(index for index, name in enumerate(names) if name.startswith('actions/checkout'))
+        before = [name for name in names[checkout + 1:gate] if name != './.github/actions/setup-macos-source']
+        self.assertEqual(before, [])
+
     def test_compiler_checkpoint_cannot_replace_signed_inputs_or_select_other_runs(self):
         steps = self.workflow()['jobs']['release-gate']['steps']
         validate = next(step['run'] for step in steps if step.get('name') == 'Validate release input')
         inputs = dict(REL_VERSION='1.8.0', INTERNAL_IMAGE_ONLY='true', ARTIFACT_ONLY='true', DRY_RUN='true',
-                      VERIFIED_PR_RUN='123', GITHUB_REF_NAME='iret77/rc-delivery-base-795',
+                      VERIFIED_PR_RUN='123', GITHUB_REF_NAME='iret77/rc-delivery-base-795', VERIFIED_UI_RUNS='51611634706',
                       COMPILER_CHECKPOINT_RUN='45207102608', DEFER_PRIVATE_AUDIO='false')
         for change in ({}, {'COMPILER_CHECKPOINT_RUN': '1'}, {'INTERNAL_IMAGE_ONLY': 'false'},
                        {'SIGNED_BUILD_RUN': '9'}, {'NOTARY_PROGRESS_RUN': '9'}, {'RELEASE_TEST_RUN': '9'}):
