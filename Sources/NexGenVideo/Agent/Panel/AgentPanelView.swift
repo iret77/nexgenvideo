@@ -346,8 +346,10 @@ struct AgentPanelView: View {
     private func openProduction() {
         let phase: String?
         switch surfaceState.dockOwner {
-        case .gateApproval, .spendApproval:
+        case .gateApproval:
             phase = decisionPhase
+        case .spendApproval:
+            phase = editor.generationBatchCoordinator.pending?.resultSurfacePhase ?? service.pendingSpendResultPhase
         default:
             phase = editor.projectState?.nextPhaseName
         }
@@ -1463,7 +1465,7 @@ struct AgentPanelView: View {
                     error: service.spendApprovalError,
                     isWorking: service.spendApprovalIsRunning,
                     onApprove: { option in
-                        if let phase = service.pendingSpendPhase { editor.revealReviewSurface(for: phase) }
+                        if let phase = service.pendingSpendResultPhase { editor.revealReviewSurface(for: phase) }
                         Task { await service.approveSpend(option) }
                     },
                     onDecline: { service.declineSpend() },
@@ -1471,7 +1473,7 @@ struct AgentPanelView: View {
                     onPrepare: { service.prepareSpendOption($0) },
                     approvalPhase: service.pendingSpendPhase,
                     onApproveAll: { option in
-                        if let phase = service.pendingSpendPhase { editor.revealReviewSurface(for: phase) }
+                        if let phase = service.pendingSpendResultPhase { editor.revealReviewSurface(for: phase) }
                         Task { await service.approveSpendForPhase(option) }
                     }
                 )

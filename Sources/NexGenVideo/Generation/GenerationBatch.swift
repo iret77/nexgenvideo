@@ -79,6 +79,20 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// The Production phase whose page shows a generation's results: Storyboard sketches are requested in Shot List but land on the Storyboard.
+enum GenerationResultSurface {
+    static func phase(requestPhase: String?, storyboardSketch: Bool) -> String? {
+        storyboardSketch ? "storyboard" : requestPhase
+    }
+}
+
+extension GenerationBatch {
+    var resultSurfacePhase: String? {
+        GenerationResultSurface.phase(requestPhase: payload.phase,
+            storyboardSketch: payload.items.allSatisfy { $0.package.payload.generationInput.storyboardCompileReceipt != nil })
+    }
+}
+
 enum GenerationBatchApproval: Sendable, Equatable {
     case verifiedPrices
     case acceptUnknownPrices
