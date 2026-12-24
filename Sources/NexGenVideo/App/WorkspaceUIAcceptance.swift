@@ -3489,6 +3489,9 @@ extension WorkspaceUIAcceptance {
                     artifactFingerprint: .init(path: path, sha256: FileDigest.sha256(of: root.appendingPathComponent(path)),
                         lineageSHA256: FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile)), phase: phase)))
             }
+            try await require({ probeText(identifier: "script.scene.actions.red", in: window) == "collapsed" },
+                "Script did not keep the scene actions collapsed.")
+            try await activate("script.scene.actions.red")
             try await require({ probeText(identifier: "script.event.event-red", in: window) == ProductionPlanningAcceptanceFixture.actions[0] },
                 "Script did not show the canonical event text.")
             try await activate("script.scene.edit.red")

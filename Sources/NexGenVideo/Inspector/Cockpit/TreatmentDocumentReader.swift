@@ -162,7 +162,7 @@ struct TreatmentSummary: Equatable {
         return Self(premise: nonEmpty(TreatmentDisplayText.clean(treatment.premise)), rows: rows, look: look.flatMap(nonEmpty))
     }
 
-    private static func headingBlock(for section: AnalysisSurfaceData.Section, in blocks: [ArtifactDocumentBlock],
+    static func headingBlock(for section: AnalysisSurfaceData.Section, in blocks: [ArtifactDocumentBlock],
                                      sections: [AnalysisSurfaceData.Section]) -> Int? {
         guard let label = section.label else { return nil }
         let same: (String) -> Bool = { $0.localizedCaseInsensitiveCompare(label) == .orderedSame }
@@ -197,8 +197,31 @@ enum TreatmentDisplayText {
         "non-canon", "not yet canon", "tbd", "todo", "placeholder", "unconfirmed", "draft", "to be confirmed",
         "open point", "open question"]
     private static let parenthetical = try? NSRegularExpression(pattern: #"[ \t]*[(\[]([^()\[\]\n]{1,48})[)\]]"#)
+    private static let roleWords: Set<String> = ["director", "directors", "director's", "agent", "agent's", "internal",
+        "note", "notes", "assumed", "assumption", "proposal", "todo", "tbd", "draft", "placeholder"]
+    private static let roleLabel = try? NSRegularExpression(
+        pattern: #"(?m)^([ \t]*(?:[-*+>][ \t]+|\d+[.)][ \t]+)?)(?:\*\*|__)?([A-Z][A-Z'’ ]{0,30}[A-Z])(?:\*\*|__)?:(?:\*\*|__)?[ \t]*"#)
 
     static func clean(_ text: String) -> String {
+        stripParentheticals(text)
+    }
+
+    /// Removes a leading upper-case agent label such as "DIRECTOR:" or "AGENT NOTE:" from each line. Only for design
+    /// texts: in story texts the same shape is a character cue.
+    static func withoutRoleLabels(_ text: String) -> String {
+        guard let roleLabel else { return text }
+        var result = text
+        for match in roleLabel.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            guard let whole = Range(match.range, in: result), let prefix = Range(match.range(at: 1), in: result),
+                  let label = Range(match.range(at: 2), in: result) else { continue }
+            let words = result[label].replacingOccurrences(of: "’", with: "'").lowercased().split(separator: " ")
+            guard !words.isEmpty, words.allSatisfy({ roleWords.contains(String($0)) }) else { continue }
+            result.replaceSubrange(whole, with: String(result[prefix]))
+        }
+        return result
+    }
+
+    private static func stripParentheticals(_ text: String) -> String {
         guard let parenthetical else { return text }
         var result = text
         let matches = parenthetical.matches(in: text, range: NSRange(text.startIndex..., in: text))

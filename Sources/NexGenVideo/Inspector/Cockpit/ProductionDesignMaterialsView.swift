@@ -8,21 +8,15 @@ struct ProductionDesignMaterialsView: View {
     @State private var failure: String?
     @State private var loading = false
     @State private var generation = 0
-    @State private var preview: Reference?
     @State private var snapshotHome: URL?
-
-    private struct Reference: Identifiable, Sendable {
-        let id: String
-        let title: String
-        let note: String
-        let image: CGImage
-        let url: URL
-        let sha256: String
-    }
+    @State private var fullDesignExpanded = false
 
     private struct Snapshot: Sendable {
-        let design: ProductionDesign
-        let references: [Reference]
+        let summary: ProductionDesignSummary
+        let analysis: AnalysisSurfaceData?
+        let source: URL?
+        var waveform: [Float]?
+        let images: [ProductionImage]
     }
 
     var body: some View {
@@ -33,29 +27,9 @@ struct ProductionDesignMaterialsView: View {
                     Text(failure).foregroundStyle(AppTheme.Status.errorColor)
                     Button("Reload Production Design") { Task { await load() } }.buttonStyle(InlineActionButtonStyle())
                 } else if let snapshot {
-                    Text(snapshot.design.visualMedium.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
-                        .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
-                    if !snapshot.design.visualMediumNotes.isEmpty { ArtifactDocumentView(text: snapshot.design.visualMediumNotes) }
-                    ForEach(snapshot.references) { reference in
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                            Text(reference.title).fontWeight(AppTheme.FontWeight.semibold)
-                            Button { preview = reference } label: {
-                                Image(reference.image, scale: 1, label: Text(reference.title)).resizable().aspectRatio(contentMode: .fit)
-                                    .scrollViewportFittedHeight(AppTheme.Layout.inputPreviewMaxHeight)
-                            }.buttonStyle(.plain).accessibilityLabel("Open \(reference.title)")
-                            if !reference.note.isEmpty { ArtifactDocumentView(text: reference.note) }
-                        }
-                    }
-                    if !snapshot.design.colorScript.isEmpty {
-                        Text("Color script").fontWeight(AppTheme.FontWeight.semibold)
-                        ForEach(snapshot.design.colorScript.keys.sorted(), id: \.self) { section in
-                            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                                Text(section).foregroundStyle(AppTheme.Text.secondaryColor)
-                                ArtifactDocumentView(text: snapshot.design.colorScript[section] ?? "")
-                            }
-                        }
-                    }
-                    if let notes = snapshot.design.notes, !notes.isEmpty { ArtifactDocumentView(text: notes) }
+                    ProductionDesignSummaryView(summary: snapshot.summary, analysis: snapshot.analysis,
+                                                waveform: snapshot.waveform, images: snapshot.images,
+                                                expanded: $fullDesignExpanded)
                     ProductionStyleReviewView()
                 } else if let work = editor.phaseWork(for: "production_design") {
                     PhaseWorkingView(work: work)
@@ -67,56 +41,251 @@ struct ProductionDesignMaterialsView: View {
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
-        .sheet(item: $preview) { reference in
-            ProductionImageInspectionView(url: reference.url, sha256: reference.sha256, title: reference.title)
-        }
     }
 
     private func load() async {
         generation += 1
         let token = generation, home = editor.workingRoot
         loading = true; failure = nil
-        if snapshotHome != home { snapshot = nil; preview = nil }
+        if snapshotHome != home { snapshot = nil; fullDesignExpanded = false }
         defer { if token == generation { loading = false } }
         guard let home, let root = DataRootResolver.dataRoot(of: home) else {
-            snapshot = nil; preview = nil
+            snapshot = nil
             failure = home == nil ? nil : "The project data is unavailable. Reopen the project before reviewing its design."
             return
         }
         do {
             _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
-            let value = try await Task.detached(priority: .userInitiated) {
+            var value = try await Task.detached(priority: .userInitiated) {
                 guard FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineLayout.productionDesignFile).path) else { return Snapshot?.none }
                 let designURL = try ProjectLocalFile.resolve(PipelineLayout.productionDesignFile, dataRoot: root)
                 let design = try YAMLCoding.decode(ProductionDesign.self, from: designURL)
-                let files = design.refs.enumerated().map { ("Reference \($0.offset + 1)", $0.element.path, $0.element.note) }
-                    + (design.lightingAnchor.isEmpty ? [] : [("Lighting anchor", design.lightingAnchor, "")])
-                let references = try files.enumerated().map { index, file -> Reference in
-                    let url = try ProjectLocalFile.resolve(file.1, dataRoot: root)
-                    let bytes = try Data(contentsOf: url)
+                let files = design.refs.enumerated().map { ("Reference \($0.offset + 1)", $0.element.path) }
+                    + (design.lightingAnchor.isEmpty ? [] : [("Lighting anchor", design.lightingAnchor)])
+                let images = try files.enumerated().map { index, file -> ProductionImage in
+                    let bytes = try Data(contentsOf: ProjectLocalFile.resolve(file.1, dataRoot: root))
                     guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-                          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                          CGImageSourceCreateThumbnailAtIndex(source, 0, [
                             kCGImageSourceCreateThumbnailFromImageAlways: true,
-                            kCGImageSourceCreateThumbnailWithTransform: true,
-                            kCGImageSourceShouldCacheImmediately: true,
-                            kCGImageSourceThumbnailMaxPixelSize: 1280,
-                          ] as CFDictionary) else { throw ToolError("A Production Design image cannot be decoded. Replace it before visual review.") }
-                    return Reference(id: String(index), title: file.0, note: file.2, image: image, url: url,
-                        sha256: FileDigest.sha256(of: bytes))
+                            kCGImageSourceThumbnailMaxPixelSize: 256,
+                          ] as CFDictionary) != nil else { throw ToolError("A Production Design image cannot be decoded. Replace it before visual review.") }
+                    return ProductionImage(id: "production-design.\(index)", home: home, root: root, path: file.1,
+                                           title: file.0, group: "production_design", sha256: FileDigest.sha256(of: bytes))
                 }
-                return Snapshot(design: design, references: references)
+                let verified = TreatmentDocumentReader.verifiedAnalysis(dataRoot: root)
+                return Snapshot(summary: ProductionDesignSummary.make(design: design, sections: verified?.analysis.sections ?? []),
+                                analysis: verified?.analysis, source: verified?.source, waveform: nil, images: images)
             }.value
+            if let analysis = value?.analysis, let source = value?.source {
+                value?.waveform = await MediaVisualCache.loadOrGenerateWaveform(url: source, expectedSourceSHA256: analysis.songSHA256)
+            }
             guard token == generation, editor.workingRoot == home, !Task.isCancelled else { return }
             snapshot = value
             snapshotHome = home
-            if let preview {
-                self.preview = value?.references.first(where: { $0.url == preview.url && $0.sha256 == preview.sha256 })
-            }
         } catch {
             guard token == generation, editor.workingRoot == home, !Task.isCancelled else { return }
-            snapshot = nil; preview = nil; failure = error.localizedDescription
+            snapshot = nil; failure = error.localizedDescription
         }
+    }
+}
+
+/// The Production Design "Design" view: medium and look, song spine with one color line per section,
+/// the reference images beside it and the full texts behind "Full design".
+struct ProductionDesignSummaryView: View {
+    let summary: ProductionDesignSummary
+    let analysis: AnalysisSurfaceData?
+    let waveform: [Float]?
+    let images: [ProductionImage]
+    @Binding var expanded: Bool
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                Text(summary.medium)
+                    .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+                    .reviewAcceptanceProbe("production-design.medium", text: summary.medium)
+                if let look = summary.look {
+                    Text(look)
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Text.primaryColor)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
+                        .reviewAcceptanceProbe("production-design.look", text: look)
+                }
+            }
+            columns
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    @ViewBuilder
+    private var columns: some View {
+        let side = AppTheme.ComponentSize.treatmentMediaColumnWidth
+        if width >= side + AppTheme.Spacing.xl + AppTheme.ComponentSize.treatmentStoryColumnMinWidth {
+            HStack(alignment: .top, spacing: AppTheme.Spacing.xl) {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                    songAndColor
+                    fullDesign
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                references.frame(width: side, alignment: .leading)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                songAndColor
+                references
+                fullDesign
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var songAndColor: some View {
+        if let analysis, SongSpineView.shows(analysis) {
+            SongSpineView(analysis: analysis, waveform: waveform, probe: "production-design.spine")
+        }
+        if summary.rows.contains(where: { $0.line != nil }) {
+            InspectorSection("Color script") {
+                StructureHierarchyList(
+                    sections: summary.rows.map {
+                        AnalysisSurfaceData.HierarchySection(id: $0.section.index, section: $0.section, segments: [])
+                    },
+                    beatLines: Dictionary(summary.rows.map { ($0.section.index, $0.line ?? "") }, uniquingKeysWith: { first, _ in first }),
+                    probePrefix: "production-design.color")
+            }
+        }
+    }
+
+    private var references: some View {
+        InspectorSection("References") {
+            if images.isEmpty {
+                Text("No reference images in the design yet.")
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe("production-design.references.empty")
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.md, alignment: .top), count: 3),
+                          alignment: .leading, spacing: AppTheme.Spacing.md) {
+                    ForEach(images) { image in
+                        ProductionImageThumbnail(image: image, images: images, backLabel: "Production Design",
+                                                 probe: "production-design.image." + image.id, fitsColumn: true, showsLabel: false)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var fullDesign: some View {
+        if !summary.document.isEmpty {
+            DisclosureSection("Full design", probe: "production-design.full", isExpanded: $expanded) {
+                ArtifactDocumentView(text: summary.document, probePrefix: "production-design.document",
+                                     stripsInternalMarkers: true)
+                    .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// The scannable front of the Production Design: medium, one sentence of look and each song section's whole
+/// color-script entry as one line (entries open with a short time-of-day sentence).
+struct ProductionDesignSummary: Equatable, Sendable {
+    struct Row: Equatable, Sendable, Identifiable {
+        let section: AnalysisSurfaceData.Section
+        let line: String?
+        var id: Int { section.index }
+    }
+
+    let medium: String
+    let look: String?
+    let rows: [Row]
+    /// Style description, the whole color script in song order, reference notes and notes, markers removed.
+    let document: String
+
+    static func make(design: ProductionDesign, sections: [AnalysisSurfaceData.Section]) -> Self {
+        let song = sections
+            .filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start }
+            .sorted { ($0.start, $0.index) < ($1.start, $1.index) }
+        let keys = colorScriptKeys(Array(design.colorScript.keys), sections: song)
+        let rows = song.map { section in
+            Row(section: section, line: keys[section.index].flatMap { design.colorScript[$0] }
+                .flatMap { entry in
+                    let line = TreatmentDisplayText.plain(TreatmentDisplayText.withoutRoleLabels(entry))
+                    return line.isEmpty ? nil : line
+                })
+        }
+        var ordered: [String] = []
+        for section in song { if let key = keys[section.index], !ordered.contains(key) { ordered.append(key) } }
+        ordered += design.colorScript.keys.filter { !ordered.contains($0) }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+
+        func label(_ key: String) -> String {
+            let matched = song.filter { keys[$0.index] == key }
+            let unique = matched.count == 1 && song.filter { $0.label == matched[0].label }.count == 1
+            let text = unique ? (matched[0].label ?? key) : key.replacingOccurrences(of: "_", with: " ")
+            let plain = text.replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespaces)
+            return plain.prefix(1).uppercased() + plain.dropFirst()
+        }
+        var parts: [String] = []
+        let style = cleaned(design.visualMediumNotes)
+        if !style.isEmpty { parts.append("## Style\n\n" + style) }
+        let colors = ordered.compactMap { key -> String? in
+            let value = oneLine(design.colorScript[key] ?? "")
+            return value.isEmpty ? nil : "**\(label(key)):** \(value)"
+        }
+        if !colors.isEmpty { parts.append("## Color script\n\n" + colors.joined(separator: "\n")) }
+        let notes = design.refs.enumerated().compactMap { index, reference -> String? in
+            let value = oneLine(reference.note)
+            return value.isEmpty ? nil : "**Reference \(index + 1):** \(value)"
+        }
+        if !notes.isEmpty { parts.append("## References\n\n" + notes.joined(separator: "\n")) }
+        let general = cleaned(design.notes ?? "")
+        if !general.isEmpty { parts.append("## Notes\n\n" + general) }
+
+        return Self(medium: design.visualMedium.rawValue.replacingOccurrences(of: "_", with: " ").capitalized,
+                    look: TreatmentDisplayText.firstSentence(TreatmentDisplayText.withoutRoleLabels(design.visualMediumNotes)),
+                    rows: rows, document: parts.joined(separator: "\n\n"))
+    }
+
+    /// The color-script key for each song section index: the section's label, with its occurrence number when the
+    /// label repeats ("chorus_2"), matched case-, space- and underscore-insensitively.
+    static func colorScriptKeys(_ keys: [String], sections: [AnalysisSurfaceData.Section]) -> [Int: String] {
+        var byName: [String: String] = [:]
+        for key in keys.sorted() {
+            let name = normalized(key)
+            if !name.isEmpty, byName[name] == nil { byName[name] = key }
+        }
+        let names = sections.map { $0.label.map(normalized) ?? "" }
+        var seen: [String: Int] = [:]
+        var result: [Int: String] = [:]
+        for (section, name) in zip(sections, names) where !name.isEmpty {
+            let occurrence = (seen[name] ?? 0) + 1
+            seen[name] = occurrence
+            let numbered = "\(name) \(occurrence)"
+            let candidates = names.filter { $0 == name }.count > 1 ? [numbered, name] : [name, numbered]
+            if let key = candidates.lazy.compactMap({ byName[$0] }).first { result[section.index] = key }
+        }
+        return result
+    }
+
+    private static func normalized(_ value: String) -> String {
+        let words = value.lowercased().replacingOccurrences(of: #"[_\-]+"#, with: " ", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return words.replacingOccurrences(of: #"([^\d\s])(\d+)$"#, with: "$1 $2", options: .regularExpression)
+    }
+
+    private static func cleaned(_ text: String) -> String {
+        TreatmentDisplayText.clean(TreatmentDisplayText.withoutRoleLabels(text)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func oneLine(_ text: String) -> String {
+        cleaned(text).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
     }
 }
 

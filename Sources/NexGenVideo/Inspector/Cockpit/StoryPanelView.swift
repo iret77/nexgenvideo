@@ -586,7 +586,6 @@ struct TreatmentSummaryView: View {
     let materials: TreatmentMaterials
     let cast: [ProductionImage]
     @Binding var expandedVersion: Int?
-    @Environment(\.interfaceScale) private var interfaceScale
     @State private var treatmentWidth: CGFloat = 0
 
     var body: some View {
@@ -606,8 +605,8 @@ struct TreatmentSummaryView: View {
                     .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
                     .reviewAcceptanceProbe("treatment.premise", text: premise)
             }
-            if let analysis = materials.analysis, analysis.durationS.isFinite, analysis.durationS > 0 {
-                songSpine(analysis)
+            if let analysis = materials.analysis, SongSpineView.shows(analysis) {
+                SongSpineView(analysis: analysis, waveform: materials.waveform, probe: "treatment.spine")
             }
             treatmentColumns(data, summary: summary, cast: cast)
         }
@@ -637,27 +636,6 @@ struct TreatmentSummaryView: View {
                 fullTreatment(data)
             }
         }
-    }
-
-    private func songSpine(_ analysis: AnalysisSurfaceData) -> some View {
-        let rulerHeight = AppTheme.Layout.rulerHeight * interfaceScale
-        return VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            GeometryReader { geometry in
-                AnalysisTimeRuler(scale: AnalysisTimelineScale(duration: analysis.durationS,
-                    viewportWidth: geometry.size.width, zoom: 1), height: rulerHeight)
-            }
-            .frame(height: rulerHeight)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                BeatTimeline(duration: analysis.durationS, beats: [], downbeats: [], sections: analysis.sections,
-                             showsBeats: false)
-                if let waveform = materials.waveform, !waveform.isEmpty,
-                   waveform.allSatisfy({ $0.isFinite && (0...1).contains($0) }) {
-                    AnalysisWaveformTimeline(samples: waveform, showsCaption: false)
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .reviewAcceptanceProbe("treatment.spine", text: analysis.sections.compactMap(\.label).joined(separator: "\n"))
     }
 
     @ViewBuilder
