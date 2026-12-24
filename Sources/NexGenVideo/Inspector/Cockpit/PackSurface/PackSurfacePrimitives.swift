@@ -336,6 +336,8 @@ struct StructureHierarchyList: View {
 struct StructureSectionLabel: View {
     let section: AnalysisSurfaceData.Section
     var showsSource = false
+    /// Acceptance probe on the rendered range, reporting exactly the shown text.
+    var rangeProbe: String? = nil
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.smMd) {
@@ -351,9 +353,13 @@ struct StructureSectionLabel: View {
                     .foregroundStyle(AppTheme.Text.tertiaryColor)
             }
             Spacer(minLength: AppTheme.Spacing.sm)
-            Text("\(PackSurfaceFormat.measuredTimecode(section.start)) – \(PackSurfaceFormat.measuredTimecode(section.end))")
+            let range = "\(PackSurfaceFormat.measuredTimecode(section.start)) – \(PackSurfaceFormat.measuredTimecode(section.end))"
+            Text(range)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .monospacedDigit()
+                .background {
+                    if let rangeProbe { ReviewAcceptanceProbe(identifier: rangeProbe, state: nil, text: range) }
+                }
         }
     }
 }

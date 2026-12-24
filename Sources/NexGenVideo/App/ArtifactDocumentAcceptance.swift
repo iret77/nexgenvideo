@@ -66,7 +66,7 @@ enum ArtifactDocumentAcceptance {
             try await driver.reveal("treatment.document.block.12", in: window)
             try driver.visible(["treatment.document.block.12"], in: window)
             try driver.capture("full-document-ending", target: window)
-            let expectedTimes = ["4": "0:00–0:06 · Red circle", "7": "0:06–0:12 · Blue square"]
+            let expectedTimes = ["4": "0:00.00 – 0:06.00", "7": "0:06.00 – 0:12.00"]
             for id in expectedTimes.keys.sorted() {
                 let probe = "treatment.document.time." + id
                 try await driver.reveal(probe, in: window)

@@ -59,7 +59,7 @@ def validate(directory, expected_scale):
     require(analysis["song_sha256"] == hashlib.sha256(read(directory, "track.wav")).hexdigest(), "Audio section source changed")
     require([(section["label"], section["start"], section["end"]) for section in analysis["sections"]]
             == [("Red circle", 0, 6), ("Blue square", 6, 12), ("Final note", 12, 16)]
-            and result["shownTimes"] == {"4": "0:00–0:06 · Red circle", "7": "0:06–0:12 · Blue square"}
+            and result["shownTimes"] == {"4": "0:00.00 – 0:06.00", "7": "0:06.00 – 0:12.00"}
             and {"treatment.document.time.4", "treatment.document.time.7"} <= visible,
             "Unproven or missing song-section time chips")
     images = result["native"]["screenshots"]
