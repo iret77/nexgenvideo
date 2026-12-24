@@ -78,7 +78,12 @@ def record_crash(output, pid, started):
 BATCH_LIMIT_SECONDS = 300
 
 
-def timeout_for(case):
+SECTION_TIMEOUT_SECONDS = 600
+
+
+def timeout_for(case, section=None):
+    if section is not None:
+        return SECTION_TIMEOUT_SECONDS
     # The idle limit stops a stalled film review; the total only bounds a run that keeps producing evidence.
     if case in {'filmreview', 'corefilmreview'}:
         return 2400
@@ -187,7 +192,7 @@ def run_case(executable, output, case, scale, section=None):
                     atomic_json(result_path, result)
                     try:
                         idle = IDLE_LIMITS.get(case)
-                        code = wait_for_native(process, client, timeout_for(case), idle=idle,
+                        code = wait_for_native(process, client, timeout_for(case, section), idle=idle,
                                                progress=(lambda: evidence_progress(output)) if idle else None)
                     except subprocess.TimeoutExpired:
                         process.terminate()

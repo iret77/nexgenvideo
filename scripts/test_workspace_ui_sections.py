@@ -39,7 +39,8 @@ class SectionSelectionTests(unittest.TestCase):
         placed = [row['id'] for lane in plan['lanes'] for row in lane['entries']]
         self.assertEqual(sorted(placed), sorted(f'corefilmreview.{name}-100' for name in CORE))
         self.assertEqual(len(plan['lanes']), ci.LANES)
-        self.assertEqual(ci.inner_limit('corefilmreview', 'take'), ci.SECTION_LIMIT_SECONDS + ci.TEARDOWN_SECONDS)
+        from workspace_native_case import SECTION_TIMEOUT_SECONDS
+        self.assertEqual(ci.inner_limit('corefilmreview', 'take'), SECTION_TIMEOUT_SECONDS + ci.TEARDOWN_SECONDS)
         self.assertLess(ci.inner_limit('corefilmreview', 'take'), ci.inner_limit('corefilmreview'))
 
     def test_the_image_gate_lists_the_sections_of_migrated_cases_and_the_whole_others(self):

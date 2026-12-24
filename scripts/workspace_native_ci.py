@@ -118,7 +118,7 @@ LANE_PREPARATION_MINUTES = 40
 def inner_limit(case, section=None):
     from workspace_native_case import BATCH_LIMIT_SECONDS, timeout_for
     if section is not None:
-        return SECTION_LIMIT_SECONDS + TEARDOWN_SECONDS
+        return timeout_for(case, section) + TEARDOWN_SECONDS
     if case == 'generationbatch':
         return BATCH_LIMIT_SECONDS + TEARDOWN_SECONDS
     if case == 'generationrecovery':
@@ -135,7 +135,6 @@ def entry_ceiling(case, section=None):
 
 
 # A section prepares its project without clicks (about a minute) before its own native part.
-SECTION_LIMIT_SECONDS = 600
 SECTION_SECONDS = 150
 
 
