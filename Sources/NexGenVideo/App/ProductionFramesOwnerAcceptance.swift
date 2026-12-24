@@ -120,6 +120,8 @@ enum ProductionFramesOwnerAcceptance {
             context.document.close(); originalOpen = false
             let reopened = try await VideoProject.load(from: context.packageURL, agentService: ProductionV2RecordingRuntime().service())
             defer { reopened.close() }
+            // The document adopts its working copy when its window controllers are made, as on an ordinary open.
+            NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers(); reopened.showWindows()
             guard let reopenedHome = reopened.editorViewModel.workingRoot,
                   let reopenedRoot = DataRootResolver.dataRoot(of: reopenedHome) else { throw failed("The saved project did not reopen.") }
             await reopened.editorViewModel.refreshEngineState()
