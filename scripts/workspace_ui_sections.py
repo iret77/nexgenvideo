@@ -8,6 +8,7 @@ import re
 # Native order; each section starts from a project prepared without clicks up to its start.
 SECTIONS = {
     'corefilmreview': ('startup', 'storyboard', 'shotplanning', 'references', 'shotlist', 'prerender', 'take', 'film', 'reopen'),
+    'planning': ('legacylocation', 'documents', 'script', 'storyboard', 'board'),
 }
 IMAGE_GATE_CASES = ('planning', 'frames', 'filmreview', 'corefilmreview', 'performance')
 ENTRY_ID = re.compile(r'([a-z]+)(?:\.([a-z]+))?-(100|125|150)')

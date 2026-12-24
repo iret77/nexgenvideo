@@ -22,9 +22,9 @@ class SectionSelectionTests(unittest.TestCase):
         self.assertTrue(all(row['section'] in CORE for row in plan['matrix']['include']))
         whole = ci.selection('all', 'corefilmreview-100')['matrix']['include']
         self.assertEqual([row['id'] for row in whole], [f'corefilmreview.{name}-100' for name in CORE])
-        single = ci.selection('all', 'corefilmreview.take-100,planning-100')['matrix']['include']
+        single = ci.selection('all', 'corefilmreview.take-100,mediabrowser-100')['matrix']['include']
         self.assertEqual(single, [{'id': 'corefilmreview.take-100', 'case': 'corefilmreview', 'section': 'take', 'scale': 1.0},
-                                  {'id': 'planning-100', 'case': 'planning', 'scale': 1.0}])
+                                  {'id': 'mediabrowser-100', 'case': 'mediabrowser', 'scale': 1.0}])
 
     def test_unknown_repeated_or_foreign_sections_are_refused(self):
         for selected in ('corefilmreview.unknown-100', 'corefilmreview.take-125', 'planning.take-100',
@@ -46,8 +46,11 @@ class SectionSelectionTests(unittest.TestCase):
     def test_the_image_gate_lists_the_sections_of_migrated_cases_and_the_whole_others(self):
         expected = tuple(row['id'] for case in IMAGE_GATE_CASES for row in entries(case, 1.0))
         self.assertEqual(acceptance.IMAGE_GATE_SECTIONS, expected)
-        self.assertIn('planning-100', expected)
+        self.assertIn('frames-100', expected)
         self.assertNotIn('corefilmreview-100', expected)
+        self.assertNotIn('planning-100', expected)
+        self.assertEqual([name for name in expected if name.startswith('planning.')],
+                         [f'planning.{name}-100' for name in ('legacylocation', 'documents', 'script', 'storyboard', 'board')])
         self.assertTrue({f'corefilmreview.{name}-100' for name in CORE} <= set(expected))
         self.assertEqual(gate.required_sections(acceptance), expected)
 

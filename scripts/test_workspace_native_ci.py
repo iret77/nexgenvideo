@@ -438,34 +438,34 @@ class NativeQualificationTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError): ci.selection(*args)
 
     def test_selected_cases_share_the_runtime_without_claiming_full_coverage(self):
-        subset = ci.selection('all', 'planning, frames,generationbatch')
-        self.assertEqual(subset['cases'], ['planning', 'frames'])
+        subset = ci.selection('all', 'mediabrowser, frames,generationbatch')
+        self.assertEqual(subset['cases'], ['mediabrowser', 'frames'])
         self.assertEqual([row['id'] for row in subset['matrix']['include']],
-                         ['planning-100', 'planning-125', 'planning-150', 'frames-100', 'frames-150'])
+                         ['mediabrowser-100', 'mediabrowser-125', 'mediabrowser-150', 'frames-100', 'frames-150'])
         self.assertTrue(subset['batch'])
         self.assertFalse(subset['fullWorkspaceRequested'])
-        for selected in ['planning,', 'frames, frames', 'planning,unknown']:
+        for selected in ['mediabrowser,', 'frames, frames', 'mediabrowser,unknown']:
             with self.subTest(selected=selected), self.assertRaises(ValueError):
                 ci.selection('all', selected)
         with self.assertRaises(ValueError):
-            ci.selection('all', 'planning,embeddedtools', '1')
+            ci.selection('all', 'mediabrowser,embeddedtools', '1')
 
     def test_explicit_native_jobs_skip_unchanged_scales_without_claiming_full_coverage(self):
-        labels = ['decisions-125', 'planning-100', 'planning-125', 'planning-150']
+        labels = ['decisions-125', 'mediabrowser-100', 'mediabrowser-125', 'mediabrowser-150']
         plan = ci.selection('all', ','.join(labels))
         self.assertEqual([row['id'] for row in plan['matrix']['include']], labels)
-        self.assertEqual(plan['cases'], ['decisions', 'planning'])
+        self.assertEqual(plan['cases'], ['decisions', 'mediabrowser'])
         self.assertFalse(plan['batch'])
         self.assertFalse(plan['fullWorkspaceRequested'])
         for args in [('all', 'decisions-125', '1.25'), ('all', 'decisions-125,decisions-125'),
-                     ('planning', 'decisions-125'), ('all', 'planning,decisions-125'),
-                     ('all', 'embeddedtools-100'), ('all', 'generationbatch-150'), ('all', 'planning-120'),
+                     ('mediabrowser', 'decisions-125'), ('all', 'mediabrowser,decisions-125'),
+                     ('all', 'embeddedtools-100'), ('all', 'generationbatch-150'), ('all', 'mediabrowser-120'),
                      ('all', 'filmreview-125'), ('all', 'hoststates', '1.25'), ('hoststates', '', '1.25')]:
             with self.subTest(args=args), self.assertRaises(ValueError):
                 ci.selection(*args)
 
     def test_lanes_place_every_selected_entry_once_longest_first_with_summed_ceilings(self):
-        for args in [('all',), ('all', 'planning, frames,generationbatch'), ('all', 'decisions-125,planning-100'),
+        for args in [('all',), ('all', 'mediabrowser, frames,generationbatch'), ('all', 'decisions-125,mediabrowser-100'),
                      ('generationbatch',), ('filmreview', '', '1.5')]:
             with self.subTest(args=args):
                 plan = ci.native_plan(*args)
@@ -488,13 +488,13 @@ class NativeQualificationTests(unittest.TestCase):
                     self.assertEqual(row['dialog'], any(item['case'] in ci.DIALOG_CASES for item in lane['entries']))
                     self.assertEqual(row['bible'], any(item['case'] in ci.BIBLE_CASES for item in lane['entries']))
                 self.assertEqual(plan['lanes'], ci.assign_lanes(json.loads(json.dumps(plan))))
-        plan = ci.native_plan('all', 'filmreview,planning')
+        plan = ci.native_plan('all', 'filmreview,mediabrowser')
         first, second = plan['lanes']
         self.assertEqual([row['id'] for row in first['entries']][:1], ['filmreview-150'])
         self.assertEqual([row['id'] for row in second['entries']][:1], ['filmreview-100'])
         self.assertEqual(sum(row['case'] == 'filmreview' for row in first['entries'] + second['entries']), 2)
-        self.assertEqual(ci.native_plan('all', 'planning', '1')['lanes'][0]['entries'],
-                         [{'id': 'planning-100', 'case': 'planning', 'scale': 1.0}])
+        self.assertEqual(ci.native_plan('all', 'mediabrowser', '1')['lanes'][0]['entries'],
+                         [{'id': 'mediabrowser-100', 'case': 'mediabrowser', 'scale': 1.0}])
         self.assertEqual(ci.inner_limit('filmreview'), 2400 + ci.TEARDOWN_SECONDS)
         import re
         driver = (ci.ROOT / 'scripts/workspace_native_case.py').read_text()
@@ -1244,72 +1244,6 @@ class LegacyCaseObservationTests(unittest.TestCase):
             "workflow controls shown": viewed(5, "workflowControlsAbsent", False),
             "saved bytes changed": lambda changed: changed[0]["invariantChecks"].__setitem__("savedBytes", False),
             "invariant omitted": lambda changed: changed[0]["invariantChecks"].pop("undo"),
-        })
-
-    def planning_rows(self):
-        from test_artifact_document_evidence import fixture
-        directory = "scale-150-artifact-document"
-        document = fixture(self.root / directory)
-        names = ("script", "missing-sketch", "sketches", "animatic", "approval-with-activity", "shot-planning")
-        return [{"event": "production-planning", "scale": 1.5, "workflow": "core.production.v2",
-                 "artifactDirectory": directory, "artifactDocument": document,
-                 **dict.fromkeys(("actualToolWriters", "nativeScriptEdit", "approvableWithoutSketch", "nativeSketchAssignment",
-                     "animaticPlayedAndPaused", "activityDoesNotCoverApproval", "nativeApprovalAdvancedPhase", "shotIDsPreserved"), True),
-                 "scriptRevision": 2, "storyboardFingerprint": "board1", "assignedSketchSHA256": "1" * 64,
-                 "shownSketchSHA256": "1" * 64, "playedTick": 12, "pausedTick": 12,
-                 "approvalFrame": {"x": 10, "y": 10, "width": 80, "height": 20},
-                 "activityFrame": {"x": 100, "y": 10, "width": 200, "height": 300},
-                 "phaseAfterApproval": "shot_planning",
-                 "approvedPhases": ["project_init", "brief", "production_design", "treatment", "script", "storyboard"],
-                 "generatedSketchesTested": False,
-                 "screenshots": [self.image(f"scale-150-planning-{name}.png") for name in names]},
-                self.legacy_location_row(), self.completed("planning")]
-
-    def legacy_location_row(self):
-        mappings = []
-        for location, count in [("main_street", 9), ("sheriff_office", 9), ("desert_cliff", 8)]:
-            settings = [f"{location}_angle_{number}" for number in range(1, count + 1)]
-            mappings.append({"location": location, "settings": settings,
-                "recognizedText": "Storyboard settings " + " ".join(settings),
-                "frame": {"x": 270, "y": 100, "width": 340, "height": 200}})
-        return {"event": "legacy-location-mapping", "scale": 1.5,
-            "viewport": {"x": 0, "y": 0, "width": 960, "height": 640}, "writer": "write_bible",
-            "nativeApproval": "pipeline.overview.approve.bible", "renderedMappings": mappings,
-            "storyboardSHA256Before": "2" * 64, "storyboardSHA256After": "2" * 64,
-            "storyboardApprovalUnchanged": True, "bothSideColumnsOpen": True, "nextPhase": "shotlist",
-            "legacyPackGateExercised": False,
-            "screenshots": [self.image(f"scale-150-legacy-locations-{location}.png")
-                for location in ("main_street", "sheriff_office", "desert_cliff")]}
-
-
-    def test_planning_requires_recorded_edit_sketch_playback_and_approval(self):
-        def change(key, value):
-            return lambda changed: changed[0].__setitem__(key, value)
-        self.assert_defects("planning", self.planning_rows(), {
-            "script revision not published": change("scriptRevision", 1),
-            "other sketch shown": change("shownSketchSHA256", "2" * 64),
-            "Animatic never advanced": change("playedTick", 0),
-            "activity covers approval": change("activityFrame", {"x": 50, "y": 0, "width": 200, "height": 300}),
-            "approval did not advance": change("phaseAfterApproval", "storyboard"),
-            "approval history differs": change("approvedPhases", ["project_init", "brief", "script", "storyboard"]),
-        })
-
-    def test_planning_requires_rendered_legacy_mapping_and_unchanged_approved_board(self):
-        def change(key, value):
-            return lambda changed: changed[1].__setitem__(key, value)
-        self.assert_defects("planning", self.planning_rows(), {
-            "mapping receipt missing": lambda changed: changed.pop(1),
-            "mapping label not rendered": change("renderedMappings", []),
-            "last setting not rendered": lambda changed: changed[1]["renderedMappings"][2].__setitem__(
-                "recognizedText", "Storyboard settings desert_cliff_angle_1"),
-            "mapping did not retain all 26 settings": lambda changed: changed[1]["renderedMappings"][1]["settings"].pop(),
-            "approved bytes changed": change("storyboardSHA256After", "3" * 64),
-            "approval rewound": change("storyboardApprovalUnchanged", False),
-            "References did not advance": change("nextPhase", "bible"),
-            "minimum viewport not used": change("viewport", {"width": 1380, "height": 950}),
-            "side column hidden": change("bothSideColumnsOpen", False),
-            "unperformed old pack load claimed": change("legacyPackGateExercised", True),
-            "screenshot missing": lambda changed: changed[1]["screenshots"].pop(),
         })
 
 

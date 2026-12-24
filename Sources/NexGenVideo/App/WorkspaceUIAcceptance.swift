@@ -75,7 +75,7 @@ enum WorkspaceUIAcceptance {
                         emit("agent-review-child-owner", scale: scale, fields: review)
                     } catch { fail("Agent result acceptance: " + error.localizedDescription, scale: scale) }
                 case "storyboard": await captureStoryboardReview(evidenceURL: evidenceURL, scale: scale)
-                case "planning": await captureProductionPlanning(evidenceURL: evidenceURL, scale: scale)
+                case "planning": await capturePlanningSection(evidenceURL: evidenceURL, scale: scale)
                 case "phasestates":
                     do {
                         let name = "scale-\(Int((scale * 100).rounded()))-phase-states"
@@ -3447,169 +3447,274 @@ extension WorkspaceUIAcceptance {
             "legacyPackGateExercised": false])
     }
 
-    private static func captureProductionPlanning(evidenceURL: URL, scale: Double) async {
+    /// One planning section, named by the lane in NGV_WORKSPACE_UI_SECTION. Each prepares its own project without a
+    /// click and fails alone; none reads a state another section left behind.
+    private static func capturePlanningSection(evidenceURL: URL, scale: Double) async {
+        let name = ProcessInfo.processInfo.environment["NGV_WORKSPACE_UI_SECTION"] ?? ""
         do {
-            try await captureLegacyLocationMapping(evidenceURL: evidenceURL, scale: scale)
+            switch name {
+            case "legacylocation": try await captureLegacyLocationMapping(evidenceURL: evidenceURL, scale: scale)
+            case "documents": try await capturePlanningDocuments(evidenceURL: evidenceURL, scale: scale)
+            case "script": try await capturePlanningScript(evidenceURL: evidenceURL, scale: scale)
+            case "storyboard": try await capturePlanningStoryboard(evidenceURL: evidenceURL, scale: scale)
+            case "board": try await capturePlanningBoard(evidenceURL: evidenceURL, scale: scale)
+            default: fail("Planning runs as sections; name legacylocation, documents, script, storyboard or board.", scale: scale)
+            }
+        } catch { fail("production planning \(name): \(error.localizedDescription)", scale: scale) }
+    }
+
+    /// The Production window of a planning section and the actions its native steps share.
+    @MainActor
+    private struct PlanningSection {
+        let fixture: ProductionPlanningAcceptanceFixture.Context
+        let window: NSWindow
+        let host: NSView
+        let evidenceURL: URL
+        let scale: Double
+        var editor: EditorViewModel { fixture.editor }
+
+        /// A document-fixture project prepared without a click up to the section's start, then shown in its window.
+        static func open(evidenceURL: URL, scale: Double,
+                         prepare: (ProductionPlanningAcceptanceFixture.Context) async throws -> Void) async throws -> PlanningSection {
             let fixture = try await ProductionPlanningAcceptanceFixture.makeScript(documentFixture: true)
-            let editor = fixture.editor
+            var ready = false
+            defer { if !ready { fixture.document.close() } }
+            try await prepare(fixture)
             if fixture.document.windowControllers.isEmpty { fixture.document.makeWindowControllers() }
             guard let window = fixture.document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window,
                   let host = window.contentView else { throw ToolError("The planning fixture has no native document window.") }
-            window.setContentSize(onScreenContentSize(AppTheme.Acceptance.musicvideoViewport, styleMask: window.styleMask))
+            window.setContentSize(WorkspaceUIAcceptance.onScreenContentSize(AppTheme.Acceptance.musicvideoViewport,
+                                                                            styleMask: window.styleMask))
             fixture.document.showWindows()
             window.center(); window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            editor.setWorkspaceFocus(.production)
-            let artifactDirectory = "scale-\(scaleLabel(scale))-artifact-document"
-            let artifactDocument = try await ArtifactDocumentAcceptance.run(context: fixture,
-                output: evidenceURL.appendingPathComponent(artifactDirectory), scale: scale)
-            editor.revealCockpit(.script)
-            var screenshots: [String] = []
-            func capture(_ name: String) throws {
-                let file = "scale-\(scaleLabel(scale))-planning-\(name).png"
-                guard snapshot(host, at: evidenceURL.appendingPathComponent(file)) else { throw ToolError("Planning screenshot failed: \(name).") }
-                screenshots.append(file)
+            fixture.editor.setWorkspaceFocus(.production)
+            ready = true
+            return PlanningSection(fixture: fixture, window: window, host: host, evidenceURL: evidenceURL, scale: scale)
+        }
+
+        func capture(_ name: String) throws -> String {
+            let file = "scale-\(WorkspaceUIAcceptance.scaleLabel(scale))-planning-\(name).png"
+            guard WorkspaceUIAcceptance.snapshot(host, at: evidenceURL.appendingPathComponent(file)) else {
+                throw ToolError("Planning screenshot failed: \(name).")
             }
-            func activate(_ id: String, in target: NSWindow? = nil) async throws {
-                let target = target ?? window
-                // A background re-check can disable the control after it was revealed; click it only while enabled.
-                guard await revealProbe(id, in: target),
-                      await waitUntil(timeout: .seconds(10), { shownProbeState(identifier: id, in: target) != false }),
-                      click(identifier: id, in: target) == nil else {
-                    throw ToolError("The planning control cannot be reached: \(id).")
-                }
+            return file
+        }
+
+        func activate(_ id: String, in target: NSWindow? = nil) async throws {
+            let target = target ?? window
+            // A background re-check can disable the control after it was revealed; click it only while enabled.
+            guard await WorkspaceUIAcceptance.revealProbe(id, in: target),
+                  await WorkspaceUIAcceptance.waitUntil(timeout: .seconds(10), {
+                      WorkspaceUIAcceptance.shownProbeState(identifier: id, in: target) != false }),
+                  WorkspaceUIAcceptance.click(identifier: id, in: target) == nil else {
+                throw ToolError("The planning control cannot be reached: \(id).")
             }
-            func require(_ predicate: @escaping () -> Bool, _ message: String) async throws {
-                guard await waitUntil(timeout: .seconds(10), predicate) else { throw ToolError(message) }
-            }
-            func requestApproval(_ phase: String, path: String) throws {
-                let root = fixture.dataRoot
-                _ = try editor.agentService.requestGateApproval(.init(phase: phase, dataRoot: root,
-                    declaredProductionContract: .current,
-                    artifactFingerprint: .init(path: path, sha256: FileDigest.sha256(of: root.appendingPathComponent(path)),
-                        lineageSHA256: FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile)), phase: phase)))
-            }
-            try await require({ probeText(identifier: "script.scene.actions.red", in: window) == "collapsed" },
-                "Script did not keep the scene actions collapsed.")
-            try await activate("script.scene.actions.red")
-            try await require({ probeText(identifier: "script.event.event-red", in: window) == ProductionPlanningAcceptanceFixture.actions[0] },
-                "Script did not show the canonical event text.")
-            try await activate("script.scene.edit.red")
-            try await require({ window.attachedSheet != nil }, "Edit Script did not open a native sheet.")
-            guard let sheet = window.attachedSheet else { throw ToolError("The Script sheet disappeared.") }
-            try await activate("script.scene.title", in: sheet)
-            try await require({ sheet.firstResponder is NSTextView }, "The scene title did not receive keyboard focus.")
-            guard let field = sheet.firstResponder as? NSTextView else { throw ToolError("The scene title has no text editor.") }
-            field.setSelectedRange(NSRange(location: 0, length: (field.string as NSString).length))
-            field.insertText("Red circle in side light", replacementRange: NSRange(location: NSNotFound, length: 0))
-            sheet.makeFirstResponder(nil)
-            try await require({ probeState(identifier: "script.scene.apply", in: sheet) == true }, "The changed scene could not be applied.")
-            try await activate("script.scene.apply", in: sheet)
-            try await require({ window.attachedSheet == nil }, "Applying the scene did not close its sheet.")
-            let edited = try PlanningWriterIO.script(dataRoot: fixture.dataRoot)
-            let nativeScriptEdit = edited.header.revision == 2 && edited.scenes.first?.title == "Red circle in side light"
-                && edited.events.map(\.action) == ProductionPlanningAcceptanceFixture.actions
-            guard nativeScriptEdit else {
-                throw ToolError("The native Script edit did not preserve the actions and publish its new revision.")
-            }
-            try capture("script")
-            try requestApproval("script", path: ScriptV1.currentPath)
-            try await require({ probeState(identifier: "agent.gate.approve", in: window) == true }, "Script approval did not become ready.")
-            try await activate("agent.gate.approve")
-            try await require({ editor.projectState?.nextPhaseName == "storyboard" && editor.agentService.pendingGateApproval == nil },
-                "Approving Script did not advance to Storyboard.")
-            let missing = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: fixture)
-            editor.revealCockpit(.storyboard)
-            try requestApproval("storyboard", path: StoryboardV2.currentPath)
-            try await require({ probeText(identifier: "storyboard.moment.moment-1", in: window) == "missing"
-                && probeState(identifier: "agent.gate.approve", in: window) == true },
-                "A Storyboard without sketches must show the missing image and stay approvable.")
-            let approvableWithoutSketch = probeText(identifier: "storyboard.moment.moment-1", in: window) == "missing"
-                && probeState(identifier: "agent.gate.approve", in: window) == true
-            guard approvableWithoutSketch else { throw ToolError("The Storyboard without sketches is not approvable.") }
-            try capture("missing-sketch")
-            try await activate("agent.gate.decline")
-            try await require({
-                editor.agentService.pendingGateApproval == nil && !editor.agentService.hasPendingHostFollowUp
-                    && !editor.agentService.isStreaming && editor.agentService.approvalWasPostponed(phase: "storyboard", dataRoot: fixture.dataRoot)
-                    && probeState(identifier: "storyboard.sketch.import.moment-1", in: window) == true
-            }, "Later did not leave Storyboard editable without another turn.")
-            let board = try await ProductionPlanningAcceptanceFixture.attachSketches(in: fixture)
-            guard board.fingerprint != missing.fingerprint, let first = board.timing.shots.first,
-                  let moment = first.moments.first, let image = moment.asset?.image else {
-                throw ToolError("Native sketch attachment did not create an exact image binding.")
-            }
-            try await require({ probeText(identifier: "storyboard.moment.moment-1", in: window) == image.sha256 },
-                "The Storyboard did not show its assigned sketch.")
-            let shownSketchSHA256 = probeText(identifier: "storyboard.moment.moment-1", in: window) ?? ""
-            try capture("sketches")
-            try await ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "scale-\(scaleLabel(scale))-planning-storyboard-animatic")
-                .contextMenu("storyboard.moment.\(moment.id)", path: ["Open in Animatic"], in: window)
-            try await require({ probeText(identifier: "animatic.image", in: window) == "\(moment.id):\(image.sha256)" },
-                "The Animatic did not show the assigned first sketch.")
-            try await activate("animatic.play")
-            try await require({ editor.storyboardAnimaticPlayback?.isPlaying == true && (editor.storyboardAnimaticPlayback?.tick ?? 0) > 0 },
-                "The Animatic did not advance after native Play.")
-            let playedTick = editor.storyboardAnimaticPlayback?.tick ?? 0
-            try await activate("animatic.play")
-            try await require({ editor.storyboardAnimaticPlayback?.isPlaying == false }, "The Animatic did not pause.")
-            let pausedTick = editor.storyboardAnimaticPlayback?.tick ?? 0
-            let animaticPlayedAndPaused = playedTick > 0 && editor.storyboardAnimaticPlayback?.isPlaying == false
-            try capture("animatic")
-            try await ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "scale-\(scaleLabel(scale))-planning-storyboard-view")
-                .segment("storyboard.view", title: "Board", titles: ["Board", "Animatic"], expected: "board", in: window)
-            try await require({ probeText(identifier: "storyboard.view", in: window) == "board"
-                && editor.storyboardAnimaticPlayback == nil }, "The Board switch did not return to sketches.")
-            try requestApproval("storyboard", path: StoryboardV2.currentPath)
-            editor.showsAgentActivity = true
-            try await require({ probeState(identifier: "agent.gate.approve", in: window) == true
-                && findProbe(in: host, identifier: "production.activity") != nil }, "Storyboard approval and AI activity did not appear together.")
-            guard let button = probeFrame(identifier: "agent.gate.approve", in: window),
-                  let activity = probeFrame(identifier: "production.activity", in: window) else {
-                throw ToolError("The Storyboard approval or AI activity has no frame.")
-            }
-            let activityDoesNotCoverApproval = host.bounds.contains(button) && !activity.intersects(button)
-            guard activityDoesNotCoverApproval else {
-                throw ToolError("AI activity covers or clips the Storyboard approval button.")
-            }
-            try capture("approval-with-activity")
-            try await activate("agent.gate.approve")
-            try await require({ editor.projectState?.nextPhaseName == "shot_planning" && editor.agentService.pendingGateApproval == nil },
-                "The visible Storyboard approval did not advance the actual workflow.")
-            let phaseAfterApproval = editor.projectState?.nextPhaseName ?? ""
-            let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: fixture)
-            editor.showsAgentActivity = false
-            editor.revealCockpit(.shotPlanning)
-            try await require({ findProbe(in: host, identifier: "shot-planning.workspace") != nil
-                && findProbe(in: host, identifier: "shot-planning.apply.\(draft.shots[0].shotID)") != nil },
-                "Shot Planning did not expose its native editing controls.")
-            try capture("shot-planning")
+        }
+
+        func require(_ predicate: @escaping () -> Bool, _ message: String) async throws {
+            guard await WorkspaceUIAcceptance.waitUntil(timeout: .seconds(10), predicate) else { throw ToolError(message) }
+        }
+
+        func requestApproval(_ phase: String, path: String) throws {
+            let root = fixture.dataRoot
+            _ = try editor.agentService.requestGateApproval(.init(phase: phase, dataRoot: root,
+                declaredProductionContract: .current,
+                artifactFingerprint: .init(path: path, sha256: FileDigest.sha256(of: root.appendingPathComponent(path)),
+                    lineageSHA256: FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile)), phase: phase)))
+        }
+
+        func approvedPhases() throws -> [String] {
             let gates = try YAMLArtifactStore(dataRoot: fixture.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
-            let approvedPhases = ["project_init", "brief", "production_design", "treatment", "script", "storyboard"]
-                .filter { gates.gates[$0]?.approved == true }
-            let nativeApprovalAdvancedPhase = phaseAfterApproval == "shot_planning" && approvedPhases.last == "storyboard"
-                && gates.gates["shot_planning"]?.approved == false
-            guard approvedPhases.count == 6, nativeApprovalAdvancedPhase else { throw ToolError("Planning approval history differs from the performed native actions.") }
-            let storedScript = try PlanningWriterIO.script(dataRoot: fixture.dataRoot)
-            let storedBoard = try PlanningWriterIO.storyboard(dataRoot: fixture.dataRoot)
-            let actualToolWriters = storedScript.header.revision == edited.header.revision && storedBoard.fingerprint == board.fingerprint
-                && storedBoard.timing.shots.map(\.id) == draft.shots.map(\.shotID)
-            emit("production-planning", scale: scale, fields: [
-                "artifactDocument": artifactDocument, "artifactDirectory": artifactDirectory,
-                "workflow": "core.production.v2", "actualToolWriters": actualToolWriters, "nativeScriptEdit": nativeScriptEdit,
-                "scriptRevision": edited.header.revision, "storyboardFingerprint": storedBoard.fingerprint,
-                "approvableWithoutSketch": approvableWithoutSketch,
-                "nativeSketchAssignment": shownSketchSHA256 == image.sha256, "assignedSketchSHA256": image.sha256,
-                "shownSketchSHA256": shownSketchSHA256,
-                "animaticPlayedAndPaused": animaticPlayedAndPaused, "playedTick": playedTick, "pausedTick": pausedTick,
-                "activityDoesNotCoverApproval": activityDoesNotCoverApproval,
-                "approvalFrame": frameDescription(button), "activityFrame": frameDescription(activity),
-                "nativeApprovalAdvancedPhase": nativeApprovalAdvancedPhase, "phaseAfterApproval": phaseAfterApproval,
-                "approvedPhases": approvedPhases,
-                "shotIDsPreserved": board.timing.shots.map(\.id) == draft.shots.map(\.shotID),
-                "generatedSketchesTested": false, "screenshots": screenshots,
-            ])
-        } catch { fail("production planning: \(error.localizedDescription)", scale: scale) }
+            return WorkspaceUIAcceptance.planningPhases.filter { gates.gates[$0]?.approved == true }
+        }
+
+        func emit(_ section: String, _ fields: [String: Any]) {
+            WorkspaceUIAcceptance.emit("planning-section", scale: scale,
+                fields: fields.merging(["section": section, "workflow": "core.production.v2"]) { _, new in new })
+        }
+    }
+
+    static let planningPhases = ["project_init", "brief", "production_design", "treatment", "script", "storyboard", "shot_planning"]
+
+    /// The Treatment, Brief and review documents of the document fixture, read in the minimum Production window.
+    private static func capturePlanningDocuments(evidenceURL: URL, scale: Double) async throws {
+        let section = try await PlanningSection.open(evidenceURL: evidenceURL, scale: scale) { _ in }
+        defer { section.fixture.document.close() }
+        let directory = "scale-\(scaleLabel(scale))-artifact-document"
+        let document = try await ArtifactDocumentAcceptance.run(context: section.fixture,
+            output: evidenceURL.appendingPathComponent(directory), scale: scale)
+        section.emit("documents", ["artifactDocument": document, "artifactDirectory": directory])
+    }
+
+    /// The native Script edit sheet publishes a new revision with unchanged actions, and its approval opens Storyboard.
+    private static func capturePlanningScript(evidenceURL: URL, scale: Double) async throws {
+        let section = try await PlanningSection.open(evidenceURL: evidenceURL, scale: scale) { _ in }
+        defer { section.fixture.document.close() }
+        let window = section.window, editor = section.editor
+        editor.revealCockpit(.script)
+        try await section.require({ probeText(identifier: "script.scene.actions.red", in: window) == "collapsed"
+            && probeText(identifier: "script.event.event-red", in: window) == nil }, "Script did not keep the scene actions collapsed.")
+        try await section.activate("script.scene.actions.red")
+        try await section.require({ probeText(identifier: "script.event.event-red", in: window) == ProductionPlanningAcceptanceFixture.actions[0] },
+            "Script did not show the canonical event text.")
+        try await section.activate("script.scene.edit.red")
+        try await section.require({ window.attachedSheet != nil }, "Edit Script did not open a native sheet.")
+        guard let sheet = window.attachedSheet, let content = sheet.contentView else { throw ToolError("The Script sheet disappeared.") }
+        try await section.require({ findProbe(in: content, identifier: "script.scene.title") != nil }, "The Script sheet has no scene title.")
+        func titleFocused() -> Bool {
+            guard let title = findProbe(in: content, identifier: "script.scene.title"),
+                  let responder = sheet.firstResponder as? NSView else { return false }
+            return responder is NSTextView && responder.isDescendant(of: title)
+        }
+        let titleFocusedBeforeClick = titleFocused()
+        try await section.activate("script.scene.title", in: sheet)
+        try await section.require(titleFocused, "The scene title did not receive keyboard focus.")
+        guard let field = sheet.firstResponder as? NSTextView else { throw ToolError("The scene title has no text editor.") }
+        field.setSelectedRange(NSRange(location: 0, length: (field.string as NSString).length))
+        field.insertText("Red circle in side light", replacementRange: NSRange(location: NSNotFound, length: 0))
+        sheet.makeFirstResponder(nil)
+        try await section.require({ probeState(identifier: "script.scene.apply", in: sheet) == true }, "The changed scene could not be applied.")
+        try await section.activate("script.scene.apply", in: sheet)
+        try await section.require({ window.attachedSheet == nil }, "Applying the scene did not close its sheet.")
+        let edited = try PlanningWriterIO.script(dataRoot: section.fixture.dataRoot)
+        let nativeScriptEdit = edited.header.revision == 2 && edited.scenes.first?.title == "Red circle in side light"
+            && edited.events.map(\.action) == ProductionPlanningAcceptanceFixture.actions
+        guard nativeScriptEdit else { throw ToolError("The native Script edit did not preserve the actions and publish its new revision.") }
+        let screenshot = try section.capture("script")
+        try section.requestApproval("script", path: ScriptV1.currentPath)
+        try await section.require({ probeState(identifier: "agent.gate.approve", in: window) == true }, "Script approval did not become ready.")
+        let phaseBeforeApproval = editor.projectState?.nextPhaseName ?? ""
+        try await section.activate("agent.gate.approve")
+        try await section.require({ editor.projectState?.nextPhaseName == "storyboard" && editor.agentService.pendingGateApproval == nil },
+            "Approving Script did not advance to Storyboard.")
+        section.emit("script", ["nativeScriptEdit": nativeScriptEdit, "scriptRevision": edited.header.revision,
+            "titleFocusedBeforeClick": titleFocusedBeforeClick, "phaseBeforeApproval": phaseBeforeApproval,
+            "phaseAfterApproval": editor.projectState?.nextPhaseName ?? "", "approvedPhases": try section.approvedPhases(),
+            "screenshots": [screenshot]])
+    }
+
+    /// A Storyboard without sketches stays approvable and editable after Later, shows its assigned sketch, plays and
+    /// pauses in the Animatic and returns to the Board. The Board switch needs the Animatic a click opened.
+    private static func capturePlanningStoryboard(evidenceURL: URL, scale: Double) async throws {
+        var missing: StoryboardBundleSnapshot?
+        let section = try await PlanningSection.open(evidenceURL: evidenceURL, scale: scale) { fixture in
+            try await ProductionPlanningAcceptanceFixture.approve("script", in: fixture)
+            missing = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: fixture)
+        }
+        defer { section.fixture.document.close() }
+        guard let missing else { throw ToolError("The Storyboard was not prepared.") }
+        let window = section.window, editor = section.editor, fixture = section.fixture
+        var screenshots: [String] = []
+        editor.revealCockpit(.storyboard)
+        try section.requestApproval("storyboard", path: StoryboardV2.currentPath)
+        try await section.require({ probeText(identifier: "storyboard.moment.moment-1", in: window) == "missing"
+            && probeState(identifier: "agent.gate.approve", in: window) == true },
+            "A Storyboard without sketches must show the missing image and stay approvable.")
+        let approvableWithoutSketch = probeText(identifier: "storyboard.moment.moment-1", in: window) == "missing"
+            && probeState(identifier: "agent.gate.approve", in: window) == true
+        guard approvableWithoutSketch else { throw ToolError("The Storyboard without sketches is not approvable.") }
+        screenshots.append(try section.capture("missing-sketch"))
+        let postponedBefore = editor.agentService.approvalWasPostponed(phase: "storyboard", dataRoot: fixture.dataRoot)
+        try await section.activate("agent.gate.decline")
+        try await section.require({
+            editor.agentService.pendingGateApproval == nil && !editor.agentService.hasPendingHostFollowUp
+                && !editor.agentService.isStreaming && editor.agentService.approvalWasPostponed(phase: "storyboard", dataRoot: fixture.dataRoot)
+                && probeState(identifier: "storyboard.sketch.import.moment-1", in: window) == true
+        }, "Later did not leave Storyboard editable without another turn.")
+        let laterPostponed = !postponedBefore && editor.agentService.approvalWasPostponed(phase: "storyboard", dataRoot: fixture.dataRoot)
+        let board = try await ProductionPlanningAcceptanceFixture.attachSketches(in: fixture)
+        guard board.fingerprint != missing.fingerprint, let first = board.timing.shots.first,
+              let moment = first.moments.first, let image = moment.asset?.image else {
+            throw ToolError("Native sketch attachment did not create an exact image binding.")
+        }
+        try await section.require({ probeText(identifier: "storyboard.moment.moment-1", in: window) == image.sha256 },
+            "The Storyboard did not show its assigned sketch.")
+        let shownSketchSHA256 = probeText(identifier: "storyboard.moment.moment-1", in: window) ?? ""
+        screenshots.append(try section.capture("sketches"))
+        try await ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "scale-\(scaleLabel(scale))-planning-storyboard-animatic")
+            .contextMenu("storyboard.moment.\(moment.id)", path: ["Open in Animatic"], in: window)
+        try await section.require({ probeText(identifier: "animatic.image", in: window) == "\(moment.id):\(image.sha256)" },
+            "The Animatic did not show the assigned first sketch.")
+        try await section.activate("animatic.play")
+        try await section.require({ editor.storyboardAnimaticPlayback?.isPlaying == true && (editor.storyboardAnimaticPlayback?.tick ?? 0) > 0 },
+            "The Animatic did not advance after native Play.")
+        let playedTick = editor.storyboardAnimaticPlayback?.tick ?? 0
+        try await section.activate("animatic.play")
+        try await section.require({ editor.storyboardAnimaticPlayback?.isPlaying == false }, "The Animatic did not pause.")
+        let pausedTick = editor.storyboardAnimaticPlayback?.tick ?? 0
+        let animaticPlayedAndPaused = playedTick > 0 && editor.storyboardAnimaticPlayback?.isPlaying == false
+        screenshots.append(try section.capture("animatic"))
+        let viewBeforeBoard = probeText(identifier: "storyboard.view", in: window) ?? ""
+        try await ProductionVisualSourcesDriver(window: window, output: evidenceURL, name: "scale-\(scaleLabel(scale))-planning-storyboard-view")
+            .segment("storyboard.view", title: "Board", titles: ["Board", "Animatic"], expected: "board", in: window)
+        try await section.require({ probeText(identifier: "storyboard.view", in: window) == "board"
+            && editor.storyboardAnimaticPlayback == nil }, "The Board switch did not return to sketches.")
+        section.emit("storyboard", ["approvableWithoutSketch": approvableWithoutSketch, "laterPostponed": laterPostponed,
+            "nativeSketchAssignment": shownSketchSHA256 == image.sha256, "assignedSketchSHA256": image.sha256,
+            "shownSketchSHA256": shownSketchSHA256, "storyboardFingerprint": board.fingerprint,
+            "animaticPlayedAndPaused": animaticPlayedAndPaused, "playedTick": playedTick, "pausedTick": pausedTick,
+            "viewBeforeBoard": viewBeforeBoard, "boardShown": probeText(identifier: "storyboard.view", in: window) == "board",
+            "generatedSketchesTested": false, "screenshots": screenshots])
+    }
+
+    /// The Storyboard approval stays clear of the AI activity, advances the actual workflow and opens Shot Planning.
+    private static func capturePlanningBoard(evidenceURL: URL, scale: Double) async throws {
+        var prepared: StoryboardBundleSnapshot?
+        var scriptRevision = 0
+        let section = try await PlanningSection.open(evidenceURL: evidenceURL, scale: scale) { fixture in
+            try await ProductionPlanningAcceptanceFixture.approve("script", in: fixture)
+            _ = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: fixture)
+            prepared = try await ProductionPlanningAcceptanceFixture.attachSketches(in: fixture)
+            scriptRevision = try PlanningWriterIO.script(dataRoot: fixture.dataRoot).header.revision
+        }
+        defer { section.fixture.document.close() }
+        guard let board = prepared else { throw ToolError("The sketched Storyboard was not prepared.") }
+        let window = section.window, host = section.host, editor = section.editor, fixture = section.fixture
+        var screenshots: [String] = []
+        editor.revealCockpit(.storyboard)
+        try section.requestApproval("storyboard", path: StoryboardV2.currentPath)
+        editor.showsAgentActivity = true
+        try await section.require({ probeState(identifier: "agent.gate.approve", in: window) == true
+            && findProbe(in: host, identifier: "production.activity") != nil }, "Storyboard approval and AI activity did not appear together.")
+        guard let button = probeFrame(identifier: "agent.gate.approve", in: window),
+              let activity = probeFrame(identifier: "production.activity", in: window) else {
+            throw ToolError("The Storyboard approval or AI activity has no frame.")
+        }
+        let activityDoesNotCoverApproval = host.bounds.contains(button) && !activity.intersects(button)
+        guard activityDoesNotCoverApproval else { throw ToolError("AI activity covers or clips the Storyboard approval button.") }
+        screenshots.append(try section.capture("approval-with-activity"))
+        let phaseBeforeApproval = editor.projectState?.nextPhaseName ?? ""
+        try await section.activate("agent.gate.approve")
+        try await section.require({ editor.projectState?.nextPhaseName == "shot_planning" && editor.agentService.pendingGateApproval == nil },
+            "The visible Storyboard approval did not advance the actual workflow.")
+        let phaseAfterApproval = editor.projectState?.nextPhaseName ?? ""
+        let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: fixture)
+        editor.showsAgentActivity = false
+        let workspaceShownBefore = findProbe(in: host, identifier: "shot-planning.workspace") != nil
+        editor.revealCockpit(.shotPlanning)
+        try await section.require({ findProbe(in: host, identifier: "shot-planning.workspace") != nil
+            && findProbe(in: host, identifier: "shot-planning.apply.\(draft.shots[0].shotID)") != nil },
+            "Shot Planning did not expose its native editing controls.")
+        screenshots.append(try section.capture("shot-planning"))
+        let gates = try YAMLArtifactStore(dataRoot: fixture.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
+        let approvedPhases = try section.approvedPhases()
+        let nativeApprovalAdvancedPhase = phaseBeforeApproval == "storyboard" && phaseAfterApproval == "shot_planning"
+            && approvedPhases.last == "storyboard" && gates.gates["shot_planning"]?.approved == false
+        guard approvedPhases.count == 6, nativeApprovalAdvancedPhase else {
+            throw ToolError("Planning approval history differs from the performed native actions.")
+        }
+        let storedScript = try PlanningWriterIO.script(dataRoot: fixture.dataRoot)
+        let storedBoard = try PlanningWriterIO.storyboard(dataRoot: fixture.dataRoot)
+        let actualToolWriters = storedScript.header.revision == scriptRevision && storedBoard.fingerprint == board.fingerprint
+            && storedBoard.timing.shots.map(\.id) == draft.shots.map(\.shotID)
+        section.emit("board", ["actualToolWriters": actualToolWriters, "storyboardFingerprint": storedBoard.fingerprint,
+            "activityDoesNotCoverApproval": activityDoesNotCoverApproval,
+            "approvalFrame": frameDescription(button), "activityFrame": frameDescription(activity),
+            "nativeApprovalAdvancedPhase": nativeApprovalAdvancedPhase, "phaseBeforeApproval": phaseBeforeApproval,
+            "phaseAfterApproval": phaseAfterApproval, "approvedPhases": approvedPhases,
+            "shotPlanningShownBefore": workspaceShownBefore,
+            "shotIDsPreserved": board.timing.shots.map(\.id) == draft.shots.map(\.shotID), "screenshots": screenshots])
     }
 
     private static func makeStoryboardFixture() async throws -> ProductionPlanningAcceptanceFixture.Context {
