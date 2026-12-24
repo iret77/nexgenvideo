@@ -114,6 +114,10 @@ on:
         description: Successful PR source checks for this exact merge tree
         type: string
         default: ''
+      verified_ui_run_ids:
+        description: Workspace UI Acceptance runs with green sections on these product sources (internal image)
+        type: string
+        default: ''
       notarize_app_separately:
         description: "Fallback: notarize and staple the app before the DMG (two Apple submissions)"
         type: boolean
@@ -164,6 +168,7 @@ jobs:
           RETAINED_PRODUCT_SOURCE: ${{ inputs.retained_product_source_sha }}
           RETAINED_PRODUCT_SOURCE_RUN: ${{ inputs.retained_product_source_pr_run_id }}
           VERIFIED_PR_RUN: ${{ inputs.verified_pr_run_id }}
+          VERIFIED_UI_RUNS: ${{ inputs.verified_ui_run_ids }}
           TEST_BUNDLE_RUN: ${{ inputs.test_bundle_run_id }}
           PRIOR_PACKAGING_SOURCE: ${{ inputs.prior_packaging_producer_source_sha }}
           PRIOR_PACKAGING_ARTIFACT: ${{ inputs.prior_packaging_provenance_artifact_id }}
@@ -195,6 +200,14 @@ jobs:
               echo "::error::Internal images require the reviewed RC branch and artifact-only dry-run mode"
               exit 1
             fi
+            ui_runs="${VERIFIED_UI_RUNS:-}"
+            if [ -z "${ui_runs//[[:space:],]/}" ]; then
+              echo "::error::Internal images require verified_ui_run_ids: Workspace UI Acceptance runs on the same product sources"
+              exit 1
+            fi
+          elif [ -n "${VERIFIED_UI_RUNS:-}" ]; then
+            echo "::error::verified_ui_run_ids applies only to an internal image"
+            exit 1
           fi
           if [ -n "${RELEASE_ENGINE_RUN:-}" ] && { [ "$ARTIFACT_ONLY" != "true" ] || [ "$DRY_RUN" != "true" ] || [ -n "${RELEASE_TEST_RUN:-}" ] || [ -n "${SIGNED_BUILD_RUN:-}" ] || [ -n "${NOTARY_PROGRESS_RUN:-}" ]; }; then
             echo "::error::Engine backend continuation requires artifact_only and fresh App tests"
@@ -251,6 +264,12 @@ jobs:
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-macos-source
+      - name: Require green Workspace UI Acceptance sections on the candidate's product sources
+        if: inputs.internal_image_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_UI_RUNS: ${{ inputs.verified_ui_run_ids }}
+        run: python3 scripts/image_ui_gate.py --runs "$VERIFIED_UI_RUNS" --candidate "$GITHUB_SHA" --output "$RUNNER_TEMP/image-ui-gate.json"
       - uses: ./.github/actions/setup-xcode-27
         if: inputs.internal_release_tests_run_id != ''
       - name: Derive the expected build number from the source tree
