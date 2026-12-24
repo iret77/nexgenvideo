@@ -275,7 +275,7 @@ class RepositoryWiringTests(unittest.TestCase):
     def test_pr_checks_report_after_the_light_checks_job(self):
         jobs = self.workflows["pr-checks.yml"]["jobs"]
         guard, command = self.guard("pr-checks.yml", "time_budget")
-        self.assertEqual(guard["needs"], "light_checks")
+        self.assertEqual(guard["needs"], ["light_checks", "flow_data"])
         self.assertIn("needs.light_checks.result == 'failure'", guard["if"])
         self.assertIn("--stage pr-checks", command)
         self.assertIn('--exclude-job "%s"' % guard["name"], command)
@@ -284,7 +284,11 @@ class RepositoryWiringTests(unittest.TestCase):
                          "github.repository && github.event.pull_request.head.sha || '' }}")
         self.assertIn('${CHECK_SHA:+--check-run-sha "$CHECK_SHA"}', command)
         self.assertNotIn("head.repo.full_name", guard["if"])
-        self.assertEqual(self.budgets["stages"]["pr-checks"]["jobs"], [jobs["light_checks"]["name"]])
+        self.assertEqual(self.budgets["stages"]["pr-checks"]["jobs"],
+                         [jobs[name]["name"] for name in ("light_checks", "flow_data_scope", "flow_data")])
+        # External pull requests never reach the Mac job.
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", jobs["flow_data"]["if"])
+        self.assertIn("github.actor == 'iret77'", jobs["flow_data"]["if"])
 
     def test_internal_image_runs_report_after_every_stage_job(self):
         jobs = self.workflows["release.yml"]["jobs"]
