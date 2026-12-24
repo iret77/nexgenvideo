@@ -215,6 +215,14 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   with source kind `identity_look_reference`, the exact target hash and the intake confirmation.
   The copy never writes the intake record or Bible adoptions, so the image keeps its identity role
   and every approval stays valid.
+- The lighting anchor (a generated look test image or a confirmed identity image) is staged at
+  `production_design/lighting_anchor.png`. A production V2 workflow keeps a per-project output
+  folder instead: `copy_project_file` places the anchor at
+  `production_design/lighting/<namespace>/…` and returns that path, `write_production_design`
+  binds exactly that path, and the Music Video Production Design gate accepts the fixed path or
+  a path inside that folder and nothing else. A project bound to a Music Video version before
+  0.7.3 keeps the older gate, so the host refuses an anchor there and points to
+  `production_design/refs/`.
 - A real outfit or persistent identity-state change is a distinct Bible entity plus the versioned
   `bible/identity-variants.v1.json` inheritance artifact. Its changed attributes are exhaustive;
   every undeclared attribute remains byte-identical to the base entity, inherited paths must be

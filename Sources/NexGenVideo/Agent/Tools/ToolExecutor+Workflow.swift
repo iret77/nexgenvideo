@@ -631,9 +631,13 @@ extension ToolExecutor {
         return target
     }
 
+    static let fixedLightingAnchorPath = "production_design/lighting_anchor.png"
+    static let lightingAnchorArea = "production_design/lighting"
+
     static func requirePipelineAssetCopyPath(
         _ relativePath: String,
-        source: Bool
+        source: Bool,
+        allowLightingArea: Bool = false
     ) throws {
         let path = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard path == relativePath,
@@ -655,7 +659,8 @@ extension ToolExecutor {
         } else {
             let productionDesignAsset = path.hasPrefix(
                 "production_design/refs/"
-            ) || path == "production_design/lighting_anchor.png"
+            ) || path == fixedLightingAnchorPath
+                || (allowLightingArea && path.hasPrefix(lightingAnchorArea + "/"))
             let bibleAsset = path.hasPrefix("bible/")
                 && path != PipelineLayout.bibleFile
                 && path != PipelineLayout.assetProofFile(scope: "bible")
@@ -733,7 +738,7 @@ extension ToolExecutor {
         }
         let requestedTo = try args.requireString("to")
         var toRel = requestedTo
-        try Self.requirePipelineAssetCopyPath(toRel, source: false)
+        try Self.requirePipelineAssetCopyPath(toRel, source: false, allowLightingArea: true)
         try Self.requirePhaseOwnedCopyDestination(
             toRel,
             currentPhase: currentPhase
@@ -744,17 +749,32 @@ extension ToolExecutor {
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
             expectedProductionContract: declaration.productionContract)
-        if workflow?.isProductionV2 == true {
+        if let workflow, workflow.isProductionV2 {
             try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: root)
+            let lightingRequest = requestedTo == Self.fixedLightingAnchorPath
+                || requestedTo.hasPrefix(Self.lightingAnchorArea + "/")
+            if lightingRequest, !workflow.acceptsNamespacedLightingAnchor {
+                throw ToolError(
+                    "This production's Music Video version keeps its lighting anchor path fixed, so copy_project_file "
+                        + "can't write it. Stage the image under production_design/refs/ as a look reference instead."
+                )
+            }
             do {
-                toRel = try ProductionWorkflowRecoveryMigration.namespacedNewOutput(requestedTo, dataRoot: root)
+                toRel = try ProductionWorkflowRecoveryMigration.namespacedNewOutput(
+                    requestedTo == Self.fixedLightingAnchorPath
+                        ? Self.lightingAnchorArea + "/lighting_anchor.png"
+                        : requestedTo,
+                    dataRoot: root
+                )
             } catch {
-                throw ToolError(requestedTo == "production_design/lighting_anchor.png"
-                    ? "This production keeps its lighting anchor path fixed, so copy_project_file can't write it. "
-                        + "Stage the image under production_design/refs/ as a look reference instead."
+                throw ToolError(lightingRequest
+                    ? "'\(requestedTo)' already holds a lighting anchor in this production's output folder or isn't a new path. "
+                        + "Stage the new anchor under a new file name in production_design/lighting/ and bind the path it returns."
                     : "'\(requestedTo)' already exists or isn't a new output path for this production. "
                         + "Stage the image under a new file name in production_design/refs/ or bible/.")
             }
+            try Self.requirePipelineAssetCopyPath(toRel, source: false, allowLightingArea: true)
+        } else {
             try Self.requirePipelineAssetCopyPath(toRel, source: false)
         }
         let to = try Self.resolveInside(root, toRel)

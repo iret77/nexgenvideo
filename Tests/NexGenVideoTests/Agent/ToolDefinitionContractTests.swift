@@ -26,6 +26,16 @@ struct ToolDefinitionContractTests {
         #expect(!tool.description.contains("remain Bible identity inputs"))
     }
 
+    @Test("Lighting anchor tools name the returned output-folder path")
+    func lightingAnchorToolsNameReturnedPath() throws {
+        let copy = try #require(ToolDefinitions.all.first { $0.name == .copyProjectFile })
+        #expect(copy.description.contains("a lighting anchor then lands under `production_design/lighting/`"))
+        #expect(copy.description.contains("Bind exactly the returned path in write_bible or write_production_design, never the requested one."))
+        let design = try #require(ToolDefinitions.all.first { $0.name == .writeProductionDesign })
+        #expect(design.description.contains("is the exact `to` path copy_project_file returned for the staged anchor"))
+        #expect(!design.description.contains("`lighting_anchor`, when set, is production_design/lighting_anchor.png;"))
+    }
+
     @Test("Reopen requires both short explanations and reserves consequences for the host")
     func rewindSchema() throws {
         let tool = try #require(ToolDefinitions.all.first { $0.name == .rewind })

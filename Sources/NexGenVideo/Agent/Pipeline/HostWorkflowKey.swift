@@ -29,6 +29,17 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
     }
 
     static func isMusicvideoV2(version: String) -> Bool { musicvideoV2EngineContract(version: version) != nil }
+
+    /// The first Music Video version whose Production Design gate accepts an anchor in the output folder.
+    static let firstNamespacedLightingAnchorMusicvideoVersion = "0.7.3"
+
+    var acceptsNamespacedLightingAnchor: Bool {
+        guard isProductionV2 else { return false }
+        guard let packID else { return true }
+        guard packID == "musicvideo", let version = packVersion.flatMap({ SemanticVersion($0) }),
+              let first = SemanticVersion(Self.firstNamespacedLightingAnchorMusicvideoVersion) else { return false }
+        return version >= first
+    }
     /// True for every Music Video version above the superseded 0.6.0: they share the current V2 workflow contract.
     static func isCurrentMusicvideoV2(version: String) -> Bool {
         guard let parsed = SemanticVersion(version), let superseded = SemanticVersion(supersededMusicvideoV2Version) else { return false }

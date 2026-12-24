@@ -260,6 +260,7 @@ enum CurrentMusicvideoFixture {
         finalResolution: VideoResolution = .res1080p,
         stopBeforeBrief: Bool = false,
         beforeDesignWrite: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil,
+        lightingAnchor: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> String)? = nil,
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) }
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
@@ -314,10 +315,11 @@ enum CurrentMusicvideoFixture {
         _ = try ProjectLocalFile.ensureDirectory("production_design/refs", dataRoot: working)
         try FullflowAcceptanceFixture.writeReference(to: working.appendingPathComponent(reference))
         try await beforeDesignWrite?(context)
+        let anchor = try await lightingAnchor?(context) ?? ""
         try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: [
             "visual_medium": "live_action_realistic", "visual_medium_notes": "",
             "refs": [["path": reference, "note": "A quiet, clearly lit composition."]],
-            "color_script": [], "lighting_anchor": "",
+            "color_script": [], "lighting_anchor": anchor,
         ], in: context)
         try await ProductionPlanningAcceptanceFixture.approve("production_design", in: context)
         try await ProductionPlanningAcceptanceFixture.writeTreatmentAndScript(in: context)
