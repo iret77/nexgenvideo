@@ -43,7 +43,7 @@ enum OwnerFlowData {
     }
 
     /// The generated shot's provider route. The native drivers wrap it with the isolated HTTP simulator.
-    struct Route {
+    @MainActor struct Route {
         let catalog: ModelCatalog
         let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
         let modelID: String
@@ -68,7 +68,7 @@ enum OwnerFlowData {
     }
 
     /// What one step hands to the next.
-    struct State {
+    @MainActor struct State {
         let variant: Variant
         let route: Route
         let sourceVideo: URL

@@ -330,7 +330,7 @@ enum ProductionPlanningAcceptanceFixture {
     }
 
     /// The abstract fixture shows no recurring element; every row says so explicitly.
-    static func emptyContinuity(_ shots: [ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] {
+    nonisolated static func emptyContinuity(_ shots: [ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] {
         shots.map { .init(targetID: $0.shotID, shows: []) }
     }
 
