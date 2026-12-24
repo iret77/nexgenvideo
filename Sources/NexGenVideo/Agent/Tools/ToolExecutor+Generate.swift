@@ -1900,9 +1900,9 @@ extension ToolExecutor {
             || !args.stringArray("referenceProjectPaths").isEmpty
             || args.string("maskMediaRef") != nil
             || productionDesignSnapshot?.paths.isEmpty == false
-        let defaultModelID = requestedEditInputs
-            ? "fal-ai/gpt-image-2.5/flare/edit"
-            : "fal-ai/gpt-image-2.5/flare/text-to-image"
+        let defaultModelID = GPTImageEndpoint.defaultModelID(
+            edit: requestedEditInputs, available: self.modelCatalog.image.map(\.id)
+        )
         let defaultModel = self.modelCatalog.image.first {
             $0.id == defaultModelID
         } ?? self.modelCatalog.image.first

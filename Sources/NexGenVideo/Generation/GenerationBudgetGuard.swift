@@ -273,6 +273,20 @@ enum LiveGenerationPricing {
                     detail: "Add a fal.ai API key to retrieve live pricing."
                 )
             }
+            if let gptImage = GPTImageEndpoint(target.endpoint) {
+                guard !gptImage.isEdit, input.referenceCount == 0,
+                      let body = falEstimateBody(endpoint: target.endpoint, input: input) else {
+                    throw GenerationPricingFailure(
+                        reason: .unsupportedCombination,
+                        provider: .fal,
+                        endpoint: target.endpoint,
+                        detail: "NexGenVideo cannot estimate this GPT Image request before it runs."
+                    )
+                }
+                return try await ProviderMoneyClient.shared.falEstimate(
+                    endpoint: target.endpoint, body: body, apiKey: apiKey
+                )
+            }
             return try await ProviderMoneyClient.shared.falQuote(
                 endpoint: target.endpoint,
                 input: input,
@@ -300,6 +314,24 @@ enum LiveGenerationPricing {
                 detail: "\(target.provider.displayName) does not expose a verified pre-dispatch monetary estimate."
             )
         }
+    }
+
+    /// Everything that affects the price: prompt, size, quality and count.
+    static func falEstimateBody(
+        endpoint: String,
+        input: GenerationPricingInput,
+        runtime: FalRuntimeCatalog = .shared
+    ) -> Data? {
+        guard let prompt = input.prompt, !prompt.isEmpty, let resolution = input.resolution,
+              let model = FalModelRegistry.model(for: endpoint, runtime: runtime) else { return nil }
+        let params = ImageGenerationParams(
+            prompt: prompt, aspectRatio: resolution == "auto" ? "auto" : "",
+            resolution: resolution, quality: input.quality,
+            imageURLs: [], numImages: input.outputCount
+        )
+        let request = FalInputBuilder.imageInput(params, model: model, count: input.outputCount)
+        let item: [String: Any] = ["endpoint_id": endpoint, "input": request]
+        return try? JSONSerialization.data(withJSONObject: ["items": [item]])
     }
 
     static func runwayCredits(
@@ -391,6 +423,29 @@ enum LiveGenerationPricing {
     }
 }
 
+struct FalCostEstimate: Sendable, Equatable {
+    let amount: Double
+    let currency: String
+
+    /// Nil for partial estimates: an incomplete sum would understate the cost.
+    static func complete(from data: Data) -> FalCostEstimate? {
+        struct Response: Decodable {
+            let currency: String?
+            let status: String
+            let costTotal: String?
+
+            enum CodingKeys: String, CodingKey {
+                case currency, status
+                case costTotal = "cost_total"
+            }
+        }
+        guard let response = try? JSONDecoder().decode(Response.self, from: data),
+              response.status == "complete",
+              let amount = response.costTotal.flatMap({ Double($0) }), amount.isFinite, amount > 0 else { return nil }
+        return FalCostEstimate(amount: amount, currency: response.currency ?? "USD")
+    }
+}
+
 actor ProviderMoneyClient {
     static let shared = ProviderMoneyClient()
 
@@ -443,6 +498,35 @@ actor ProviderMoneyClient {
         return try await normalize(
             nativeAmount: price.unitPrice * quantity,
             currency: price.currency,
+            pricingSource: url.absoluteString
+        )
+    }
+
+    func falEstimate(endpoint: String, body: Data, apiKey: String) async throws -> GenerationMoney {
+        let url = URL(string: "https://api.fal.ai/v1/models/pricing/estimate?expand=account_pricing")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Key \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let data = try await responseData(
+            for: request,
+            label: "fal.ai price estimate",
+            reason: .priceQueryUnavailable,
+            provider: .fal,
+            endpoint: endpoint
+        )
+        guard let estimate = FalCostEstimate.complete(from: data) else {
+            throw pricingFailure(
+                .unsupportedCombination,
+                provider: .fal,
+                endpoint: endpoint,
+                detail: "fal.ai returned no complete cost estimate for \(endpoint)."
+            )
+        }
+        return try await normalize(
+            nativeAmount: estimate.amount,
+            currency: estimate.currency,
             pricingSource: url.absoluteString
         )
     }

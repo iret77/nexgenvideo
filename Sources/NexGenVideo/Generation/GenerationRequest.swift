@@ -862,7 +862,8 @@ enum GenerationController {
             promptCharacterCount: compiledPrompt.count,
             promptUTF8ByteCount: compiledPrompt.utf8.count,
             generateAudio: generateAudio,
-            referenceCount: referenceCount
+            referenceCount: referenceCount,
+            prompt: compiledPrompt
         )
     }
 

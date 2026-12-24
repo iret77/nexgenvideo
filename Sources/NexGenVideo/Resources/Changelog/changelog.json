@@ -84,6 +84,7 @@
             "Listing models answers immediately while discovery runs. Generation waits at most 60 seconds once for the current catalog, and the app stays responsive while discovery publishes new models.",
             "GPT Image 2.5 Flare replaces GPT Image 2 as the default fal image route, with Sunburst available for precision-critical keyframes and edits.",
             "GPT Image 2.5 generation and edit routes expose current output counts, quality levels, resolutions, transparency, formats, reference limits and mask support from the live provider schema.",
+            "Newer GPT Image versions offer the same sizes, transparent backgrounds and output compression as GPT Image 2.5 as soon as fal.ai lists them, without an app update. Their cost comes from fal.ai’s price estimate where fal.ai provides one; edits with reference images have no estimate.",
             "AI Upscale offers 8K output for compatible video sources, shows the current cost before submission and preserves the project source and target for reruns."
           ]
         },

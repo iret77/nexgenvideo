@@ -72,6 +72,8 @@ struct FalSchemaDialect: Sendable, Equatable {
     private(set) var resolution: FalSchemaField?
     private(set) var quality: FalSchemaField?
     private(set) var outputFormat: FalSchemaField?
+    private(set) var outputCompression: FalSchemaField?
+    private(set) var background: FalSchemaField?
     private(set) var imageSize: FalSchemaField?
     private(set) var imageSizeEncoding: FalImageSizeEncoding?
     private(set) var imageCount: FalSchemaField?
@@ -128,7 +130,8 @@ struct FalSchemaDialect: Sendable, Equatable {
 
     var suppliedKeys: Set<String> {
         let fields: [FalSchemaField?] = [
-            prompt, duration, aspectRatio, resolution, quality, outputFormat, imageSize, imageCount,
+            prompt, duration, aspectRatio, resolution, quality, outputFormat, outputCompression, background,
+            imageSize, imageCount,
             imageReference, referenceImages, referenceVideos, referenceAudios, referenceAudio, mask,
             startFrame, endFrame, sourceVideo, sourceImage, generateAudio, voice, lyrics, instrumental,
             audioLength, upscaleFactor, targetResolution,
@@ -299,23 +302,37 @@ struct FalSchemaDialect: Sendable, Equatable {
         )
     }
 
+    // The import path stores still raster images.
+    private static let unimportableImageFormats: Set<String> = ["gif", "svg"]
+
+    private var offersGPTImageSizes: Bool {
+        GPTImageEndpoint(endpointID) != nil && resolution == nil && aspectRatio == nil
+            && imageSizeEncoding?.acceptsDimensions == true
+    }
+
     private var imageCaps: ImageCaps {
         let referenceMaximum = referenceImages != nil
             ? Self.arrayLimit(referenceImages)
             : (imageReference != nil ? 1 : 0)
         let referenceRequired = referenceImages?.isRequired == true || imageReference?.isRequired == true
+        let gptImageSizes = offersGPTImageSizes
         return ImageCaps(
-            resolutions: Self.nonEmpty(resolution?.property.enumValues),
-            aspectRatios: surfacedAspectRatios,
+            resolutions: gptImageSizes ? GPTImageEndpoint.resolutions : Self.nonEmpty(resolution?.property.enumValues),
+            aspectRatios: gptImageSizes ? GPTImageEndpoint.aspectRatios : surfacedAspectRatios,
             qualities: Self.nonEmpty(quality?.property.enumValues),
             supportsImageReference: referenceMaximum > 0,
             requiresImageReference: referenceRequired,
             minReferenceImages: referenceRequired ? Swift.max(1, referenceImages?.property.minItems ?? 1) : 0,
             maxReferenceImages: referenceMaximum,
             maxImages: maxImagesPerRequest,
-            outputFormats: Self.nonEmpty(outputFormat?.property.enumValues),
+            backgrounds: Self.nonEmpty(background?.property.enumValues),
+            outputFormats: Self.nonEmpty(outputFormat?.property.enumValues.filter {
+                !Self.unimportableImageFormats.contains($0.lowercased())
+            }),
             defaultOutputFormat: outputFormat?.property.defaultValue?.text,
-            supportsMask: mask != nil
+            supportsOutputCompression: outputCompression != nil,
+            supportsMask: mask != nil,
+            customSize: gptImageSizes ? GPTImageEndpoint.customSize : nil
         )
     }
 
@@ -400,6 +417,8 @@ struct FalSchemaDialect: Sendable, Equatable {
             resolution = field(["resolution"], .string)
             quality = field(["quality"], .string)
             outputFormat = field(["output_format"], .string)
+            outputCompression = numericField(["output_compression"])
+            background = field(["background"], .string)
             imageCount = numericField(["num_images"])
             referenceImages = field(["image_urls", "reference_image_urls"], .array)
             imageReference = field(["image_url"], .string)

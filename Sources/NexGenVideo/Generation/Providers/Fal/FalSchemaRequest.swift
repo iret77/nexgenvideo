@@ -13,6 +13,11 @@ extension FalSchemaDialect {
         Self.put(p.resolution, into: &input, field: resolution)
         Self.put(p.quality, into: &input, field: quality)
         Self.put(p.outputFormat, into: &input, field: outputFormat)
+        Self.put(p.background, into: &input, field: background)
+        if let outputCompression, let requested = p.outputCompression,
+           let value = Self.numericValue(Double(requested), for: outputCompression) {
+            input[outputCompression.key] = value
+        }
         if let referenceImages {
             Self.put(p.imageURLs, into: &input, field: referenceImages)
         } else if let imageReference, let url = p.imageURLs.first {
@@ -152,6 +157,9 @@ extension FalSchemaDialect {
             return violation
         }
         if let violation = choiceViolation(p.quality, field: quality, name: "quality") {
+            return violation
+        }
+        if let violation = choiceViolation(p.background, field: background, name: "background") {
             return violation
         }
         return choiceViolation(p.outputFormat, field: outputFormat, name: "output format")
