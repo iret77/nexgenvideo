@@ -42,6 +42,7 @@ class AudioRuntimeWiringTests(unittest.TestCase):
             "Sources/NexGenVideo/Agent/Tools/ToolExecutor.swift",
             "Sources/NexGenVideo/App/MusicvideoHostFlowAcceptance.swift",
             "Sources/NexGenVideo/App/AnalysisRemeasurementOwnerAcceptance.swift",
+            "Sources/NexGenVideo/App/MusicvideoStartupAcceptance.swift",
         }
         for path in (ROOT / "Sources").rglob("*.swift"):
             text = path.read_text(encoding="utf-8")
