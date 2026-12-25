@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ProductionPerformanceAlignmentView: View {
     let canWrite: Bool
+    var maxTileHeight: CGFloat = .infinity
     @Environment(EditorViewModel.self) private var editor
     @State private var items: [Item] = []
     @State private var selected: Item?
@@ -15,10 +16,26 @@ struct ProductionPerformanceAlignmentView: View {
         let home: URL
         let id: String
         let number: Int
-        let action: String
         let ready: Bool
         let confirmed: Bool
         let detail: String?
+        /// The bound video, take or footage, at the exact start of its phrase.
+        let still: VideoStill.Request?
+    }
+
+    private struct Reason: Identifiable {
+        let shots: String
+        let text: String
+        var id: String { text }
+    }
+
+    /// Why shots cannot be reviewed yet; shots with the same reason share one line.
+    private var reasons: [Reason] {
+        var order: [String] = []
+        for detail in items.compactMap(\.detail) where !order.contains(detail) { order.append(detail) }
+        return order.map { text in
+            Reason(shots: items.filter { $0.detail == text }.map { "Shot \($0.number)" }.joined(separator: ", "), text: text)
+        }
     }
 
     private var canOpen: Bool {
@@ -36,18 +53,9 @@ struct ProductionPerformanceAlignmentView: View {
                         .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
                     Text("Review each performance shot with its original song phrase. Changing the selected take or range requires a new confirmation.")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
-                    ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                            Text("Shot \(item.number) · \(item.action)").lineLimit(2)
-                            Text(item.confirmed ? "Alignment confirmed" : "Alignment needs review")
-                                .foregroundStyle(item.confirmed ? AppTheme.Text.secondaryColor : AppTheme.Status.warningColor)
-                                .reviewAcceptanceProbe("performance.alignment.status.\(item.id)", state: item.confirmed)
-                            if let detail = item.detail { Text(detail).foregroundStyle(AppTheme.Text.secondaryColor) }
-                            Button(canWrite ? "Review alignment" : "Inspect alignment") { selected = item }
-                                .buttonStyle(InlineActionButtonStyle())
-                                .disabled(!canOpen || !item.ready)
-                                .reviewAcceptanceProbe("performance.alignment.open.\(item.id)", state: canOpen && item.ready)
-                        }
+                    FilmTileGrid { ForEach(items) { tile($0) } }
+                    ForEach(reasons) { reason in
+                        Text("\(reason.shots): \(reason.text)").foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                     if let failure {
                         Text(failure).foregroundStyle(AppTheme.Status.errorColor)
@@ -64,6 +72,23 @@ struct ProductionPerformanceAlignmentView: View {
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
     }
 
+    private func tile(_ item: Item) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            VideoStillTile(title: "Shot \(item.number)", still: item.still, length: .hidden, mark: item.confirmed ? .chosen : nil,
+                details: [item.confirmed ? String(localized: "Alignment confirmed") : String(localized: "Alignment needs review")],
+                maxHeight: maxTileHeight, probe: "performance.alignment.still.\(item.id)")
+                .reviewAcceptanceProbe("performance.alignment.status.\(item.id)", state: item.confirmed)
+            Button(canWrite ? "Review alignment" : "Inspect alignment") { selected = item }
+                .buttonStyle(InlineActionButtonStyle())
+                .disabled(!canOpen || !item.ready)
+                .help(item.detail ?? "")
+                .accessibilityLabel("\(canWrite ? "Review alignment" : "Inspect alignment"), Shot \(item.number)")
+                .accessibilityHint(item.detail ?? "")
+                .padding(.horizontal, AppTheme.Spacing.xs)
+                .reviewAcceptanceProbe("performance.alignment.open.\(item.id)", state: canOpen && item.ready)
+        }
+    }
+
     private func load() async {
         let token = UUID(); generation = token
         let home = editor.workingRoot
@@ -78,16 +103,17 @@ struct ProductionPerformanceAlignmentView: View {
                 let ids = Set(music.performanceSegments.flatMap { $0.draft.shotIDs })
                 return projection.shots.enumerated().filter { ids.contains($0.element.id) }.map { number, shot in
                     do {
-                        guard try PipelineProductionPerformanceAlignment.candidate(shotID: shot.id, projection: projection, dataRoot: root) != nil else {
+                        guard let binding = try PipelineProductionPerformanceAlignment.candidate(shotID: shot.id, projection: projection, dataRoot: root) else {
                             throw GateBlocked("The performance phrase changed. Reload the current shot before reviewing its alignment.")
                         }
                         let current = (try? PipelineProductionPerformanceAlignment.requireCurrent(shotID: shot.id,
                             projection: projection, dataRoot: root)) != nil
-                        return Item(home: home, id: shot.id, number: number + 1, action: shot.primaryAction,
-                            ready: true, confirmed: current, detail: nil)
+                        return Item(home: home, id: shot.id, number: number + 1, ready: true, confirmed: current, detail: nil,
+                            still: .init(dataRoot: root, path: binding.video.path, sha256: binding.video.sha256,
+                                startValue: binding.videoStart.value, startTimescale: binding.videoStart.timescale))
                     } catch {
-                        return Item(home: home, id: shot.id, number: number + 1, action: shot.primaryAction,
-                            ready: false, confirmed: false, detail: error.localizedDescription)
+                        return Item(home: home, id: shot.id, number: number + 1, ready: false, confirmed: false,
+                            detail: error.localizedDescription, still: nil)
                     }
                 }
             }.value
