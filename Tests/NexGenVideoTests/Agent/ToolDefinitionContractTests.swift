@@ -410,7 +410,7 @@ struct ToolDefinitionContractTests {
         let expected: Set<ToolName> = [
             .compilePrompt, .compileStoryboardSketch, .assignStoryboardSketch,
             .getRenderReviewInputs, .prepareProductionAssets,
-            .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview,
+            .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft,
             .generateVideo, .generateImage, .prepareGenerationBatch, .generateAudio, .upscaleMedia, .importMedia,
             .rewind, .runPhase, .recordRender, .recordAffect, .saveFrameAudit,
             .setLedgerAttribute, .lockLedgerAttribute, .removeLedgerAttribute,

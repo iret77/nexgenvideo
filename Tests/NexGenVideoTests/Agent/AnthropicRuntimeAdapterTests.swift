@@ -391,7 +391,7 @@ struct AnthropicRuntimeAdapterTests {
         let stream = try adapter.send(.init(sessionID: sessionID, turnID: turnID, messages: [current], currentMessage: current))
         _ = await started.next()
         client.yield(.responseMetadata(messageID: "response", modelID: "actual-model"))
-        client.yield(.toolUseComplete(id: "review", name: "write_render_review", inputJSON: "{}"))
+        client.yield(.toolUseComplete(id: "review", name: "write_render_review_page", inputJSON: "{}"))
         var iterator = stream.makeAsyncIterator()
         while let envelope = await iterator.next() {
             if case .toolCall = envelope.event { break }
@@ -401,7 +401,7 @@ struct AnthropicRuntimeAdapterTests {
         adapter.cancel(sessionID: sessionID)
         #expect(adapter.modelResponseEvidence(toolUseID: "review") == nil)
         #expect(await adapter.awaitModelResponseEvidence(toolUseID: "review", sessionID: sessionID, turnID: turnID) == nil)
-        client.yield(.toolUseComplete(id: "late", name: "write_render_review", inputJSON: "{}"))
+        client.yield(.toolUseComplete(id: "late", name: "write_render_review_page", inputJSON: "{}"))
         client.finish()
         while await iterator.next() != nil {}
         #expect(adapter.modelResponseEvidence(toolUseID: "late") == nil)

@@ -239,25 +239,19 @@ struct StoryPanelView: View {
         rows.append(.editableText("Platform", $drafts.editedPlatform))
         Self.add(&rows, "Audience", brief.targetAudience)
         rows.append(.editableMenu("Aspect", $drafts.editedAspect, Self.aspectRatioOptions))
-        Self.add(&rows, "Length", BriefPresentation.choice(brief.lengthMode))
         Self.add(&rows, "Extra footage", brief.cutHandlesMode.map(BriefPresentation.choice))
         return rows
     }
 
     private func productionRows(_ brief: BriefData) -> [BriefRow] {
         var rows: [BriefRow] = [.editableMenu("Mode", $drafts.editedMode, projectModeOptions)]
-        Self.add(&rows, "Video model", modelName(brief.modelPreference, other: brief.modelPreferenceOther))
         let frameName = brief.frameImageModelOther.map { value in
             BriefImageModelBinding.catalogMatch(value, in: ImageModelConfig.allModels).model?.displayName ?? value
         }
         Self.add(&rows, "Frame images", modelName(brief.frameImageModel, other: frameName))
         Self.add(&rows, "Reference images", modelName(brief.bibleImageModel, other: frameName))
-        Self.add(&rows, "Composite images", modelName(brief.compositeImageModel, other: frameName))
-        Self.add(&rows, "Stems", brief.stemsProvider)
         Self.add(&rows, "Resolution", brief.finalResolution)
-        Self.add(&rows, "Chords", brief.enableChordAnalysis.map { $0 ? "On" : "Off" })
         Self.add(&rows, "Text overlays", brief.allowTextOverlays.map { $0 ? "Allowed" : "Not allowed" })
-        Self.add(&rows, "Genre cross", brief.allowGenreCrossPatterns.map { $0 ? "Allowed" : "Not allowed" })
         Self.add(&rows, "Director pattern", brief.directorPattern)
         return rows
     }

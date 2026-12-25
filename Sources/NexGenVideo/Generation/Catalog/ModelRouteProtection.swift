@@ -29,7 +29,7 @@ enum ModelRouteProtection {
     static func projectModelIDs(dataRoot: URL, models: [ImageModelConfig] = ImageModelConfig.allModels) -> Set<String> {
         var ids = Set<String>()
         if let brief = try? YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile) {
-            let pinned = [brief.frameImageModel] + [brief.bibleImageModel, brief.compositeImageModel].compactMap { $0 }
+            let pinned = [brief.frameImageModel, brief.bibleImageModel].compactMap { $0 }
             ids.formUnion(pinned.compactMap(BriefImageModelBinding.catalogModelID(for:)))
             if brief.frameImageModel == .other, let value = brief.frameImageModelOther,
                let model = BriefImageModelBinding.catalogMatch(value, in: models).model {

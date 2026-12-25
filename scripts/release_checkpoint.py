@@ -23,12 +23,9 @@ REPOSITORY = "iret77/nexgenvideo"
 FILES = ("NexGenVideo.zip", "symbols.tar.gz", "plugins.tar.gz", "bpy-source-receipt.json")
 NATIVE_TIMEOUT = 900
 SIGNED_MANIFEST_MAX_BYTES = 16 * 1024**2
-NATIVE_TEST_JOBS = ("release-build", "release-tests")
 SEALED_TESTS = "sealed-release-tests/v1"
+CONTINUATION_INPUTS = ("signed_build_run_id", "notary_progress_run_id")
 NOTARY_MODES = ("dmg-only", "app-and-dmg")
-LEGACY_INPUTS = ("compiled_app_targets_json", "retained_product_source_sha", "completed_release_tests_run_id",
-                 "completed_engine_tests_run_id", "compiler_checkpoint_run_id", "signed_build_run_id",
-                 "notary_progress_run_id")
 SEAL_JOB, SEAL_ARTIFACT, SEAL_RECORD = "candidate-seal", "release-candidate-seal", "release-candidate-seal.json"
 SIGNING_STEPS = ("Record signed build before notarization", "Retain signed build input", "Retain signed build proof")
 
@@ -121,18 +118,6 @@ def read_notary_intent(item, name, producer, job, root):
             return json.loads(archive_bytes(archive, "intent.json"))
 
 
-def packaging_binding():
-    if not os.environ.get("RETAINED_PACKAGING_ROOT") and not os.environ.get("RETAINED_PACKAGING_INPUT_SHA256"):
-        return None
-    from retained_packaging import current_binding
-    return current_binding()
-
-
-def product_source():
-    binding = packaging_binding()
-    return binding["productSourceSHA"] if binding is not None else os.environ["GITHUB_SHA"]
-
-
 def tree_digest(root):
     digest = hashlib.sha256()
     for path in sorted(root.rglob("*")):
@@ -154,7 +139,7 @@ def tree_digest(root):
 
 def native_test_products(root, scratch, cache, phase):
     require(os.environ.get('GITHUB_REPOSITORY') == REPOSITORY and os.environ.get('GITHUB_ACTIONS') == 'true'
-            and os.environ.get('GITHUB_JOB') in NATIVE_TEST_JOBS and os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
+            and os.environ.get('GITHUB_JOB') == 'release-tests' and os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
             and sys.platform == 'darwin', 'Native test products require the owned release job')
     temporary = Path(os.environ['RUNNER_TEMP']).resolve()
     require(root.resolve().is_relative_to(temporary) and scratch.resolve().is_relative_to(temporary),
@@ -238,7 +223,7 @@ def native_test_products(root, scratch, cache, phase):
 
 
 def confirm_native_test_products(root, artifact_id, artifact_digest):
-    require(os.environ.get('GITHUB_REPOSITORY') == REPOSITORY and os.environ.get('GITHUB_JOB') in NATIVE_TEST_JOBS
+    require(os.environ.get('GITHUB_REPOSITORY') == REPOSITORY and os.environ.get('GITHUB_JOB') == 'release-tests'
             and os.environ.get('GITHUB_RUN_ATTEMPT') == '1' and sys.platform == 'darwin', 'Owned native release checkpoint required')
     require(artifact_id and artifact_id.isdecimal() and int(artifact_id) > 0
             and re.fullmatch('[a-f0-9]{64}', artifact_digest or ''), 'Exact successful compiler upload required')
@@ -309,47 +294,11 @@ def create(root):
         "NexGenVideo.dSYM", "NexGenVideoDiagnostics.dSYM", "NexGenEngine.dSYM", "MusicvideoPlugin.dSYM")
     run("tar", "-czf", str(root / "plugins.tar.gz"), "-C", str(build), "plugins")
     (root / "bpy-source-receipt.json").write_bytes((build / "bpy-source/bpy-source-receipt.json").read_bytes())
-    native = os.environ.get("RELEASE_NATIVE_PROOF", "")
-    sealed = os.environ.get("RELEASE_TESTS_SEALED") == "true"
-    if sealed:
-        inputs = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["inputs"]
-        require(not native and os.environ.get("GITHUB_JOB") == "release"
-                and not any(inputs.get(name) for name in LEGACY_INPUTS)
-                and os.environ.get("NGV_NOTARY_MODE") in NOTARY_MODES,
-                "Separately sealed Release tests require a freshly built parallel candidate")
-        evidence = {"schema": SEALED_TESTS, "sourceSHA": os.environ["GITHUB_SHA"],
-                    "runID": int(os.environ["GITHUB_RUN_ID"])}
-    elif native:
-        evidence = json.loads(Path(native).read_text())
-        if evidence.get("schema") == "release-native-scoped-repair/v1":
-            from release_test_repair import verify_receipt
-            verify_receipt(evidence, os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_ID"]))
-        else:
-            require(evidence.get("schema") == "release-native-reuse/v1"
-                    and evidence.get("sourceSHA") == os.environ["GITHUB_SHA"], "Native release proof differs")
-    else:
-        suite = json.loads(Path(os.environ["RELEASE_TEST_EVIDENCE"]).joinpath("suite.json").read_text())
-        require(suite.get("sourceSHA") == os.environ["GITHUB_SHA"] and suite.get("completed") is True
-                and suite.get("configuration") == "release" and suite.get("scope") == "all"
-                and suite.get("filter") == "", "Fresh Release tests did not complete")
-        if "retainedBackends" in suite:
-            from release_engine_resume import verify_completed_suite
-            verify_completed_suite(suite, os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_ID"]))
-            evidence = {"schema": "resumed-release-tests/v1", "suite": suite}
-        else:
-            require(not any(key in suite for key in ("freshTestExecutions", "reusedTestExecutions"))
-                    and all("reusedFrom" not in phase for phase in suite.get("phases", [])),
-                    "Retained Release executions cannot be labeled fresh")
-            evidence = {"schema": "fresh-release-tests/v1", "suite": suite}
-            compiler_origin = os.environ.get("RELEASE_COMPILER_ORIGIN")
-            inputs = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())['inputs']
-            require(bool(inputs.get('compiler_checkpoint_run_id')) == bool(compiler_origin),
-                    'Compiler origin receipt must match the release dispatch')
-            if compiler_origin:
-                from release_compiler_restore import origin_receipt
-                evidence["compilerOrigin"] = json.loads(Path(compiler_origin).read_bytes())
-                require(evidence["compilerOrigin"] == origin_receipt(suite["sourceSHA"], int(os.environ["GITHUB_RUN_ID"])),
-                        "Test compiler receipt belongs to a different execution")
+    inputs = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["inputs"]
+    require(os.environ.get("GITHUB_JOB") == "release" and not any(inputs.get(name) for name in CONTINUATION_INPUTS)
+            and os.environ.get("NGV_NOTARY_MODE") in NOTARY_MODES,
+            "Separately sealed Release tests require a freshly built candidate")
+    evidence = {"schema": SEALED_TESTS, "sourceSHA": os.environ["GITHUB_SHA"], "runID": int(os.environ["GITHUB_RUN_ID"])}
     info = identity(build)
     require(info["version"] == os.environ["REL_VERSION"]
             and info["sourceSHA"] == os.environ["GITHUB_SHA"], "Signed App version or source differs")
@@ -357,11 +306,9 @@ def create(root):
                 "sourceSHA": os.environ["GITHUB_SHA"], "runID": int(os.environ["GITHUB_RUN_ID"]),
                 "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]), "identity": info,
                 "appTreeSHA256": tree_digest(build / "NexGenVideo.app"),
-                "nativeEvidence": evidence, "files": {
+                "nativeEvidence": evidence, "notaryMode": os.environ["NGV_NOTARY_MODE"], "files": {
                     name: {"bytes": (root / name).stat().st_size, "sha256": checksum(root / name)}
                     for name in FILES}}
-    if sealed:
-        manifest["notaryMode"] = os.environ["NGV_NOTARY_MODE"]
     validate_app_zip(root / "NexGenVideo.zip")
     write_signed_manifest(root / "manifest.json", manifest)
 
@@ -378,46 +325,8 @@ def verify_manifest(manifest, source, run_id):
             and isinstance(info.get("catalogURL"), str) and info["catalogURL"].startswith("https://")
             and isinstance(manifest.get("appTreeSHA256"), str)
             and re.fullmatch(r"[a-f0-9]{64}", manifest["appTreeSHA256"]), "Invalid signed App identity")
-    evidence = manifest.get("nativeEvidence", {})
-    if evidence.get("schema") in ("release-native-compiled-app/v1", "release-native-compiled-app/v2", "release-native-compiled-app/v3", "release-native-compiled-app/v4", "release-native-compiled-app/v5", "release-native-compiled-app/v6"):
-        from compiled_app_release import verify_receipt
-        verify_receipt(evidence, source, run_id)
-        if 'componentAssembly' in manifest:
-            from compiled_app_release import verify_component_assembly
-            verify_component_assembly(manifest['componentAssembly'], source, run_id, info, manifest.get('files', {}), evidence)
-        elif info.get('build') == '107' or evidence.get('schema') in ('release-native-compiled-app/v5', 'release-native-compiled-app/v6'):
-            raise ValueError('Corrected compiled product lacks its actual component assembly')
-    elif evidence.get("schema") == "release-native-scoped-repair/v1":
-        from release_test_repair import verify_receipt
-        verify_receipt(evidence, source, run_id)
-    elif evidence.get("schema") == "release-native-reuse/v1":
-        from release_native_proof import SOURCE, RUN, ARTIFACT, DIGEST
-        require(evidence.get("sourceSHA") == source and evidence.get("originalSourceSHA") == SOURCE
-                and evidence.get("originalRun", {}).get("id") == RUN
-                and evidence.get("artifact", {}).get("id") == ARTIFACT
-                and evidence.get("artifactSHA256") == DIGEST
-                and evidence.get("proof", {}).get("executions") == 4607,
-                "Reused native test evidence differs")
-    elif evidence.get("schema") == "resumed-release-tests/v1":
-        from release_engine_resume import verify_completed_suite
-        verify_completed_suite(evidence.get("suite", {}), source, run_id)
-    elif evidence.get("schema") == SEALED_TESTS:
-        require(evidence == {"schema": SEALED_TESTS, "sourceSHA": source, "runID": run_id}
-                and manifest.get("notaryMode") in NOTARY_MODES, "Separately sealed Release tests belong to another build")
-    else:
-        suite = evidence.get("suite", {})
-        require(evidence.get("schema") == "fresh-release-tests/v1"
-                and suite.get("sourceSHA") == source and suite.get("completed") is True
-                and suite.get("configuration") == "release" and suite.get("scope") == "all"
-                and suite.get("filter") == ""
-                and not any(key in suite for key in ("retainedBackends", "freshTestExecutions", "reusedTestExecutions"))
-                and all("reusedFrom" not in phase for phase in suite.get("phases", [])),
-                "Signed input lacks completed fresh Release tests")
-        if "compilerOrigin" in evidence:
-            from release_compiler_restore import origin_receipt
-            require(evidence["compilerOrigin"] == origin_receipt(source, run_id), "Unexpected release test compiler origin")
-    require(evidence.get("schema") == SEALED_TESTS or "notaryMode" not in manifest,
-            "Only a separately sealed candidate may select its notarization mode")
+    require(manifest.get("nativeEvidence") == {"schema": SEALED_TESTS, "sourceSHA": source, "runID": run_id}
+            and manifest.get("notaryMode") in NOTARY_MODES, "Signed input lacks its separately sealed Release tests")
     require(set(manifest.get("files", {})) == set(FILES), "Signed input file inventory differs")
     for value in manifest["files"].values():
         require(type(value.get("bytes")) is int and 0 < value["bytes"] < 12 * 1024**3
@@ -468,33 +377,19 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
                 require(archive.namelist() == [member], 'Unexpected internal image evidence entries')
                 return json.loads(archive_bytes(archive, member, byte_limit))
 
-    sealed = any(job.get('name') == SEAL_JOB for job in jobs['jobs'])
-    if sealed:
-        from candidate_seal import SEAL_LABELS, verify_record
-        seal = verify_record(original(SEAL_JOB, SEAL_ARTIFACT, SEAL_RECORD, SIGNED_MANIFEST_MAX_BYTES,
-                                      labels=SEAL_LABELS), source, run_id)
-        from internal_release_tests import SCHEMA as INTERNAL_TESTS
-        if seal['tests']['schema'] != INTERNAL_TESTS:
-            require(seal['tests']['schema'] == 'fresh-release-tests/v1' and seal['tests'].get('origin', {}).get('runID') == run_id,
-                    'Fresh Release tests of this exact run required')
-        manifest = verify_manifest(original('release', 'release-signed-input-' + source + '-proof', 'manifest.json',
-                                            SIGNED_MANIFEST_MAX_BYTES), source, run_id)
-        require(manifest['nativeEvidence']['schema'] == SEALED_TESTS and manifest['identity'] == seal['identity']
-                and hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-                == seal['signedManifestSHA256'], 'Sealed candidate differs from its signed build record')
-        identity = seal['identity']
-    else:
-        manifest = original('release-build', 'release-signed-input-' + source + '-proof',
-                            'manifest.json', SIGNED_MANIFEST_MAX_BYTES)
-        verify_manifest(manifest, source, run_id)
-        require(manifest['nativeEvidence']['schema'] == 'fresh-release-tests/v1', 'Fresh Release tests required')
-        builder, = [job for job in jobs['jobs'] if job['name'] == 'release-build']
-        restore_steps = [step['conclusion'] for step in builder.get('steps', [])
-                         if step['name'] == 'Restore the original release test compiler products']
-        require(restore_steps in ([], ['skipped'], ['success'])
-                and (restore_steps == ['success']) == ('compilerOrigin' in manifest['nativeEvidence']),
-                'Signed compiler provenance differs from the original build steps')
-        identity = manifest['identity']
+    from candidate_seal import SEAL_LABELS, verify_record
+    seal = verify_record(original(SEAL_JOB, SEAL_ARTIFACT, SEAL_RECORD, SIGNED_MANIFEST_MAX_BYTES,
+                                  labels=SEAL_LABELS), source, run_id)
+    from internal_release_tests import SCHEMA as INTERNAL_TESTS
+    if seal['tests']['schema'] != INTERNAL_TESTS:
+        require(seal['tests']['schema'] == 'fresh-release-tests/v1' and seal['tests'].get('origin', {}).get('runID') == run_id,
+                'Fresh Release tests of this exact run required')
+    manifest = verify_manifest(original('release', 'release-signed-input-' + source + '-proof', 'manifest.json',
+                                        SIGNED_MANIFEST_MAX_BYTES), source, run_id)
+    require(manifest['identity'] == seal['identity']
+            and hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+            == seal['signedManifestSHA256'], 'Sealed candidate differs from its signed build record')
+    identity = seal['identity']
     mounted = original('release', 'release-workspace-producer', 'release-workspace-producer.json', 100_000)
     app = mounted.get('app', {})
     require(mounted.get('schema') == 'nexgenvideo/release-workspace-producer/1'
@@ -508,14 +403,13 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
             and all(re.fullmatch('[a-f0-9]{64}', mounted.get(key, '')) for key in
                     ('dmgSHA256', 'mountedAppTreeSHA256', 'mountedPackTreeSHA256', 'archiveSHA256',
                      'runtimeInputSHA256', 'bpySourceReceiptSHA256')), 'Mounted internal product differs')
-    if sealed:
-        from notarization_proof import SUMMARY_SCHEMA, validate_any
-        validate_any(mounted.get('notarization'), mounted['dmgSHA256'])
-        require(mounted['notarization']['schema'] == SUMMARY_SCHEMA, 'Mounted product lacks its notarization summary')
-        require(mounted['dmgSHA256'] == seal['dmgSHA256']
-                and mounted['notarization']['mode'] == seal['notaryMode']
-                and re.fullmatch('[a-f0-9]{64}', mounted.get('diagnosticAppTreeSHA256', '')),
-                'Mounted internal product differs from its sealed candidate')
+    from notarization_proof import SUMMARY_SCHEMA, validate_any
+    validate_any(mounted.get('notarization'), mounted['dmgSHA256'])
+    require(mounted['notarization']['schema'] == SUMMARY_SCHEMA, 'Mounted product lacks its notarization summary')
+    require(mounted['dmgSHA256'] == seal['dmgSHA256']
+            and mounted['notarization']['mode'] == seal['notaryMode']
+            and re.fullmatch('[a-f0-9]{64}', mounted.get('diagnosticAppTreeSHA256', '')),
+            'Mounted internal product differs from its sealed candidate')
     return dict(mounted, evidenceArtifacts=origins)
 
 
@@ -544,9 +438,7 @@ def extract_tar(path, build, allowed):
         archive.extractall(build, filter=confined)
 
 
-def require_saved_notary(producer, jobs, inventory, root, *, retained=None):
-    if producer["id"] == int(os.environ["GITHUB_RUN_ID"]):
-        return
+def require_saved_notary(producer, jobs, inventory, root):
     selected = notary_state_entry(inventory, producer["head_sha"])
     for job in jobs:
         if job.get("name") == "release":
@@ -572,16 +464,14 @@ def require_saved_notary(producer, jobs, inventory, root, *, retained=None):
                 {name[:-5]: json.loads(archive_bytes(archive, name)) for name in journals},
                 lambda item, name: read_notary_intent(item, name, producer, packaging[0], root))
             if not journals:
-                from compiled_app_release import original_empty_notary
-                if not original_empty_notary(path.read_bytes(), producer["head_sha"], producer["head_sha"], producer["id"]):
-                    require_notary_checkpoint(inventory, producer["head_sha"], packaging[0], payload_count=0)
+                require_notary_checkpoint(inventory, producer["head_sha"], packaging[0], payload_count=0)
                 return
             notary_root = os.environ.get("RELEASE_NOTARY_BINDING", "")
             require(notary_root, "Original build has Apple submissions; use notary_progress_run_id")
             notary_root = Path(notary_root)
             binding = json.loads((notary_root / "notary-binding.json").read_text())
             context = binding.get("context", {})
-            require(binding.get("schema") == ("release-notary-binding/v2" if retained is not None else "release-notary-binding/v1")
+            require(binding.get("schema") == "release-notary-binding/v1"
                     and context.get("sourceSHA") == producer["head_sha"]
                     and context.get("buildRunID") == producer["id"]
                     and context.get("runID") == binding.get("producer", {}).get("id")
@@ -593,20 +483,14 @@ def require_saved_notary(producer, jobs, inventory, root, *, retained=None):
                             "Saved continuation lost an original Apple submission")
 
 
-def signed_builders(jobs, source):
-    builders = [job for job in jobs if job.get("name") == "release-build" and job.get("conclusion") != "skipped"]
-    if builders:
-        require(len(builders) == 1 and builders[0].get("conclusion") == "success"
-                and builders[0].get("head_sha") == source and builders[0].get("labels") == ["macrunner"],
-                "Original signed build did not pass")
-        return builders
+def signed_builder(jobs, source):
     signers = [job for job in jobs if job.get("name") == "release" and job.get("conclusion") != "skipped"]
     require(len(signers) == 1 and signers[0].get("head_sha") == source and signers[0].get("labels") == ["macrunner"]
             and signers[0].get("status") == "completed" and signers[0].get("run_attempt") == 1,
             "Original signed build did not pass")
     steps = {step.get("name"): step.get("conclusion") for step in signers[0].get("steps", [])}
     require(all(steps.get(name) == "success" for name in SIGNING_STEPS), "Original signed build did not pass")
-    return signers
+    return signers[0]
 
 
 def adopt(root):
@@ -614,7 +498,6 @@ def adopt(root):
             "Only the signing release job may adopt its own signed build")
     source, run_id = os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_ID"])
     manifest = verify_manifest(json.loads((root / "manifest.json").read_bytes()), source, run_id)
-    require(manifest["nativeEvidence"]["schema"] == SEALED_TESTS, "Adoption requires a separately sealed candidate")
     build = Path(".build")
     require(tree_digest(build / "NexGenVideo.app") == manifest["appTreeSHA256"]
             and identity(build) == manifest["identity"], "Adopted signed App differs from its record")
@@ -635,10 +518,7 @@ def adopt(root):
 
 
 def prepare(run_id, root):
-    retained = packaging_binding()
-    source = retained["productSourceSHA"] if retained is not None else os.environ["GITHUB_SHA"]
-    if retained is not None:
-        require(run_id == retained["originalSignedBuildRunID"], "Retained packaging selected another signed build")
+    source = os.environ["GITHUB_SHA"]
     require(run_id > 0 and os.environ["GITHUB_REPOSITORY"] == REPOSITORY, "Invalid signed input producer")
     producer = api(f"actions/runs/{run_id}")
     require(producer.get("head_sha") == source
@@ -646,15 +526,14 @@ def prepare(run_id, root):
             and producer.get("path") == ".github/workflows/release.yml"
             and producer.get("event") == "workflow_dispatch" and producer.get("run_attempt") == 1
             and producer.get("actor", {}).get("login") == "iret77"
-            and (producer.get("status") == "completed" or
-                 run_id == int(os.environ["GITHUB_RUN_ID"]) and producer.get("status") == "in_progress"),
+            and producer.get("status") == "completed",
             "Signed input producer differs")
     jobs = api(f"actions/runs/{run_id}/attempts/1/jobs?per_page=100")
     require(jobs.get("total_count") == len(jobs.get("jobs", [])), "Incomplete signed build job inventory")
-    builders = signed_builders(jobs["jobs"], source)
+    builder = signed_builder(jobs["jobs"], source)
     artifacts = api(f"actions/runs/{run_id}/artifacts?per_page=100")
     require(artifacts.get("total_count") == len(artifacts.get("artifacts", [])), "Incomplete signed artifact inventory")
-    require_saved_notary(producer, jobs["jobs"], artifacts["artifacts"], root, retained=retained)
+    require_saved_notary(producer, jobs["jobs"], artifacts["artifacts"], root)
     prefix = "release-signed-input-" + source
     selected = {}
     for name in (prefix, prefix + "-proof"):
@@ -663,7 +542,7 @@ def prepare(run_id, root):
         item = api(f"actions/artifacts/{values[0]['id']}")
         require(isinstance(item.get("digest"), str) and item["digest"].startswith("sha256:"),
                 "Signed artifact has no immutable digest")
-        verify_artifact(item, producer, builders[0], item["id"], item["digest"][7:], name)
+        verify_artifact(item, producer, builder, item["id"], item["digest"][7:], name)
         selected[name] = item
     root.mkdir(parents=True, exist_ok=False)
     proof = selected[prefix + "-proof"]
@@ -673,29 +552,16 @@ def prepare(run_id, root):
     with zipfile.ZipFile(root / "proof.zip") as archive:
         require(archive.namelist() == ["manifest.json"], "Unexpected signed proof entries")
         manifest = verify_manifest(json.loads(signed_manifest_bytes(archive)), source, run_id)
-    require((manifest["nativeEvidence"].get("schema") == SEALED_TESTS) == (builders[0]["name"] == "release"),
-            "Signed build producer and its test evidence location differ")
     binding = {"schema": "release-signed-binding/v1", "sourceSHA": source,
-               "producer": producer, "builder": builders[0], "artifact": selected[prefix], "manifest": manifest}
-    if retained is not None:
-        binding.update(schema="release-signed-binding/v2", producerSourceSHA=os.environ["GITHUB_SHA"],
-                       executionRunID=int(os.environ["GITHUB_RUN_ID"]),
-                       packagingInputSHA256=os.environ["RETAINED_PACKAGING_INPUT_SHA256"])
+               "producer": producer, "builder": builder, "artifact": selected[prefix], "manifest": manifest}
     write(root / "binding.json", binding)
 
 
 def restore(root):
     binding = json.loads((root / "binding.json").read_text())
-    retained = packaging_binding()
-    source = retained["productSourceSHA"] if retained is not None else os.environ["GITHUB_SHA"]
-    require(binding.get("schema") == ("release-signed-binding/v2" if retained is not None else "release-signed-binding/v1")
-            and binding.get("sourceSHA") == source, "Signed input binding differs")
-    if retained is not None:
-        require(binding.get("producerSourceSHA") == os.environ["GITHUB_SHA"]
-                and binding.get("executionRunID") == int(os.environ["GITHUB_RUN_ID"])
-                and binding.get("packagingInputSHA256") == os.environ["RETAINED_PACKAGING_INPUT_SHA256"]
-                and binding.get("producer", {}).get("id") == retained["originalSignedBuildRunID"],
-                "Retained signed binding belongs to another execution")
+    source = os.environ["GITHUB_SHA"]
+    require(binding.get("schema") == "release-signed-binding/v1" and binding.get("sourceSHA") == source,
+            "Signed input binding differs")
     artifact = binding["artifact"]
     require(artifact["size_in_bytes"] < 8 * 1024**3, "Signed input archive exceeds its bound")
     download(artifact, root / "payload.zip")
@@ -724,36 +590,17 @@ def restore(root):
         extract_tar(payload / name, build, allowed)
     require(tree_digest(build / "NexGenVideo.app") == manifest["appTreeSHA256"]
             and identity(build) == manifest["identity"], "Restored signed App differs")
-    if 'componentAssembly' in manifest:
-        from compiled_app_release import verify_component_materialization
-        verify_component_materialization(manifest['componentAssembly'], build / 'NexGenVideo.app', build / 'NexGenEngine.dSYM')
     require(manifest["identity"]["version"] == os.environ["REL_VERSION"], "Requested release version differs")
     require(manifest["identity"]["catalogURL"] == os.environ["PLUGIN_CATALOG_URL"],
             "Restored App belongs to another plugin channel")
-    from retained_packaging import compiled_signed_product, cohort_signed_product
-    from compiled_component_reuse import qualified, reuse_native
-    if qualified(retained):
-        reuse_native(root, build / 'NexGenVideo.app', manifest, retained)
-    elif retained is not None and compiled_signed_product(retained):
-        from compiled_app_release import reuse_current_signature
-        reuse_current_signature(root, build / 'NexGenVideo.app', manifest, retained)
-    else:
-        run("codesign", "--verify", "--strict", str(build / "NexGenVideo.app"))
+    run("codesign", "--verify", "--strict", str(build / "NexGenVideo.app"))
     shutil.copyfile(payload / "NexGenVideo.zip", build / "NexGenVideo.zip")
     (build / "bpy-source").mkdir(exist_ok=True)
     shutil.copyfile(payload / "bpy-source-receipt.json", build / "bpy-source/bpy-source-receipt.json")
     with Path(os.environ["GITHUB_ENV"]).open("a") as output:
         output.write("BUILD_NUMBER=" + manifest["identity"]["build"] + "\n")
         output.write("NGV_SIGNED_APP_ARCHIVE_SHA256=" + manifest["files"]["NexGenVideo.zip"]["sha256"] + "\n")
-        if manifest["nativeEvidence"].get("schema") in ("release-native-compiled-app/v1", "release-native-compiled-app/v2", "release-native-compiled-app/v3", "release-native-compiled-app/v4", "release-native-compiled-app/v5", "release-native-compiled-app/v6"):
-            output.write("NGV_COMPILED_APP_RELEASE=true\n")
-        if retained is not None and (compiled_signed_product(retained) or qualified(retained)):
-            output.write('NGV_CURRENT_COMPILED_SOURCE_REUSE=true\n')
-        if qualified(retained):
-            output.write('NGV_COMPONENT_NOTARY_CONTINUATION=true\n')
-        if retained is not None and cohort_signed_product(retained) and retained['previousNotary'].get('cohortPackChecks'):
-            output.write('NGV_COHORT_PACK_CHECKS_REUSED=true\n')
-        output.write("NGV_NOTARY_MODE=" + manifest.get("notaryMode", "app-and-dmg") + "\n")
+        output.write("NGV_NOTARY_MODE=" + manifest["notaryMode"] + "\n")
     write(root / "restored.json", {"sourceSHA": binding["sourceSHA"], "producerRun": binding["producer"]["id"],
           "appTreeSHA256": manifest["appTreeSHA256"], "identity": manifest["identity"]})
     if os.environ.get("NOTARY_STATE_DIR"):
@@ -762,8 +609,6 @@ def restore(root):
         context = {"schema": "release-notary-context/v1", "repository": REPOSITORY,
                    "sourceSHA": binding["sourceSHA"], "buildRunID": binding["producer"]["id"],
                    "runID": int(os.environ["GITHUB_RUN_ID"])}
-        if retained is not None:
-            context.update(schema="release-notary-context/v2", producerSourceSHA=os.environ["GITHUB_SHA"])
         write(state / "context.json", context)
 
 
@@ -773,38 +618,20 @@ def create_dmg(root):
     shutil.copyfile(build / "NexGenVideo.dmg", root / "NexGenVideo.dmg")
     run("tar", "-czf", str(root / "plugins.tar.gz"), "-C", str(build), "plugins")
     context = json.loads(Path(os.environ["NOTARY_STATE_DIR"]).joinpath("context.json").read_text())
-    retained = packaging_binding()
-    source = retained["productSourceSHA"] if retained is not None else os.environ["GITHUB_SHA"]
-    require(context["sourceSHA"] == source
-            and context.get("schema") == ("release-notary-context/v2" if retained is not None else "release-notary-context/v1"),
+    require(context["sourceSHA"] == os.environ["GITHUB_SHA"] and context.get("schema") == "release-notary-context/v1",
             "Notary context belongs to another source")
-    if retained is not None:
-        require(context.get("producerSourceSHA") == os.environ["GITHUB_SHA"]
-                and context.get("runID") == int(os.environ["GITHUB_RUN_ID"])
-                and context.get("buildRunID") == retained["originalSignedBuildRunID"], "DMG context belongs to another packaging execution")
-    checkpoint = {"schema": "release-dmg-checkpoint/v2" if retained is not None else "release-dmg-checkpoint/v1", "context": context,
+    checkpoint = {"schema": "release-dmg-checkpoint/v1", "context": context,
           "appTreeSHA256": tree_digest(build / "NexGenVideo.app"), "files": {
               name: {"bytes": (root / name).stat().st_size, "sha256": checksum(root / name)}
               for name in ("NexGenVideo.dmg", "plugins.tar.gz")}}
-    if retained is not None:
-        from release_acceptance_identity import tree_sha256
-        checkpoint['appRuntimeTreeSHA256'] = tree_sha256(build / 'NexGenVideo.app')
     write(root / 'dmg-checkpoint.json', checkpoint)
-    if retained is not None:
-        with Path(os.environ["GITHUB_ENV"]).open("a") as output:
-            output.write("RETAINED_PACKAGING_DMG_CHECKPOINT=" + str((root / "dmg-checkpoint.json").resolve()) + "\n")
 
 
 def prepare_notary(run_id, root):
-    retained = packaging_binding()
-    source = retained["productSourceSHA"] if retained is not None else os.environ["GITHUB_SHA"]
-    producer_source = source
-    if retained is not None:
-        require(run_id == retained["mode"]["priorNotaryRunID"], "Retained packaging selected another notary producer")
-        producer_source = retained["previousNotary"]["producer"]["head_sha"]
+    source = os.environ["GITHUB_SHA"]
     producer = api(f"actions/runs/{run_id}")
     require(producer.get("repository", {}).get("full_name") == REPOSITORY
-            and producer.get("head_sha") == producer_source and producer.get("actor", {}).get("login") == "iret77"
+            and producer.get("head_sha") == source and producer.get("actor", {}).get("login") == "iret77"
             and producer.get("path") == ".github/workflows/release.yml"
             and producer.get("event") == "workflow_dispatch" and producer.get("run_attempt") == 1
             and producer.get("status") == "completed" and producer.get("conclusion") in ("failure", "cancelled"),
@@ -813,7 +640,7 @@ def prepare_notary(run_id, root):
     require(jobs.get("total_count") == len(jobs.get("jobs", [])), "Incomplete notarization job inventory")
     matches = [job for job in jobs["jobs"] if job.get("name") == "release"]
     require(len(matches) == 1 and matches[0].get("labels") == ["macrunner"]
-            and matches[0].get("head_sha") == producer_source and matches[0].get("run_id") == run_id
+            and matches[0].get("head_sha") == source and matches[0].get("run_id") == run_id
             and matches[0].get("run_attempt") == 1
             and matches[0].get("status") == "completed", "Original notarization job differs")
     job = matches[0]
@@ -849,15 +676,10 @@ def prepare_notary(run_id, root):
     with zipfile.ZipFile(root / "state.zip") as archive:
         require(len(set(archive.namelist())) == len(archive.namelist()), "Duplicate notary entries")
         context = json.loads(archive_bytes(archive, "context.json"))
-        require(context.get("schema") in ({"release-notary-context/v1", "release-notary-context/v2"} if retained is not None else {"release-notary-context/v1"})
+        require(context.get("schema") == "release-notary-context/v1"
                 and context.get("repository") == REPOSITORY and context.get("sourceSHA") == source
                 and context.get("runID") == run_id and type(context.get("buildRunID")) is int
                 and context["buildRunID"] > 0, "Notary context differs")
-        if retained is not None:
-            require(context == retained["previousNotary"]["context"], "Retained notary context changed")
-            require(context["schema"] == "release-notary-context/v1" and producer_source == source
-                    or context["schema"] == "release-notary-context/v2" and context.get("producerSourceSHA") == producer_source,
-                    "Retained notary source meaning differs")
         journals = {}
         for name in archive.namelist():
             if name == "context.json":
@@ -872,18 +694,12 @@ def prepare_notary(run_id, root):
             journals[name[:-5]] = value
         payload_count = sum(name != "context.json" for name in archive.namelist())
         if payload_count == 0:
-            from compiled_app_release import original_empty_notary
-            if not original_empty_notary((root / "state.zip").read_bytes(), source, producer_source, run_id):
-                require_notary_checkpoint(inventory["artifacts"], source, job, payload_count=0)
+            require_notary_checkpoint(inventory["artifacts"], source, job, payload_count=0)
     require_notary_payload_coverage(inventory["artifacts"], source, producer, job, journals,
         lambda item, name: read_notary_intent(item, name, producer, job, root))
     binding = {"schema": "release-notary-binding/v1", "context": context,
                "producer": producer, "job": job, "stateArtifact": state,
                "dmgArtifact": selected.get("release-dmg-input-" + source)}
-    if retained is not None:
-        binding.update(schema="release-notary-binding/v2", producerSourceSHA=os.environ["GITHUB_SHA"],
-                       executionRunID=int(os.environ["GITHUB_RUN_ID"]),
-                       packagingInputSHA256=os.environ["RETAINED_PACKAGING_INPUT_SHA256"])
     write(root / "notary-binding.json", binding)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write("build_run_id=" + str(context["buildRunID"]) + "\n")
@@ -892,15 +708,8 @@ def prepare_notary(run_id, root):
 def restore_notary(root):
     binding = json.loads((root / "notary-binding.json").read_text())
     context = binding["context"]
-    retained = packaging_binding()
-    source = retained["productSourceSHA"] if retained is not None else os.environ["GITHUB_SHA"]
-    require(binding.get("schema") == ("release-notary-binding/v2" if retained is not None else "release-notary-binding/v1")
-            and context.get("sourceSHA") == source, "Notary binding belongs to another source")
-    if retained is not None:
-        require(binding.get("producerSourceSHA") == os.environ["GITHUB_SHA"]
-                and binding.get("executionRunID") == int(os.environ["GITHUB_RUN_ID"])
-                and binding.get("packagingInputSHA256") == os.environ["RETAINED_PACKAGING_INPUT_SHA256"]
-                and context == retained["previousNotary"]["context"], "Retained notary binding belongs to another execution")
+    require(binding.get("schema") == "release-notary-binding/v1" and context.get("sourceSHA") == os.environ["GITHUB_SHA"],
+            "Notary binding belongs to another source")
     require(checksum(root / "state.zip") == binding["stateArtifact"]["digest"][7:], "Saved notary state changed")
     state = Path(os.environ["NOTARY_STATE_DIR"])
     current = json.loads((state / "context.json").read_text())
@@ -922,8 +731,7 @@ def restore_notary(root):
                     and set(archive.namelist()) == {"NexGenVideo.dmg", "plugins.tar.gz", "dmg-checkpoint.json"},
                     "Unexpected DMG checkpoint files")
             manifest = json.loads(archive_bytes(archive, "dmg-checkpoint.json"))
-            expected_schema = "release-dmg-checkpoint/v2" if context["schema"] == "release-notary-context/v2" else "release-dmg-checkpoint/v1"
-            require(manifest.get("schema") == expected_schema
+            require(manifest.get("schema") == "release-dmg-checkpoint/v1"
                     and manifest.get("context") == context, "DMG checkpoint context differs")
             for name in ("NexGenVideo.dmg", "plugins.tar.gz"):
                 expected = manifest["files"][name]
@@ -943,9 +751,6 @@ def restore_notary(root):
             finally:
                 run("hdiutil", "detach", mount)
         require(tree_digest(build / "NexGenVideo.app") == manifest["appTreeSHA256"], "Restored notarized App differs")
-        if retained is not None:
-            with Path(os.environ["GITHUB_ENV"]).open("a") as output:
-                output.write("RETAINED_PACKAGING_DMG_CHECKPOINT=" + str((payload / "dmg-checkpoint.json").resolve()) + "\n")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write("dmg_present=" + str(bool(artifact)).lower() + "\n")
 

@@ -29,11 +29,11 @@ extension GenerationProvider {
         case .higgsfield:
             return MCPCapability(defaultURL: URL(string: "https://mcp.higgsfield.ai/mcp")!,
                                  auth: .oauth,
-                                 note: "30+ video/image models on your Higgsfield subscription — sign in, no key.")
+                                 note: "Uses your Higgsfield subscription — sign in, no key.")
         case .openart:
             return MCPCapability(defaultURL: URL(string: "https://mcp.openart.ai/mcp")!,
                                  auth: .oauth,
-                                 note: "Image + video models on your OpenArt credits — sign in, no key.")
+                                 note: "Uses your OpenArt credits — sign in, no key.")
         case .ace:
             return MCPCapability(defaultURL: URL(string: "http://localhost:21572/mcp")!,
                                  auth: .localApp,

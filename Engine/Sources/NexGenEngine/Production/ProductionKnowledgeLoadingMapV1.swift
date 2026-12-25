@@ -7,21 +7,16 @@ public enum ProductionKnowledgeLoadingMapV1 {
     /// Activation metadata value through which a pack names the genre its format makes evident.
     public static let genreValueKey = "genre"
 
-    /// The pack's evident genre plus the moods, style references and video model the Brief names.
+    /// The pack's evident genre, the project's preferred video model, and the moods and style references the Brief names.
     public static func conditions(
         brief: Brief?,
+        videoModel: String?,
         metadata: ProductionKnowledgeActivationMetadataV1
     ) -> ProductionKnowledgeArchiveV1.LoadingConditions {
         let genre = metadata.values[genreValueKey]
-        guard let brief else { return .init(genre: genre) }
+        guard let brief else { return .init(genre: genre, videoModel: videoModel) }
         var moods = brief.tone.filter { $0 != .other }.map(\.rawValue)
         if let other = brief.toneOther { moods.append(other) }
-        let videoModel: String?
-        switch brief.modelPreference {
-        case .perShot: videoModel = nil
-        case .other: videoModel = brief.modelPreferenceOther
-        default: videoModel = brief.modelPreference.rawValue
-        }
         return .init(genre: genre, namedStyles: brief.styleReferences, moods: moods, videoModel: videoModel)
     }
 

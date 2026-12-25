@@ -42,51 +42,9 @@ Test Suite 'All tests' passed at 2026-10-20 20:07:18.844.
 
 
 class SwiftTestFailurePropagationTests(unittest.TestCase):
-    def test_full_retained_app_capture_rejects_every_filter_and_missing_product_root(self):
-        command = ["python3", str(Path(diagnostic.__file__).with_name("run_macos_tests.py")),
-                   "--scope", "app-swift-testing", "--app-diagnostic", "app-reproduction",
-                   "--bin-root", "/fixture/Debug", "--product-source-sha", "a" * 40]
-        diagnostic.validate_framework_selection(1, 0, True, True, command)
-        for variant in (command + ["--filter", ""], command + ["--filter", "GlowKernelTests"],
-                        command + ["--filter=GlowKernelTests"], command[:6] + command[8:],
-                        command[:7] + ["relative"] + command[8:]):
-            with self.subTest(command=variant), self.assertRaises(ValueError):
-                diagnostic.validate_framework_selection(1, 0, True, True, variant)
-
-    def test_retained_glow_capture_cannot_expand_or_change_the_selected_profile(self):
-        command = ["python3", str(Path(diagnostic.__file__).with_name("run_macos_tests.py")),
-                   "--scope", "app-swift-testing", "--app-diagnostic", "glow-reproduction",
-                   "--filter", "GlowKernelTests", "--bin-root", "/fixture/Debug",
-                   "--product-source-sha", "a" * 40]
-        diagnostic.validate_framework_selection(1, 0, True, True, command)
-        variants = [command + ["--filter", "GlowKernelTests"], command + ["--bin-root", "/other"],
-                    command[:7] + ["OtherTests"] + command[8:],
-                    command[:9] + ["relative/Debug"] + command[10:],
-                    command[:5] + ["zombies"] + command[6:],
-                    command + ["--bin-root=/other"], command[:6] + command[8:]]
-        for variant in variants:
-            with self.subTest(command=variant), self.assertRaises(ValueError):
-                diagnostic.validate_framework_selection(1, 0, True, True, variant)
-
-    def test_app_only_selection_is_explicit_and_cannot_reduce_normal_ci_requirements(self):
-        command = ["python3", str(Path(diagnostic.__file__).with_name("run_macos_tests.py")),
-                   "--scope", "app-swift-testing", "--app-diagnostic", "zombies", "--evidence", "/fixture/evidence",
-                   "--product-source-sha", "a" * 40]
-        diagnostic.validate_framework_selection(1, 0, True, True, command)
-        diagnostic.validate_framework_selection(2, 2, False, True, command)
-        cases = [
-            (1, 0, False, True, command), (0, 0, True, True, command), (2, 0, True, True, command),
-            (1, 1, True, True, command), (1, 0, True, False, command),
-            (1, 0, True, True, ["echo", "success"]),
-            (1, 0, True, True, [*command, "--filter", "GlowKernelTests"]),
-            (1, 0, True, True, [*command, "--filter=GlowKernelTests"]),
-            (1, 0, True, True, [*command, "--scope=all"]),
-            (1, 0, True, True, [*command, "--scope", "app-swift-testing"]),
-            (1, 0, True, True, command[:4] + command[6:]),
-            (1, 0, True, True, command[:-2]),
-            (1, 0, True, True, command[:-1] + ["invalid"]),
-        ]
-        for case in cases:
+    def test_both_selected_framework_runs_are_required(self):
+        diagnostic.validate_framework_selection(2, 2)
+        for case in ((1, 0), (0, 1), (0, 0)):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 diagnostic.validate_framework_selection(*case)
 
@@ -95,7 +53,6 @@ class SwiftTestFailurePropagationTests(unittest.TestCase):
                    ["-c", "release", "--scratch-path", "{runtime}/release-tests"])
         workflows = (
             ("ci.yml", None, "Test", "test.log", []),
-            ("release.yml", "release-build", *release),
             ("release.yml", "release-tests", *release),
         )
         for filename, job, name, log, configuration in workflows:

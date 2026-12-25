@@ -16,11 +16,10 @@ struct BriefDataTests {
         try Brief(
             project: "demo", generated: "2026-01-01", mission: .other, missionOther: "gallery loop",
             targetPlatform: "Vimeo", targetAudience: "festival programmers",
-            aspectRatio: .other, aspectRatioOther: "2.39:1", lengthMode: "excerpt",
-            projectMode: "beat", modelPreference: .other, modelPreferenceOther: "in-house model",
+            aspectRatio: .other, aspectRatioOther: "2.39:1",
+            projectMode: "beat",
             frameImageModel: .other, frameImageModelOther: "in-house stills",
-            bibleImageModel: .googleGemini3Pro, compositeImageModel: .falFluxPro11,
-            budgetEur: 120, budgetStopEur: 150,
+            bibleImageModel: .googleGemini3Pro, budgetEur: 120,
             conceptType: .other, conceptTypeOther: "essay film",
             visualMedium: .other, visualMediumOther: "collage",
             visualMediumNotes: "Paper cut-outs over 16mm plates",
@@ -28,10 +27,9 @@ struct BriefDataTests {
             styleReferences: ["Chris Marker", "Sans Soleil"],
             figures: .other, figuresOther: "a crowd, never in focus", figureCountHint: "6-8",
             lyricsIntegration: .other, lyricsIntegrationOther: "fragments as intertitles",
-            enableChordAnalysis: true, stemsProvider: .lalal,
             finalResolution: .res720p, cutHandlesMode: .backToBack,
             directorPattern: "essayistic-drift",
-            allowGenreCrossPatterns: true, allowTextOverlays: true,
+            allowTextOverlays: true,
             notes: "Keep the grain."
         )
     }
@@ -61,7 +59,6 @@ struct BriefDataTests {
 
         #expect(data.aspectRatio == "other")
         #expect(data.aspectRatioOther == "2.39:1")
-        #expect(data.lengthMode == "excerpt")
 
         #expect(data.projectMode == "beat")
         #expect(data.conceptType == "other")
@@ -89,20 +86,13 @@ struct BriefDataTests {
         let data = try decode(try encoded(try fullBrief()))
 
         #expect(data.budgetEur == 120)
-        #expect(data.budgetStopEur == 150)
-        #expect(data.stemsProvider == "lalal")
         #expect(data.finalResolution == "720p")
         #expect(data.cutHandlesMode == "back_to_back")
         #expect(data.allowTextOverlays == true)
-        #expect(data.allowGenreCrossPatterns == true)
-        #expect(data.enableChordAnalysis == true)
         #expect(data.directorPattern == "essayistic-drift")
-        #expect(data.modelPreference == "other")
-        #expect(data.modelPreferenceOther == "in-house model")
         #expect(data.frameImageModel == "other")
         #expect(data.frameImageModelOther == "in-house stills")
         #expect(data.bibleImageModel == "google:gemini-3-pro-image-preview")
-        #expect(data.compositeImageModel == "fal:fal-ai/flux-pro/v1.1")
     }
 
     /// The encoder omits nil optionals, so a minimal brief carries only the required keys. Absent
@@ -119,7 +109,6 @@ struct BriefDataTests {
         #expect(data.project == "demo")
         #expect(data.mission == "demo")
         #expect(data.visualMedium == "live_action_realistic")
-        #expect(data.budgetStopEur == nil)
         #expect(data.directorPattern == nil)
         #expect(data.targetAudience == nil)
         #expect(data.missionOther == nil)
@@ -140,7 +129,6 @@ struct BriefDataTests {
         #expect(data.targetPlatform.isEmpty)
         #expect(data.budgetEur == 0)
         #expect(data.finalResolution == nil)
-        #expect(data.enableChordAnalysis == nil)
     }
 
     /// A newer engine may add fields; that must not blank the panel for an older app.
@@ -168,7 +156,7 @@ struct BriefDataTests {
         #expect(data.directorPattern == nil)
         #expect(data.allowTextOverlays == nil)
         #expect(data.project == "demo")
-        #expect(data.budgetStopEur == 150)
+        #expect(data.budgetEur == 120)
     }
 
     @Test("a corrupt CORE field still fails the read, so the unreadable banner fires")
@@ -190,9 +178,7 @@ struct BriefDataTests {
         var object = try JSONSerialization.jsonObject(
             with: try encoded(try fullBrief())) as? [String: Any] ?? [:]
         object.removeValue(forKey: "target_audience")
-        object.removeValue(forKey: "length_mode")
         let data = try decode(try JSONSerialization.data(withJSONObject: object))
-        #expect(data.lengthMode == "")
         #expect(data.targetAudience == nil)
     }
 }

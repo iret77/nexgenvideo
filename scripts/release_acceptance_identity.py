@@ -43,17 +43,7 @@ def tree_sha256(path):
 
 def declared_binding(value):
     require(type(value) is dict, 'Incomplete explicit release binding')
-    if value.get('schema') == 'nexgenvideo/release-acceptance-binding/2':
-        from retained_packaging import selectors
-        require(set(value) == FIELDS | {'packaging', 'packagingProvenanceSHA256'}
-                and type(value.get('packaging')) is dict
-                and set(value['packaging']) == {'producerSourceSHA', 'artifactID', 'artifactSHA256'}, 'Incomplete packaging release binding')
-        selected = value['packaging']
-        require(type(selected.get('artifactID')) is int and selectors(selected.get('producerSourceSHA'),
-                str(selected.get('artifactID')), selected.get('artifactSHA256')) == selected
-                and re.fullmatch('[a-f0-9]{64}', value.get('packagingProvenanceSHA256', '')), 'Invalid packaging release binding')
-    else:
-        require(set(value) == FIELDS and value.get('schema') == 'nexgenvideo/release-acceptance-binding/1', 'Incomplete explicit release binding')
+    require(set(value) == FIELDS and value.get('schema') == 'nexgenvideo/release-acceptance-binding/1', 'Incomplete explicit release binding')
     require(re.fullmatch('[a-f0-9]{40}', value.get('sourceSHA', '')), 'Invalid retained product source')
     require(value.get('attempt') == 1 and type(value.get('attempt')) is int, 'Only the bound original attempt is accepted')
     for key in ('runID', 'runtimeArtifactID', 'producerArtifactID'):
@@ -65,23 +55,7 @@ def declared_binding(value):
 
 def validate_producer(producer, binding, runtime_receipt=None):
     declared_binding(binding)
-    schema = 'nexgenvideo/release-workspace-producer/1'
-    if binding['schema'] == 'nexgenvideo/release-acceptance-binding/2':
-        from retained_packaging import consumer_binding, consumer_record, validate_runtime_receipt
-        proof = consumer_binding(binding['runID'], binding['sourceSHA'], binding['packaging'])
-        record = consumer_record(proof, binding['sourceSHA'], binding['runID'])
-        require(proof['rawProofSHA256'] == binding['packagingProvenanceSHA256']
-                == producer.get('packagingProvenanceSHA256')
-                and producer.get('producerSourceSHA') == record['producerSourceSHA']
-                and all(binding[key] == record['final'][key] for key in ('dmgSHA256', 'appTreeSHA256', 'packTreeSHA256')),
-                'Final producer differs from canonical packaging proof')
-        if runtime_receipt is not None:
-            validate_runtime_receipt(runtime_receipt, binding['sourceSHA'], proof)
-        schema = 'nexgenvideo/release-workspace-producer/2'
-    else:
-        require('producerSourceSHA' not in producer and 'packagingProvenanceSHA256' not in producer,
-                'Packaging producer requires its explicit binding schema')
-    require(producer.get('schema') == schema
+    require(producer.get('schema') == 'nexgenvideo/release-workspace-producer/1'
             and producer.get('sourceSHA') == binding['sourceSHA']
             and producer.get('runID') == str(binding['runID']) and producer.get('runAttempt') == '1'
             and producer.get('dmgSHA256') == binding['dmgSHA256']
@@ -160,14 +134,13 @@ def bind(binding, source_run, destination):
     source = destination / 'source-proof'
     prepare(source_run, source)
     artifact, retained = bind_runtime(binding['runID'], binding['sourceSHA'], binding['runtimeArtifactID'],
-                                      binding['runtimeArtifactSHA256'], verifier=verify_signed_settings,
-                                      **({'packaging': binding['packaging']} if 'packaging' in binding else {}))
+                                      binding['runtimeArtifactSHA256'], verifier=verify_signed_settings)
     run = api('/actions/runs/' + str(binding['runID']))
     jobs = api(f"/actions/runs/{binding['runID']}/attempts/1/jobs?per_page=100")
     producer_artifact = api('/actions/artifacts/' + str(binding['producerArtifactID']))
     verify_signed_bpy(run, jobs, producer_artifact, binding['runID'], binding['sourceSHA'], binding['producerArtifactID'],
         binding['producerArtifactSHA256'], retained['changedHarnessPaths'], artifact_name='release-workspace-producer',
-        harness_paths=SIGNED_SETTINGS_HARNESS_PATHS, **({'packaging': binding['packaging']} if 'packaging' in binding else {}))
+        harness_paths=SIGNED_SETTINGS_HARNESS_PATHS)
     archive = destination / 'producer.zip'
     download(producer_artifact, archive)
     with zipfile.ZipFile(archive) as bundle:
@@ -191,7 +164,7 @@ def phase(name):
 
 
 def restore(directory, expected_sha, destination):
-    from consume_bpy_distributable_source import consume
+    from consume_bpy_distributable_source import consume, verify_reuse
     from retained_release_runtime import bind as bind_runtime, restore as restore_runtime
     from verify_diagnostic_candidate import verify_signed_settings
     from workspace_native_ci import source_composition
@@ -212,33 +185,21 @@ def restore(directory, expected_sha, destination):
     binding = declared_binding(record['binding'])
     phase('runtime download and pack validation')
     artifact, retained = bind_runtime(binding['runID'], binding['sourceSHA'], binding['runtimeArtifactID'],
-                                      binding['runtimeArtifactSHA256'], verifier=verify_signed_settings,
-                                      **({'packaging': binding['packaging']} if 'packaging' in binding else {}))
+                                      binding['runtimeArtifactSHA256'], verifier=verify_signed_settings)
     require(retained == record['retainedRuntime'] and artifact == record['runtimeArtifact'], 'Original runtime or current harness changed')
     phase('runtime restore')
     restore_runtime(artifact, retained, destination)
-    if 'packVerificationReuse' in retained:
-        record['packVerificationReuse'] = retained['packVerificationReuse']
     payload = destination.parent / (destination.name + '-retained-transfer') / 'payload'
     receipt = json.loads((payload / 'workspace-ui-input.json').read_text())
     require(digest(payload / 'workspace-ui-input.json') == record['producer']['runtimeInputSHA256']
             and digest(payload / 'bpy-source-receipt.json') == record['producer']['bpySourceReceiptSHA256'], 'Final runtime sidecar bytes changed')
     validate_producer(record['producer'], binding, receipt)
     phase('bpy corresponding-source acquisition')
-    from compiled_app_release import consume_packaging_source
-    reused = consume_packaging_source(destination / 'qualified-source', binding['sourceSHA'],
-        payload / 'bpy-source-receipt.json', retained.get('packaging'), context='settings-restore',
-        evidence=destination / 'bpy-source-consumer-reused.json')
-    if reused is None:
-        consume(destination / 'qualified-source', binding['sourceSHA'], payload / 'bpy-source-receipt.json')
-        if (destination / 'qualified-source/bpy-source-consumer-reused.json').exists():
-            from consume_bpy_distributable_source import verify_reuse
-            proof_path = destination / 'bpy-source-consumer-reused.json'
-            record['sourceReuse'] = verify_reuse(destination / 'qualified-source', binding['sourceSHA'], proof_path)
-            record['sourceReuseSHA256'] = digest(proof_path)
-    else:
-        record['sourceReuse'] = reused['reuse']
-        record['sourceReuseSHA256'] = reused['evidenceSHA256']
+    consume(destination / 'qualified-source', binding['sourceSHA'], payload / 'bpy-source-receipt.json')
+    if (destination / 'qualified-source/bpy-source-consumer-reused.json').exists():
+        proof_path = destination / 'bpy-source-consumer-reused.json'
+        record['sourceReuse'] = verify_reuse(destination / 'qualified-source', binding['sourceSHA'], proof_path)
+        record['sourceReuseSHA256'] = digest(proof_path)
     phase('app and pack snapshot')
     actual = snapshot(destination / 'NexGenVideo.app/Contents/MacOS/NexGenVideo', destination / 'plugins/musicvideo.ngvpack')
     validate_snapshot(actual, binding)

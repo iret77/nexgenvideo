@@ -178,12 +178,11 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
         return receipt, qualification, path, lock, environment, acquire
 
     def test_exact_original_handoff_reuses_semantics_after_fresh_pair_and_origin_acquisition(self):
-        import compiled_app_release as release
         receipt, pins, intake, lock, environment, acquire = self.handoff_fixture()
         destination = self.root / 'output'
         with patch.dict(os.environ, environment), patch.object(source, 'LOCK_PATH', lock), \
                 patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'validate') as validate, \
-                patch.object(release, 'acquire_source_pair', side_effect=acquire) as fetch:
+                patch.object(source, 'acquire_source_pair', side_effect=acquire) as fetch:
             actual = source.consume(destination, self.sha, intake)
             proof = source.verify_reuse(destination, self.sha, self.root / 'evidence/source.json')
             self.assertEqual(actual['validation'], receipt['validation'])
@@ -195,13 +194,12 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
             fetch.assert_called_once(); validate.assert_not_called()
 
     def test_handoff_rejects_unqualified_semantics_or_wrong_consumer_before_acquisition(self):
-        import compiled_app_release as release
         receipt, pins, intake, lock, environment, acquire = self.handoff_fixture()
         changes = [('sourceSHA', 'c' * 40), ('validation', {**receipt['validation'], 'noticeComplete': False}),
             ('validation', {**receipt['validation'], 'sources': 145}), ('origin', {'kind': 'actions', 'producer': {}})]
         with patch.dict(os.environ, environment), patch.object(source, 'LOCK_PATH', lock), \
                 patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'validate') as validate, \
-                patch.object(release, 'acquire_source_pair') as fetch:
+                patch.object(source, 'acquire_source_pair') as fetch:
             for key, value in changes:
                 intake.write_text(json.dumps({**receipt, key: value}))
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
@@ -209,14 +207,13 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
             fetch.assert_not_called(); validate.assert_not_called()
 
     def test_handoff_receipt_and_output_parent_links_never_write_outside_owned_directory(self):
-        import compiled_app_release as release
         receipt, pins, intake, lock, environment, acquire = self.handoff_fixture()
         outside = self.root / 'outside'; outside.mkdir(); sentinel = outside / 'receipt.json'; sentinel.write_bytes(b'preserve')
         destination = self.root / 'linked-receipt'; destination.mkdir()
         (destination / source.RECEIPT).symlink_to(sentinel)
         parent = self.root / 'linked-parent'; parent.symlink_to(outside, target_is_directory=True)
         with patch.dict(os.environ, environment), patch.object(source, 'LOCK_PATH', lock), \
-                patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(release, 'acquire_source_pair') as fetch:
+                patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'acquire_source_pair') as fetch:
             for target in (destination, parent / 'output'):
                 with self.subTest(target=target), self.assertRaises(ValueError): source.consume(target, self.sha, intake)
             fetch.assert_not_called()
@@ -224,7 +221,6 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
         self.assertFalse((outside / 'output').exists())
 
     def test_handoff_destination_replacement_during_acquisition_fails_before_pair_commit(self):
-        import compiled_app_release as release
         receipt, pins, intake, lock, environment, acquire = self.handoff_fixture()
         destination = self.root / 'output'
         def replace(public, stage):
@@ -233,21 +229,20 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
             return result
         with patch.dict(os.environ, environment), patch.object(source, 'LOCK_PATH', lock), \
                 patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'validate') as validate, \
-                patch.object(release, 'acquire_source_pair', side_effect=replace):
+                patch.object(source, 'acquire_source_pair', side_effect=replace):
             with self.assertRaisesRegex(ValueError, 'replaced'): source.consume(destination, self.sha, intake)
             validate.assert_not_called()
         self.assertEqual(list(destination.iterdir()), [])
         self.assertTrue(intake.is_file())
 
     def test_reuse_verifier_rejects_changed_evidence_pair_or_linked_evidence_parent(self):
-        import compiled_app_release as release
         receipt, pins, intake, lock, environment, acquire = self.handoff_fixture()
         destination = self.root / 'output'
         outside = self.root / 'outside'; outside.mkdir()
         linked = self.root / 'linked-evidence'; linked.symlink_to(outside, target_is_directory=True)
         with patch.dict(os.environ, environment), patch.object(source, 'LOCK_PATH', lock), \
                 patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'validate') as validate, \
-                patch.object(release, 'acquire_source_pair', side_effect=acquire):
+                patch.object(source, 'acquire_source_pair', side_effect=acquire):
             source.consume(destination, self.sha, intake)
             path = destination / 'bpy-source-consumer-reused.json'; original = path.read_bytes(); proof = json.loads(original)
             for key, value in [('semanticSourceValidationPerformed', True), ('runID', '56'),
@@ -273,6 +268,181 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
             source.consume(destination, self.sha)
             validate.assert_called_once()
         self.assertFalse((destination / 'bpy-source-consumer-reused.json').exists())
+
+    def test_source_pair_commit_rejects_replaced_or_linked_destination_before_outside_writes(self):
+        for changed in ('valid', 'replaced', 'linked', 'occupied', 'linked-parent'):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary); stage = root / 'stage'; stage.mkdir()
+                base = root / 'owned'; base.mkdir(); directory = base / 'sources'; directory.mkdir()
+                outside = root / 'outside'; outside.mkdir()
+                public = {'filename': 'source.tar', 'manifestFilename': 'manifest.json', 'size': 6,
+                    'sha256': hashlib.sha256(b'source').hexdigest(), 'manifestSHA256': hashlib.sha256(b'manifest').hexdigest()}
+                (stage / 'source.tar').write_bytes(b'source'); (stage / 'manifest.json').write_bytes(b'manifest')
+                anchor = source.source_directory_identity(directory, base)
+                if changed in ('replaced', 'linked'):
+                    directory.rename(base / 'original')
+                    directory.mkdir() if changed == 'replaced' else directory.symlink_to(outside, target_is_directory=True)
+                elif changed == 'occupied': (directory / 'source.tar').write_bytes(b'occupied')
+                elif changed == 'linked-parent':
+                    base.rename(root / 'retired'); base.symlink_to(outside, target_is_directory=True)
+                if changed == 'valid':
+                    source.commit_source_pair(stage, directory, public, base, anchor)
+                    self.assertEqual((directory / 'source.tar').read_bytes(), b'source')
+                else:
+                    with self.assertRaises((ValueError, FileExistsError)):
+                        source.commit_source_pair(stage, directory, public, base, anchor)
+                self.assertEqual(list(outside.iterdir()), [])
+
+    def source_carrier_fixture(self, members=None):
+        public = {'filename': 'NexGenVideo-bpy-5.2.2-corresponding-source.tar',
+            'manifestFilename': 'NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json',
+            'sha256': hashlib.sha256(b'original').hexdigest(), 'size': 8,
+            'manifestSHA256': hashlib.sha256(b'{}').hexdigest(), 'releaseTag': 'v1.8.0',
+            'producer': {'repository': source.REPOSITORY, 'workflowPath': '.github/workflows/ci-batch.yml',
+                'runID': 42, 'sourceSHA': 'b' * 40, 'jobID': 9, 'jobAttempt': 1, 'artifactID': 7,
+                'artifactName': 'managed-bpy-source-' + 'b' * 40, 'artifactDigest': 'sha256:' + 'c' * 64,
+                'artifactSize': 1000}}
+        if members is None:
+            members = {public['filename']: b'original', public['manifestFilename']: b'{}',
+                'assembly-progress.json': b'{}', 'validation.json': b'{}', 'evidence.json': b'{}'}
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as bundle:
+            for name, data in members.items():
+                bundle.writestr(name, data)
+        payload = buffer.getvalue()
+        sha = 'd' * 40
+        selected = {'runID': 46, 'jobID': 143, 'artifactID': 16, 'sourceSHA': sha,
+            'artifactName': 'managed-bpy-source-' + sha, 'bytes': len(payload),
+            'sha256': hashlib.sha256(payload).hexdigest()}
+        run = {'id': 46, 'head_sha': sha, 'workflow_id': 374856589, 'path': '.github/workflows/ci-batch.yml',
+            'run_attempt': 1, 'event': 'workflow_dispatch', 'actor': {'login': 'iret77'}, 'status': 'completed',
+            'repository': {'full_name': source.REPOSITORY}, 'head_repository': {'full_name': source.REPOSITORY}}
+        job = {'id': 143, 'run_id': 46, 'head_sha': sha, 'run_attempt': 1, 'name': 'bpy-qualification / source',
+            'labels': ['ubuntu-24.04'], 'status': 'completed', 'conclusion': 'success',
+            'started_at': '2026-11-01T00:00:00Z', 'completed_at': '2026-11-01T01:00:00Z'}
+        artifact = {'id': 16, 'name': 'managed-bpy-source-' + sha, 'digest': 'sha256:' + selected['sha256'],
+            'size_in_bytes': len(payload), 'expired': False, 'workflow_run': {'id': 46, 'head_sha': sha},
+            'created_at': '2026-11-01T00:30:00Z', 'updated_at': '2026-11-01T00:30:01Z',
+            'expires_at': '2099-01-01T00:00:00Z'}
+        pins = dict(source.QUALIFIED_HANDOFF, publicSourceAssetSHA256=source.canonical_sha(public))
+        return public, payload, selected, {'run': run, 'job': job, 'artifact': artifact}, pins
+
+    def test_source_pair_carrier_admits_only_the_exact_successful_qualification_rebuild(self):
+        public, payload, selected, carrier, pins = self.source_carrier_fixture()
+        acquired = '2026-11-02T00:00:00Z'
+        mutations = [('run', 'path', '.github/workflows/release.yml'), ('run', 'head_sha', 'a' * 40),
+            ('run', 'run_attempt', 2), ('run', 'event', 'push'), ('run', 'actor', {'login': 'other'}),
+            ('run', 'status', 'in_progress'), ('run', 'head_repository', {'full_name': 'fork/nexgenvideo'}),
+            ('job', 'name', 'release'), ('job', 'name', 'bpy-qualification / binary-evidence'),
+            ('job', 'labels', ['macrunner']), ('job', 'labels', ['ubuntu-24.04', 'self-hosted']),
+            ('job', 'conclusion', 'failure'), ('job', 'run_attempt', 2), ('job', 'id', 144),
+            ('artifact', 'expired', True), ('artifact', 'name', 'NexGenVideo-1.8.0-artifact-only'),
+            ('artifact', 'digest', 'sha256:' + '0' * 64), ('artifact', 'size_in_bytes', len(payload) + 1),
+            ('artifact', 'workflow_run', {'id': 45, 'head_sha': selected['sourceSHA']}),
+            ('artifact', 'created_at', '2026-10-31T23:59:59Z'), ('artifact', 'updated_at', '2026-11-01T01:00:01Z'),
+            ('artifact', 'expires_at', acquired)]
+        with patch.object(source, 'SOURCE_PAIR_CARRIER', selected), patch.object(source, 'QUALIFIED_HANDOFF', pins):
+            source.verify_source_pair_carrier(copy.deepcopy(carrier), public, acquired)
+            for section, key, changed in mutations:
+                broken = copy.deepcopy(carrier); broken[section][key] = changed
+                with self.subTest(section=section, key=key, changed=changed), self.assertRaises(ValueError):
+                    source.verify_source_pair_carrier(broken, public, acquired)
+            for broken, at, pinned in ((dict(carrier, receiptSHA256='e' * 64), acquired, public),
+                    (carrier, '2026-11-01T00:59:59Z', public), (carrier, acquired, dict(public, sha256='0' * 64))):
+                with self.subTest(keys=sorted(broken), at=at, pinned=pinned['sha256']), self.assertRaises(ValueError):
+                    source.verify_source_pair_carrier(broken, pinned, at)
+
+    def test_source_pair_carrier_acquisition_extracts_only_the_pinned_root_pair(self):
+        public, _, _, _, _ = self.source_carrier_fixture()
+        names = (public['filename'], public['manifestFilename'])
+        for case in ('valid', 'tar-differs', 'expired', 'job-name', 'job-label', 'prefixed', 'extra', 'transport'):
+            members = None
+            if case == 'tar-differs':
+                members = {names[0]: b'corrupt!', names[1]: b'{}', 'evidence.json': b'{}'}
+            elif case == 'prefixed':
+                members = {'bpy-source/' + names[0]: b'original', 'bpy-source/' + names[1]: b'{}',
+                    'bpy-source/bpy-source-receipt.json': b'{}'}
+            elif case == 'extra':
+                members = {names[0]: b'original', names[1]: b'{}', 'verified-sources/source.tar.gz': b'x'}
+            public, payload, selected, carrier, pins = self.source_carrier_fixture(members)
+            if case == 'expired': carrier['artifact']['expired'] = True
+            if case == 'job-name': carrier['job']['name'] = 'release'
+            if case == 'job-label': carrier['job']['labels'] = ['macrunner']
+            delivered = self.source_carrier_fixture({names[0]: b'original', names[1]: b'{}'})[1] if case == 'transport' else payload
+            routes = {'/actions/runs/46': carrier['run'], '/actions/jobs/143': carrier['job'],
+                '/actions/artifacts/16': carrier['artifact']}
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(source, 'SOURCE_PAIR_CARRIER', selected), patch.object(source, 'QUALIFIED_HANDOFF', pins), \
+                    patch.object(source, 'api', side_effect=lambda route: copy.deepcopy(routes[route])) as requests, \
+                    patch.object(source, 'download', side_effect=lambda item, destination: destination.write_bytes(delivered)) as fetch:
+                stage = Path(temporary) / 'stage'; stage.mkdir()
+                if case != 'valid':
+                    with self.assertRaises(ValueError): source.acquire_source_pair_carrier(public, stage)
+                    if case in ('expired', 'job-name', 'job-label'): fetch.assert_not_called()
+                    continue
+                actual = source.acquire_source_pair_carrier(public, stage)
+                self.assertEqual(actual, carrier)
+                self.assertEqual(sorted(call.args[0] for call in requests.call_args_list), sorted(routes))
+                self.assertEqual(fetch.call_args.args[0], carrier['artifact'])
+                self.assertEqual({path.name for path in stage.iterdir()}, {*names, 'qualified-bpy-source-carrier.zip'})
+                self.assertEqual((stage / names[0]).read_bytes(), b'original')
+                self.assertEqual((stage / names[1]).read_bytes(), b'{}')
+
+    def test_expired_original_source_is_replaced_only_by_the_recorded_rebuild_carrier(self):
+        public, payload, selected, carrier, pins = self.source_carrier_fixture()
+        producer = public['producer']
+        run = {'id': 42, 'head_sha': producer['sourceSHA'], 'repository': {'full_name': source.REPOSITORY},
+            'head_repository': {'full_name': source.REPOSITORY}, 'run_attempt': 1, 'status': 'completed',
+            'event': 'workflow_dispatch', 'path': producer['workflowPath']}
+        job = {'id': 9, 'run_id': 42, 'head_sha': producer['sourceSHA'], 'run_attempt': 1, 'status': 'completed',
+            'conclusion': 'success', 'labels': ['ubuntu-24.04'], 'name': 'bpy-qualification / source',
+            'started_at': '2026-10-19T17:33:18Z', 'completed_at': '2026-10-19T17:37:56Z'}
+        routes = {'/actions/runs/42': run, '/actions/runs/46': carrier['run'], '/actions/jobs/143': carrier['job'],
+            '/actions/artifacts/16': carrier['artifact']}
+        acquired = '2026-11-02T00:00:00Z'
+        with tempfile.TemporaryDirectory() as temporary, patch.object(source, 'SOURCE_PAIR_CARRIER', selected), \
+                patch.object(source, 'QUALIFIED_HANDOFF', pins), \
+                patch.object(source, 'pages', side_effect=lambda path, key: [] if key == 'artifacts' else [job]), \
+                patch.object(source, 'api', side_effect=lambda route: copy.deepcopy(routes[route])), \
+                patch.object(source, 'download', side_effect=lambda item, destination: destination.write_bytes(payload)):
+            stage = Path(temporary) / 'stage'; stage.mkdir()
+            evidence = json.loads(json.dumps(source.acquire_source_pair(public, stage)))
+            self.assertEqual(evidence, {'run': run, 'job': job, 'sourceCarrier': carrier})
+            source.verify_source_pair(stage, public)
+            source.verify_source_origin(evidence, public, acquired)
+            mutations = [dict(evidence, artifact=carrier['artifact']),
+                dict(evidence, sourceCarrier=dict(carrier, receiptSHA256='e' * 64)),
+                dict(evidence, sourceCarrier=dict(carrier, job=dict(carrier['job'], name='release'))),
+                dict(evidence, sourceCarrier=dict(carrier, artifact=dict(carrier['artifact'], expired=True))),
+                dict(evidence, job=dict(job, id=10))]
+            for index, broken in enumerate(mutations):
+                with self.subTest(index=index), self.assertRaises(ValueError):
+                    source.verify_source_origin(broken, public, acquired)
+
+    def test_original_acquisition_rejects_foreign_producer_failure_and_chronology(self):
+        public = self.source_carrier_fixture()[0]
+        producer, sha = public['producer'], 'b' * 40
+        origin = {'run': {'id': 42, 'head_sha': sha, 'repository': {'full_name': source.REPOSITORY},
+                'head_repository': {'full_name': source.REPOSITORY}, 'run_attempt': 1, 'status': 'completed',
+                'event': 'workflow_dispatch', 'path': producer['workflowPath']},
+            'job': {'id': 9, 'run_id': 42, 'head_sha': sha, 'run_attempt': 1, 'status': 'completed',
+                'conclusion': 'success', 'labels': ['ubuntu-24.04'], 'name': 'bpy-qualification / source',
+                'started_at': '2026-10-19T10:00:00Z', 'completed_at': '2026-10-19T10:10:00Z'},
+            'artifact': {'id': 7, 'name': producer['artifactName'], 'digest': producer['artifactDigest'],
+                'size_in_bytes': 1000, 'expired': False, 'workflow_run': {'id': 42, 'head_sha': sha},
+                'created_at': '2026-10-19T10:09:00Z', 'updated_at': '2026-10-19T10:09:30Z',
+                'expires_at': '2026-11-19T10:09:00Z'}}
+        acquired = '2026-10-20T00:00:00Z'
+        source.verify_source_origin(origin, public, acquired)
+        for section, key, changed in [('run', 'head_sha', 'a' * 40), ('run', 'repository', {'full_name': 'other/repo'}),
+                ('run', 'run_attempt', 2), ('job', 'name', 'unrelated'), ('job', 'conclusion', 'failure'),
+                ('job', 'labels', ['macrunner']), ('artifact', 'digest', 'sha256:' + '0' * 64),
+                ('artifact', 'expired', True), ('artifact', 'size_in_bytes', 1),
+                ('artifact', 'created_at', '2026-10-19T10:11:00Z'), ('artifact', 'expires_at', acquired)]:
+            broken = copy.deepcopy(origin); broken[section][key] = changed
+            with self.subTest(section=section, key=key), self.assertRaises(ValueError):
+                source.verify_source_origin(broken, public, acquired)
+
 
 
 if __name__ == '__main__':

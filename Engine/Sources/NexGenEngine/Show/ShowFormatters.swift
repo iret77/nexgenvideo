@@ -38,14 +38,10 @@ enum ShowFormatters {
         if let audience = b.targetAudience, !audience.isEmpty {
             lines.append("| Target audience | \(audience) |")
         }
-        lines.append("| Format | \(b.aspectRatio.rawValue) · \(b.lengthMode) |")
+        lines.append("| Format | \(b.aspectRatio.rawValue) |")
         lines.append("| Mode | `\(b.projectMode)` |")
-        let model = b.modelPreference.rawValue + (b.modelPreferenceOther.map { " · \($0)" } ?? "")
-        lines.append("| Runway model | \(model) |")
         let frameOther = b.frameImageModelOther.map { " · \($0)" } ?? ""
         lines.append("| Frame image model | `\(b.frameImageModel.rawValue)`\(frameOther) |")
-        lines.append("| Stems-Provider | `\(b.stemsProvider.rawValue)` |")
-        lines.append("| Chord analysis | \(b.enableChordAnalysis ? "on" : "off") |")
         lines.append("| Budget | \(String(format: "%.2f", b.budgetEur)) € |")
         let conceptOther = b.conceptTypeOther.map { " · \($0)" } ?? ""
         lines.append("| Concept type | `\(b.conceptType.rawValue)`\(conceptOther) |")

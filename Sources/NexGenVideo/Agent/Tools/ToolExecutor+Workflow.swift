@@ -297,7 +297,7 @@ extension ToolExecutor {
         value: Any,
         packContract: Int
     ) -> String? {
-        guard ["frame_image_model", "bible_image_model", "composite_image_model"].contains(key),
+        guard ["frame_image_model", "bible_image_model"].contains(key),
               let raw = value as? String,
               let model = FrameImageModel(rawValue: raw),
               model.minimumEngineContract > packContract else { return nil }
@@ -1475,11 +1475,13 @@ extension ToolExecutor {
         guard compiled.text == approved.text, compiled.binding == approved.binding else {
             throw ToolError("The actual final request changed after Render Review. Rewind and review it before generation.")
         }
+        let promptReview = FinishedPromptGate.review(compiled.text, modality: .video, modelID: approved.modelID,
+            source: .plan(step: "Shot Planning or Shot List"))
         try access.revalidate()
         return try jsonResult(["phase": phase, "shot_id": shot.id, "done": false,
             "source_mode": shot.sourceMode.rawValue, "generation_model": approved.modelID,
             "compiled_prompt": compiled.text, "compileToken": compiled.token,
-            "visual_prompt": shot.primaryAction, "video_generation_required": true,
+            "readingTasks": promptReview.readingTasks, "visual_prompt": shot.primaryAction, "video_generation_required": true,
             "instruction": "Submit this exact compiled prompt, compileToken, shot_id and generation_model through generate_video and phase cost approval. Its ordered inputs are supplied by the host. Record the completed media with record_render, review its six native take passes, then select that take before assembly."])
     }
 
@@ -1946,10 +1948,10 @@ extension ToolExecutor {
             body["restyle"] = [
                 "style": style,
                 "instruction": RestylePrompt.instruction(style: style),
-                "note": "Each POV is a style-NEUTRAL clay view cut from one panorama — that shared origin "
+                "note": "Each POV is cut from one panorama — that shared origin "
                     + "is what keeps the room's geometry identical across angles. Restyle each one with "
                     + "this instruction as the intent (it already carries the preservation rule), passing "
-                    + "the clay POV as the reference image, then record the result as "
+                    + "the POV as the reference image, then record the result as "
                     + "Location.sheets[<pov name>]. Never regenerate a view from scratch: that throws the "
                     + "geometry away and the walls stop agreeing.",
             ]
@@ -2706,8 +2708,8 @@ private func briefDecodeViolation(_ error: DecodingError, args: [String: Any]) -
 /// Enforce the contract's enum options in the EXECUTOR, not just in the advertised schema. The JSON
 /// schema's `enum` only tells the model what to send — nothing rejects a bad value on arrival. For most
 /// fields the `Brief` decoder catches it anyway (they decode into Swift enums), but `project_mode` and
-/// any future contract enum over a plain `String` property would sail straight through: `phrase` (which
-/// no phase can execute) and outright typos were persisted. Gate every enum field here so enforcement
+/// any future contract enum over a plain `String` property would sail straight through, so typos
+/// were persisted. Gate every enum field here so enforcement
 /// never depends on what the underlying stored type happens to be.
 private func briefEnumViolation(_ field: BriefWriteContract.Field, value: Any) -> String? {
     guard let options = field.enumOptions else { return nil }
@@ -2733,8 +2735,6 @@ private func briefValidationViolation(_ error: Brief.ValidationError) -> String 
     switch error {
     case .budgetNotPositive(let value):
         return "field `budget_eur`: must be greater than 0 (got \(value))."
-    case .budgetStopNotPositive(let value):
-        return "field `budget_stop_eur`: must be greater than 0 when set (got \(value)); the field is ignored; omit it."
     case .visualMediumNotesRequired(let medium):
         return "field `visual_medium_notes` is required when `visual_medium` is `\(medium.rawValue)` (a stylized medium — give a concrete style note)."
     }

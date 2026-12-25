@@ -88,7 +88,7 @@ struct MusicvideoKnowledgeRevisionTests {
             let dataRoot = try ProjectScaffold.initProject(home: home.appendingPathComponent(name), name: name)
             if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot) }
             return try PipelineProductionRuntimeContext.instructions(dataRoot: dataRoot, workflow: workflow,
-                phase: "project_init")
+                phase: "project_init", videoModel: nil)
         }
         let current = try context(pinned: true)
         #expect(current.contains("# Production knowledge 3.6.0 for this phase"))

@@ -33,7 +33,7 @@ unapproved host-owned review proposal. A changed runtime identity must be refuse
 
 The retained host-session schemas and actual HTTP/SDK `tools/list` responses must agree
 without losing numeric bounds. Both inventories include the production writers and asset
-preparation, while `write_render_review` stays hidden. The independent evidence validator
+preparation. The independent evidence validator
 checks the observed gate order, submitted tool identities and arguments, returned results,
 and the exact Shot List bytes bound into the review manifest.
 
@@ -47,36 +47,6 @@ case and validates its retained evidence.
 
 ### Existing-artifact followups
 
-The native App-target job first uploads a small source-stamped artifact, before
-native setup, product restoration or compilation. Its three-minute timeout bounds
-an unresponsive artifact service. A failed probe stops native work; its finite
-input remains in the job log instead of triggering more uploads through the same
-failed service.
-
-After restoration authenticates the retained products, the workflow records their
-original selectors and compile/link state. Each role still executes its existing
-materialization and checkpoint checks. A fully retained role that succeeds keeps
-its original artifact rather than uploading another complete copy. Fresh selection,
-materialization and role receipts remain in the mandatory metadata artifact.
-New or partially completed products still upload before the next role. Failed
-materialization, cancelled roles and missing selection outputs preserve the strict
-upload and fallback paths, including nested diagnostic files. Already compressed
-product ZIPs use artifact compression level zero.
-
-Fallback staging preserves new or changed files and exact current product archives.
-Files identical to authenticated retained receipts or the runtime bank are recorded
-with their original artifact selectors, member paths and hashes instead of copied
-again. A separate index records these references and symlinks, and is also retained
-with the mandatory metadata.
-
-Metadata upload paths stay under `app-target-build` so `binding.json` and
-`prepared.json` remain at the artifact root. The fallback index is mirrored into
-that same tree; an additional diagnostic path must not change the archive root.
-
-The probe proves artifact creation in that job; it does not explain an earlier
-service failure or qualify later uploads. A failed required product or metadata
-upload still fails the job and leaves the candidate unqualified.
-
 For a fresh Core build immediately after a PR merge, `verified_pr_run_id` reuses
 that PR's three successful Linux checks: AppTheme, pack contracts and the complete
 tooling suite. The producer must be the owned `pr-checks.yml` run at attempt 1,
@@ -89,9 +59,7 @@ expired artifact, fork or missing proof fails before Mac work starts.
 The composition retains original metadata, archive and job output. Distributable
 bpy qualification, UI rendering, compilation, native tests and runtime checks keep
 their existing requirements. No input selects reuse by itself: the verification
-step must emit success. This mode cannot be combined with historical failed-Core
-continuations; their restricted input contracts remain unchanged. Without this input,
-the normal source checks still execute. Proof recording and upload run after the
+step must emit success. Without this input, the normal source checks still execute. Proof recording and upload run after the
 PR checks; their failures also fail Light Checks. The proof does not replace a
 check or claim native product verification.
 
@@ -262,8 +230,8 @@ ZIP, pack, four symbol bundles and bpy receipt with a source-bound manifest, and
 packages them. Its manifest names the separately sealed tests instead of embedding
 them. The Ubuntu `candidate-seal` job accepts the candidate only when both jobs passed
 for the same source; acceptance, pending markers and publication require the seal.
-Selected continuation and retained-product modes keep the earlier `release-build`
-then `release` sequence with embedded test evidence.
+A continuation restores the signed build in `release` instead of building it; the
+seal then takes the test result of the run that built it.
 
 Only the DMG is submitted to Apple; Apple issues tickets for the DMG and every
 nested code object ("only notarize the outermost container"). The workflow staples
@@ -295,16 +263,8 @@ submission is waited on again and must actually return Accepted. No journal stat
 substitutes for Apple, stapling or the independent installed-DMG checks. Artifacts
 expire after seven days; missing retained bytes cannot be reconstructed by a receipt.
 
-The one-time `completed_release_tests_run_id` path accepts only the pinned completed
-Release suite from run 41440677172. Its original job reached the notarization timeout
-after all 4,607 tests passed. Recovery verifies the original job, archive digest,
-raw framework output, native event inventories and AppKit host receipt. It permits
-only listed release-harness/documentation changes and preserves all workflow
-observations used by the native publication tests. The next builder must match the
-original arm64 OS, Xcode build and Python version. Any native source, test, dependency
-or runtime input change rejects reuse. Without this selector full Release tests run.
-The three recovery selectors cannot be combined; source checks always cover the
-current source and the production build never uses the old testable objects.
+Source checks always cover the current source and the production build never uses the
+testable objects.
 
 ## CI pipeline
 
@@ -422,14 +382,10 @@ when the optimized replay already passed and the correction does not affect its
 code or inputs. The earlier run and the unchanged replay scope belong in the PR's
 verification record.
 
-The manual Native Acceptance Probes workflow diagnoses audio duration and native
-Storyboard text without compiling the app. It compiles the actual
-decoder with the engine PCM contract on `macrunner`, then measures it alongside
-a standalone hosting/accessibility probe on macrunner. Bounded JSON and logs retain
-conversion status, WAV payloads, EOF reads, real final audio and observed text.
-Pixel recognition retains its raw results and visible forbidden-token controls
-at all three supported text scales. These probes
-do not replace the full workspace or private-file acceptance.
+The manual Native Acceptance Probes workflow checks one native detail on `macrunner`
+without assembling the app: the zoom shortcuts in the image viewer and the editor
+(`viewer-shortcuts`), or a reviewed test selection against its sealed original run
+(`release-test-plan`). It does not replace the full workspace acceptance.
 
 ## Release metadata
 
@@ -551,33 +507,7 @@ are pinned to full commits, including the dependency-cache composite they call.
 The pins resolve the same existing major-version tags; no action major upgrade
 or additional credential use is introduced.
 
-## RC pipeline repair, 2026-11-11
-
-[Source run 42936871181](https://github.com/iret77/nexgenvideo/actions/runs/42936871181)
-executed 1,994 Python methods: 1,990 passed with the same four signing exceptions.
-The suite took 221.978 seconds against the preceding 410.008-second baseline,
-a 45.86% runtime reduction. Immutable rendered fixtures are shared; each mutation
-uses its own copied files and metadata. All 29 positive effect cases remain.
-Redundant negative combinations dropped from 112 to 30; method count rose by six
-because the Apple submission repair adds distinct failure cases. These are
-separate measurements, not a 45.86% reduction in test count.
-
-The new App source removes 21 implementation-text-only native checks and adds
-one real splitter regression. Its independently derived expected App inventory
-is 3,692 functions, down from 3,712 (0.54%). Including 48 XCTest functions and the
-896 unchanged Engine functions gives 4,636 instead of 4,656 (0.43%). Native
-execution of that new inventory is pending; the old App evidence retains its
-original identity.
-
-The typed App cohort records production, testable and test-module compiler inputs
-separately from the CI harness and retained signed components. A retained role is
-matched against its original committed manifest, actual source objects, compiler
-and exact driver/link recipe. Test-only and CI-only changes do not change the
-production recipe. Signed-component assembly checks both the donor and current
-source objects, preserves the donor Engine, pack and helper bytes, and records the
-new Main executable and matching symbols from the actual compiler receipt.
-
-### Private report verification
+## Private report verification
 
 The private analysis job records a finite public pointer only after successful native
 execution, intake verification and private report publication. For an exact retained
@@ -603,17 +533,7 @@ https://oras.land/docs/commands/oras_blob_fetch/.
 
 The local Musicvideo runtime follows the successful release producer job and its
 exact App, guide and DMG. An unrelated runtime child failing later does not invalidate
-those bytes. Typed cohort, artifact provenance and successful release-job checks
-remain required before that narrower workflow conclusion is accepted.
-
-The retained XCTest host also supplies its already signed Whisper framework.
-The source job transports the complete original framework as an opaque ZIP plus
-its pinned product receipt. The native job reconstructs each file, mode and relative
-link from that receipt, checks the current framework against the exact unsigned input, and installs
-the qualified signed copy before signing the new test container. The host and other
-runtime products keep their bytes. A failure after compilation or linking resumes
-from those original products; it does not invoke their compiler or linker again.
-
+those bytes. Artifact provenance and successful release-job checks remain required before that narrower workflow conclusion is accepted.
 
 The CI linter also runs the pinned actionlint 1.7.12 library with its Go checksum lock.
 This validates GitHub Actions expression contexts and workflow grammar, beyond the
@@ -636,30 +556,17 @@ type. It does not substitute caller identities or suppress expression findings.
 Two adapter regressions accept the documented fields, reject an unknown property,
 and keep `runner.temp` invalid in job `env`. The Go toolchain is pinned to 1.26.0;
 normal Go dependency, build and test caches preserve unchanged tooling work.
-App, Engine, pack and host compiler products are unaffected by this CI tool build.
 
 
 The Release private-analysis caller always passes its actual successful release
-producer, product source and exact workspace artifact ID/digest. This applies to
-fresh compiled targets and signed/notary continuations as well as retained packaging.
+producer, product source and exact workspace artifact ID/digest, for a fresh build as
+for a signed or notary continuation.
 The private workflow therefore verifies the signed input, emits its finite report
 pointer and runs data-only report verification on the first native execution.
 Same-batch callers outside Release retain their existing interface. A later reader
 correction can reuse the original successful native report without running the App again.
 
-Signed release manifests use one 16 MiB decoded-record limit in their writers and proof/payload readers. The compressed artifact and decoded manifest have separate size checks. A valid compiled-App receipt grew to 12,049,321 bytes; the previous implicit 8 MiB generic-record limit rejected it before notarization. Checkpoint creation now rejects an unreadable manifest before upload. Continuation retains the already signed App and its qualified native tests.
-
-A typed signed App that failed before every Apple stage can continue through its exact signed-build selector. Acquisition records the completed failed producer, its complete artifact inventory and five explicitly skipped Apple stages as a new pre-submit origin. This origin contains no historical notary context, state archive or submission ID. Entered or ambiguous stages and any Apple intent/state artifact require the saved-notarization route.
-
-Each proof archive retains its 32 MiB compressed/expanded bounds. The bounded chain of at most eight authenticated provenance nodes has a separate 256 MiB aggregate decoded-record budget. The first actual App108 continuation already needs 36,442,786 bytes before its new acquisition container and final record; applying one archive limit to all retained ancestors rejected valid continuation data. Distinct containers and leaves consume the aggregate budget, while identical authenticated bytes and checked archive decodes remain shared. Depth, cycle, member-type and individual archive limits stay enforced; a streaming hash resolves an oversized remaining member before reuse or rejection. The regression carries the large pre-submit proof through a real saved App journal, next-producer acquisition, snapshot, and complete consumer replay, including the previous 32 MiB failure.
-
-Typed retained packaging uses the exact producer commit’s finite CI path declaration after checking identical logical App source, native objects, role inputs, component declarations and actual component objects. Historical replay uses that producer commit independently of the current checkout; active runtime execution still requires the declared checkout and a clean tree. GitHub and local diffs plus native root objects remain independently checked.
-
-Typed App continuations bind the original successful shared-engine and quarantined pack-load steps, complete raw output, signed App/archive/main and exact pack identities into their canonical parent provenance. A separate cohort flag reuses those checks only after current byte checks. It never enables the older component/notary continuation flag. A changed DMG App identity or missing original checks retains the required native execution.
-
-The first continuation can acquire those checks directly from the original signed product run. Its explicit acquisition mode preserves historical receipts without requesting raw evidence they never captured. Replay independently derives the original check record and retains every existing signed-product and notarization guard.
-
-Retained packaging accepts an explicit, complete GUI client run/artifact/SHA selector. The client resolver still verifies its actual producer, archive, receipt and compiler inputs. Packaging-only producer changes and the precise additive original-check validation are distinguished from the client compiler recipe; all other reachable packaging guards and module initialization stay identical. The current packaging verifier remains subject to fresh runtime qualification.
+Signed release manifests use one 16 MiB decoded-record limit in their writers and proof/payload readers. The compressed artifact and decoded manifest have separate size checks. Checkpoint creation now rejects an unreadable manifest before upload.
 
 Apple status queries use the saved submission ID with a 60-second command deadline.
 An `In Progress` response does not consume the consecutive transport-failure budget.

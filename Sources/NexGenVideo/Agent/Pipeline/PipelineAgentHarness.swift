@@ -239,6 +239,7 @@ final class PipelineAgentHarness {
     private struct Context {
         let dataRoot: URL
         let packName: String
+        let videoModel: String?
         let pack: any Pack
         let contract: ResolvedPhaseContract
         let manifest: HardStepManifest
@@ -289,7 +290,7 @@ final class PipelineAgentHarness {
                 prompt += "\n\n" + style
             }
             return try PipelineProductionKnowledgeContext.append(to: prompt,
-                dataRoot: dataRoot, phase: phase, packName: packName)
+                dataRoot: dataRoot, phase: phase, packName: packName, videoModel: videoModel)
         }
     }
 
@@ -475,7 +476,8 @@ final class PipelineAgentHarness {
                 expectedPack: editor.declaredPluginBinding, expectedProductionContract: editor.declaredProductionContract),
                workflow.packID == nil {
                 let runtime = try runtimeContext(dataRoot: dataRoot, declaredPack: nil, declaredBinding: nil,
-                    declaredProductionContract: editor.declaredProductionContract)
+                    declaredProductionContract: editor.declaredProductionContract,
+                    videoModel: editor.projectModelPreferences.shotVideoModelID)
                 if runtime.currentPhase == "brief",
                    try PipelineStorySourceWriter.confirmedSelection(dataRoot: dataRoot, workflowID: workflow.contractID) == nil {
                     return .blocked
@@ -494,7 +496,8 @@ final class PipelineAgentHarness {
                     failure: nil
                 )
             }
-            context = try loadContext(dataRoot: dataRoot, packName: packName, expectedBinding: editor.declaredPluginBinding)
+            context = try loadContext(dataRoot: dataRoot, packName: packName, expectedBinding: editor.declaredPluginBinding,
+                                      videoModel: editor.projectModelPreferences.shotVideoModelID)
         } catch {
             return Reconciliation(
                 isReady: false,
@@ -600,7 +603,8 @@ final class PipelineAgentHarness {
                    workflow.isProductionV2 {
                     prompt = try runtimeContext(dataRoot: dataRoot, declaredPack: editor.declaredPluginName,
                         declaredBinding: editor.declaredPluginBinding,
-                        declaredProductionContract: editor.declaredProductionContract).instructions
+                        declaredProductionContract: editor.declaredProductionContract,
+                        videoModel: editor.projectModelPreferences.shotVideoModelID).instructions
                 } else {
                     prompt = try context.agentPrompt()
                 }
@@ -704,26 +708,12 @@ final class PipelineAgentHarness {
         }
     }
 
-    func agentPrompt(dataRoot: URL) throws -> String? {
-        guard let packName = try resolvedPack(
-            dataRoot: dataRoot,
-            declaredPack: nil,
-            declaredBinding: nil,
-            // Without a mutation binding only the project's own pack is read, never written.
-            declaredProductionContract: nil,
-            requireMutationBinding: false
-        ) else { return try genericStylePrompt(dataRoot: dataRoot) }
-        return try loadContext(
-            dataRoot: dataRoot,
-            packName: packName
-        ).agentPrompt()
-    }
-
     func runtimeContext(
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
         declaredProductionContract: HostProductionContractBinding?,
+        videoModel: String? = nil,
         timeline: Timeline? = nil,
         resolver: MediaResolver? = nil,
         preparedProduction: PipelineProductionRuntimeContext.Prepared? = nil
@@ -739,7 +729,7 @@ final class PipelineAgentHarness {
             } else {
                 instructions = try snapshot.nextPhase.map {
                     try PipelineProductionRuntimeContext.instructions(dataRoot: dataRoot, workflow: workflow,
-                        phase: $0, timeline: timeline, resolver: resolver)
+                        phase: $0, videoModel: videoModel, timeline: timeline, resolver: resolver)
                 }
             }
             return RuntimeContext(packID: workflow.packID, currentPhase: snapshot.nextPhase, instructions: instructions)
@@ -757,7 +747,7 @@ final class PipelineAgentHarness {
                 instructions: try genericStylePrompt(dataRoot: dataRoot)
             )
         }
-        let context = try loadContext(dataRoot: dataRoot, packName: packName)
+        let context = try loadContext(dataRoot: dataRoot, packName: packName, videoModel: videoModel)
         return RuntimeContext(
             packID: packName,
             currentPhase: context.phase,
@@ -1241,7 +1231,8 @@ final class PipelineAgentHarness {
         return try PhaseContractRuntime.gateRequirement(activePack: binding?.id, phase: phase, registry: registry)
     }
 
-    private func loadContext(dataRoot: URL, packName: String, expectedBinding: ProjectPackBinding? = nil) throws -> Context {
+    private func loadContext(dataRoot: URL, packName: String, expectedBinding: ProjectPackBinding? = nil,
+                             videoModel: String? = nil) throws -> Context {
         guard let pack = PackCatalog.pack(named: packName) else {
             throw ToolError(
                 "The \(packName) workflow is not loaded. Reopen the project before continuing."
@@ -1283,6 +1274,7 @@ final class PipelineAgentHarness {
         return Context(
             dataRoot: dataRoot,
             packName: packName,
+            videoModel: videoModel,
             pack: pack,
             contract: contract,
             manifest: manifest,

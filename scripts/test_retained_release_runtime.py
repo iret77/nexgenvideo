@@ -3,11 +3,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-import app_cohort_v2
 from unittest.mock import patch
 import zipfile
 
@@ -44,104 +44,33 @@ class RetainedReleaseRuntimeTests(unittest.TestCase):
                     runtime.validate_app(self.root, self.source, receipt,
                                          proof={'mountedInternalImage': dict(mounted, **{key: replacement})})
 
-    def test_pointer_measurement_destination_requires_exact_caller_run_and_unlinked_path(self):
-        import compiled_app_release as compiled
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); workspace = root / 'workspace'; workspace.mkdir(); runner = root / 'runner'; runner.mkdir()
-            destination = runner / 'scene-pointer-workspace-55'
-            env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'iret77/nexgenvideo',
-                'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_WORKSPACE': str(workspace), 'RUNNER_TEMP': str(runner),
-                'GITHUB_JOB': 'measurement', 'GITHUB_RUN_ID': '55', 'KIND': 'native-scene-pointer-delivery'}
-            with patch.dict(os.environ, env, clear=True), patch.object(compiled.sys, 'platform', 'darwin'):
-                self.assertEqual(compiled.retained_runtime_destination(destination), runner)
-                for key, value in [('KIND', ''), ('KIND', 'native-scene-history-hierarchy'),
-                        ('GITHUB_JOB', 'acceptance'), ('GITHUB_RUN_ID', '56'), ('GITHUB_RUN_ID', '../55'),
-                        ('GITHUB_RUN_ID', '0'), ('GITHUB_RUN_ID', '055'), ('GITHUB_RUN_ATTEMPT', '2'),
-                        ('GITHUB_REPOSITORY', 'other/repo')]:
-                    with self.subTest(key=key, value=value), patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
-                        compiled.retained_runtime_destination(destination)
-                for path in (workspace / destination.name, runner / 'chat-replay', runner / 'scene-pointer-workspace-56'):
-                    with self.subTest(path=path), self.assertRaises(ValueError):
-                        compiled.retained_runtime_destination(path)
-                destination.symlink_to(workspace, target_is_directory=True)
-                with self.assertRaises(ValueError): compiled.retained_runtime_destination(destination)
-
-    def test_pointer_restore_reaches_app_validation_through_real_destination_guard(self):
-        destination = self.root / 'scene-pointer-workspace-55'
-        proof = {'schema': 'nexgenvideo/retained-release-runtime/1', 'productSourceSHA': self.source,
-            'runtimeArtifactID': 34, 'runtimeArtifactSHA256': self.digest, 'producerRunID': 12}
-        identity = {'treeSHA256': 'd' * 64, 'executableSHA256': 'e' * 64}
-        env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'iret77/nexgenvideo',
-            'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_WORKSPACE': str(self.root), 'RUNNER_TEMP': str(self.root),
-            'GITHUB_JOB': 'measurement', 'GITHUB_RUN_ID': '55', 'KIND': 'native-scene-pointer-delivery'}
-        with patch.dict(os.environ, env, clear=True), patch.object(runtime.sys, 'platform', 'darwin'), \
-                patch.object(runtime, 'download', side_effect=lambda artifact, archive: self.transfer(archive)) as download, \
-                patch.object(runtime.subprocess, 'run') as commands, \
-                patch.object(runtime, 'validate_app', return_value=identity) as validate:
-            runtime.restore(self.artifact, proof, destination)
-        download.assert_called_once()
-        validate.assert_called_once()
-        self.assertEqual(validate.call_args.args[0], destination)
-        self.assertEqual(commands.call_args.args[0][-2:], ['-C', str(destination)])
-        self.assertEqual(proof['appTreeSHA256'], identity['treeSHA256'])
-
     def test_current_runtime_destinations_match_the_three_actual_callers(self):
-        import compiled_app_release as compiled
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); workspace = root / 'workspace'; workspace.mkdir(); runner = root / 'runner'; runner.mkdir()
             env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'iret77/nexgenvideo',
                 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_WORKSPACE': str(workspace), 'RUNNER_TEMP': str(runner)}
             for job, directory, base in [('analyze', workspace / '.build', workspace),
                     ('replay', runner / 'chat-replay', runner), ('acceptance', runner / 'settings-runtime', runner)]:
-                with self.subTest(job=job), patch.dict(os.environ, env | {'GITHUB_JOB': job}), patch.object(compiled.sys, 'platform', 'darwin'):
-                    self.assertEqual(compiled.retained_runtime_destination(directory), base)
-                    with self.assertRaises(ValueError): compiled.retained_runtime_destination(base / 'unrelated')
+                with self.subTest(job=job), patch.dict(os.environ, env | {'GITHUB_JOB': job}), patch.object(runtime.sys, 'platform', 'darwin'):
+                    self.assertEqual(runtime.runtime_destination(directory), base)
+                    with self.assertRaises(ValueError): runtime.runtime_destination(base / 'unrelated')
+                    for key, value in (('GITHUB_RUN_ATTEMPT', '2'), ('GITHUB_REPOSITORY', 'other/repo'), ('GITHUB_JOB', 'unknown')):
+                        with patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
+                            runtime.runtime_destination(directory)
+                    directory.symlink_to(root, target_is_directory=True)
+                    with self.assertRaises(ValueError): runtime.runtime_destination(directory)
 
-    def test_current_runtime_pack_reuse_keeps_app_native_checks_and_records_exact_parent(self):
-        import compiled_app_release as compiled
-        import retained_packaging as packaging
-        for changed in ('valid', 'pack', 'root-mode', 'parent-app', 'parent-archive', 'current-run'):
-            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary); runner = root / 'runner'; runner.mkdir(); workspace = root / 'workspace'; workspace.mkdir()
-                directory = runner / 'chat-replay'; pack = directory / 'plugins/musicvideo.ngvpack'; pack.mkdir(parents=True)
-                pack.chmod(0o755); (pack / 'image').write_bytes(b'qualified pack')
-                tree = compiled.canonical_bundle_tree(pack)
-                source = compiled.SIGNED_RESUME['sourceSHA']; app = {'treeSHA256': 'a' * 64, 'executableSHA256': 'e' * 64}
-                receipt = {'archiveSHA256': 'b' * 64, 'appTreeSHA256': app['treeSHA256']}
-                proof = {'productSourceSHA': source, 'packaging': {'qualified': 'parent'}, 'producerRunID': 777,
-                    'runtimeArtifactID': 888, 'runtimeArtifactSHA256': 'd' * 64,
-                    'harnessSourceSHA': 'c' * 40, 'executionRunID': '999', 'executionAttempt': '1'}
-                parent = {'stage': 'complete', 'producerSourceSHA': 'c' * 40, 'runID': 777,
-                    'final': {'app': app, 'runtimeArchiveSHA256': 'b' * 64, 'packTreeSHA256': tree, 'packArchiveSHA256': compiled.PACK_SHA}}
-                if changed == 'pack': (pack / 'image').write_bytes(b'changed pack')
-                elif changed == 'root-mode': pack.chmod(0o700)
-                elif changed == 'parent-app': parent['final']['app'] = {'treeSHA256': 'f' * 64}
-                elif changed == 'parent-archive': parent['final']['runtimeArchiveSHA256'] = 'f' * 64
-                elif changed == 'current-run': proof['executionRunID'] = '998'
-                env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'iret77/nexgenvideo', 'GITHUB_RUN_ATTEMPT': '1',
-                    'GITHUB_JOB': 'replay', 'GITHUB_SHA': 'c' * 40, 'GITHUB_RUN_ID': '999',
-                    'GITHUB_WORKSPACE': str(workspace), 'RUNNER_TEMP': str(runner)}
-                origin = ({'id': compiled.RETAINED_RUN}, {'id': compiled.PACK_NATIVE_PROOF['jobID']},
-                    {'id': compiled.FINAL_ARTIFACT[0], 'digest': 'sha256:' + compiled.FINAL_ARTIFACT[1]})
-                with patch.dict(os.environ, env), patch.object(compiled.sys, 'platform', 'darwin'), \
-                        patch.object(packaging, 'consumer_record', return_value=parent), patch.object(packaging, 'compiled_signed_product', return_value=True), \
-                        patch.object(compiled, 'PACK_TREE', tree), patch.object(compiled, 'pack_verification_origin', return_value=origin), \
-                        patch.object(journey, 'metadata', return_value=app), patch.object(app_cohort_v2, 'has_manifest', return_value=False), \
-                        patch.object(runtime.subprocess, 'run') as commands, patch('builtins.print'), \
-                        patch.object(notarization_proof, 'verify_copy', return_value={}) as notarized:
-                    if changed == 'valid':
-                        self.assertEqual(runtime.validate_app(directory, source, receipt, proof=proof), app)
-                        self.assertEqual([call.args[0][0] for call in commands.call_args_list], ['codesign'])
-                        notarized.assert_called_once()
-                        self.assertEqual(proof['packVerificationReuse']['runtimeArtifactID'], 888)
-                        self.assertEqual(proof['packVerificationReuse']['parent'], proof['packaging'])
-                        self.assertFalse(proof['packVerificationReuse']['currentNativeCodesignOrStaplerPerformed'])
-                        self.assertTrue((directory / 'pack-verification.reused.json').is_file())
-                    else:
-                        with self.assertRaises(ValueError): runtime.validate_app(directory, source, receipt, proof=proof)
-                        self.assertNotIn('packVerificationReuse', proof)
-                        self.assertFalse((directory / 'pack-verification.reused.json').exists())
-                    self.assertFalse(any(str(pack) in call.args[0] for call in commands.call_args_list))
+    def test_app_without_a_mounted_image_still_verifies_its_original_pack_signature(self):
+        pack = self.root / 'plugins/musicvideo.ngvpack'
+        pack.mkdir(parents=True)
+        app = {'treeSHA256': 'a' * 64}
+        receipt = {'appTreeSHA256': 'a' * 64, 'archiveSHA256': 'b' * 64}
+        with patch.object(journey, 'metadata', return_value=app), patch.object(runtime.subprocess, 'run') as commands, \
+                patch.object(notarization_proof, 'verify_copy', return_value={}):
+            self.assertEqual(runtime.validate_app(self.root, self.source, receipt, proof={}), app)
+        self.assertEqual([call.args[0] for call in commands.call_args_list],
+                         [['codesign', '--verify', '--deep', '--strict', str(self.root / 'NexGenVideo.app')],
+                          ['codesign', '--verify', '--strict', str(pack)]])
 
     def setUp(self):
         self.source, self.harness, self.digest = 'a' * 40, 'c' * 40, 'b' * 64
@@ -160,7 +89,6 @@ class RetainedReleaseRuntimeTests(unittest.TestCase):
 
     def bind(self, changed='scripts/retained_release_runtime.py\0'):
         with patch.object(runtime, 'api', side_effect=[self.run, self.jobs, self.artifact]), \
-             patch.object(app_cohort_v2, 'has_manifest', return_value=False), \
              patch.object(runtime.subprocess, 'run') as command, \
              patch.object(runtime.subprocess, 'check_output', side_effect=[changed.encode(), self.harness]):
             artifact, proof = runtime.bind(12, self.source, 34, self.digest)
@@ -225,14 +153,29 @@ class RetainedReleaseRuntimeTests(unittest.TestCase):
                 runtime.restore(self.artifact, {}, self.root / 'runtime')
             download.assert_not_called()
 
+    def replay(self):
+        """The registered replay job, its destination and a proof bound to the original artifact."""
+        environment = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'iret77/nexgenvideo', 'GITHUB_JOB': 'replay',
+                       'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_WORKSPACE': str(self.root / 'workspace'), 'RUNNER_TEMP': str(self.root)}
+        return environment, self.root / 'chat-replay', dict(
+            productSourceSHA=self.source, runtimeArtifactID=34, runtimeArtifactSHA256=self.digest, producerRunID=12)
+
+    def test_restore_rejects_a_transfer_other_than_the_bound_original(self):
+        environment, directory, original = self.replay()
+        for key, value in (('runtimeArtifactID', 35), ('runtimeArtifactSHA256', 'f' * 64), ('producerRunID', 13)):
+            with self.subTest(key=key), patch.object(runtime.sys, 'platform', 'darwin'), patch.dict(os.environ, environment), \
+                    patch.object(runtime, 'download') as download, self.assertRaises(ValueError):
+                runtime.restore(self.artifact, original | {key: value}, directory)
+            download.assert_not_called()
+
     def test_restore_checks_archive_and_app_tree_before_publishing_proof(self):
-        proof = dict(productSourceSHA=self.source)
+        environment, directory, proof = self.replay()
         identity = dict(treeSHA256='d' * 64, executableSHA256='e' * 64)
-        with patch.object(runtime.sys, 'platform', 'darwin'), patch.dict(os.environ, GITHUB_ACTIONS='true'), \
+        with patch.object(runtime.sys, 'platform', 'darwin'), patch.dict(os.environ, environment), \
              patch.object(runtime, 'download', side_effect=lambda artifact, archive: self.transfer(archive)), \
              patch.object(runtime.subprocess, 'run') as command, \
              patch.object(runtime, 'validate_app', return_value=identity) as validate:
-            runtime.restore(self.artifact, proof, self.root / 'runtime')
+            runtime.restore(self.artifact, proof, directory)
         self.assertEqual(proof['appTreeSHA256'], 'd' * 64)
         self.assertEqual(proof['executableSHA256'], 'e' * 64)
         self.assertEqual(command.call_args.args[0][0:2], ['tar', '-xzf'])
@@ -240,14 +183,15 @@ class RetainedReleaseRuntimeTests(unittest.TestCase):
         validate.assert_called_once()
 
     def test_changed_archive_or_preexisting_app_fails_before_extraction(self):
-        for broken, name in ((True, 'changed'), (False, 'existing')):
-            directory = self.root / name
+        environment, directory, proof = self.replay()
+        for broken in (True, False):
+            shutil.rmtree(directory.with_name('chat-replay-retained-transfer'), ignore_errors=True)
             if not broken: (directory / 'NexGenVideo.app').mkdir(parents=True)
             with self.subTest(broken=broken), patch.object(runtime.sys, 'platform', 'darwin'), \
-                 patch.dict(os.environ, GITHUB_ACTIONS='true'), \
+                 patch.dict(os.environ, environment), \
                  patch.object(runtime, 'download', side_effect=lambda artifact, archive: self.transfer(archive, broken=broken)), \
                  patch.object(runtime.subprocess, 'run') as command, self.assertRaises(ValueError):
-                runtime.restore(self.artifact, dict(productSourceSHA=self.source), directory)
+                runtime.restore(self.artifact, dict(proof), directory)
             command.assert_not_called()
 
     def test_followups_skip_app_compilation_and_report_the_original_product_source(self):
@@ -273,8 +217,7 @@ class RetainedReleaseRuntimeTests(unittest.TestCase):
         released = {'notarization': record, 'archiveSHA256': 'b' * 64, 'mountedAppTreeSHA256': 'a' * 64}
         def validate(tools, proof):
             with patch.object(journey, 'metadata', return_value=identity), patch.object(runtime.subprocess, 'run'), \
-                    patch.object(notarization_proof, 'run', side_effect=tools), patch('builtins.print'), \
-                    patch('compiled_app_release.verify_retained_runtime_pack', return_value=None):
+                    patch.object(notarization_proof, 'run', side_effect=tools), patch('builtins.print'):
                 return runtime.validate_app(self.root, self.source, receipt, proof=proof)
         hashes = {'NexGenVideo.app': APP_HASH, 'musicvideo.ngvpack': PACK_HASH}
         tools = FakeTools(self.root, dict(hashes))
@@ -321,8 +264,7 @@ class RetainedReleaseRuntimeTests(unittest.TestCase):
                 inventory = {'total_count': 1, 'artifacts': [{'id': 35}]}
                 with patch.object(runtime, 'api', side_effect=[self.run, self.jobs, self.artifact, inventory, item]), \
                         patch.object(runtime, 'download', side_effect=lambda artifact, path: path.write_bytes(data)), \
-                        patch.object(app_cohort_v2, 'has_manifest', return_value=False), \
-                        patch.object(runtime.subprocess, 'run'), \
+                                   patch.object(runtime.subprocess, 'run'), \
                         patch.object(runtime.subprocess, 'check_output', side_effect=[b'scripts/retained_release_runtime.py\0', self.harness]):
                     if changed == 'valid':
                         _, proof = runtime.bind(12, self.source, 34, self.digest)

@@ -14,6 +14,8 @@ from pathlib import Path
 
 import yaml
 
+from test_notarization_proof import sample_proof
+
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_VERSION = plistlib.loads((ROOT / "Sources/NexGenVideo/Resources/Info.plist").read_bytes())["CFBundleShortVersionString"]
@@ -44,7 +46,7 @@ def reusable_permission_violations(workflows):
     return failures
 
 
-def named_release_steps(text, jobs=("release-build", "release")):
+def named_release_steps(text, jobs):
     result = []
     for name in jobs:
         header = "\n  " + name + ":\n"
@@ -69,10 +71,10 @@ def matching_shell_lines(step, prefix):
     return [line.strip() for line in step.splitlines() if line.strip().startswith(prefix)]
 
 
-def condition_enabled(condition, artifact_only, dry_run, resumed=False, *, needs_results=None, ancestry_success=True, compiled_targets="", component_continuation=False, cohort_pack_reuse=False, defer_private_audio=False, internal_image_only=False, two_submissions=False,
+def condition_enabled(condition, artifact_only, dry_run, resumed=False, *, needs_results=None, ancestry_success=True, continuation=False,
+                      defer_private_audio=False, internal_image_only=False, two_submissions=False,
                       tests_only=False, test_run="", proof=""):
     expression = str(condition or "true").removeprefix("${{").removesuffix("}}").strip()
-    legacy = bool(compiled_targets or component_continuation or cohort_pack_reuse)
     if not ancestry_success and not re.search(r"\b(?:always|cancelled|success|failure)\(\)", expression):
         return False
     values = {
@@ -82,35 +84,26 @@ def condition_enabled(condition, artifact_only, dry_run, resumed=False, *, needs
         "inputs.internal_tests_only": tests_only,
         "inputs.internal_release_tests_run_id": test_run,
         "needs.release-gate.outputs.test-proof": proof,
-        "inputs.compiled_app_targets_json": compiled_targets,
-        "inputs.compiler_checkpoint_run_id": "",
-        "needs.bpy-source.result": "success",
-        "env.NGV_COMPILED_APP_RELEASE": "true" if compiled_targets or cohort_pack_reuse else "",
-        "env.NGV_COMPONENT_NOTARY_CONTINUATION": "true" if component_continuation else "",
-        "env.NGV_COHORT_PACK_CHECKS_REUSED": "true" if cohort_pack_reuse else "",
         "inputs.dry_run": dry_run,
         "env.REL_DRY": str(dry_run).lower(),
         "needs.release-gate.outputs.publication-resumed": str(resumed).lower(),
         "steps.publication-state.outputs.resumed": str(resumed).lower(),
         "needs.release.result": "success",
         "needs.release-gate.result": "success",
-        "needs.release-build.result": "success",
         "needs.diagnostic-acceptance.result": "success",
         "needs.bpy-runtime.result": "success",
         "needs.external-user-acceptance.result": "success",
-        "inputs.signed_build_run_id": "",
-        "inputs.completed_release_tests_run_id": "",
+        "inputs.signed_build_run_id": "42" if continuation else "",
         "inputs.notary_progress_run_id": "",
-        "inputs.retained_product_source_sha": "",
         "inputs.notarize_app_separately": two_submissions,
-        "needs.release-gate.outputs.pipeline": "legacy" if legacy else "parallel",
-        "needs.release-tests.result": "skipped" if legacy else "success",
+        "needs.release-gate.outputs.pipeline": "legacy" if continuation else "parallel",
+        "needs.release-tests.result": "skipped" if continuation else "success",
         "needs.candidate-seal.result": "success",
-        "env.NGV_PARALLEL_CANDIDATE": str(not legacy).lower(),
-        "env.NGV_NOTARY_MODE": "app-and-dmg" if legacy or two_submissions else "dmg-only",
+        "env.NGV_PARALLEL_CANDIDATE": str(not continuation).lower(),
+        "env.NGV_NOTARY_MODE": "app-and-dmg" if continuation or two_submissions else "dmg-only",
         "steps.restore-notary.outputs.dmg_present": "",
-        "steps.signed-input.outcome": "skipped" if not legacy else "success",
-        "steps.adopt-signed.outcome": "success" if not legacy else "skipped",
+        "steps.signed-input.outcome": "skipped" if not continuation else "success",
+        "steps.adopt-signed.outcome": "success" if not continuation else "skipped",
     }
     values.update({f"needs.{name}.result": result for name, result in (needs_results or {}).items()})
     expression = re.sub(r"\b(?:inputs|env|needs|steps)\.[\w.-]+",
@@ -174,7 +167,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             if 'Import Developer ID cert into a temporary keychain' in names:
                 self.assertLess(resolve, names.index('Import Developer ID cert into a temporary keychain'), job_name)
                 checked.append(job_name)
-        self.assertEqual(sorted(checked), ['release', 'release-build'])
+        self.assertEqual(sorted(checked), ['release'])
 
     def test_boundary_slots_run_after_native_failure_only_with_verified_inputs(self):
         workflow = yaml.load((ROOT / '.github/workflows/bpy-runtime-acceptance.yml').read_text(), Loader=yaml.BaseLoader)
@@ -189,88 +182,22 @@ class ReleaseWorkflowTests(unittest.TestCase):
         condition = boundary.get('if', '${{ success() }}').removeprefix('${{').removesuffix('}}').strip()
         for cancelled in (False, True):
             for prepared in ('success', 'failure', 'skipped'):
-                for packaging in ('', 'a' * 40):
-                    for byte_proof in ('success', 'failure', 'skipped'):
-                        for native in ('success', 'failure', 'skipped'):
-                            with self.subTest(cancelled=cancelled, prepared=prepared, packaging=packaging,
-                                              byte_proof=byte_proof, native=native):
-                                expression = condition
-                                values = {f"steps.{prepare['id']}.outcome": prepared,
-                                    'steps.app_bytes_before.outcome': byte_proof,
-                                    'steps.native.outcome': native,
-                                    'inputs.packaging_producer_source_sha': packaging}
-                                for token, value in values.items():
-                                    expression = expression.replace(token, repr(value))
-                                has_status = re.search(r'\b(?:success|failure|cancelled|always)\(\)', condition)
-                                expression = expression.replace('!cancelled()', repr(not cancelled))
-                                expression = expression.replace('cancelled()', repr(cancelled))
-                                expression = expression.replace('success()', repr(native == 'success'))
-                                expression = expression.replace('failure()', repr(native == 'failure'))
-                                expression = expression.replace('always()', 'True').replace('&&', ' and ').replace('||', ' or ')
-                                tree = ast.parse(expression, mode='eval')
-                                self.assertTrue(all(isinstance(node, (ast.Expression, ast.BoolOp, ast.And,
-                                    ast.Or, ast.Compare, ast.Eq, ast.NotEq, ast.Constant, ast.Load)) for node in ast.walk(tree)))
-                                actual = (has_status is not None or native == 'success') and bool(eval(
-                                    compile(tree, '<boundary condition>', 'eval'), {'__builtins__': {}}))
-                                expected = not cancelled and prepared == 'success' and (not packaging or byte_proof == 'success')
-                                self.assertEqual(actual, expected)
-
-    def test_compiled_source_handoff_routes_only_the_authenticated_singleton_and_binds_both_receivers(self):
-        action = (ROOT / '.github/actions/prepare-bpy-source/action.yml').read_text()
-        self.assertIn('if [ "${NGV_CURRENT_COMPILED_SOURCE_REUSE:-}" = true ]; then', action)
-        self.assertNotIn('if [ "${NGV_COMPILED_APP_RELEASE:-}" = true ]', action)
-        tree = ast.parse((ROOT / 'scripts/release_checkpoint.py').read_text())
-        restore = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'restore')
-        guards = [node for node in ast.walk(restore) if isinstance(node, ast.If)
-            and any(isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == 'compiled_signed_product'
-                for call in ast.walk(node.test))
-            and 'NGV_CURRENT_COMPILED_SOURCE_REUSE=true' in ast.get_source_segment(
-                (ROOT / 'scripts/release_checkpoint.py').read_text(), node)]
-        self.assertEqual(len(guards), 1)
-        self.assertIn('NGV_CURRENT_COMPILED_SOURCE_REUSE=true', ast.get_source_segment(
-            (ROOT / 'scripts/release_checkpoint.py').read_text(), guards[0]))
-        workflow = yaml.load((ROOT / '.github/workflows/bpy-runtime-acceptance.yml').read_text(), Loader=yaml.BaseLoader)
-        steps = {step.get('name'): step for step in workflow['jobs']['runtime']['steps']}
-        for name, call in [('Prepare qualified source for the original CI app', 'consume_packaging_source'),
-                ('Relocate the exact app and prepare denied resources', 'verify_received_source')]:
-            step = steps[name]
-            self.assertEqual(step['env']['ORIGINAL_RUN'], '${{ inputs.runtime_run_id || github.run_id }}')
-            self.assertIn(call + '(', step['run'])
-            self.assertIn("binding.get('selectors') != selected", step['run'])
-            self.assertIn("binding.get('producerRunID') != int(os.environ['ORIGINAL_RUN'])", step['run'])
-
-    def test_pack_copy_branches_reuse_only_the_closed_candidate_and_never_fallback_after_failure(self):
-        workflow = yaml.safe_load(WORKFLOW.read_text())
-        steps = {step.get('name'): step for step in workflow['jobs']['release']['steps']}
-        scripts = [steps['Load-test — the SIGNED app actually loads the SIGNED pack from an EXTERNAL dir']['run'],
-            steps['Verify the exact DMG users install']['run'], BUNDLE.read_text().split('build_dmg() {', 1)[1].split('notarize_dmg() {', 1)[0]]
-        pattern = r'if \[ "\$\{NGV_COMPILED_APP_RELEASE:-\}" = true \]; then\n.*?\n\s*fi'
-        for script in scripts:
-            blocks = re.findall(pattern, script, re.S)
-            self.assertEqual(len(blocks), 1)
-            for selected in ('', 'true'):
-                for failure in (0, 9):
-                    with self.subTest(selected=selected, failure=failure, block=blocks[0]), tempfile.TemporaryDirectory() as temporary:
-                        calls = Path(temporary) / 'calls'
-                        functions = '''python3() { printf 'bridge:%s\\n' "$#" >> "$CALLS"; return "$BRIDGE_RC"; }
-codesign() { printf 'codesign\\n' >> "$CALLS"; return "$NATIVE_RC"; }
-xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
-'''
-                        env = os.environ | {'NGV_COMPILED_APP_RELEASE': selected, 'CALLS': str(calls),
-                            'BRIDGE_RC': str(failure), 'NATIVE_RC': str(failure), 'ROOT': '/qualified repo',
-                            'PACK_BUNDLE': '/qualified copy/musicvideo.ngvpack', 'DMG_PACK': '/qualified copy/musicvideo.ngvpack',
-                            'PACK_ZIP': '/qualified copy/musicvideo.ngvpack.zip'}
-                        result = subprocess.run(['bash', '-euo', 'pipefail', '-c', functions + blocks[0]],
-                            stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=10)
-                        rows = calls.read_text().splitlines()
-                        self.assertEqual(result.returncode, failure, result.stderr.decode())
-                        if selected:
-                            self.assertEqual(rows, ['bridge:10' if '--dmg' in blocks[0] else 'bridge:8'])
-                        elif failure:
-                            self.assertEqual(len(rows), 1)
-                            self.assertIn(rows[0], ('codesign', 'stapler'))
-                        else:
-                            self.assertTrue(all(row in ('codesign', 'stapler') for row in rows))
+                for native in ('success', 'failure', 'skipped'):
+                    with self.subTest(cancelled=cancelled, prepared=prepared, native=native):
+                        expression = condition.replace(f"steps.{prepare['id']}.outcome", repr(prepared))
+                        has_status = re.search(r'\b(?:success|failure|cancelled|always)\(\)', condition)
+                        expression = expression.replace('!cancelled()', repr(not cancelled))
+                        expression = expression.replace('cancelled()', repr(cancelled))
+                        expression = expression.replace('success()', repr(native == 'success'))
+                        expression = expression.replace('failure()', repr(native == 'failure'))
+                        expression = expression.replace('always()', 'True').replace('&&', ' and ').replace('||', ' or ')
+                        tree = ast.parse(expression, mode='eval')
+                        self.assertTrue(all(isinstance(node, (ast.Expression, ast.BoolOp, ast.And,
+                            ast.Or, ast.Compare, ast.Eq, ast.NotEq, ast.Constant, ast.Load)) for node in ast.walk(tree)))
+                        actual = (has_status is not None or native == 'success') and bool(eval(
+                            compile(tree, '<boundary condition>', 'eval'), {'__builtins__': {}}))
+                        expected = not cancelled and prepared == 'success'
+                        self.assertEqual(actual, expected)
 
     def test_local_reusable_workflow_permissions_are_granted_by_every_caller(self):
         workflows = {path.name: yaml.safe_load(path.read_text()) for path in (ROOT / ".github/workflows").glob("*.yml")}
@@ -305,22 +232,16 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
 
     def test_every_release_mode_binds_private_analysis_to_its_actual_signed_runtime(self):
         job = self.workflow()['jobs']['musicvideo-analysis-acceptance']
-        for index, mode in enumerate(('fresh', 'compiled', 'signed-resume', 'notary-resume', 'retained')):
+        for index, mode in enumerate(('fresh', 'signed-resume', 'notary-resume')):
             with self.subTest(mode=mode):
                 actual = {'runtime_run_id': str(1000 + index), 'runtime_source_sha': str(index + 1) * 40,
                     'runtime_artifact_id': str(2000 + index), 'runtime_artifact_sha256': hashlib.sha256(mode.encode()).hexdigest()}
-                values = {'github.run_id': actual['runtime_run_id'], 'github.sha': 'f' * 40,
-                    'needs.release.outputs.product_source_sha': actual['runtime_source_sha'],
+                values = {'github.run_id': actual['runtime_run_id'], 'github.sha': actual['runtime_source_sha'],
                     'needs.release.outputs.workspace_artifact_id': actual['runtime_artifact_id'],
-                    'needs.release.outputs.workspace_artifact_sha256': actual['runtime_artifact_sha256'],
-                    'inputs.retained_product_source_sha': actual['runtime_source_sha'] if mode == 'retained' else '',
-                    'inputs.compiled_app_targets_json': '{}' if mode == 'compiled' else '',
-                    'inputs.signed_build_run_id': '3000' if mode == 'signed-resume' else '',
-                    'inputs.notary_progress_run_id': '4000' if mode == 'notary-resume' else ''}
-                self.assertTrue(condition_enabled(job['if'], True, True,
-                    compiled_targets=values['inputs.compiled_app_targets_json']))
+                    'needs.release.outputs.workspace_artifact_sha256': actual['runtime_artifact_sha256']}
+                self.assertTrue(condition_enabled(job['if'], True, True, continuation=mode != 'fresh'))
                 self.assertFalse(condition_enabled(job['if'], True, True, defer_private_audio=True,
-                    compiled_targets=values['inputs.compiled_app_targets_json']))
+                                                   continuation=mode != 'fresh'))
                 for field, expected in actual.items():
                     expression = job['with'][field].removeprefix('${{').removesuffix('}}').strip()
                     expression = re.sub(r"\b(?:inputs|github|needs)\.[\w.-]+", lambda m: repr(values[m.group()]), expression)
@@ -416,9 +337,11 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         jobs = workflow["jobs"]
         self.assertEqual(jobs["release-tests"]["needs"], "release-gate")
         self.assertEqual(jobs["release-tests"]["runs-on"], "macrunner")
-        self.assertEqual(jobs["release"]["needs"], ["release-gate", "release-build"])
-        self.assertTrue(condition_enabled(jobs["release"]["if"], True, True, needs_results={"release-build": "skipped"}))
-        self.assertFalse(condition_enabled(jobs["release-build"]["if"], True, True))
+        self.assertEqual(jobs["release"]["needs"], "release-gate")
+        for continuation in (False, True):
+            self.assertTrue(condition_enabled(jobs["release"]["if"], True, True, continuation=continuation))
+            self.assertEqual(condition_enabled(jobs["release-tests"]["if"], True, True, continuation=continuation),
+                             not continuation)
         seal = jobs["candidate-seal"]
         self.assertEqual(seal["runs-on"], "ubuntu-24.04")
         self.assertEqual(seal["needs"], ["release-gate", "release-tests", "release"])
@@ -427,7 +350,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
             for result in ("failure", "cancelled", "skipped"):
                 with self.subTest(failed=failed, result=result):
                     self.assertFalse(condition_enabled(seal["if"], True, True, needs_results={failed: result}))
-        self.assertTrue(condition_enabled(seal["if"], True, True, compiled_targets="{}"))
+        self.assertTrue(condition_enabled(seal["if"], True, True, continuation=True))
         pending = jobs["acceptance-pending"]
         self.assertEqual((pending["needs"], pending["runs-on"]), (["release", "candidate-seal"], "ubuntu-24.04"))
         self.assertFalse(condition_enabled(pending["if"], True, True, internal_image_only=True,
@@ -459,7 +382,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         self.assertNotIn("$BUILD_NUMBER", image["run"])
         lock = steps["Resolve the locked release dependencies"]
         self.assertTrue(condition_enabled(lock["if"], True, True, internal_image_only=True))
-        self.assertFalse(condition_enabled(lock["if"], True, True, internal_image_only=True, compiled_targets="{}"))
+        self.assertFalse(condition_enabled(lock["if"], True, True, internal_image_only=True, continuation=True))
         self.assertIn("--force-resolved-versions resolve", lock["run"])
         self.assertIn("git diff --exit-code -- Package.swift Package.resolved", lock["run"])
         names = list(steps)
@@ -471,7 +394,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         mode = {step.get("name"): step for step in workflow["jobs"]["release"]["steps"]}["Select the notarization mode"]
         names = list(gate["env"])
         for selected, switch, expected in ((None, "false", "parallel"), (None, "true", "parallel"),
-                                           ("SIGNED_BUILD_RUN", "false", "legacy"), ("COMPILED_APP_TARGETS", "false", "legacy"),
+                                           ("SIGNED_BUILD_RUN", "false", "legacy"),
                                            ("NOTARY_PROGRESS_RUN", "true", None)):
             with self.subTest(selected=selected, switch=switch), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / "output"
@@ -508,7 +431,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         for job in self.workflow()["jobs"].values():
             for step in job.get("steps", []):
                 self.assertNotRegex(step.get("run", ""), r"\bspctl\b|offline_gatekeeper|gatekeeper_enabled")
-        journey = next(step for step in steps if step.get("id") == "journey-artifact")["with"]["path"].split()
+        journey = next(step for step in steps if step.get("with", {}).get("name") == "release-user-journey-input")["with"]["path"].split()
         self.assertEqual(journey, [".build/NexGenVideo.dmg", ".build/notarization-proof.json"])
 
     def test_mode_combinations_use_the_real_input_and_catalog_shell(self):
@@ -547,7 +470,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                 with self.subTest(selector=selector, artifact_only=artifact_only, dry_run=dry_run):
                     environment = dict(os.environ)
                     environment.update(REL_VERSION=APP_VERSION, ARTIFACT_ONLY=str(artifact_only).lower(),
-                                       DRY_RUN=str(dry_run).lower(), RELEASE_TEST_RUN="", SIGNED_BUILD_RUN="",
+                                       DRY_RUN=str(dry_run).lower(), SIGNED_BUILD_RUN="",
                                        NOTARY_PROGRESS_RUN="")
                     environment[selector] = "123"
                     result = subprocess.run(["bash", "-c", validate], env=environment,
@@ -571,8 +494,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                       VERIFIED_UI_RUNS='51611634706, 51394702681')
         for change in ({}, {'ARTIFACT_ONLY': 'false'}, {'DRY_RUN': 'false'}, {'VERIFIED_PR_RUN': ''},
                        {'VERIFIED_UI_RUNS': ''}, {'VERIFIED_UI_RUNS': ' , '},
-                       {'DEFER_PRIVATE_AUDIO': 'true'}, {'GITHUB_REF_NAME': 'main'}, {'COMPILED_APP_TARGETS': '{}'},
-                       {'RETAINED_PRODUCT_SOURCE': 'old'}, {'RELEASE_TEST_RUN': '124'}, {'RELEASE_ENGINE_RUN': '125'}):
+                       {'DEFER_PRIVATE_AUDIO': 'true'}, {'GITHUB_REF_NAME': 'main'}):
             with self.subTest(change=change):
                 result = subprocess.run(['bash', '-c', validate], env={**os.environ, **inputs, **change},
                                         capture_output=True, text=True, timeout=5)
@@ -602,23 +524,10 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         before = [name for name in names[checkout + 1:gate] if name != './.github/actions/setup-macos-source']
         self.assertEqual(before, [])
 
-    def test_compiler_checkpoint_cannot_replace_signed_inputs_or_select_other_runs(self):
-        steps = self.workflow()['jobs']['release-gate']['steps']
-        validate = next(step['run'] for step in steps if step.get('name') == 'Validate release input')
-        inputs = dict(REL_VERSION='1.8.0', INTERNAL_IMAGE_ONLY='true', ARTIFACT_ONLY='true', DRY_RUN='true',
-                      VERIFIED_PR_RUN='123', GITHUB_REF_NAME='iret77/rc-delivery-base-795', VERIFIED_UI_RUNS='51611634706',
-                      COMPILER_CHECKPOINT_RUN='45207102608', DEFER_PRIVATE_AUDIO='false')
-        for change in ({}, {'COMPILER_CHECKPOINT_RUN': '1'}, {'INTERNAL_IMAGE_ONLY': 'false'},
-                       {'SIGNED_BUILD_RUN': '9'}, {'NOTARY_PROGRESS_RUN': '9'}, {'RELEASE_TEST_RUN': '9'}):
-            with self.subTest(change=change):
-                result = subprocess.run(['bash', '-c', validate], env={**os.environ, **inputs, **change},
-                                        capture_output=True, text=True, timeout=5)
-                self.assertEqual(result.returncode == 0, not change, result.stdout + result.stderr)
-
     def test_internal_test_producer_cannot_sign_or_publish(self):
         jobs = self.workflow()['jobs']
         for internal, artifact, dry in [(True, True, True), (False, False, False)]:
-            for name in ('release-gate', 'release-build', 'release-tests', 'release', 'candidate-seal', 'publish'):
+            for name in ('release-gate', 'release-tests', 'release', 'candidate-seal', 'publish'):
                 with self.subTest(job=name, internal=internal):
                     self.assertEqual(condition_enabled(jobs[name]['if'], artifact, dry, tests_only=True,
                                      internal_image_only=internal, needs_results={'release-gate': 'skipped'}),
@@ -654,8 +563,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         workflow = self.workflow()
         release = workflow["jobs"]["release"]
         self.assertTrue(condition_enabled(release.get("if"), True, True))
-        steps = {step.get("name"): step for job in ("release-build", "release")
-                 for step in workflow["jobs"][job]["steps"]}
+        steps = {step.get("name"): step for step in release["steps"]}
         for name in (
             "Build and sign app", "Assemble format packs (.ngvpack + catalog entry)",
             "Notarize and staple downloadable format packs",
@@ -673,29 +581,13 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
             self.assertTrue(condition_enabled(steps[name].get("if"), True, True, two_submissions=True), name)
         self.assertFalse(condition_enabled(steps["Staple the DMG ticket to the runtime app copy"]["if"], True, True,
                                            two_submissions=True))
-        reuse = steps["Verify retained signature, shared links and actual external pack load evidence"]
-        self.assertFalse(condition_enabled(reuse.get("if"), True, True))
-        self.assertTrue(condition_enabled(reuse.get("if"), True, True, component_continuation=True))
-        self.assertEqual(reuse["run"], "python3 scripts/compiled_component_reuse.py verify-native")
-        self.assertFalse(reuse.get("continue-on-error", False))
         for name in (
             "Verify pack links the SHARED engine (guards the PackEntry-cast regression)",
             "Load-test — the SIGNED app actually loads the SIGNED pack from an EXTERNAL dir",
+            "Notarize and staple app", "Build and sign DMG", "Notarize and staple DMG",
+            "Verify the exact DMG users install",
         ):
-            self.assertTrue(condition_enabled(steps[name].get("if"), True, True), name)
-            self.assertFalse(condition_enabled(steps[name].get("if"), True, True, component_continuation=True), name)
-            self.assertFalse(condition_enabled(steps[name].get("if"), True, True, cohort_pack_reuse=True), name)
-        cohort = steps['Bind the original cohort pack checks to these exact restored bytes']
-        self.assertFalse(condition_enabled(cohort.get('if'), True, True))
-        self.assertFalse(condition_enabled(cohort.get('if'), True, True, component_continuation=True))
-        self.assertTrue(condition_enabled(cohort.get('if'), True, True, cohort_pack_reuse=True))
-        self.assertFalse(condition_enabled(reuse.get('if'), True, True, cohort_pack_reuse=True))
-        self.assertEqual(cohort['run'], 'python3 scripts/retained_packaging.py verify-cohort-pack-checks')
-        self.assertFalse(cohort.get('continue-on-error', False))
-        for name in ("Notarize and staple app", "Build and sign DMG", "Notarize and staple DMG",
-                     "Verify the exact DMG users install"):
-            self.assertTrue(condition_enabled(steps[name].get("if"), True, True, component_continuation=True), name)
-            self.assertTrue(condition_enabled(steps[name].get("if"), True, True, cohort_pack_reuse=True), name)
+            self.assertTrue(condition_enabled(steps[name].get("if"), True, True, continuation=True), name)
         upload = steps["Upload unpublished candidate"]["with"]
         for path in (".build/NexGenVideo.dmg", ".build/plugins/*.ngvpack.zip",
                      ".build/plugins/*.entry.json", ".build/artifact-only-candidate.json",
@@ -725,7 +617,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
             self.assertFalse(by_name[name].get("continue-on-error", False))
         self.assertEqual(by_name["Verify asynchronous termination, cancellation and restart"]["if"], "${{ !cancelled() }}")
         self.assertEqual(by_name["Verify asynchronous termination, cancellation and restart"]["env"]["PRODUCT_SOURCE"],
-                         "${{ needs.release.outputs.product_source_sha }}")
+                         "${{ github.sha }}")
         self.assertNotIn("if", by_name["Exercise native Export Cancel, Retry and Reveal actions"])
         pricing = by_name["Verify generation batch pricing recovery"]
         self.assertNotIn("if", pricing)
@@ -800,6 +692,8 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
             'filename': 'NexGenVideo-bpy-5.2.2-corresponding-source.tar', 'size': len(b'candidate-input'),
             'sha256': hashlib.sha256(b'candidate-input').hexdigest()}}))
         (build / 'NexGenVideo.dmg').write_bytes(b'exact-final-dmg')
+        (build / 'notarization-proof.json').write_text(json.dumps(
+            sample_proof(hashlib.sha256(b'exact-final-dmg').hexdigest())))
         (build / 'musicvideo.ngvpack.zip').write_bytes(b'exact-final-pack-zip')
         stale = build / 'NexGenVideo.app/Contents/MacOS/NexGenVideo'
         stale.parent.mkdir(parents=True)
@@ -947,53 +841,17 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                     self.assertNotIn('bpy-source/NexGenVideo-bpy-5.2.2-corresponding-source.tar',
                                      [asset['path'] for asset in record['assets']])
 
-    def test_compiled_release_routes_keep_both_checkouts_pristine(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
-        orders = {
-            'release-build': ['Require pristine source before compiled product restoration',
-                'Restore the exact new App compiler products', 'Verify the complete new App and XCTest scope',
-                'Assemble and sign the new App with unchanged retained components',
-                'Record compiled App signed input without invoking a build',
-                'Require pristine source after compiled signed input'],
-            'release': ['Require pristine source before compiled signed input binding', 'Bind signed build input',
-                'Restore exact signed build', 'Require pristine source after compiled signed input restoration',
-                'Verify pack assembly did not mutate tracked source', 'Verify DMG checks did not mutate tracked source',
-                'Stage stable plugin publication transaction']}
-        for job, order in orders.items():
-            steps = jobs[job]['steps']; names = [step.get('name') for step in steps]
-            by_name = {step.get('name'): step for step in steps}
-            indices = [names.index(name) for name in order]
-            self.assertEqual(indices, sorted(indices))
-            self.assertEqual(by_name['Bump version']['if'], "inputs.compiled_app_targets_json == ''")
-            for selected in ('', '{}'):
-                self.assertEqual(condition_enabled(by_name['Bump version']['if'], True, True,
-                    compiled_targets=selected), not bool(selected))
-                for name in order:
-                    if not name.startswith('Require pristine source'):
-                        continue
-                    step = by_name[name]
-                    self.assertEqual(condition_enabled(step.get('if'), True, True,
-                        compiled_targets=selected), bool(selected))
-                    self.assertIn('git status --porcelain --untracked-files=no', step['run'])
-                    self.assertNotIn('continue-on-error', step)
-            for step in steps:
-                run = step.get('run', '')
-                if 'verify_tracked_source_state.sh' in run and 'compiled_app_targets_json' not in step.get('if', ''):
-                    self.assertIn("${{ inputs.compiled_app_targets_json != '' }}", run)
-                    self.assertIn('git status --porcelain --untracked-files=no', run)
-                    self.assertIn('scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist', run)
-        self.assertIn("CFBundleVersion=value['build']", (ROOT / 'scripts/app_release_v2.py').read_text())
-        self.assertIn('manifest["identity"]["build"]', (ROOT / 'scripts/release_checkpoint.py').read_text())
-
-    def test_compiled_release_guards_reject_staged_and_unstaged_source_changes(self):
+    def test_release_guards_reject_staged_and_unstaged_source_changes(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
         guards = []
-        for job in ('release-build', 'release'):
+        for job in ('release-tests', 'release'):
             for step in jobs[job]['steps']:
-                run = step.get('run', '')
-                if 'git status --porcelain --untracked-files=no' in run:
-                    guards.append((step['name'], run.split('          BASE=', 1)[0].split('BASE=', 1)[0]))
-        self.assertEqual(len(guards), 10)
+                if 'scripts/verify_tracked_source_state.sh' in step.get('run', ''):
+                    guards.append((step['name'], step['run'].split('BASE=', 1)[0]))
+        self.assertEqual([name for name, _ in guards], [
+            'Verify release build did not mutate tracked source', 'Verify release tests did not mutate tracked source',
+            'Verify app bundling did not mutate tracked source', 'Verify pack assembly did not mutate tracked source',
+            'Verify DMG checks did not mutate tracked source', 'Stage stable plugin publication transaction'])
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             files = {'Sources/NexGenVideo/Resources/Info.plist': b'original plist', 'other.txt': b'original source',
@@ -1013,15 +871,11 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                     if changed:
                         (root / changed).write_bytes(b'changed')
                         if staged: git('add', changed)
-                    expression = "${{ inputs.compiled_app_targets_json != '' }}"
-                    for mode in (('true', 'false') if expression in command else ('true',)):
-                        shell = command.replace(expression, mode)
-                        result = subprocess.run(['bash', '-euo', 'pipefail', '-c', shell], cwd=root,
-                                                capture_output=True, text=True, timeout=10)
-                        expected = changed is None if mode == 'true' else (
-                            changed == 'Sources/NexGenVideo/Resources/Info.plist' and not staged)
-                        with self.subTest(guard=name, changed=changed, staged=staged, mode=mode):
-                            self.assertEqual(result.returncode == 0, expected, result.stdout + result.stderr)
+                    result = subprocess.run(['bash', '-euo', 'pipefail', '-c', command], cwd=root,
+                                            capture_output=True, text=True, timeout=10)
+                    expected = changed == 'Sources/NexGenVideo/Resources/Info.plist' and not staged
+                    with self.subTest(guard=name, changed=changed, staged=staged):
+                        self.assertEqual(result.returncode == 0, expected, result.stdout + result.stderr)
 
     def test_staged_release_tests_share_the_testable_build_configuration(self):
         text = WORKFLOW.read_text()
@@ -1040,7 +894,6 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                          '--serialize-app-tests', '--evidence "$RUNNER_TEMP/release-test-evidence" 2>&1 | tee release-test.log',
                          'scripts/verify_swift_test_output.py --log release-test.log --swift-testing-runs 2 --xctest-runs 2'):
             self.assertIn(fragment, parallel_test)
-        self.assertNotIn("--retained-release-engine", parallel_test)
         self.assertIn("name: release-tests-result", tests["Retain the Release test result for the candidate seal"])
         for name, command in (("Build and sign app", "scripts/bundle.sh release --sign"),
                               ("Assemble format packs (.ngvpack + catalog entry)",
@@ -1049,64 +902,23 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
             self.assertIn(command, packaging[name])
             self.assertNotIn("$RUNNER_TEMP", packaging[name])
         self.assertNotIn("Build the exact release test configuration", packaging)
-        steps = named_release_steps(text, ("release-build",))
-        names = [name for name, _ in steps]
-        by_name = dict(steps)
-
-        build_name = "Build the exact release test configuration"
-        stage_name = "Stage release test runtime inputs"
-        test_name = "Test the exact release configuration"
-        bundle_name = "Build and sign app"
-        pack_name = "Assemble format packs (.ngvpack + catalog entry)"
-        build = (
-            'swift build --jobs 1 --cache-path "$NGV_SWIFTPM_CACHE_PATH" -c release '
-            '--scratch-path "$RUNNER_TEMP/release-tests" --build-tests -Xswiftc -enable-testing'
-        )
-        stage = 'scripts/stage_test_runtime.sh release "$RUNNER_TEMP/release-tests"'
-        test = (
-            'TEST_COMMAND=(python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \\'
-        )
-        bundle = "scripts/bundle.sh release --sign"
-        pack = 'scripts/assemble_ngvpack.sh plugins/musicvideo.json release .build/plugins "${SIGN_IDENTITY:-}"'
-
-        for name in (build_name, stage_name, test_name, bundle_name, pack_name):
-            self.assertEqual(names.count(name), 1)
-            if name in (build_name, stage_name, test_name):
-                self.assertIn("        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''", by_name[name])
-            else:
-                self.assertEqual(re.findall(r"(?m)^        if: (.+)$", by_name[name]), ["inputs.compiled_app_targets_json == ''"])
-            self.assertNotRegex(by_name[name], r"(?m)^        continue-on-error:")
-        self.assertEqual(single_line_run(by_name[build_name]), build)
-        self.assertEqual(single_line_run(by_name[stage_name]), stage)
-        self.assertEqual(matching_shell_lines(by_name[test_name], "TEST_COMMAND=(python3 scripts/run_macos_tests.py "), [test])
-        self.assertIn('-c release --scratch-path "$RUNNER_TEMP/release-tests" --swiftc-flag=-enable-testing',
-                      by_name[test_name])
-        self.assertIn('--evidence "$RUNNER_TEMP/release-test-evidence")',
-                      by_name[test_name])
-        self.assertIn('"${TEST_COMMAND[@]}" 2>&1 | tee release-test.log', by_name[test_name])
-        self.assertIn('scripts/verify_swift_test_output.py --log release-test.log --swift-testing-runs 2 --xctest-runs 2',
-                      by_name[test_name])
-        self.assertIn('name: release-test-evidence', by_name['Upload release test evidence'])
-        self.assertEqual(matching_shell_lines(by_name[bundle_name], "scripts/bundle.sh "), [bundle])
-        bundle_verification = "scripts/verify_bpy_bundle.sh .build/NexGenVideo.app --distribution"
-        self.assertEqual(
-            matching_shell_lines(by_name[bundle_name], "scripts/verify_bpy_bundle.sh "),
-            [bundle_verification],
-        )
-        self.assertLess(by_name[bundle_name].index(bundle), by_name[bundle_name].index(bundle_verification))
-        self.assertEqual(
-            matching_shell_lines(by_name[pack_name], "scripts/assemble_ngvpack.sh "),
-            [pack],
-        )
-        self.assertLess(names.index(build_name), names.index(stage_name))
-        self.assertLess(names.index(stage_name), names.index(test_name))
-        self.assertLess(names.index(test_name), names.index(bundle_name))
-        self.assertLess(names.index(bundle_name), names.index(pack_name))
+        self.assertIn('name: release-test-evidence', tests["Upload release test evidence"])
+        names = [name for name, _ in named_release_steps(text, ("release-tests",))]
+        order = [names.index(name) for name in ("Build the exact release test configuration",
+                 "Stage release test runtime inputs", "Test the exact release configuration")]
+        self.assertEqual(order, sorted(order))
+        bundle, pack = packaging["Build and sign app"], packaging["Assemble format packs (.ngvpack + catalog entry)"]
+        verification = "scripts/verify_bpy_bundle.sh .build/NexGenVideo.app --distribution"
+        self.assertEqual(matching_shell_lines(bundle, "scripts/bundle.sh "), ["scripts/bundle.sh release --sign"])
+        self.assertEqual(matching_shell_lines(bundle, "scripts/verify_bpy_bundle.sh "), [verification])
+        self.assertLess(bundle.index("scripts/bundle.sh release --sign"), bundle.index(verification))
+        self.assertEqual(len(matching_shell_lines(pack, "scripts/assemble_ngvpack.sh ")), 1)
+        names = [name for name, _ in named_release_steps(text, ("release",))]
+        self.assertLess(names.index("Build and sign app"), names.index("Assemble format packs (.ngvpack + catalog entry)"))
         self.assertNotIn("-enable-testing", BUNDLE.read_text())
         self.assertNotIn("--scratch-path", BUNDLE.read_text())
         self.assertNotIn("-enable-testing", ASSEMBLE_PACK.read_text())
         self.assertNotIn("--scratch-path", ASSEMBLE_PACK.read_text())
-        self.assertNotIn("$RUNNER_TEMP", by_name[pack_name])
 
         compile_block = BUNDLE.read_text().split('echo "==> Building ($CONFIG)"', 1)[1].split('BIN_DIRECTORY=', 1)[0]
         for config in ("release", "debug"):
@@ -1122,7 +934,7 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                 self.assertEqual(arguments, expected + ["-c", config])
 
     def test_native_products_survive_staging_and_execution_failures(self):
-        steps = self.workflow()['jobs']['release-build']['steps']
+        steps = self.workflow()['jobs']['release-tests']['steps']
         names = [step.get('name') for step in steps]
         by_name = {step.get('name'): step for step in steps}
         ordered = ['Record native test product paths before compilation',
@@ -1138,24 +950,17 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         for name in ordered:
             self.assertEqual(names.count(name), 1)
             self.assertNotIn('continue-on-error', by_name[name])
-            condition = "inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''"
-            if name in ordered[1:5]:
-                condition += " && inputs.compiler_checkpoint_run_id == ''"
-            self.assertEqual(by_name[name]['if'], condition)
-        restore = 'Restore the original release test compiler products'
-        self.assertEqual(by_name[restore]['if'], "inputs.compiler_checkpoint_run_id != ''")
-        self.assertLess(names.index(ordered[0]), names.index(restore))
-        self.assertLess(names.index(restore), names.index(ordered[5]))
+            self.assertNotIn('if', by_name[name])
         confirm = by_name['Confirm compiler product upload before staging']
         self.assertEqual(confirm['env']['GH_TOKEN'], '${{ github.token }}')
         self.assertEqual(confirm['env']['CHECKPOINT_ID'], '${{ steps.native_compiler_products.outputs.artifact-id }}')
         self.assertEqual(confirm['env']['CHECKPOINT_DIGEST'], '${{ steps.native_compiler_products.outputs.artifact-digest }}')
         metadata = by_name['Preserve native checkpoint records after success or failure']
-        self.assertEqual(metadata['if'], "always() && inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''")
+        self.assertEqual(metadata['if'], "always()")
         self.assertNotIn('NGV_RELEASE_TEST_PRODUCTS_ROOT', metadata['with']['path'])
         self.assertIn('*.json', metadata['with']['path'])
         partial = by_name['Preserve every available native product after failure']
-        self.assertEqual(partial['if'], "always() && (failure() || cancelled()) && inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == '' && env.NGV_RELEASE_TEST_PRODUCTS_ROOT != ''")
+        self.assertEqual(partial['if'], "always() && (failure() || cancelled()) && env.NGV_RELEASE_TEST_PRODUCTS_ROOT != ''")
         self.assertEqual(partial['with']['path'], '${{ env.NGV_RELEASE_TEST_PRODUCTS_ROOT }}/')
         self.assertTrue(partial['with']['include-hidden-files'])
         for name in ('Upload native compiler products before staging', 'Upload staged runtime products before native tests'):
@@ -1166,61 +971,12 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
         self.assertNotIn('compiler-products.zip', runtime)
         self.assertIn('--serialize-app-tests', by_name['Test the exact release configuration']['run'])
 
-    def test_compiled_products_skip_legacy_compilers_but_require_full_new_app_tests_and_pack_verification(self):
+    def test_release_test_command_and_failure_propagation(self):
         workflow = self.workflow()
-        jobs = workflow['jobs']
-        steps = {step.get('name'): step for step in jobs['release-build']['steps']}
-        legacy = ('Build the exact release test configuration', 'Stage release test runtime inputs',
-                  'Test the exact release configuration', 'Build and sign app',
-                  'Assemble format packs (.ngvpack + catalog entry)', 'Record signed build before notarization')
-        compiled = ('Restore the exact new App compiler products', 'Verify the complete new App and XCTest scope',
-                    'Assemble and sign the new App with unchanged retained components',
-                    'Record compiled App signed input without invoking a build')
-        for selected in ('', 'exact-reviewed-products'):
-            with self.subTest(selected=selected):
-                for name in legacy:
-                    self.assertEqual(condition_enabled(steps[name]['if'], True, True, compiled_targets=selected), not bool(selected))
-                for name in compiled:
-                    self.assertEqual(condition_enabled(steps[name]['if'], True, True, compiled_targets=selected), bool(selected))
-                self.assertFalse(condition_enabled(jobs['bpy-source']['if'], True, True, compiled_targets=selected))
-                self.assertEqual(condition_enabled(jobs['release-tests']['if'], True, True, compiled_targets=selected), not bool(selected))
-                self.assertEqual(condition_enabled(jobs['release-build']['if'], True, True, compiled_targets=selected), bool(selected))
-                if selected:
-                    self.assertTrue(condition_enabled(jobs['release-build']['if'], True, True,
-                        needs_results={'bpy-source': 'skipped'}, ancestry_success=False, compiled_targets=selected))
-        names = [step.get('name') for step in jobs['release-build']['steps']]
-        self.assertLess(names.index(compiled[1]), names.index(compiled[2]))
-        self.assertNotIn('continue-on-error', steps[compiled[1]])
-        retention = steps['Record all available compiled App assembly outputs without qualifying partial products']
-        self.assertEqual(retention['if'], "always() && inputs.compiled_app_targets_json != ''")
-        self.assertLess(names.index(compiled[3]), names.index(retention['name']))
-        signing_upload = steps['Preserve original signing inputs and the complete new App assembly receipt']
-        self.assertIn('${{ runner.temp }}/release-signed-input/', signing_upload['with']['path'])
-        for name in ('Preserve original signing inputs and the complete new App assembly receipt',
-                'Preserve all original compiled inputs and native execution evidence'):
-            upload = steps[name]
-            self.assertEqual(upload['if'], "always() && inputs.compiled_app_targets_json != ''")
-            self.assertIn('${{ runner.temp }}/compiled-app-release/retained-current-xctest/', upload['with']['path'])
-            self.assertTrue(upload['with']['include-hidden-files'])
-        partial = steps['Preserve complete new App and symbols plus every partial signed archive after failure']
-        self.assertEqual(partial['if'], "always() && (failure() || cancelled()) && inputs.compiled_app_targets_json != ''")
-        for path in ('unqualified-app-products.tar', 'assembly-retention.json', 'release-signed-input/',
-                '.build/NexGenVideo.app/', '.build/NexGenVideo.dSYM/'):
-            self.assertIn(path, partial['with']['path'])
-        self.assertTrue(partial['with']['include-hidden-files'])
-        pack_steps = {step.get('name'): step for step in jobs['release']['steps']}
-        self.assertTrue(condition_enabled(pack_steps['Verify the exact retained stapled format pack']['if'],
-            True, True, compiled_targets='exact-reviewed-products'))
-        self.assertFalse(condition_enabled(pack_steps['Notarize and staple downloadable format packs']['if'],
-            True, True, compiled_targets='exact-reviewed-products'))
-        self.assertIn('NGV_SELFTEST_PACK=', pack_steps['Load-test — the SIGNED app actually loads the SIGNED pack from an EXTERNAL dir']['run'])
-
-    def test_engine_resume_preserves_fresh_app_commands_and_failure_propagation(self):
-        workflow = self.workflow()
-        steps = {step.get("name"): step for step in workflow["jobs"]["release-build"]["steps"]}
+        steps = {step.get("name"): step for step in workflow["jobs"]["release-tests"]["steps"]}
         shell = steps["Test the exact release configuration"]["run"]
-        for retained, status in ((None, 0), ("", 0), ("41830485668", 0), ("41830485668", 7)):
-            with self.subTest(retained=retained, status=status), tempfile.TemporaryDirectory() as directory:
+        for status in (0, 7):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 shim = root / "python3"
                 shim.write_text("#!" + sys.executable + "\nimport json, os, sys\n"
@@ -1229,10 +985,8 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                 shim.chmod(0o755)
                 environment = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
                                    ARG_LOG=str(root / "args.jsonl"), TEST_STATUS=str(status),
-                                   RELEASE_ENGINE_RUN=retained or "", RUNNER_TEMP=str(root / "runtime with spaces"),
+                                   INTERNAL_TEST_BASELINE="", RUNNER_TEMP=str(root / "runtime with spaces"),
                                    NGV_SWIFTPM_CACHE_PATH="dependency cache with spaces")
-                if retained is None:
-                    environment.pop("RELEASE_ENGINE_RUN", None)
                 result = subprocess.run(["bash", "-c", shell], env=environment, cwd=root,
                                         capture_output=True, text=True, timeout=10)
                 calls = [json.loads(line) for line in (root / "args.jsonl").read_text().splitlines()]
@@ -1240,26 +994,12 @@ xcrun() { printf 'stapler\\n' >> "$CALLS"; return "$NATIVE_RC"; }
                             "-c", "release", "--scratch-path", environment["RUNNER_TEMP"] + "/release-tests",
                             "--swiftc-flag=-enable-testing", "--serialize-app-tests", "--evidence",
                             environment["RUNNER_TEMP"] + "/release-test-evidence"]
-                if retained:
-                    expected += ["--retained-release-engine", environment["RUNNER_TEMP"] + "/release-engine"]
                 self.assertEqual(calls[0], expected)
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual(len(calls), 1 if status else 2)
                 if not status:
                     self.assertEqual(calls[1], ["scripts/verify_swift_test_output.py", "--log", "release-test.log",
                                                "--swift-testing-runs", "2", "--xctest-runs", "2"])
-
-        gate = {step.get("name"): step for step in workflow["jobs"]["release-gate"]["steps"]}
-        for changes in ({}, {"ARTIFACT_ONLY": "false"}, {"DRY_RUN": "false"},
-                        {"RELEASE_TEST_RUN": "123"}, {"SIGNED_BUILD_RUN": "123"}, {"NOTARY_PROGRESS_RUN": "123"}):
-            with self.subTest(changes=changes):
-                environment = dict(os.environ, REL_VERSION="1.8.0", ARTIFACT_ONLY="true", DRY_RUN="true",
-                                   RELEASE_ENGINE_RUN="41830485668", RELEASE_TEST_RUN="", SIGNED_BUILD_RUN="",
-                                   NOTARY_PROGRESS_RUN="")
-                environment.update(changes)
-                result = subprocess.run(["bash", "-c", gate["Validate release input"]["run"]],
-                                        env=environment, capture_output=True, text=True, timeout=5)
-                self.assertEqual(result.returncode == 0, not changes, result.stdout + result.stderr)
 
     def test_all_notary_submissions_use_the_retrying_helper(self):
         workflow = WORKFLOW.read_text()

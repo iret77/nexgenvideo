@@ -698,7 +698,7 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertTrue(frozen['sourceReuse']['semanticSourceValidationPerformed'])
         self.assertEqual(frozen['sourceReuseSHA256'], ci.sha(self.root / 'bpy-source-in-run.json'))
         (self.root / 'bpy-source-in-run.json').unlink()
-        for changed in ({'schema': 'nexgenvideo/native-input/2'}, {'packaging': {}}, {'retainedRelease': {}}):
+        for changed in ({'schema': 'nexgenvideo/native-input/2'}, {'retainedRelease': {}}):
             self.identity_file.write_text(json.dumps({**identity, **changed}))
             with self.subTest(changed=changed), patch.object(consume, 'qualified_handoff', return_value=source), \
                  patch.object(ci, 'outputs'), self.assertRaises(ValueError):
