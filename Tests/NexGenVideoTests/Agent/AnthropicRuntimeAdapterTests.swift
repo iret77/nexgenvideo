@@ -14,14 +14,26 @@ private final class ScriptedAnthropicClient: AgentClient, @unchecked Sendable {
         let messages: [AnthropicMessage]
     }
 
-    let supportsToolSearch: Bool
     private let lock = NSLock()
+    private var toolSearchEnabled: Bool
     private var scripts: [[AnthropicTestStep]]
     private var calls: [Call] = []
 
     init(scripts: [[AnthropicTestStep]], supportsToolSearch: Bool = false) {
         self.scripts = scripts
-        self.supportsToolSearch = supportsToolSearch
+        toolSearchEnabled = supportsToolSearch
+    }
+
+    var supportsToolSearch: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return toolSearchEnabled
+    }
+
+    func disableToolSearch() {
+        lock.lock()
+        defer { lock.unlock() }
+        toolSearchEnabled = false
     }
 
     var recordedCalls: [Call] {
@@ -608,6 +620,101 @@ struct AnthropicRuntimeAdapterTests {
             system: hostContext.systemInstructions, tools: hostContext.toolSchemas,
             toolSearch: true, messages: [first]
         ))
+    }
+
+    @Test("a provider that rejects tool search gets the same turn again with every tool loaded", arguments: [
+        "tools.0.type: \(AnthropicToolSearch.toolType) is not supported",
+        "Tool search is not available for this model.",
+    ])
+    func rejectedToolSearchRetriesOnce(reason: String) async throws {
+        let thinking = try AnthropicThinkingBlock(json: [
+            "type": "thinking", "thinking": "", "signature": "with-search==",
+        ])
+        let use = try AnthropicServerToolBlock(json: [
+            "type": "server_tool_use", "id": "srvtoolu_1", "name": AnthropicToolSearch.toolName,
+            "input": ["pattern": "host"],
+        ])
+        let rejection = AnthropicTestStep.failure(.httpError(status: 400, body: reason))
+        let client = ScriptedAnthropicClient(scripts: [
+            [rejection], [.event(.textDelta("Done.")), .event(.messageStop(stopReason: .endTurn))],
+        ], supportsToolSearch: true)
+        let adapter = AnthropicRuntimeAdapter(client: client)
+        let sessionID = UUID()
+        let hostContext = testHostContext(toolNames: ["get_project_state", "host_tool"])
+        try adapter.start(testSessionRequest(sessionID: sessionID, hostContext: hostContext))
+        let first = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
+        let reply = AgentRuntimeMessage(role: .assistant, content: [.thinking(thinking), .serverTool(use), .text("Found.")])
+        let current = AgentRuntimeMessage(role: .user, content: [.text("Again")])
+        let events = await collectAnthropicEvents(try adapter.send(.init(
+            sessionID: sessionID, turnID: UUID(), messages: [first, reply, current], currentMessage: current
+        )))
+
+        #expect(anthropicTerminals(events) == [.completed(.endTurn)])
+        #expect(client.recordedCalls.count == 2)
+        #expect(!client.supportsToolSearch)
+        let retried = try #require(client.recordedCalls.last?.messages)
+        #expect(retried.map(\.role) == [.user, .assistant, .user])
+        #expect(retried[1].content.compactMap { $0["type"] as? String } == ["text"])
+        let digest = events.compactMap { envelope -> String? in
+            guard case .providerRequest(let digest) = envelope.event else { return nil }
+            return digest
+        }.last
+        #expect(digest == AnthropicPrefixDigest.of(
+            system: hostContext.systemInstructions, tools: hostContext.toolSchemas, messages: [first, reply, current]
+        ))
+    }
+
+    @Test("a rejection found by another chat applies from the next request of a running turn")
+    func rejectionElsewhereAppliesMidTurn() async throws {
+        let thinking = try AnthropicThinkingBlock(json: [
+            "type": "thinking", "thinking": "", "signature": "with-search==",
+        ])
+        let client = ScriptedAnthropicClient(scripts: [
+            [
+                .event(.thinkingComplete(thinking)),
+                .event(.toolUseComplete(id: "tool-1", name: "host_tool", inputJSON: "{}")),
+                .event(.messageStop(stopReason: .toolUse)),
+            ],
+            [.event(.textDelta("Done.")), .event(.messageStop(stopReason: .endTurn))],
+        ], supportsToolSearch: true)
+        let adapter = AnthropicRuntimeAdapter(client: client)
+        let sessionID = UUID()
+        try adapter.start(testSessionRequest(
+            sessionID: sessionID,
+            hostContext: testHostContext(toolNames: ["get_project_state", "host_tool"]),
+            executeTool: { _, _, _ in
+                client.disableToolSearch()
+                return .ok("done")
+            }
+        ))
+        let current = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
+        let events = await collectAnthropicEvents(try adapter.send(.init(
+            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current
+        )))
+        #expect(anthropicTerminals(events) == [.completed(.endTurn)])
+        let continued = try #require(client.recordedCalls.last?.messages)
+        #expect(continued[1].content.compactMap { $0["type"] as? String } == ["tool_use"])
+    }
+
+    @Test("other provider errors are reported without a retry", arguments: [
+        AnthropicClientError.httpError(status: 400, body: "messages.1.content.0: invalid signature"),
+        .httpError(status: 529, body: "tool_search is overloaded"),
+    ])
+    func unrelatedErrorsDoNotRetry(error: AnthropicClientError) async throws {
+        let client = ScriptedAnthropicClient(scripts: [[.failure(error)]], supportsToolSearch: true)
+        let adapter = AnthropicRuntimeAdapter(client: client)
+        let sessionID = UUID()
+        try adapter.start(testSessionRequest(
+            sessionID: sessionID,
+            hostContext: testHostContext(toolNames: ["get_project_state", "host_tool"])
+        ))
+        let current = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
+        let events = await collectAnthropicEvents(try adapter.send(.init(
+            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current
+        )))
+        #expect(anthropicTerminals(events) == [.failed])
+        #expect(client.recordedCalls.count == 1)
+        #expect(client.supportsToolSearch)
     }
 
     @Test("a paused server turn resumes as-is without an extra user message")

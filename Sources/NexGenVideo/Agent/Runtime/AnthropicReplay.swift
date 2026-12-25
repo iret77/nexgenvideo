@@ -159,6 +159,12 @@ enum AnthropicReplay {
         return result
     }
 
+    static func strippingAllThinking(_ messages: [AgentRuntimeMessage]) -> [AgentRuntimeMessage] {
+        messages.map { message in
+            AgentRuntimeMessage(role: message.role, content: message.content.filter { !isThinking($0) })
+        }
+    }
+
     static func isThinking(_ content: AgentRuntimeContent) -> Bool {
         if case .thinking = content { return true }
         return false
