@@ -1,6 +1,5 @@
 import Foundation
 import NexGenEngine
-import struct NexGenEngine.Section
 import SwiftUI
 import Testing
 @testable import NexGenVideo

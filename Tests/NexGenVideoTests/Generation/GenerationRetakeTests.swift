@@ -103,7 +103,7 @@ struct GenerationRetakeTests {
         #expect(refusal(frame, remodeled, chosen, history) == nil)
     }
 
-    @Test func aReferenceRepeatsItsObligationInTheSameViewAndState() throws {
+    @Test func aReferenceRepeatsItsSubjectInTheSameStateWhateverItsViewIsCalled() throws {
         let project = try Project()
         defer { project.remove() }
         func request(_ obligation: String, name: String, view: String, state: String? = nil) -> StoryImageRequestV1 {
@@ -122,11 +122,11 @@ struct GenerationRetakeTests {
         #expect(try refusal(target(request("lamp", name: "Lamp of brass", view: "front")), made, nil, history) != nil)
         #expect(try refusal(target(request("other-shot", name: "brass  lamp", view: "front")), made, nil, history) != nil)
         #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "seen from the front")), made, nil, history) != nil)
-        for other in ["three-quarter front view", "3/4 front view"] {
-            #expect(try refusal(target(request("lamp", name: "Brass lamp", view: other)), made, nil, history) == nil)
+        for other in ["front, second attempt", "3/4 front view", "back"] {
+            #expect(try refusal(target(request("lamp", name: "Brass lamp", view: other)), made, nil, history)?.contains("lamp (") == true)
         }
-        #expect(try target(request("lamp", name: "Brass lamp", view: "top view")).isSame(as: target(request("lamp", name: "Brass lamp", view: "Top-down"))))
-        #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "back")), made, nil, history) == nil)
+        #expect(try target(request("lamp", name: "Brass lamp", view: "top view")).sharesView(with: target(request("lamp", name: "Brass lamp", view: "Top-down"))))
+        #expect(try refusal(target(request("candle", name: "Candle", view: "front")), made, nil, history) == nil)
         #expect(try refusal(target(request("broken-lamp", name: "Brass lamp", view: "front", state: "broken")), made, nil, history) == nil)
         var document = try ImageVerdictDocument.load(dataRoot: project.root)
         func record(_ media: String) throws {
@@ -229,7 +229,7 @@ struct GenerationRetakeTests {
             try project.save(story(view), as: "package-" + id)
             return try project.run(id, minute: minute, input: made, finished: finished)
         }
-        let runs = try [run("first", minute: 1, plan: "none"), run("back", minute: 2, plan: "none", view: "back"),
+        let runs = try [run("first", minute: 1, plan: "none"), run("second", minute: 2, plan: "none", view: "front, second attempt"),
                         run("lost", minute: 3, plan: "plan-2", finished: false), run("third", minute: 4, plan: "none")]
         func look(_ id: String, mismatch: String?) throws {
             var document = try ImageVerdictDocument.load(dataRoot: project.root)
@@ -244,15 +244,83 @@ struct GenerationRetakeTests {
         #expect(try !asks(0))
         #expect(try asks(1))
         try look("first", mismatch: "The lamp is silver.")
-        #expect(try !asks(2))
-        #expect(try !asks(2, requests: 2))
-        #expect(try asks(2, requests: 3))
-        #expect(try !asks(3))
-        #expect(try asks(3, requests: 2))
+        #expect(try !asks(1))
+        #expect(try !asks(1, requests: 2))
+        #expect(try asks(1, requests: 3))
+        // Another word for the view does not start the count again, and a run without a result counts too.
+        try look("second", mismatch: "The lamp is silver.")
+        #expect(try !asks(2, checked: "second"))
+        #expect(try asks(2, checked: "second", requests: 2))
+        #expect(try asks(3, checked: "second"))
         try look("third", mismatch: "The lamp is silver.")
         #expect(try asks(4, checked: "third"))
         try look("first", mismatch: nil)
-        #expect(try asks(2))
+        #expect(try asks(1))
+    }
+
+    @Test func theChecksOfAReferenceDecideWhatIsARepeatAndNotTheNameOfItsView() throws {
+        let project = try Project()
+        defer { project.remove() }
+        func story(_ view: String) -> StoryImageRequestV1 {
+            .init(expected: "A lamp.", referenceShotID: "s001", obligationID: "lamp", subject: "Brass lamp", name: "Brass lamp", kind: "prop", view: view)
+        }
+        func target(_ view: String) throws -> GenerationRetakeTarget { .reference(try #require(.init(story(view)))) }
+        func run(_ id: String, view: String, minute: Int, order: String? = nil) throws -> GenerationRunHistory.Run {
+            var made = input(plan: "none")
+            made.promptShotId = "none"; made.generationPackageID = "package-" + id
+            try project.save(story(view), as: "package-" + id)
+            return try project.run(id, minute: minute, input: made, order: order)
+        }
+        func check(_ id: String, view: String, mismatch: String?, answered: Bool = false) throws {
+            var document = try ImageVerdictDocument.load(dataRoot: project.root)
+            var verdict = ImageVerdictFixture.verdict(media: id, sha256: project.sha(id),
+                subject: .init(kind: .prop, entityID: "lamp", name: "Brass lamp", view: view), mismatch: mismatch)
+            verdict.answered = answered
+            try document.record(verdict)
+            try document.save(dataRoot: project.root)
+        }
+        func asks(_ views: [String], checked: String?, _ runs: [GenerationRunHistory.Run]) throws -> Bool {
+            try GenerationRetake.needUserDecision(views.map {
+                (target: try target($0), plan: "none", retake: checked.map { project.retake($0, .chance) })
+            }, history: project.history(runs))
+        }
+        func corrects(_ id: String, in view: String, _ runs: [GenerationRunHistory.Run]) throws -> Bool {
+            GenerationEdit.requested(project.retake(id, .chance), target: try target(view), history: project.history(runs))
+                .corrects(mediaID: id, sha256: project.sha(id))
+        }
+
+        // Two views of one batch are no repeats of each other; the rejected one is repeated under any name, the accepted one is not.
+        #expect(try !asks(["front", "back", "side"], checked: nil, []))
+        var runs = try [run("front", view: "front", minute: 1, order: "batch"), run("back", view: "back", minute: 2, order: "batch")]
+        try check("front", view: "front", mismatch: nil)
+        try check("back", view: "back", mismatch: "The switch is missing.")
+        for view in ["back", "back, second attempt", "side"] {
+            let refused = try #require(try refusal(target(view), runs[1].input, nil, project.history(runs)))
+            #expect(refused.contains("back (") && !refused.contains("front ("))
+            #expect(try refusal(target(view), runs[1].input, project.retake("back", .chance), project.history(runs)) == nil)
+            #expect(try !asks([view], checked: "back", runs))
+            #expect(try corrects("back", in: view, runs))
+        }
+        // The accepted view stays the user's decision, also while another view is open.
+        #expect(try refusal(target("front"), runs[0].input, project.retake("back", .chance), project.history(runs))?.contains("newest result") == true)
+        #expect(try asks(["front"], checked: "front", runs))
+
+        // A newer image of the same view replaces the older one; one under another name does not.
+        try runs.append(run("renamed", view: "back, second attempt", minute: 3))
+        #expect(try corrects("back", in: "side", runs))
+        try runs.append(run("newer", view: "back", minute: 4))
+        #expect(try !corrects("back", in: "side", runs))
+        #expect(try corrects("newer", in: "side", runs))
+        #expect(try corrects("renamed", in: "side", runs))
+
+        // A match, or the user's answer to the image question, ends it: another view is a first run again.
+        try check("newer", view: "back", mismatch: "The switch is missing.", answered: true)
+        #expect(try refusal(target("side"), runs[1].input, nil, project.history(runs)) == nil)
+        #expect(try !asks(["side", "top"], checked: nil, runs))
+        try runs.append(run("side", view: "side", minute: 5))
+        #expect(try refusal(target("top"), runs[1].input, nil, project.history(runs))?.contains("side (") == true)
+        try check("side", view: "side", mismatch: nil)
+        #expect(try refusal(target("top"), runs[1].input, nil, project.history(runs)) == nil)
     }
 
     @Test func theChecksOfLooksDecideWhatIsARepeatAndNotTheirNames() throws {

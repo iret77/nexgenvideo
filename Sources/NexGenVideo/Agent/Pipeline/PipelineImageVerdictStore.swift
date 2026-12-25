@@ -271,7 +271,7 @@ struct GeneratedImageGate {
                 + ". Look at each unchecked image with inspect_media and record all results in one record_image_verdict call; while Frames "
                 + "is open, a shot's frame gets its look with save_frame_audit. "
                 + "To correct a detail of a mismatching image of Production Design or References, edit it: send it as a reference image of its "
-                + "repeat, for a reference with the same obligation and view (name the obligation in compile_prompt too), with retake "
+                + "repeat, for a reference with the same obligation (name the obligation in compile_prompt too), with retake "
                 + "naming it and the finding to correct. "
                 + "For anything else use another reference; if the user wants exactly this one, they send it themselves from the Generation panel.")
         }
