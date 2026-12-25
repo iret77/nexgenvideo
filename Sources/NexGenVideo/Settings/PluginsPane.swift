@@ -50,6 +50,7 @@ struct PluginsPane: View {
                 if let error = removalError ?? manager.lastError {
                     SettingsCard {
                         SettingsNotice(text: error, systemImage: "exclamationmark.triangle", tone: .error)
+                            .reviewAcceptanceProbe("settings.pack.error", text: error)
                     }
                 } else if manager.catalogState == .offline {
                     SettingsCard {
