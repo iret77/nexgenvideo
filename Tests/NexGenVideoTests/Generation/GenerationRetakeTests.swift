@@ -325,7 +325,7 @@ struct GenerationRetakeTests {
         #expect(editor.generationLog.spendEvents.isEmpty)
     }
 
-    @Test func rerunOfAProductionResultIsATaskForTheAgentAndFreeMediaRunsDirectly() throws {
+    @Test func rerunOfAProductionResultIsATaskForTheAgentAndFreeMediaRunsDirectly() async throws {
         let project = try Project()
         defer { project.remove() }
         let runtime = SilentRuntime(), service = runtime.service()
@@ -340,9 +340,14 @@ struct GenerationRetakeTests {
             assets.append(MediaAsset(id: id, url: url, type: .image, name: id, generationInput: request))
         }
         editor.mediaAssets = assets
-        #expect(try editor.startProductionRerun(asset: assets[0]) == false)
+        #expect(try await editor.startProductionRerun(asset: assets[0]) == false)
+        // The plan is read in the background: the window stays usable, and a result that goes away meanwhile is not sent.
+        let removal = Task { @MainActor in editor.mediaAssets.removeAll() }
+        await #expect(throws: ToolError.self) { try await editor.startProductionRerun(asset: assets[1]) }
+        await removal.value
         #expect(service.messages.isEmpty)
-        #expect(try editor.startProductionRerun(asset: assets[1]))
+        editor.mediaAssets = assets
+        #expect(try await editor.startProductionRerun(asset: assets[1]))
         let sent = try #require(service.messages.last { $0.role == .user })
         let text = sent.blocks.compactMap { block -> String? in
             if case .text(let text) = block { return text }
@@ -353,7 +358,7 @@ struct GenerationRetakeTests {
         #expect(sent.userPresentation?.choiceRecord?.summary == "Action: Regenerate · Shot: No longer in the Shot List · Frame: Start")
         #expect(editor.pendingPanelSeed == nil && editor.mediaAssets.count == 2 && editor.generationLog.spendEvents.isEmpty)
         // While the agent works, a second click is refused with a reason instead of being dropped.
-        #expect(throws: ToolError.self) { try editor.startProductionRerun(asset: assets[1]) }
+        await #expect(throws: ToolError.self) { try await editor.startProductionRerun(asset: assets[1]) }
     }
 }
 
