@@ -702,7 +702,7 @@ final class PipelineAgentHarness {
 
     /// A refusal tells the host whether the agent corrects its call or the user reviews an earlier phase.
     private func refusing(as kind: ToolFailureKind, _ check: () throws -> Void) throws {
-        do { try check() } catch let error as ToolError { throw error } catch {
+        do { try check() } catch let error as ToolError where error.kind != .agentCorrection { throw error } catch {
             throw ToolError(error.localizedDescription, kind: kind)
         }
     }

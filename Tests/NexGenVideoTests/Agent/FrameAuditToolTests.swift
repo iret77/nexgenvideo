@@ -20,7 +20,7 @@ struct FrameAuditToolTests {
 
         let refusals: [(reason: String, overall: String, change: (inout [String: [String: String]]) -> Void)] = [
             ("must match the most severe", "clean", { $0["framing"]?["status"] = "blocking" }),
-            ("missing required standard keys: gaze", "clean", { $0["gaze"] = nil }),
+            ("missing required field 'gaze'", "clean", { $0["gaze"] = nil }),
             ("needs a concrete image observation", "clean", { $0["framing"]?["observed"] = "  " }),
             ("needs a reason why it is not applicable", "clean", { $0["framing"]?["status"] = "n/a" }),
         ]

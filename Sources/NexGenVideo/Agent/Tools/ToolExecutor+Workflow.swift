@@ -2012,11 +2012,6 @@ extension ToolExecutor {
             checks[FrameObservationStoreV1.auditKey] = AuditCheck(status: .clean, expected: receipt.sourceSHA256,
                 observed: receipt.id, note: receipt.transmittedImageSHA256)
         }
-        let missing = standardAuditCheckKeys.filter { checks[$0] == nil }
-        guard missing.isEmpty else {
-            throw ToolError("`checks` is missing required standard keys: \(missing.joined(separator: ", ")). "
-                + "All 10 must be present (use status \"n/a\" where the spec doesn't constrain it).")
-        }
 
         // auto_rerender_attempt is machine-owned: bump only when a PRIOR blocking audit is being
         // replaced by a genuinely different render (new sha). Same sha, or a non-blocking prior,
@@ -2284,7 +2279,7 @@ extension ToolExecutor {
             throw ToolError("Shot \(shotID) needs no \(role) image. get_render_manifest lists the shots and the images they need.")
         }
         let home = FrameInventory.projectHome(of: root)
-        let reference = try args.requireString("source")
+        let reference = try args.requireString("media")
         let asset = editor.mediaAssets.first { $0.id == reference }
             ?? renderedFileURL(reference, dataRoot: root).flatMap { existingProjectAsset(at: $0, editor: editor) }
         guard let asset, let generated = try? GenerationOutputReceipt.load(assetID: asset.id, home: home),
@@ -2292,7 +2287,7 @@ extension ToolExecutor {
               generated.modality == "image", package.payload.binding.shotId == shotID,
               package.payload.binding.frameRole == role else {
             throw ToolError("crop_to_aspect needs an unchanged image generated for shot \(shotID) (\(role)). "
-                + "Generate the wider image for it first, then pass its media id as source.")
+                + "Generate the wider image for it first, then pass its media id.")
         }
         let master = try ProjectLocalFile.resolve(generated.output.path, dataRoot: home)
         let name = "\(master.deletingPathExtension().lastPathComponent)-crop-\(aspect.replacingOccurrences(of: ":", with: "x"))"

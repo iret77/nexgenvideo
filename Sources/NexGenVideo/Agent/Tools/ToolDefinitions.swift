@@ -963,7 +963,7 @@ enum ToolDefinitions {
                     "compileToken": ["type": "string", "description": "Token from compile_prompt proving 'prompt' is the compiled prompt. Required unless rawPrompt=true."],
                     "rawPrompt": ["type": "boolean", "description": "Pro escape hatch: send the prompt uncompiled. Only works when the user enabled Raw prompts in Settings."],
                     "prompt": ["type": "string", "description": "Text description of the video to generate"],
-                    "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt, including the literal 'none' for free generation."],
+                    "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt, including the literal 'none' for free generation. For a planned shot the host takes every media reference, the duration, aspect ratio and resolution from the reviewed plan: omit them; a differing value is refused."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
                     "model": ["type": "string", "description": "Model ID (e.g. 'veo3.1-fast'). Use list_models to see options. Defaults to the user's This Time Only choice for the request's use case in this chat, else the project's preferred model for it, then the first model of that setup; name the model you picked by fit from list_models. The inputs name the use case (text, start frame, first and last frame, references, source video); whether a source video is edited or extended follows the model the prompt was compiled for."],
                     "duration": [
@@ -977,7 +977,7 @@ enum ToolDefinitions {
                     "resolution": ["type": "string", "description": "Resolution (e.g. '720p', '1080p', '4k')"],
                     "startFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the first frame (image-to-video)"],
                     "endFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the last frame (supported by some models)"],
-                    "sourceVideoMediaRef": ["type": "string", "description": "Media asset ID of a source video. For an AI-enhanced pipeline shot this must be the exact source_video_media_ref returned by next_render_shot; the host rejects substitutions before generation."],
+                    "sourceVideoMediaRef": ["type": "string", "description": "Media asset ID of a source video."],
                     "sourceClipId": ["type": "string", "description": "Optional. Clip id (from get_timeline) referencing sourceVideoMediaRef. When set and the clip is trimmed, only the clip's visible range is sent to the model, not the full source — matches the UI's 'Use trimmed portion only'."],
                     "referenceImageMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of image references. See the selected runnable offering in list_models for its exact maxReferenceImages and input mode."],
                     "referenceVideoMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of video references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
@@ -1700,7 +1700,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .nextRenderShot,
-            description: "The next open work of `phase`, in the order of the production plan. WRITES.\n\nFor `frames`, returns one `{shot_id, role, visual_prompt}` at a time: a shot with start and end images comes once with `role=start` and again with `role=end`. A recorded image whose file or evidence changed is open again. For `final`, prepares the exact inputs of the next shot and returns its reviewed model, compiled prompt and ordered media references. For `delivery_mode=timeline_animated_still` no video is generated; call `record_render` for the shot directly. Returns `{phase, shot_id:null, done:true}` when nothing is open. When a planned model cannot be used, the refusal names the cause and the next step. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "The next open work of `phase`, in the order of the production plan. WRITES.\n\nFor `frames`, returns one `{shot_id, role, visual_prompt}` at a time: a shot with start and end images comes once with `role=start` and again with `role=end`. A recorded image whose file or evidence changed is open again. For `final`, prepares the exact inputs of the next shot and returns its reviewed model and compiled prompt; the host supplies the media references itself. For `delivery_mode=timeline_animated_still` no video is generated; call `record_render` for the shot directly. Returns `{phase, shot_id:null, done:true}` when nothing is open. When a planned model cannot be used, the refusal names the cause and the next step. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1779,17 +1779,17 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .cropToAspect,
-            description: "Crop a generated image to a target aspect without generating again. WRITES.\n\nUse it when a shot needs a tighter or differently placed composition: generate the image wider, crop it, then record the crop with record_render and audit it like any other image. `source` is the image generated for this shot and `role`; a crop of a crop or of any other media is refused. The crop is exact geometry: the largest box of `aspect` that fits, placed by `anchor`. It keeps a link to the generated image, and when that image changes or goes missing the crop is refused and must be made again. Returns `{asset_id, source_asset_id, output, aspect, anchor, target_size, box, instruction}`. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Crop a generated image to a target aspect without generating again. WRITES.\n\nUse it when a shot needs a tighter or differently placed composition: generate the image wider, crop it, then record the crop with record_render and audit it like any other image. `media` is the image generated for this shot and `role`; a crop of a crop or of any other media is refused. The crop is exact geometry: the largest box of `aspect` that fits, placed by `anchor`. It keeps a link to the generated image, and when that image changes or goes missing the crop is refused and must be made again. Returns `{asset_id, source_asset_id, output, aspect, anchor, target_size, box, instruction}`. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
                     "aspect": ["type": "string", "description": "Target aspect as \"W:H\", e.g. \"16:9\" or \"9:16\"."],
                     "anchor": ["type": "string", "enum": ["center", "left", "right", "top", "bottom"], "description": "Which side to keep when cropping (default center)."],
-                    "source": ["type": "string", "description": "The generated image to crop: its media id or project path."],
+                    "media": ["type": "string", "description": "The generated image to crop: its media id or project path."],
                     "shot_id": ["type": "string", "description": "The shot the image was generated for."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "The boundary the image was generated for (default \"start\")."],
                 ],
-                required: ["aspect", "shot_id", "source"]
+                required: ["aspect", "media", "shot_id"]
             )
         ),
         AgentTool(
@@ -1822,7 +1822,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .assembleTimeline,
-            description: "Apply the current reviewed shot selections to the timeline. WRITES.\n\nBuilds a canonical AssemblyPlan and applies it through the generic timeline assembler. Every required source must be present and exact-byte current before the timeline changes. Use `reviewed_ranges` to assign separately reviewed frame ranges from a multi-shot take; the original take remains untrimmed. Music Video projects resolve their pack policy to beat/downbeat cuts and place the approved song at frame 0. Generic and fixture projects use their shot timings without requiring Song, BPM or analysis. Re-running the same plan is idempotent. If the previously assembled region was edited, choose `drift_action` explicitly: `rebuild` replaces it from the canonical plan; `adopt` preserves it for explicit Finish-source adoption and does not misreport it as an applied AssemblyPlan. Returns exact source ranges, placements and the AssemblyManifest path. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Apply the current reviewed shot selections to the timeline. WRITES.\n\nBuilds a canonical AssemblyPlan and applies it through the generic timeline assembler. Every required source must be present and exact-byte current before the timeline changes. Use `reviewed_ranges` to assign separately reviewed frame ranges from a multi-shot take; the original take remains untrimmed. Music Video projects resolve their pack policy to beat/downbeat cuts and place the approved song at frame 0. Generic and fixture projects use their shot timings without requiring Song, BPM or analysis. Re-running the same plan is idempotent. If the assembled tracks were edited since, the call is refused so the cut stays for the final review; `drift_action=rebuild` replaces them from the production plan. Returns the number of placed shots and the assembly record path. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1839,8 +1839,8 @@ enum ToolDefinitions {
                     ],
                     "drift_action": [
                         "type": "string",
-                        "enum": ["adopt", "rebuild"],
-                        "description": "Required only after edits to the previously assembled region.",
+                        "enum": ["rebuild"],
+                        "description": "Replace edited assembled tracks from the production plan. Only when the user wants that.",
                     ],
                 ]
             )

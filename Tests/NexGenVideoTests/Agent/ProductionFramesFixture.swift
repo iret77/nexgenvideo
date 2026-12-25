@@ -121,7 +121,8 @@ struct ProductionFramesFixture {
         try FrameRasterizer.savePNG(#require(context.makeImage()), to: file)
     }
 
-    func audit(shotID: String, image: MediaAsset, overall: String = "clean",
+    /// Audits `image`, or the recorded copy of it at `path`.
+    func audit(shotID: String, image: MediaAsset, path: String? = nil, overall: String = "clean",
                change: (inout [String: [String: String]]) -> Void = { _ in }) async throws -> ToolResult {
         var checks = Dictionary(uniqueKeysWithValues: standardAuditCheckKeys.map {
             ($0, ["status": "clean", "observed": "Two flat colour fields fill the picture.", "note": ""])
@@ -129,7 +130,7 @@ struct ProductionFramesFixture {
         change(&checks)
         let seen = try await object("inspect_media", ["mediaRef": image.id])
         var args: [String: Any] = ["shot_id": shotID, "role": "start", "auditor": "fixture observer", "overall": overall,
-            "checks": checks, "path": FrameInventory.relativePath(of: image.url, to: home)]
+            "checks": checks, "path": path ?? FrameInventory.relativePath(of: image.url, to: home)]
         args["observation_receipt"] = seen["observationReceipt"]
         return await call("save_frame_audit", args)
     }

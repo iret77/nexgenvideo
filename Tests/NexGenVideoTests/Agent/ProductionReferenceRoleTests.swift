@@ -31,6 +31,7 @@ struct ProductionReferenceRoleTests {
     }
 
     @Test func eachReferenceKeepsItsRoleAndAStoppedRouteNamesItsCause() async throws {
+        if ModelCatalog.shared.video.isEmpty { ModelCatalog.shared.load(entries: ModelCatalog.launchEntries) }
         let project = try await makeProject()
         let context = project.context
         defer { context.document.close() }
@@ -52,6 +53,14 @@ struct ProductionReferenceRoleTests {
             #expect(prompt.components(separatedBy: line).count == 2, "\(line) in: \(prompt)")
         }
         #expect(!prompt.contains("performs the approved job"))
+
+        var request: [String: Any] = ["prompt": prompt, "compileToken": try #require(shot["compileToken"] as? String),
+            "shotId": try #require(shot["shot_id"] as? String), "model": Self.modelID]
+        let planned = await project.refusal("generate_video", request)
+        #expect(!planned.contains("media references of a planned shot"), "\(planned)")
+        request["referenceImageMediaRefs"] = ["another-image"]
+        let substituted = await project.refusal("generate_video", request)
+        #expect(substituted.contains("The media references of a planned shot come from its reviewed plan."), "\(substituted)")
 
         let live = project.providers.activation
         project.providers.activation = ProviderActivation(active: [])

@@ -57,7 +57,7 @@ enum PipelineProductionFramesWriter {
         guard frames.project == projection.header.projectID else { throw changed() }
         for shot in projection.shots {
             for role in projection.requiredFrameRoles(for: shot.id) {
-                if try recordedFrame(shotID: shot.id, role: role, projection: projection, dataRoot: dataRoot) == nil { return (shot, role) }
+                if (try? recordedFrame(shotID: shot.id, role: role, projection: projection, dataRoot: dataRoot)) == nil { return (shot, role) }
             }
         }
         return nil
