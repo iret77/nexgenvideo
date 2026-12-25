@@ -89,7 +89,7 @@ extension ToolExecutor {
         let result = try await PipelineStoryboardSketchGeneration.compile(plan, model: model, source: choice.source,
             editor: editor, catalog: modelCatalog)
         let review = FinishedPromptGate.review(result.compiled.text, modality: .image, modelID: model.id,
-            source: .plan(step: "Storyboard"), revision: try GenerationPackageV1.knowledgeRevision(home: editor.workingRoot))
+            source: .plan(step: "Storyboard"))
         guard review.refusals.isEmpty else { throw ToolError(review.summary) }
         let missing = StoryboardSketchReferences.missing(result.plan)
         return try jsonResult(["compiledPrompt": result.compiled.text, "compileToken": result.compiled.token,

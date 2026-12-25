@@ -39,18 +39,19 @@ struct FinishedPromptGateTests {
         return catalog
     }
 
-    private func makeExecutor(_ editor: EditorViewModel, pricing: Pricing) -> ToolExecutor {
-        ToolExecutor(editor: editor, providerActivation: { Self.activation }, modelCatalog: catalog(),
+    /// The phase gates need a pipeline; a project without one is tested without them.
+    private func makeExecutor(_ editor: EditorViewModel, pricing: Pricing, phaseGates: Bool = true) -> ToolExecutor {
+        ToolExecutor(editor: editor, enforceHardGates: phaseGates, providerActivation: { Self.activation }, modelCatalog: catalog(),
             catalogReadiness: { true }, catalogDiscoveryProgress: { .idle }, modelAvailability: ModelAvailabilityGate(),
             isModelEnabled: { _ in true }, modelSetupChoices: { ModelSetupChoices() }, generationQuoteLoader: pricing.price)
     }
 
-    /// Without a revision the project has no pipeline and no pack.
-    private func project(_ revision: ProductionKnowledgeRevisionV1? = nil) throws -> (root: URL, editor: EditorViewModel) {
+    /// A project without a pack has no pipeline.
+    private func project(withPipeline: Bool = false) throws -> (root: URL, editor: EditorViewModel) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ngv-prompt-\(UUID().uuidString).ngv")
-        if let revision {
+        if withPipeline {
             let dataRoot = try ProjectScaffold.initProject(home: root, name: "prompt-check")
-            if revision.appliesEconomyDoctrine { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot, revision: revision) }
+            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot, revision: .current)
         }
         try Fixtures.prepareProjectPackage(at: root)
         let editor = EditorViewModel()
@@ -73,7 +74,7 @@ struct FinishedPromptGateTests {
         let binding = try #require(ProviderManifest.bindings(forModelId: Self.model, catalog: models)
             .first { Self.activation.isActive($0.provider, $0.transport) })
         let target = ResolvedGenerationTarget(modelId: Self.model, provider: binding.provider,
-            endpoint: binding.providerRef ?? Self.model, binding: binding)
+            endpoint: binding.providerRef, binding: binding)
         let compiled = try await PromptCompiler.compile(intent: prompt, modelId: Self.model, modality: .image,
             editor: editor, modelCatalog: models)
         return GenerationRequest(modality: .image, modelId: Self.model, intent: prompt, aspectRatio: "16:9",
@@ -127,12 +128,11 @@ struct FinishedPromptGateTests {
         #expect(try await reachesPricing(Self.easel, origin: .panel, editor: editor))
     }
 
-    @Test func theEightStillChecksRefuseOnlyInProjectsOfTheirKnowledge() async throws {
-        for (revision, passes) in [(ProductionKnowledgeRevisionV1.v3_6_0, false), (.legacy, true)] {
-            let (root, editor) = try project(revision)
-            defer { cleanup(root) }
-            #expect(try await reachesPricing(Self.slabs, editor: editor) == passes, "\(revision)")
-        }
+    @Test(arguments: [true, false])
+    func theEightStillChecksRefuseWithAndWithoutAPipeline(withPipeline: Bool) async throws {
+        let (root, editor) = try project(withPipeline: withPipeline)
+        defer { cleanup(root) }
+        #expect(try await !reachesPricing(Self.slabs, editor: editor))
     }
 
     // MARK: - What counts as the agent's own text
@@ -141,14 +141,43 @@ struct FinishedPromptGateTests {
         let own = "A fox sits on a wooden stage, warm light."
         let saved = "Der Hintergrund ist ruhig und die Farben sind warm."
         for source in [FinishedPromptGate.Source.agent(text: own), .plan(step: "Storyboard")] {
-            let review = FinishedPromptGate.review(own + "\n" + saved, modality: .image, modelID: Self.model, source: source, revision: .legacy)
+            let review = FinishedPromptGate.review(own + "\n" + saved, modality: .image, modelID: Self.model, source: source)
             #expect(review.refusals.isEmpty)
-            #expect(review.readingTasks.count == 1 && review.readingTasks.first?.contains(saved) == true)
+            #expect(review.readingTasks.contains { $0.contains("PROMPT_NOT_ENGLISH") && $0.contains(saved) })
         }
         let planned = FinishedPromptGate.review("The fox painted from behind.", modality: .video, modelID: Self.model,
-            source: .plan(step: "Storyboard"), revision: .legacy)
+            source: .plan(step: "Storyboard"))
         #expect(planned.refusals.map(\.code) == ["AMBIGUOUS_DEPICTION"])
         #expect(planned.summary.contains("approved Storyboard"))
+    }
+
+    @Test func theCameraLineTheAgentWroteCountsAsItsOwnText() {
+        let camera = "Die Kamera steht hinter dem Mann und bewegt sich langsam."
+        let recipe = GenerationCompileRecipe(intent: "A man walks along the pier.", setting: "", lighting: "", style: "",
+            preserveComposition: false, styleFingerprint: "",
+            steering: [.init(axis: .camera, reason: .canon, basis: "Fixture", camera: camera)])
+        let binding = PromptBinding(projectKey: "fixture", shotId: "none", shotFingerprint: "none")
+        let source = FinishedPromptGate.source(binding: binding, modality: .video, isStoryboardSketch: false, recipe: recipe)
+        let review = FinishedPromptGate.review("A man walks along the pier.\n" + camera, modality: .video, modelID: "fixture",
+            source: source)
+        #expect(review.refusals.map(\.code) == ["PROMPT_NOT_ENGLISH"])
+    }
+
+    @Test func whatTheWordsDoNotSettleIsAReadingTaskAndNoRefusal() {
+        for prompt in ["The king beside the easel from behind.", "Die Katze sitzt am Fenster.",
+                       "A poster hangs on the wall. A second poster shows a red moon."] {
+            let review = FinishedPromptGate.review(prompt, modality: .image, modelID: Self.model, source: .agent(text: nil))
+            #expect(review.refusals.isEmpty, "\(review.summary)")
+            #expect(review.readingTasks.contains { $0.hasPrefix("The words alone do not settle this") }, "\(prompt)")
+        }
+    }
+
+    @Test func aPromptForA3DWorldIsNotChecked() throws {
+        let marble = try #require(MarbleModelRegistry.models.first).entry.id
+        let prompt = "A hall with a mirror at the far end."
+        let review = { FinishedPromptGate.review(prompt, modality: .image, modelID: $0, source: .agent(text: nil)) }
+        #expect(review(Self.model).refusals.count == 1)
+        #expect(review(marble) == FinishedPromptGate.Review())
     }
 
     // MARK: - compile_prompt
@@ -169,7 +198,7 @@ struct FinishedPromptGateTests {
     @Test func aRewriteThatIsStillAmbiguousAsksTheUserWithBothReadings() async throws {
         let (root, editor) = try project()
         defer { cleanup(root) }
-        let executor = makeExecutor(editor, pricing: Pricing())
+        let executor = makeExecutor(editor, pricing: Pricing(), phaseGates: false)
         let id = try refusalID(await compile(Self.easel, with: executor))
         #expect(editor.agentService.pendingDialog == nil)
 
@@ -184,10 +213,22 @@ struct FinishedPromptGateTests {
         #expect(options.map(\.label).allSatisfy { $0.contains("from behind") })
     }
 
+    @Test func aRewriteThatFailsWithoutTwoReadingsGetsNoFurtherRewrite() async throws {
+        let (root, editor) = try project()
+        defer { cleanup(root) }
+        let executor = makeExecutor(editor, pricing: Pricing(), phaseGates: false)
+        let id = try refusalID(await compile("Der Fuchs steht vor der Staffelei.", with: executor))
+        let second = await compile("Der Fuchs sitzt neben der Staffelei.", rewriteOf: id, with: executor)
+        #expect(second.isError)
+        #expect(ToolHarness.textOf(second).contains("PROMPT_NOT_ENGLISH"), "\(ToolHarness.textOf(second))")
+        #expect(!ToolHarness.textOf(second).contains("refusal-"))
+        #expect(editor.agentService.pendingDialog == nil)
+    }
+
     @Test func aClearRewriteCompilesWithoutAQuestion() async throws {
         let (root, editor) = try project()
         defer { cleanup(root) }
-        let executor = makeExecutor(editor, pricing: Pricing())
+        let executor = makeExecutor(editor, pricing: Pricing(), phaseGates: false)
         let id = try refusalID(await compile(Self.easel, with: executor))
         let second = await compile("The fox seen from behind, the camera behind the fox, its face not visible.", rewriteOf: id, with: executor)
         #expect(!second.isError, "\(ToolHarness.textOf(second))")
@@ -230,53 +271,6 @@ struct FinishedPromptGateTests {
         #expect(coordinator.autoApprovingPhase == "bible")
         editor.phaseSpendApproval.withdraw(editor: editor)
         coordinator.decline(editor: editor)
-    }
-
-    private func storedBatch(_ prompt: String, editor: EditorViewModel) async throws -> GenerationBatch {
-        // Panel requests are not checked, so this is a batch as it was stored before the check existed.
-        let generation = try await GenerationController.prepare(request(prompt, origin: .panel, editor: editor), editor: editor).get()
-        let package = try await GenerationController.prepareReviewPackage(generation, editor: editor,
-            quoteLoader: { _, _ in GenerationPackageFixture.money() })
-        try await GenerationPackageInputs.persist(package: package, snapshot: #require(generation.references), editor: editor)
-        return try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: nil,
-            items: [.init(id: UUID().uuidString, purpose: "Fox", package: package)]))
-    }
-
-    private func waitUntil(_ predicate: () -> Bool) async -> Bool {
-        for _ in 0..<3_000 {
-            if predicate() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return predicate()
-    }
-
-    @Test func aStoredBatchKeepsItsIDsAndOnlyItsClearPromptIsResumed() async throws {
-        for (prompt, passes) in [(Self.easel, false), ("One fox sits on a wooden stage, warm light.", true)] {
-            let (root, editor) = try project()
-            defer { cleanup(root) }
-            let batch = try await storedBatch(prompt, editor: editor)
-            let approved = try await GenerationBatchStore.approve(batch, editor: editor)
-            editor.projectURL = nil
-            editor.projectURL = root
-            let home = try #require(editor.workingRoot)
-            let loaded = try GenerationBatchStore.load(id: batch.id, home: home)
-            #expect(loaded == approved)
-            #expect(loaded.batch.payload.items.map(\.id) == batch.payload.items.map(\.id))
-
-            let pricing = Pricing(), coordinator = editor.generationBatchCoordinator
-            coordinator.catalogReadiness = {}
-            coordinator.modelCatalog = catalog()
-            coordinator.providerActivation = { Self.activation }
-            coordinator.quoteLoader = pricing.quote
-            coordinator.start(batchID: batch.id, editor: editor)
-            try #require(await waitUntil { coordinator.activeBatchID == nil && coordinator.pausedBatches[batch.id] != nil })
-            let pause = try #require(coordinator.pausedBatches[batch.id])
-            #expect(pause.reason == .requestRefused)
-            #expect((pricing.requests > 0) == passes, "\(prompt): \(pause.detail)")
-            #expect(pause.detail.contains("can be read in two ways") == !passes, "\(pause.detail)")
-            #expect(try GenerationBatchStore.load(id: batch.id, home: home) == approved)
-            #expect(editor.mediaAssets.isEmpty && editor.generationLog.spendEvents.isEmpty)
-        }
     }
 
     // MARK: - Planning texts

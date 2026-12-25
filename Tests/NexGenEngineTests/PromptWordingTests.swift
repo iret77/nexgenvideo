@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import NexGenEngine
 
-/// Verdicts are read from `finished-prompt-check/verdicts.json`, written before the checks (#1572).
+/// Verdicts are read from `finished-prompt-check/verdicts.json`, each written before its rule (#1572).
 @Suite("Prompt wording")
 struct PromptWordingTests {
     private struct Verdicts: Decodable {
@@ -11,6 +11,8 @@ struct PromptWordingTests {
             let medium: String
             let prompt: String
             let code: String?
+            /// The rule cannot decide: a reading task, never a refusal.
+            let reading: Bool?
         }
 
         let cases: [Case]
@@ -20,11 +22,12 @@ struct PromptWordingTests {
         let url = try #require(Bundle.module.url(forResource: "verdicts", withExtension: "json",
                                                  subdirectory: "Fixtures/finished-prompt-check"))
         let cases = try JSONDecoder().decode(Verdicts.self, from: Data(contentsOf: url)).cases
-        #expect(cases.count == 84)
+        #expect(cases.count == 116)
         for value in cases {
             let checks = value.medium == "image" ? PromptLinter.WordingCheck.allCases : PromptLinter.WordingCheck.always
-            let found = PromptLinter.lintWording(value.prompt, checks: checks).map(\.check.rawValue)
-            #expect(found == [value.code].compactMap { $0 }, "\(value.id): \(value.prompt)")
+            let found = PromptLinter.lintWording(value.prompt, checks: checks)
+            #expect(found.map(\.check.rawValue) == [value.code].compactMap { $0 }, "\(value.id): \(value.prompt)")
+            #expect(found.allSatisfy { $0.isCertain == (value.reading != true) }, "\(value.id): \(value.prompt)")
         }
     }
 

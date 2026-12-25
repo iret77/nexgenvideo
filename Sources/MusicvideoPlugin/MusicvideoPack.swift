@@ -438,7 +438,6 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
         registry.registerSanityCheck("bible_integration", MusicvideoChecks.bibleReferenceIntegrityCheck)
         registry.registerSanityCheck("blocking", MusicvideoChecks.noBlockingAtT0Check)
         registry.registerSanityCheck("content_block", MusicvideoChecks.contentBlockRiskCheck)
-        registry.registerSanityCheck("prompt_language", MusicvideoChecks.promptLanguageCheck)
         registry.registerSanityCheck("still_only_discipline", MusicvideoChecks.stillOnlyDisciplineCheck)
         registry.registerSanityCheck("variation", MusicvideoChecks.variationCheck)
         registry.registerSanityCheck("redundancy", MusicvideoChecks.redundancyCheck)

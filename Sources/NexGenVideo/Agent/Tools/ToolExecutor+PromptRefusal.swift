@@ -5,15 +5,14 @@ struct OpenPromptRefusals {
     private struct Entry {
         let id: String
         let source: FinishedPromptGate.Source
-        let isAmbiguous: Bool
     }
 
     private static let limit = 64
     private var entries: [Entry] = []
 
-    mutating func open(source: FinishedPromptGate.Source, isAmbiguous: Bool) -> String {
+    mutating func open(source: FinishedPromptGate.Source) -> String {
         let id = "refusal-" + UUID().uuidString.prefix(8).lowercased()
-        entries.append(Entry(id: id, source: source, isAmbiguous: isAmbiguous))
+        entries.append(Entry(id: id, source: source))
         entries.removeFirst(max(0, entries.count - Self.limit))
         return id
     }
@@ -22,26 +21,30 @@ struct OpenPromptRefusals {
         entries.removeAll { $0.id == id }
     }
 
-    /// Closes the refusal this attempt answers and says whether it was ambiguous: the one named by
-    /// `rewriteOf`, or one of the same words sent again.
-    mutating func takeAmbiguous(rewriteOf id: String?, source: FinishedPromptGate.Source) -> Bool {
-        let answered = entries.filter { $0.id == id || $0.source == source }
+    /// Closes the refusal this attempt answers and says whether there was one: the one named by `rewriteOf`,
+    /// or one of the same words sent again. Its one rewrite is then used.
+    mutating func take(rewriteOf id: String?, source: FinishedPromptGate.Source) -> Bool {
+        let open = entries.count
         entries.removeAll { $0.id == id || $0.source == source }
-        return answered.contains(where: \.isAmbiguous)
+        return entries.count < open
     }
 }
 
 extension ToolExecutor {
     /// The first refusal goes back to the agent for one rewrite. A rewrite that is still ambiguous becomes a
-    /// question to the user in the existing dialog. Neither gives the agent a compile token.
+    /// question to the user in the existing dialog; any other rewrite that still fails ends here. None of them
+    /// gives the agent a compile token.
     func refusePrompt(_ review: FinishedPromptGate.Review, source: FinishedPromptGate.Source, rewriteOf: String?,
                       editor: EditorViewModel, origin: ToolCallOrigin) throws -> ToolResult {
         guard case .agent = source else { throw ToolError(review.summary) }
-        let wasAmbiguous = openPromptRefusals.takeAmbiguous(rewriteOf: rewriteOf, source: source)
-        guard wasAmbiguous, let ambiguity = review.ambiguity else {
-            let id = openPromptRefusals.open(source: source, isAmbiguous: review.ambiguity != nil)
+        guard openPromptRefusals.take(rewriteOf: rewriteOf, source: source) else {
+            let id = openPromptRefusals.open(source: source)
             throw ToolError("The prompt was refused; nothing was sent or spent.\n\(review.summary)\n"
                 + "Rewrite it once so that only the meant reading is left, then call compile_prompt again with rewriteOf \"\(id)\".")
+        }
+        guard let ambiguity = review.ambiguity else {
+            throw ToolError("The rewrite was refused too; nothing was sent or spent.\n\(review.summary)\n"
+                + "Do not compile it again now. Tell the user in one sentence what is still wrong and wait for the answer.")
         }
         if case .externalMCP = origin {
             throw ToolError("The rewrite is still ambiguous; nothing was sent or spent. \(ambiguity.line)\n"

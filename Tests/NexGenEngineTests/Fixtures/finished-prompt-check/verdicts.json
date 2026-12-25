@@ -1,5 +1,5 @@
 {
-  "note": "Expected verdicts of the finished prompt check, written before its implementation (issue 1572 step 2). code null: the prompt passes.",
+  "note": "Expected verdicts of the finished prompt check (issue 1572 step 2), each written before the rule it tests. code null: the prompt passes. reading true: the rule cannot decide, so the agent gets a reading task and the prompt is not refused.",
   "cases": [
     {
       "id": "easel-ambiguous",
@@ -383,7 +383,8 @@
       "id": "two-things-coming",
       "medium": "image",
       "prompt": "The singer walks in front of the blank screen from the side, dusk light.",
-      "code": null
+      "code": "AMBIGUOUS_VIEW",
+      "reading": true
     },
     {
       "id": "photographed-pair",
@@ -503,6 +504,211 @@
       "id": "english-des",
       "medium": "video",
       "prompt": "The dancer performs a pas de deux to an old lied, das Licht is written on the wall behind them.",
+      "code": null
+    },
+    {
+      "id": "hand-painted-view",
+      "medium": "image",
+      "prompt": "A small hand-painted fox from behind, even light.",
+      "code": null
+    },
+    {
+      "id": "german-shared-words",
+      "medium": "image",
+      "prompt": "Die Katze sitzt am Fenster.",
+      "code": "PROMPT_NOT_ENGLISH",
+      "reading": true
+    },
+    {
+      "id": "german-shared-words-umlaut",
+      "medium": "image",
+      "prompt": "Die Katze schläft am Fenster.",
+      "code": "PROMPT_NOT_ENGLISH",
+      "reading": true
+    },
+    {
+      "id": "german-short",
+      "medium": "video",
+      "prompt": "Der Hund rennt schnell durch Berlin.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "english-with-german-words",
+      "medium": "image",
+      "prompt": "The old war hat lies in a den, die cast in bronze, so I am told.",
+      "code": null
+    },
+    {
+      "id": "french-title-in-english",
+      "medium": "image",
+      "prompt": "A cinema marquee for the film le monde est un jardin at night.",
+      "code": null
+    },
+    {
+      "id": "russian-name",
+      "medium": "image",
+      "prompt": "Иван Петров at dusk.",
+      "code": null
+    },
+    {
+      "id": "russian-sentence-with-name",
+      "medium": "image",
+      "prompt": "Иван Петров стоит у окна.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "russian-place-name",
+      "medium": "image",
+      "prompt": "Закат в Москве.",
+      "code": "PROMPT_NOT_ENGLISH",
+      "reading": true
+    },
+    {
+      "id": "arabic-name",
+      "medium": "image",
+      "prompt": "محمد عبد الله at dusk.",
+      "code": "PROMPT_NOT_ENGLISH",
+      "reading": true
+    },
+    {
+      "id": "japanese",
+      "medium": "image",
+      "prompt": "赤い狐が舞台の上に座っていて、窓から柔らかい朝の光が差し込んでいる。",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "two-things-both",
+      "medium": "image",
+      "prompt": "The fox beside a blank canvas, both seen from behind.",
+      "code": null
+    },
+    {
+      "id": "two-things-king",
+      "medium": "image",
+      "prompt": "The king beside the easel from behind.",
+      "code": "AMBIGUOUS_VIEW",
+      "reading": true
+    },
+    {
+      "id": "two-things-starling",
+      "medium": "image",
+      "prompt": "The starling beside the easel from behind.",
+      "code": "AMBIGUOUS_VIEW",
+      "reading": true
+    },
+    {
+      "id": "two-things-arriving",
+      "medium": "image",
+      "prompt": "The fox arriving beside the easel from behind.",
+      "code": "AMBIGUOUS_VIEW",
+      "reading": true
+    },
+    {
+      "id": "painted-starling",
+      "medium": "image",
+      "prompt": "A painted starling from behind, soft light.",
+      "code": "AMBIGUOUS_DEPICTION",
+      "reading": true
+    },
+    {
+      "id": "second-poster-stated",
+      "medium": "image",
+      "prompt": "A poster hangs on the wall. A second poster shows a red moon.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "two-posters-one-sentence",
+      "medium": "image",
+      "prompt": "A poster hangs on the wall and a second poster shows a red moon.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "first-and-second-poster",
+      "medium": "image",
+      "prompt": "The first poster hangs on the wall. The second poster shows a fox.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "second-poster-again",
+      "medium": "image",
+      "prompt": "A poster shows a moon. A second poster shows a fox. The singer walks past the second poster.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "poster-twice-unstated",
+      "medium": "image",
+      "prompt": "A poster hangs on the brick wall. The singer walks past the poster.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "poster-blank-with-place",
+      "medium": "image",
+      "prompt": "The poster on the wall is blank.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "ordinary-street",
+      "medium": "image",
+      "prompt": "A woman in a yellow raincoat crosses a wet street at night, neon light on the asphalt.",
+      "code": null
+    },
+    {
+      "id": "ordinary-kitchen",
+      "medium": "image",
+      "prompt": "An old man kneads dough at a wooden kitchen table, window light from the left.",
+      "code": null
+    },
+    {
+      "id": "ordinary-forest",
+      "medium": "image",
+      "prompt": "A narrow path through a pine forest, low sun between the trunks, light fog near the ground.",
+      "code": null
+    },
+    {
+      "id": "ordinary-portrait",
+      "medium": "image",
+      "prompt": "Close portrait of a drummer, sweat on the forehead, hard side light, black background.",
+      "code": null
+    },
+    {
+      "id": "ordinary-crowd",
+      "medium": "image",
+      "prompt": "A crowd seen from behind faces a small stage, blue haze above the heads.",
+      "code": null
+    },
+    {
+      "id": "ordinary-car",
+      "medium": "video",
+      "prompt": "A red car drives along a coastal road from the left to the right while the camera follows at the same speed.",
+      "code": null
+    },
+    {
+      "id": "ordinary-dance",
+      "medium": "video",
+      "prompt": "The dancer turns once on her left foot and stops facing the window, handheld camera at eye level.",
+      "code": null
+    },
+    {
+      "id": "ordinary-sheet",
+      "medium": "image",
+      "prompt": "Character sheet of one clockwork owl on a plain grey background, front view, side view and rear view in one row.",
+      "code": null
+    },
+    {
+      "id": "ordinary-painted-boat",
+      "medium": "image",
+      "prompt": "A painted wooden boat on a gravel beach photographed from above, overcast light.",
+      "code": null
+    },
+    {
+      "id": "ordinary-room",
+      "medium": "image",
+      "prompt": "An empty rehearsal room with a piano beside the window, late sun, dust in the air.",
       "code": null
     }
   ]

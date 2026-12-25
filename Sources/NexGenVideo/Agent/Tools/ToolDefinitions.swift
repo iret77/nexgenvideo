@@ -508,7 +508,7 @@ enum ToolDefinitions {
                             "required": ["axis", "reason", "basis"],
                         ],
                     ],
-                    "rewriteOf": ["type": "string", "description": "Only after compile_prompt refused a prompt: the refusal id it returned, sent with the one rewrite. If the rewrite is still ambiguous, the host asks the user which reading is meant."],
+                    "rewriteOf": ["type": "string", "description": "Only after compile_prompt refused a prompt: the refusal id it returned, sent with the one rewrite. If the rewrite is still ambiguous, the host asks the user which reading is meant. There is no second rewrite."],
                     "techniqueCandidate": [
                         "type": "string",
                         "enum": ProductionTechniqueV1.allCases.map(\.rawValue),

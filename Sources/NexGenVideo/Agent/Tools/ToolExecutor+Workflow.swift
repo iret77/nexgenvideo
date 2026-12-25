@@ -1764,9 +1764,11 @@ extension ToolExecutor {
                 throw ToolError("The actual final request changed after Render Review. Rewind and review it before generation.")
             }
             try access.revalidate()
+            let review = FinishedPromptGate.review(compiled.text, modality: .video, modelID: approved.modelID,
+                source: .plan(step: "Shot Planning or Shot List"))
             return try jsonResult(["phase": phase, "shot_id": shot.id, "done": false,
                 "source_mode": shot.sourceMode.rawValue, "generation_model": approved.modelID,
-                "compiled_prompt": compiled.text, "compileToken": compiled.token,
+                "compiled_prompt": compiled.text, "compileToken": compiled.token, "readingTasks": review.readingTasks,
                 "visual_prompt": shot.primaryAction, "video_generation_required": true,
                 "instruction": "Submit this exact compiled prompt, compileToken, shot_id and generation_model through generate_video and phase cost approval. Its ordered inputs are supplied by the host. Record the completed media with record_render, review its six native take passes, then select that take before assembly."])
         }
