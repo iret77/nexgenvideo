@@ -145,20 +145,19 @@ enum RenderReviewPresentation {
 
     static func label(role: String, path: String) -> String {
         switch role {
-        case "start", "first_frame", "video.first_frame", "core.first-frame": String(localized: "Start frame")
-        case "end", "last_frame", "video.last_frame", "core.last-frame": String(localized: "End frame")
-        case "source_video", "video.source_video", "core.source-video": String(localized: "Prepared source video")
-        case "reference_image", "video.reference_images", "core.reference-anchor": String(localized: "Reference image")
-        case "core.audio-timing", "audio.timing": String(localized: "Timing audio")
-        case "core.voice-reference": String(localized: "Voice reference")
-        case "core.style-reference": String(localized: "Style reference")
-        case "core.lighting-reference": String(localized: "Lighting reference")
-        case "core.motion-reference": String(localized: "Motion reference")
+        case CoreReferenceSemanticJobIDV1.firstFrame: String(localized: "Start frame")
+        case CoreReferenceSemanticJobIDV1.lastFrame: String(localized: "End frame")
+        case CoreReferenceSemanticJobIDV1.sourceVideo: String(localized: "Prepared source video")
+        case CoreReferenceSemanticJobIDV1.audioTiming: String(localized: "Timing audio")
+        case CoreReferenceSemanticJobIDV1.voiceReference: String(localized: "Voice reference")
+        case CoreReferenceSemanticJobIDV1.styleReference: String(localized: "Style reference")
+        case CoreReferenceSemanticJobIDV1.lightingReference: String(localized: "Lighting reference")
+        case CoreReferenceSemanticJobIDV1.motionReference: String(localized: "Motion reference")
         default:
             switch medium(path) {
-            case .audio: String(localized: "Audio")
-            case .video: String(localized: "Video")
-            case .image, nil: String(localized: "Image")
+            case .audio: String(localized: "Reference audio")
+            case .video: String(localized: "Reference video")
+            case .image, nil: String(localized: "Reference image")
             }
         }
     }
