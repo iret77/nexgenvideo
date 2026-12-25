@@ -160,6 +160,8 @@ struct ProductionReferenceRoleTests {
             prompt: "A red and blue paper lantern.", model: "fal-ai/nano-banana", duration: 0, aspectRatio: "16:9"))
         context.editor.mediaAssets.append(generated)
         let lantern = try await stage(["media": generated.id], leaf: "lantern/reference.png")
+        try await ImageVerdictFixture.recordMatches([(media: generated.id,
+            subject: .init(kind: .prop, entityID: "lantern", name: "Lantern", view: "closed"))], in: context)
 
         func entity(_ id: String, _ name: String, _ prompt: String, view: String, path: String) -> [String: Any] {
             ["id": id, "name": name, "visual_prompt": prompt, "attributes": [], "reference_images": [],
