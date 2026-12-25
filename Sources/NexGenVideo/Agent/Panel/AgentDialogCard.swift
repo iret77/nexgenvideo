@@ -21,9 +21,6 @@ struct AgentDialogCard: View {
     /// own selection (Music-tab and any non-projected use — unchanged behavior).
     var externalSelections: Binding<[String: Set<String>]>? = nil
     var externalDraft: Binding<AgentDialogDraft>? = nil
-    var previousWorkflowScope: PreviousWorkflowMaterialScope? = nil
-    var loadPreviousWorkflowMaterials: (@MainActor (PreviousWorkflowMaterialScope) async throws -> PreviousWorkflowMaterialCatalog)? = nil
-    var isPreviousWorkflowScopeCurrent: (@MainActor (PreviousWorkflowMaterialScope) -> Bool)? = nil
     /// The active pack's brand accent, used to make a `fileIntake` well recognizably the pack's own
     /// (the upload step everything downstream depends on). Defaults to the host accent.
     var accent: Color = AppTheme.Accent.primary
@@ -82,19 +79,6 @@ struct AgentDialogCard: View {
         nonmutating set { draftBinding.wrappedValue.fileURLs = newValue }
     }
 
-    private var previousSelection: PreviousWorkflowMaterialSelection? {
-        guard let selection = draftBinding.wrappedValue.previousWorkflowSelection,
-              selection.scope == previousWorkflowScope,
-              isPreviousWorkflowScopeCurrent?(selection.scope) == true else { return nil }
-        return selection
-    }
-
-    private var hasStalePreviousSelection: Bool {
-        draftBinding.wrappedValue.previousWorkflowSelection != nil && previousSelection == nil
-    }
-
-    private var hasMaterial: Bool { !pickedFiles.isEmpty || previousSelection != nil }
-
     private var directionInput: Binding<String> {
         Binding(get: { direction }, set: { value in
             guard !isSubmitting else { return }
@@ -102,7 +86,6 @@ struct AgentDialogCard: View {
             guard value != draft.direction else { return }
             if dialog.purpose == .workflowIntake, dialog.fileIntake?.attachAs == "script" {
                 sourceOperationID = UUID()
-                draft.previousWorkflowSelection = nil
                 draft.fileURLs = []
             }
             draft.direction = value
@@ -144,11 +127,6 @@ struct AgentDialogCard: View {
         .onAppear {
             seedDefaults()
             requestInitialFocus()
-        }
-        .onChange(of: previousWorkflowScope, initial: true) { _, scope in
-            if let selection = draftBinding.wrappedValue.previousWorkflowSelection, selection.scope != scope {
-                resetSourceDraft()
-            }
         }
         .onDisappear { sourceOperationID = UUID() }
         .accessibilityElement(children: .contain)
@@ -245,14 +223,13 @@ struct AgentDialogCard: View {
         guard !isSubmitting, let intake = dialog.fileIntake else { return false }
         let loaders = providers.filter { $0.canLoadObject(ofClass: URL.self) }
         guard !loaders.isEmpty else { return false }
-        let scope = previousWorkflowScope
         let operationID = UUID()
         sourceOperationID = operationID
         for provider in loaders {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 guard let url, url.isFileURL else { return }
                 Task { @MainActor in
-                    guard mayEditSources(scope: scope), sourceOperationID == operationID,
+                    guard !isSubmitting, sourceOperationID == operationID,
                           intake.accepts(url) else { return }
                     addPicked(url, intake, operationID: operationID)
                 }
@@ -482,16 +459,7 @@ struct AgentDialogCard: View {
             if let namePrompt = intake.namePrompt {
                 dialogField(namePrompt, text: draftBinding.direction, focus: .direction)
             }
-            if let scope = previousWorkflowScope, let load = loadPreviousWorkflowMaterials {
-                AgentPreviousWorkflowPicker(scope: scope, selection: previousSelection,
-                    isSubmitting: isSubmitting, load: load,
-                    isCurrent: { isPreviousWorkflowScopeCurrent?($0) == true },
-                    onSelect: selectPreviousMaterial, onRemove: clearRepeatableDraft)
-            }
-            if previousSelection != nil {
-                chooseButton(intake, label: intake.allowsMultiple ? "Choose other files…" : "Choose another file…")
-                libraryPicker(intake)
-            } else if pickedFiles.isEmpty {
+            if pickedFiles.isEmpty {
                 libraryPicker(intake)
                 emptyFileWell(intake)
             } else {
@@ -622,7 +590,6 @@ struct AgentDialogCard: View {
 
     private func presentFilePanel(_ intake: AgentDialog.FileIntake) {
         guard !isSubmitting else { return }
-        let scope = previousWorkflowScope
         let operationID = UUID()
         sourceOperationID = operationID
         let panel = NSOpenPanel()
@@ -633,42 +600,24 @@ struct AgentDialogCard: View {
         if !types.isEmpty { panel.allowedContentTypes = types }
         panel.prompt = "Choose"
         if let prompt = intake.prompt { panel.message = prompt }
-        guard panel.runModal() == .OK, mayEditSources(scope: scope), sourceOperationID == operationID else { return }
+        guard panel.runModal() == .OK, !isSubmitting, sourceOperationID == operationID else { return }
         for url in panel.urls where intake.accepts(url) {
             addPicked(url, intake, operationID: operationID)
         }
     }
 
-    private func mayEditSources(scope: PreviousWorkflowMaterialScope?) -> Bool {
-        guard !isSubmitting else { return false }
-        if let scope { return isPreviousWorkflowScopeCurrent?(scope) == true }
-        return previousWorkflowScope == nil
-    }
-
     private func addPicked(_ url: URL, _ intake: AgentDialog.FileIntake, operationID: UUID? = nil) {
-        guard mayEditSources(scope: previousWorkflowScope) else { return }
+        guard !isSubmitting else { return }
         if let operationID {
             guard sourceOperationID == operationID else { return }
         } else { sourceOperationID = UUID() }
         var draft = draftBinding.wrappedValue
-        draft.previousWorkflowSelection = nil
         if dialog.purpose == .workflowIntake, intake.attachAs == "script" { draft.direction = "" }
         if intake.allowsMultiple {
             if !draft.fileURLs.contains(url) { draft.fileURLs.append(url) }
         } else {
             draft.fileURLs = [url]
         }
-        draftBinding.wrappedValue = draft
-    }
-
-    private func selectPreviousMaterial(_ material: PreviousWorkflowMaterial) {
-        guard mayEditSources(scope: material.selection.scope),
-              material.selection.scope == previousWorkflowScope else { return }
-        sourceOperationID = UUID()
-        var draft = draftBinding.wrappedValue
-        draft.fileURLs = []
-        draft.direction = material.role == .script ? "" : (material.identityName ?? "")
-        draft.previousWorkflowSelection = material.selection
         draftBinding.wrappedValue = draft
     }
 
@@ -765,7 +714,6 @@ struct AgentDialogCard: View {
     }
 
     private var canSubmit: Bool {
-        guard !hasStalePreviousSelection else { return false }
         if dialog.purpose == .mediaOrganization,
            choiceSelections["organization"]?.isEmpty != false { return false }
         if dialog.purpose == .captionRevision,
@@ -773,7 +721,7 @@ struct AgentDialogCard: View {
         if let plan = dialog.modelChoice,
            (try? plan.decision(from: choiceSelections)) == nil { return false }
         return dialog.permitsSubmission(
-            hasFiles: hasMaterial,
+            hasFiles: !pickedFiles.isEmpty,
             direction: direction,
             isSubmitting: isSubmitting,
             selections: choiceSelections,
@@ -802,28 +750,23 @@ struct AgentDialogCard: View {
 
     private var hasRepeatableDraft: Bool {
         dialog.hasRepeatableIntakeDraft(
-            hasFiles: hasMaterial,
+            hasFiles: !pickedFiles.isEmpty,
             direction: direction
         )
     }
 
     private func clearRepeatableDraft() {
         guard !isSubmitting else { return }
-        resetSourceDraft()
-    }
-
-    private func resetSourceDraft() {
         sourceOperationID = UUID()
         var draft = draftBinding.wrappedValue
         draft.direction = ""
         draft.fileURLs = []
-        draft.previousWorkflowSelection = nil
         draftBinding.wrappedValue = draft
     }
 
     private var canComplete: Bool {
-        !hasStalePreviousSelection && dialog.permitsCompletion(
-            hasFiles: hasMaterial, direction: direction, isSubmitting: isSubmitting)
+        dialog.permitsCompletion(
+            hasFiles: !pickedFiles.isEmpty, direction: direction, isSubmitting: isSubmitting)
     }
 
     // MARK: - State
@@ -906,8 +849,7 @@ struct AgentDialogCard: View {
             customValues: customs,
             fileURLs: pickedFiles,
             selectedOptionIDs: choiceSelections,
-            selectedMediaFilenames: selectedMediaFilenames,
-            previousWorkflowSelection: previousSelection
+            selectedMediaFilenames: selectedMediaFilenames
         ))
     }
 }

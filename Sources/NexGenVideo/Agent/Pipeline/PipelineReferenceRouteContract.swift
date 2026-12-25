@@ -4,8 +4,6 @@ import NexGenEngine
 enum PipelineReferenceRouteContract {
     enum Check: Sendable {
         case activatedRoutes([ProductionRouteCandidateV1], discoveryComplete: Bool)
-        /// Native edits carry stored demands over unchanged; the write that introduced them validated them.
-        case storedDemands
     }
 
     private struct RoutedDemand {
@@ -23,8 +21,10 @@ enum PipelineReferenceRouteContract {
         _ executionInputs: [PipelineExecutionShotInput],
         check: Check
     ) throws {
-        guard case .activatedRoutes(let routes, let discoveryComplete) = check else { return }
-        try validate(executionInputs, routes: routes, discoveryComplete: discoveryComplete)
+        switch check {
+        case .activatedRoutes(let routes, let discoveryComplete):
+            try validate(executionInputs, routes: routes, discoveryComplete: discoveryComplete)
+        }
     }
 
     static func validate(

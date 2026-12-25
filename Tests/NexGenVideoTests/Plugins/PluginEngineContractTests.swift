@@ -13,6 +13,7 @@ struct PluginEngineContractTests {
         var plist: [String: Any] = [
             PluginBundleInfo.Key.id: "musicvideo",
             PluginBundleInfo.Key.version: "0.0.4",
+            PluginBundleInfo.Key.projectSchema: "musicvideo/1.0.0",
             PluginBundleInfo.Key.minAppVersion: minApp,
             PluginBundleInfo.Key.principalClass: "MusicvideoPackEntry",
             PluginBundleInfo.Key.displayName: "Music Video",
@@ -130,6 +131,7 @@ struct PluginEngineContractTests {
         let plist: [String: Any] = [
             PluginBundleInfo.Key.id: "musicvideo",
             PluginBundleInfo.Key.version: "0.0.4",
+            PluginBundleInfo.Key.projectSchema: "musicvideo/1.0.0",
             PluginBundleInfo.Key.minAppVersion: "0.1.0",
             PluginBundleInfo.Key.principalClass: "MusicvideoPackEntry",
             PluginBundleInfo.Key.engineContract: EngineContract.current,
@@ -155,7 +157,7 @@ struct ProjectPackGateTests {
     private func record(id: String = "musicvideo", state: InstalledPluginRecord.State) -> InstalledPluginRecord {
         InstalledPluginRecord(
             id: id, displayName: id, tagline: "", headline: "", benefit: "",
-            version: "0.0.4", projectSchema: "\(id)/legacy", migratesFrom: [],
+            version: "0.0.4", projectSchema: "\(id)/1.0.0", migratesFrom: [],
             minAppVersion: "0.1.0",
             bundleURL: URL(fileURLWithPath: "/tmp/\(id).ngvpack"), state: state)
     }
@@ -217,7 +219,8 @@ struct ProjectPackGateTests {
         )
 
         let settings = try JSONSerialization.data(
-            withJSONObject: ["activePlugin": "other"]
+            withJSONObject: ["activePlugin": "other", "activePluginVersion": "1.0.0",
+                             "activePluginProjectSchema": "other/1.0.0"]
         )
         try settings.write(
             to: project.appendingPathComponent("ngv.json")
@@ -251,7 +254,7 @@ struct ProjectPackGateTests {
         let binding = ProjectPackBinding(
             id: "musicvideo",
             version: "0.0.4",
-            projectSchema: "musicvideo/legacy"
+            projectSchema: "musicvideo/1.0.0"
         )!
         #expect(ProjectPackGate.requirement(
             packID: "musicvideo", isRegistered: false, record: record(state: .updatePendingRestart))

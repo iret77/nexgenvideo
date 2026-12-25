@@ -499,8 +499,6 @@ enum AppTheme {
         static let spatialFrameFieldWidth: CGFloat = 64
         static let productionInspectorDefault: CGFloat = 300
         static let productionInspectorMin: CGFloat = 240
-        static let storyboardCardMinWidth: CGFloat = 220
-        static let storyboardCardMinHeight: CGFloat = 130
         static let activityFlyoutWidth: CGFloat = 480
         static let activityFlyoutHeight: CGFloat = 560
         static let productionDockMaximumFraction: CGFloat = 0.5

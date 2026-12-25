@@ -151,15 +151,4 @@ struct StoryboardBoardPresentationTests {
         let groups = StoryboardBoardPresentation.groups(timing: far, steps: Self.steps, problems: [:], song: Self.song, images: [])
         #expect(groups.count == 1 && groups.first?.section == nil)
     }
-
-    @Test func legacyCardsNoLongerRepeatTheSectionRangeOrStepID() throws {
-        let step = try Step(id: "verse2.04", function: .story, subject: "Sheriff lowers his hat at the saloon door", camera: "static")
-        let section = try Section(id: "verse2", label: "Verse 2", timeStart: 85.3, timeEnd: 111, steps: [step])
-        let lines = StoryboardPresentation.cardLines(step)
-        let range = StoryboardPresentation.sectionRange(section)
-        #expect(lines.subject == step.subject)
-        for line in [lines.subject, lines.purpose] {
-            #expect(!line.contains(range) && !line.contains(step.id) && !line.contains("Section"))
-        }
-    }
 }

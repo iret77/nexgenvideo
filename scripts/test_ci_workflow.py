@@ -571,7 +571,7 @@ class CIWorkflowTests(unittest.TestCase):
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "externalgui",
                    "NGV_RUNTIME_RUN": "123", "NGV_INTERFACE_SCALE": "1.25"}, "followup"),
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "settings",
-                   "NGV_RUNTIME_RUN": "123", "NGV_SETTINGS_SCOPE": "packrecovery100"}, "followup"),
+                   "NGV_RUNTIME_RUN": "123", "NGV_SETTINGS_SCOPE": "settings100"}, "followup"),
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "smartsearch",
                    "NGV_RUNTIME_RUN": "123"}, "followup"),
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "bpy",
@@ -584,7 +584,7 @@ class CIWorkflowTests(unittest.TestCase):
         followup = {"NGV_MODE": "followup", "NGV_FOLLOWUP": "externalgui", "NGV_RUNTIME_RUN": "123"}
         valid += [({"NGV_MODE": "followup", "NGV_FOLLOWUP": "settings", "NGV_RUNTIME_RUN": "123",
                     "NGV_SETTINGS_SCOPE": scope}, "followup")
-                  for scope in ("packrecovery", "packrecovery125", "packrecovery150")]
+                  for scope in ("all", "settings125", "settings150")]
         signed_settings = {"NGV_MODE": "followup", "NGV_FOLLOWUP": "settings", "NGV_RUNTIME_RUN": "123",
                            "NGV_SETTINGS_SCOPE": "settings150", "NGV_VERIFIED_PR": "456",
                            "NGV_RELEASE_BINDING": json.dumps({"runID": 123})}
@@ -602,11 +602,11 @@ class CIWorkflowTests(unittest.TestCase):
                    {**followup, "NGV_SETTINGS_SCOPE": "settings100"},
                    {**followup, "NGV_INTERFACE_SCALE": "2"},
                    {**followup, "NGV_FOLLOWUP": "settings", "NGV_INTERFACE_SCALE": "1"},
-                   {**followup, "NGV_FOLLOWUP": "smartsearch", "NGV_SETTINGS_SCOPE": "settings"},
-                   {**followup, "NGV_FOLLOWUP": "bpy", "NGV_SETTINGS_SCOPE": "settings"},
+                   {**followup, "NGV_FOLLOWUP": "smartsearch", "NGV_SETTINGS_SCOPE": "settings100"},
+                   {**followup, "NGV_FOLLOWUP": "bpy", "NGV_SETTINGS_SCOPE": "settings100"},
                    {**followup, "NGV_FOLLOWUP": "bpy", "NGV_INTERFACE_SCALE": "1"},
                    {**followup, "NGV_FOLLOWUP": "settings", "NGV_SETTINGS_SCOPE": "unknown"},
-                   {**followup, "NGV_FOLLOWUP": "settings", "NGV_SETTINGS_SCOPE": "packrecovery172100"},
+                   {**followup, "NGV_FOLLOWUP": "settings", "NGV_SETTINGS_SCOPE": "settings"},
                    {"NGV_QUALIFICATION_RUN": "123"}, {**followup, "NGV_QUALIFICATION_RUN": "123"},
                    {"NGV_SOURCE_RUN": "456"}, {**followup, "NGV_SOURCE_RUN": "456"},
                    *[{"NGV_MODE": "qualification", "NGV_QUALIFICATION_RUN": value}
@@ -639,23 +639,18 @@ class CIWorkflowTests(unittest.TestCase):
                     self.assertTrue(result.stderr.strip())
                     self.assertEqual(output.read_text(), "")
 
-    def test_settings_recovery_families_use_exact_stable_cases(self):
+    def test_settings_scopes_select_exact_stable_cases(self):
         text = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()
         selection = text.split("      - name: Select independently resumable native cases\n", 1)[1].split("\n  acceptance:", 1)[0]
-        from pack_recovery_owner_acceptance import NATIVE_LIMIT_SECONDS as pack_limits
         from settings_owner_acceptance import NATIVE_LIMIT_SECONDS as settings_limit
         acceptance = text.split("\n  acceptance:", 1)[1]
         self.assertIn("    timeout-minutes: ${{ matrix.timeout_minutes }}\n", acceptance)
-        self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.native_minutes }}\n"), 2)
+        self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.native_minutes }}\n"), 1)
         self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.restore_minutes }}\n"), 2)
         code = selection.split("          python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
         code = "\n".join(line[10:] for line in code.splitlines())
-        groups = {
-            "settings": {"settings100", "settings125", "settings150"},
-            "packrecovery": {"packrecovery100", "packrecovery125", "packrecovery150"},
-        }
-        selections = {**groups, "all": set().union(*groups.values()),
-                      **{case: {case} for cases in groups.values() for case in cases}}
+        scales = {"settings100": 1, "settings125": 1.25, "settings150": 1.5}
+        selections = {"all": set(scales), **{case: {case} for case in scales}}
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "outputs"
             for scope, expected in selections.items():
@@ -668,17 +663,14 @@ class CIWorkflowTests(unittest.TestCase):
                     self.assertEqual({case["id"] for case in selected}, expected)
                     self.assertEqual(len(selected), len(expected))
                     for case in selected:
-                        family = next(name for name, cases in groups.items() if case["id"] in cases)
-                        self.assertEqual(case["family"], family)
-                        self.assertEqual(case["scale"], {"100": 1, "125": 1.25, "150": 1.5}[case["id"][-3:]])
+                        self.assertEqual(case["scale"], scales[case["id"]])
                         self.assertEqual(case["baseline_version"], "0.5.8")
                         self.assertEqual(case["baseline_profile"], "stable-compatible")
-                        limit = (pack_limits[case["baseline_profile"]] if family != "settings" else settings_limit)
-                        self.assertGreaterEqual(case["native_minutes"] * 60, limit + 60)
+                        self.assertGreaterEqual(case["native_minutes"] * 60, settings_limit + 60)
                         # The slowest finished restore (runtime plus bpy corresponding source) took 1200 s on macrunner.
                         self.assertGreaterEqual(case["restore_minutes"] * 60, 2 * 1200)
                         self.assertGreater(case["timeout_minutes"], case["restore_minutes"] + case["native_minutes"])
-            for scope in ("packresume", "packrecovery172100", "packresume172200", "packresume172", "unknown"):
+            for scope in ("settings", "settings200", "unknown", ""):
                 output.write_text("")
                 result = subprocess.run([sys.executable, "-c", code], capture_output=True,
                     env={**os.environ, "NGV_ACCEPTANCE_SCOPE": scope, "GITHUB_OUTPUT": str(output)})

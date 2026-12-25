@@ -253,10 +253,6 @@ struct PhaseContractHostRegistry: Sendable {
                 expectedPhase: "treatment",
                 requiredTools: [.writeTreatment]
             ),
-            "host.storyboard_writer": .init(
-                expectedPhase: "storyboard",
-                requiredTools: [.writeStoryboard]
-            ),
             "host.script_writer": .init(expectedPhase: "script", requiredTools: [.writeScript]),
             "host.storyboard_bundle_writer": .init(expectedPhase: "storyboard", requiredTools: [.writeStoryboardBundle]),
             "host.shot_planning_writer": .init(expectedPhase: "shot_planning", requiredTools: [.writeShotPlanningDraft]),
@@ -1038,7 +1034,7 @@ enum HistoricalPhaseContractCompatibility {
             "brief": "host.brief_writer",
             "production_design": "host.production_design_writer",
             "treatment": "host.treatment_writer",
-            "storyboard": "host.storyboard_writer",
+            "storyboard": "host.storyboard_bundle_writer",
             "bible": "host.bible_writer",
             "shotlist": "host.shotlist_writer",
             "sanity": "host.sanity_runner",

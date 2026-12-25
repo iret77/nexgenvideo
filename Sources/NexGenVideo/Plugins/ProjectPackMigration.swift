@@ -6,14 +6,6 @@ enum ProjectPackMigration {
     struct Request: Codable, Equatable, Sendable {
         let source: ProjectPackBinding
         let target: ProjectPackBinding
-        let productionReset: ProductionWorkflowRecoveryMigration.Intent?
-
-        init(source: ProjectPackBinding, target: ProjectPackBinding,
-             productionReset: ProductionWorkflowRecoveryMigration.Intent? = nil) {
-            self.source = source
-            self.target = target
-            self.productionReset = productionReset
-        }
     }
 
     struct PreparedRequest {
@@ -35,7 +27,6 @@ enum ProjectPackMigration {
 
     enum RestartResolution: Equatable {
         case pending(Request)
-        case legacy(ProjectPackBinding)
         case versionConflict(ProjectPackBinding)
     }
 
@@ -66,30 +57,6 @@ enum ProjectPackMigration {
     }
 
     nonisolated static let keyPrefix = "NGVPackMigration."
-    nonisolated private static let legacyKeyPrefix = "NGVLegacyPackMigration."
-    nonisolated private static let resetKeyPrefix = "NGVProductionReset."
-    /// Set once a reset-less production upgrade committed into the Recovery copy; production data the copy holds
-    /// afterwards was started under the target workflow.
-    nonisolated static let rebindKeyPrefix = "NGVProductionRebind."
-
-    /// Production data exists once Start Production scaffolded it; any pipeline folder or marker counts.
-    nonisolated static func hasProductionData(_ root: URL) -> Bool {
-        DataRootResolver.dataRoot(of: root) != nil
-            || [DataRootResolver.pipelineDirname, DataRootResolver.legacyPipelineDirname, DataRootResolver.projectMarker].contains {
-                FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path)
-            }
-    }
-
-    /// Without production data there is nothing to archive or reset; the upgrade only rebinds the pack.
-    nonisolated static func requiresProductionReset(target: ProjectPackBinding, roots: [URL]) -> Bool {
-        ProductionWorkflowRecoveryMigration.isProductionTarget(target) && roots.contains { hasProductionData($0) }
-    }
-
-    /// A Recovery copy upgraded without a reset may hold production data only if this app's rebind transaction
-    /// committed it first; otherwise the data predates the upgrade and still needs the reviewed reset.
-    nonisolated private static func rebindKeepsRecovery(_ recoveryURL: URL, workingCopyKey: String) -> Bool {
-        !hasProductionData(recoveryURL) || UserDefaults.standard.bool(forKey: rebindKeyPrefix + workingCopyKey)
-    }
 
     nonisolated static func authorizesRecoveredUpgrade(
         projectURL: URL,
@@ -101,37 +68,13 @@ enum ProjectPackMigration {
               case .bound(let recovered) = ProjectPluginSettings.bindingResolution(
                 projectURL: recoveryURL
               ) else { return false }
-        let persisted = ProjectPluginSettings.bindingResolution(projectURL: projectURL)
-        if let data = UserDefaults.standard.data(forKey: keyPrefix + workingCopyKey),
-           let request = try? JSONDecoder().decode(Request.self, from: data),
-           request.source.id == request.target.id,
-           request.source != request.target,
-           persisted == .bound(request.source),
-           recovered == request.target {
-            if let reset = request.productionReset {
-                return (try? ProductionWorkflowRecoveryMigration.requireSavedSource(reset, projectURL: projectURL)) != nil
-                    && (try? ProductionWorkflowRecoveryMigration.requireCommittedHistory(reset, staging: recoveryURL)) != nil
-            }
-            if ProductionWorkflowRecoveryMigration.isProductionTarget(request.target) {
-                return !hasProductionData(projectURL) && rebindKeepsRecovery(recoveryURL, workingCopyKey: workingCopyKey)
-            }
-            return true
-        }
-        if let data = UserDefaults.standard.data(forKey: legacyKeyPrefix + workingCopyKey),
-           let target = try? JSONDecoder().decode(ProjectPackBinding.self, from: data),
-           persisted == .legacy(target.id),
-           recovered == target {
-            if ProductionWorkflowRecoveryMigration.isProductionTarget(target) {
-                guard let data = UserDefaults.standard.data(forKey: resetKeyPrefix + workingCopyKey),
-                      let reset = try? JSONDecoder().decode(ProductionWorkflowRecoveryMigration.Intent.self, from: data) else {
-                    return !hasProductionData(projectURL) && rebindKeepsRecovery(recoveryURL, workingCopyKey: workingCopyKey)
-                }
-                return (try? ProductionWorkflowRecoveryMigration.requireSavedSource(reset, projectURL: projectURL)) != nil
-                    && (try? ProductionWorkflowRecoveryMigration.requireCommittedHistory(reset, staging: recoveryURL)) != nil
-            }
-            return true
-        }
-        return false
+        guard let data = UserDefaults.standard.data(forKey: keyPrefix + workingCopyKey),
+              let request = try? JSONDecoder().decode(Request.self, from: data) else { return false }
+        return request.source.id == request.target.id
+            && request.source != request.target
+            && !usesProductionContract(request.target)
+            && ProjectPluginSettings.bindingResolution(projectURL: projectURL) == .bound(request.source)
+            && recovered == request.target
     }
 
     static func request(for projectURL: URL) -> Request? {
@@ -142,35 +85,14 @@ enum ProjectPackMigration {
         return try? JSONDecoder().decode(Request.self, from: data)
     }
 
-    static func legacyTarget(for projectURL: URL) -> ProjectPackBinding? {
-        guard let key = ProjectIdentity.existingKey(for: projectURL),
-              let data = UserDefaults.standard.data(
-                  forKey: legacyKeyPrefix + key
-              ) else { return nil }
-        return try? JSONDecoder().decode(ProjectPackBinding.self, from: data)
-    }
-
-    static func hasPending(projectURL: URL) -> Bool {
-        request(for: projectURL) != nil
-            || legacyTarget(for: projectURL) != nil
-    }
-
     static func restartResolution(
         required: ProjectPackBinding,
         projectURL: URL
     ) -> RestartResolution {
-        let persisted = ProjectPluginSettings.bindingResolution(
-            projectURL: projectURL
-        )
         if let request = request(for: projectURL),
            request.target == required,
-           persisted == .bound(request.source) {
+           ProjectPluginSettings.bindingResolution(projectURL: projectURL) == .bound(request.source) {
             return .pending(request)
-        }
-        if let target = legacyTarget(for: projectURL),
-           target == required,
-           persisted == .legacy(target.id) {
-            return .legacy(target)
         }
         return .versionConflict(required)
     }
@@ -190,25 +112,14 @@ enum ProjectPackMigration {
     static func prepareSchedule(
         projectURL: URL,
         source: ProjectPackBinding,
-        target: ProjectPackBinding,
-        productionReset: ProductionWorkflowRecoveryMigration.Intent? = nil,
-        sourceRoot: URL? = nil
+        target: ProjectPackBinding
     ) throws -> PreparedRequest {
         guard source.id == target.id,
               source != target,
               let key = ProjectIdentity.existingKey(for: projectURL) else {
             throw MigrationError.invalidSource
         }
-        if requiresProductionReset(target: target, roots: [sourceRoot ?? projectURL, projectURL]) {
-            guard let productionReset, productionReset.source == .pack(source), productionReset.target == .pack(target) else {
-                throw ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired
-            }
-            try ProductionWorkflowRecoveryMigration.requireSavedSource(productionReset, projectURL: projectURL)
-            try ProductionWorkflowRecoveryMigration.requireSourceCurrent(productionReset, root: sourceRoot ?? projectURL)
-        } else if productionReset != nil { throw MigrationError.invalidSource }
-        let data = try JSONEncoder().encode(
-            Request(source: source, target: target, productionReset: productionReset)
-        )
+        let data = try JSONEncoder().encode(Request(source: source, target: target))
         return PreparedRequest(key: key, data: data, target: target)
     }
 
@@ -232,32 +143,9 @@ enum ProjectPackMigration {
     }
 
     static func withdrawOnClose(projectURL: URL) {
-        guard hasPending(projectURL: projectURL) else { return }
+        guard request(for: projectURL) != nil else { return }
         if let key = ProjectIdentity.existingKey(for: projectURL), relaunchKeys.contains(key) { return }
         cancel(projectURL: projectURL)
-    }
-
-    static func scheduleLegacy(
-        projectURL: URL,
-        target: ProjectPackBinding,
-        productionReset: ProductionWorkflowRecoveryMigration.Intent? = nil,
-        sourceRoot: URL? = nil
-    ) throws {
-        let key = try ProjectIdentity.key(for: projectURL)
-        if requiresProductionReset(target: target, roots: [sourceRoot ?? projectURL, projectURL]) {
-            guard let productionReset, productionReset.source == .legacyPack(target.id), productionReset.target == .pack(target) else {
-                throw ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired
-            }
-            try ProductionWorkflowRecoveryMigration.requireSavedSource(productionReset, projectURL: projectURL)
-            try ProductionWorkflowRecoveryMigration.requireSourceCurrent(productionReset, root: sourceRoot ?? projectURL)
-            UserDefaults.standard.set(try JSONEncoder().encode(productionReset), forKey: resetKeyPrefix + key)
-        } else {
-            UserDefaults.standard.removeObject(forKey: resetKeyPrefix + key)
-        }
-        UserDefaults.standard.set(
-            try JSONEncoder().encode(target),
-            forKey: legacyKeyPrefix + key
-        )
     }
 
     static func effectiveBinding(
@@ -284,8 +172,24 @@ enum ProjectPackMigration {
         target: ProjectPackBinding
     ) -> Bool {
         source.id == target.id && source.projectSchema == target.projectSchema
-            && ProductionWorkflowRecoveryMigration.isProductionTarget(source)
-            && ProductionWorkflowRecoveryMigration.isProductionTarget(target)
+            && usesProductionContract(source) && usesProductionContract(target)
+    }
+
+    nonisolated static func usesProductionContract(_ binding: ProjectPackBinding) -> Bool {
+        binding.id == "musicvideo" && HostWorkflowKey.isCurrentMusicvideoV2(version: binding.version)
+            && binding.projectSchema == HostWorkflowKey.musicvideoV2Schema
+    }
+
+    /// The target must declare the project's schema. No project is converted into the Music Video production
+    /// contract: versions on it keep their pin, and a production started without it can't continue on it.
+    nonisolated static func declaresUpgrade(
+        source: ProjectPackBinding,
+        target: ProjectPackBinding,
+        targetMigratesFrom: [String]
+    ) -> Bool {
+        source.id == target.id && !usesProductionContract(target)
+            && (upgradeKind(source: source, target: target) == .bindingOnly
+                || targetMigratesFrom.contains(source.projectSchema))
     }
 
     nonisolated static func compatibleUpgradeKind(
@@ -294,16 +198,12 @@ enum ProjectPackMigration {
         targetMigratesFrom: [String],
         hasRuntimeMigration: Bool
     ) -> UpgradeKind? {
-        guard source.id == target.id,
-              !sharesProductionContract(source: source, target: target),
+        guard declaresUpgrade(source: source, target: target, targetMigratesFrom: targetMigratesFrom),
               let sourceVersion = SemanticVersion(source.version),
               let targetVersion = SemanticVersion(target.version),
               targetVersion > sourceVersion else { return nil }
         let kind = upgradeKind(source: source, target: target)
-        if kind == .bindingOnly { return kind }
-        guard targetMigratesFrom.contains(source.projectSchema),
-              hasRuntimeMigration else { return nil }
-        return kind
+        return kind == .bindingOnly || hasRuntimeMigration ? kind : nil
     }
 
     static func liveUpgradeOffer(
@@ -336,23 +236,7 @@ enum ProjectPackMigration {
         projectURL: URL,
         workingCopyKey: String
     ) throws -> Bool {
-        if let target = legacyTarget(for: projectURL) {
-            return try applyLegacy(
-                projectURL: projectURL,
-                workingCopyKey: workingCopyKey,
-                target: target
-            )
-        }
         guard let request = request(for: projectURL) else { return false }
-        if let reset = request.productionReset {
-            guard ProductionWorkflowRecoveryMigration.isProductionTarget(request.target),
-                  reset.source == .pack(request.source), reset.target == .pack(request.target) else {
-                throw ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired
-            }
-            try ProductionWorkflowRecoveryMigration.requireSavedSource(reset, projectURL: projectURL)
-        } else if requiresProductionReset(target: request.target, roots: [projectURL]) {
-            throw ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired
-        }
         guard PluginLoader.liveBinding(id: request.target.id)
                 == request.target else {
             throw MigrationError.targetNotLive(
@@ -368,19 +252,14 @@ enum ProjectPackMigration {
         if ProjectPluginSettings.bindingResolution(
             projectURL: ProjectWorkingCopy.home(workingCopyKey)
         ) == .bound(request.target) {
-            if let reset = request.productionReset {
-                try ProductionWorkflowRecoveryMigration.requireCommittedHistory(reset, staging: ProjectWorkingCopy.home(workingCopyKey))
-            } else if ProductionWorkflowRecoveryMigration.isProductionTarget(request.target),
-                      !rebindKeepsRecovery(ProjectWorkingCopy.home(workingCopyKey), workingCopyKey: workingCopyKey) {
-                throw ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired
-            }
             return true
         }
         guard let info = PluginLoader.installedInfo(
             id: request.target.id,
             version: request.target.version
         )?.info,
-              info.projectSchema == request.target.projectSchema else {
+              info.projectSchema == request.target.projectSchema,
+              declaresUpgrade(source: request.source, target: request.target, targetMigratesFrom: info.migratesFrom) else {
             throw MigrationError.undeclaredMigration(
                 from: request.source.projectSchema,
                 to: request.target.projectSchema
@@ -393,12 +272,6 @@ enum ProjectPackMigration {
         ) == .bindingOnly {
             migrate = { _ in }
         } else {
-            guard info.migratesFrom.contains(request.source.projectSchema) else {
-                throw MigrationError.undeclaredMigration(
-                    from: request.source.projectSchema,
-                    to: request.target.projectSchema
-                )
-            }
             let registry = PackCatalog.registry(activePack: request.target.id)
             guard let migration = registry.projectSchemaMigrations.first(where: {
                 $0.from == request.source.projectSchema
@@ -413,44 +286,14 @@ enum ProjectPackMigration {
         }
 
         try migrateWorkingCopy(
-            projectURL: projectURL,
             key: workingCopyKey,
             target: request.target,
-            productionReset: request.productionReset,
             migrate: migrate
         )
         return true
     }
 
-    static func bindLegacyProject(
-        projectURL: URL,
-        workingCopyKey: String
-    ) throws -> Bool {
-        guard case .legacy(let id) = ProjectPluginSettings.bindingResolution(
-            projectURL: projectURL
-        ), let binding = PluginLoader.liveBinding(id: id),
-              binding.projectSchema == "\(id)/legacy" else {
-            return false
-        }
-        if ProjectPluginSettings.bindingResolution(
-            projectURL: ProjectWorkingCopy.home(workingCopyKey)
-        ) == .bound(binding) {
-            return false
-        }
-        try ProjectWorkingCopy.transact(
-            key: workingCopyKey,
-            markDirty: false
-        ) { staging in
-            try ProjectPluginSettings.setActivePlugin(
-                binding,
-                projectURL: staging
-            )
-        }
-        return true
-    }
-
     static func cancel(projectURL: URL) {
-        ProductionPackRecoveryAcceptance.recordMigrationCancel(projectURL: projectURL)
         if let request = request(for: projectURL) {
             PluginLoader.requestVersionForNextLaunch(
                 id: request.source.id,
@@ -468,106 +311,20 @@ enum ProjectPackMigration {
         guard let key = ProjectIdentity.existingKey(for: projectURL) else { return }
         relaunchKeys.remove(key)
         UserDefaults.standard.removeObject(forKey: keyPrefix + key)
-        UserDefaults.standard.removeObject(forKey: legacyKeyPrefix + key)
-        UserDefaults.standard.removeObject(forKey: resetKeyPrefix + key)
-        UserDefaults.standard.removeObject(forKey: rebindKeyPrefix + key)
-    }
-
-    private static func applyLegacy(
-        projectURL: URL,
-        workingCopyKey: String,
-        target: ProjectPackBinding
-    ) throws -> Bool {
-        let reset = ProductionWorkflowRecoveryMigration.isProductionTarget(target)
-            ? UserDefaults.standard.data(forKey: resetKeyPrefix + workingCopyKey).flatMap {
-                try? JSONDecoder().decode(ProductionWorkflowRecoveryMigration.Intent.self, from: $0)
-            } : nil
-        if let reset {
-            guard reset.source == .legacyPack(target.id), reset.target == .pack(target) else {
-                throw ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired
-            }
-            try ProductionWorkflowRecoveryMigration.requireSavedSource(reset, projectURL: projectURL)
-        } else if requiresProductionReset(target: target, roots: [projectURL]) {
-            throw ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired
-        }
-        guard case .legacy(let id) = ProjectPluginSettings.bindingResolution(
-            projectURL: projectURL
-        ), id == target.id else {
-            throw MigrationError.invalidSource
-        }
-        guard PluginLoader.liveBinding(id: target.id) == target else {
-            throw MigrationError.targetNotLive(
-                id: target.id,
-                version: target.version
-            )
-        }
-        if ProjectPluginSettings.bindingResolution(
-            projectURL: ProjectWorkingCopy.home(workingCopyKey)
-        ) == .bound(target) {
-            if let reset { try ProductionWorkflowRecoveryMigration.requireCommittedHistory(reset, staging: ProjectWorkingCopy.home(workingCopyKey)) }
-            else if ProductionWorkflowRecoveryMigration.isProductionTarget(target),
-                    !rebindKeepsRecovery(ProjectWorkingCopy.home(workingCopyKey), workingCopyKey: workingCopyKey) {
-                throw ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired
-            }
-            return true
-        }
-        let sourceSchema = "\(id)/legacy"
-        guard let info = PluginLoader.installedInfo(
-            id: target.id,
-            version: target.version
-        )?.info,
-              info.projectSchema == target.projectSchema,
-              info.migratesFrom.contains(sourceSchema) else {
-            throw MigrationError.undeclaredMigration(
-                from: sourceSchema,
-                to: target.projectSchema
-            )
-        }
-        let registry = PackCatalog.registry(activePack: target.id)
-        guard let migration = registry.projectSchemaMigrations.first(where: {
-            $0.from == sourceSchema && $0.to == target.projectSchema
-        }) else {
-            throw MigrationError.missingRuntimeMigration(
-                from: sourceSchema,
-                to: target.projectSchema
-            )
-        }
-        try migrateWorkingCopy(
-            projectURL: projectURL,
-            key: workingCopyKey,
-            target: target,
-            productionReset: reset,
-            migrate: migration.migrate
-        )
-        return true
     }
 
     static func migrateWorkingCopy(
-        projectURL: URL,
         key: String,
         target: ProjectPackBinding,
-        productionReset: ProductionWorkflowRecoveryMigration.Intent? = nil,
         migrate: @escaping @Sendable (URL) throws -> Void
     ) throws {
         try ProjectWorkingCopy.transact(key: key) { staging in
-            if let productionReset { try ProductionWorkflowRecoveryMigration.archiveAndReset(productionReset, staging: staging) }
-            else if requiresProductionReset(target: target, roots: [staging]) {
-                throw ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired
-            }
             try migrate(staging)
             try ProjectPluginSettings.setActivePlugin(
                 target,
                 projectURL: staging
             )
-            if let productionReset { try ProductionWorkflowRecoveryMigration.finish(productionReset, staging: staging) }
             try VideoProject.validateEditableContents(at: staging)
-            if let productionReset {
-                try ProductionWorkflowRecoveryMigration.requireSavedSource(productionReset, projectURL: projectURL)
-                try ProductionWorkflowRecoveryMigration.requireSourceCurrent(productionReset, root: ProjectWorkingCopy.home(key))
-            }
-        }
-        if productionReset == nil, ProductionWorkflowRecoveryMigration.isProductionTarget(target) {
-            UserDefaults.standard.set(true, forKey: rebindKeyPrefix + key)
         }
     }
 }

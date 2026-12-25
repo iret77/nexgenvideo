@@ -141,7 +141,6 @@ final class EditorViewModel {
     }
     var isMarqueeSelecting: Bool = false
     var productionSequenceReviewDraft = ProductionSequenceReviewView.Draft()
-    var sequenceReviewDraft = SequenceReviewView.Draft()
     var sequenceFindingNavigation: (home: URL, target: SequenceFindingNavigation)?
     var sequenceFindingNotice: String?
     var selectedGap: GapSelection? {
@@ -348,7 +347,6 @@ final class EditorViewModel {
         didSet {
             guard projectURL != oldValue else { return }
             productionSelectedPhase = nil
-            storyboardSelection = nil
             showsAgentActivity = false
             _ = cancelAudioExtractionForProjectChange()
             if !pipelinePhaseRunCoordinator.hasRunningJobs {
@@ -424,9 +422,7 @@ final class EditorViewModel {
         sequenceFindingNavigation = nil
         sequenceFindingNotice = nil
         productionSequenceReviewDraft.clear()
-        sequenceReviewDraft.clear()
         productionSequenceReviewDraft = ProductionSequenceReviewView.Draft()
-        sequenceReviewDraft = SequenceReviewView.Draft()
         PipelineStoryboardEditor.resetHistory(editor: self)
         PipelineShotPlanningEditor.resetHistory(editor: self)
         PipelineBibleEditor.resetHistory(editor: self)
@@ -435,7 +431,6 @@ final class EditorViewModel {
         renderReviewDraftsByProject.removeAll()
         nativePlanningDraftRevision &+= 1
         productionSelectedPhase = nil
-        storyboardSelection = nil
         storyboardPlanningSelection = nil
         productionPlanSelection = nil
         cockpitPackSurfaceID = nil
@@ -760,12 +755,6 @@ final class EditorViewModel {
             activePluginName = nil
             declaredPluginName = nil
             declaredPluginBinding = nil
-        case .legacy(let id):
-            activePluginName = id
-            declaredPluginName = id
-            declaredPluginBinding = projectURL.flatMap {
-                ProjectPackMigration.legacyTarget(for: $0)
-            }.flatMap { $0.id == id ? $0 : nil }
         case .bound(let binding):
             activePluginName = binding.id
             declaredPluginName = binding.id
@@ -831,10 +820,7 @@ final class EditorViewModel {
                 )
                 binding = resolvedBinding
             } else {
-                try ProjectPluginSettings.setActivePlugin(
-                    nil as ProjectPackBinding?,
-                    projectURL: home
-                )
+                try ProjectPluginSettings.setActivePlugin(nil, projectURL: home)
                 binding = nil
             }
             activePluginName = name
@@ -1204,7 +1190,6 @@ final class EditorViewModel {
     /// Selected tab of the Project cockpit. Kept on the view model (not local `@State`) so the status
     /// strip can deep-link into a specific panel (e.g. clicking it opens Project → Pipeline).
     var productionSelectedPhase: String?
-    var storyboardSelection: StoryboardShotSelection?
     var showsAgentActivity = false {
         didSet { if showsAgentActivity, workspaceFocus == .production { theaterActive = false } }
     }

@@ -94,11 +94,7 @@ struct ReviewPanelView: View {
                     ProductionStyleReviewView()
                     FrameFindingsReviewView()
                     TakeReviewView()
-                    if editor.usesProductionPlanningV2 {
-                        ProductionSequenceReviewView().padding(AppTheme.Spacing.md)
-                    } else {
-                        SequenceReviewView().padding(AppTheme.Spacing.md)
-                    }
+                    ProductionSequenceReviewView().padding(AppTheme.Spacing.md)
                     if editor.usesProductionPlanningV2 { ProductionFrameCandidatesView() } else { content }
                     AppDivider()
                     SanityPanelView()

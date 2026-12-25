@@ -274,9 +274,6 @@ final class PipelineAgentHarness {
                 prompt = includeStarter ? instructions : phaseDocument
             }
             guard var prompt else { return nil }
-            if let causality = StoryCausalityContext.prompt(dataRoot: dataRoot, phase: phase) {
-                prompt += "\n\n" + causality
-            }
             if let lyrics = try PipelineRecognizedLyricsContext.prompt(dataRoot: dataRoot, phase: phase, packName: packName) {
                 prompt += "\n\n" + lyrics
             }
@@ -639,150 +636,75 @@ final class PipelineAgentHarness {
         tool: ToolName? = nil,
         phase: String,
         dataRoot: URL,
-        declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
         declaredProductionContract: HostProductionContractBinding?
     ) throws {
-        if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-            expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
-            try guardProductionPhaseWork(tool: tool, phase: phase, dataRoot: dataRoot, workflow: workflow)
-            return
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract) else {
+            throw ToolError("This project has no production pipeline. Start a production in the app first.")
         }
-        let packName = try resolvedPack(
-            dataRoot: dataRoot,
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract
-        )
-        let registry = PackCatalog.registry(activePack: packName)
-        let contract = try PhaseContractRuntime.contract(activePack: packName)
-        let order = contract?.order ?? coreGatePhases
-        let gates = try loadGates(dataRoot: dataRoot)
-        do {
-            try PipelinePhaseAccess.requireCurrentPhaseAndIntake(
-                phase,
-                dataRoot: dataRoot,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: declaredProductionContract
-            )
-        } catch let blocked as GateBlocked {
-            throw ToolError(blocked.message, kind: .agentCorrection)
-        } catch {
-            throw ToolError(error.localizedDescription, kind: .agentCorrection)
-        }
-        if let tool,
-           let contract,
-           !contract.allowsPhaseBound(tool, phase: phase) {
-            throw ToolError(
-                "\(tool.rawValue) is not part of the "
-                    + "\(PhaseDisplay.label(phase)) phase contract.",
-                kind: .agentCorrection
-            )
-        }
-        do {
-            try GateGuard.requirePriorApproved(gates, order: order, phase: phase)
-        } catch let blocked as GateBlocked {
-            throw ToolError(blocked.message, kind: .reviewChangedSource)
-        } catch {
-            throw ToolError(error.localizedDescription, kind: .reviewChangedSource)
-        }
-        if let index = order.firstIndex(of: phase), index > 0 {
-            let prior = order[index - 1]
-            do {
-                try GateGuard.checkApprovable(
-                    phase: prior,
-                    dataRoot: dataRoot,
-                    requirement: try PhaseContractRuntime.gateRequirement(
-                        activePack: packName,
-                        phase: prior,
-                        registry: registry
-                    )
-                )
-            } catch let blocked as GateBlocked {
-                throw ToolError(blocked.message, kind: .reviewChangedSource)
-            } catch {
-                throw ToolError(error.localizedDescription, kind: .reviewChangedSource)
-            }
-        }
+        try guardPhaseWork(tool: tool, phase: phase, dataRoot: dataRoot, workflow: workflow)
     }
 
     func guardCurrentPhaseWork(
         tool: ToolName,
         dataRoot: URL,
-        declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
         declaredProductionContract: HostProductionContractBinding?
     ) throws -> String? {
-        if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-            expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
-            let contract = try PhaseContractRuntime.contract(workflow: workflow)
-            let state = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: contract.order)
-            guard let phase = state.nextPhase else {
-                guard contract.allowsPostPipeline(tool) else { throw ToolError("Explicitly rewind the phase that owns this work first.") }
-                return nil
-            }
-            try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot,
-                superseded: workflow.isSupersededMusicvideo)
-            try guardProductionPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow)
-            if phase == "shotlist", ProductionWorkflowV2.sketchPassTools.contains(tool.rawValue) {
-                // Sketches rely on the Bible exactly as it was approved, not only on a valid one.
-                let registry = PackCatalog.registry(activePack: workflow.packID)
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract) else { return nil }
+        let contract = try PhaseContractRuntime.contract(workflow: workflow)
+        let state = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: contract.order)
+        guard let phase = state.nextPhase else {
+            guard contract.allowsPostPipeline(tool) else { throw ToolError("Explicitly rewind the phase that owns this work first.") }
+            return nil
+        }
+        try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot,
+            superseded: workflow.isSupersededMusicvideo)
+        try guardPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow)
+        if phase == "shotlist", ProductionWorkflowV2.sketchPassTools.contains(tool.rawValue) {
+            // Sketches rely on the Bible exactly as it was approved, not only on a valid one.
+            let registry = PackCatalog.registry(activePack: workflow.packID)
+            try refusing(as: .reviewChangedSource) {
                 try PipelineGateEvidenceValidator.requireCurrent(phase: "bible", dataRoot: dataRoot,
                     requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: "bible", registry: registry), workflow: workflow)
             }
-            guard contract.allowsSupporting(tool, phase: phase) else {
-                throw ToolError("\(tool.rawValue) is unavailable in the current production phase.")
-            }
-            return phase
         }
-        guard let packName = try resolvedPack(
-            dataRoot: dataRoot,
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract
-        ) else { return nil }
-        let context = try loadContext(dataRoot: dataRoot, packName: packName)
-        guard let phase = context.phase else {
-            if context.contract.allowsPostPipeline(tool) {
-                return nil
-            }
-            throw ToolError(
-                "Every pipeline phase is approved. Explicitly rewind the phase "
-                    + "that owns this work before using \(tool.rawValue)."
-            )
-        }
-        try guardPhaseWork(
-            phase: phase,
-            dataRoot: dataRoot,
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract
-        )
-        if !context.contract.allowsSupporting(tool, phase: phase) {
-            throw ToolError(
-                "\(tool.rawValue) is not part of the \(PhaseDisplay.label(phase)) "
-                    + "phase contract. Continue with that phase's registered tools."
-            )
+        guard contract.allowsSupporting(tool, phase: phase) else {
+            throw ToolError("\(tool.rawValue) is unavailable in the current production phase.")
         }
         return phase
     }
 
-    private func guardProductionPhaseWork(tool: ToolName?, phase: String, dataRoot: URL,
-                                           workflow: HostWorkflowKey) throws {
+    private func guardPhaseWork(tool: ToolName?, phase: String, dataRoot: URL, workflow: HostWorkflowKey) throws {
+        guard workflow.isProductionV2 else {
+            throw ToolError("This project uses a workflow this app no longer runs. Start a new production in the app.")
+        }
         let prepared = try PipelinePhaseAccess.prepare(workflow: workflow)
-        try PipelinePhaseAccess.requireCurrentPhaseAndIntake(phase, dataRoot: dataRoot, prepared: prepared)
+        try refusing(as: .agentCorrection) {
+            try PipelinePhaseAccess.requireCurrentPhaseAndIntake(phase, dataRoot: dataRoot, prepared: prepared)
+        }
         guard let contract = prepared.contract else { throw PhaseContractError.unavailable(workflow.contractID) }
         if let tool, !contract.allowsPhaseBound(tool, phase: phase) {
             throw ToolError("\(tool.rawValue) is outside the exact current production contract.")
         }
         let gates = try loadGates(dataRoot: dataRoot)
-        try GateGuard.requirePriorApproved(gates, order: contract.order, phase: phase)
-        if let index = contract.order.firstIndex(of: phase), index > 0 {
-            let prior = contract.order[index - 1]
-            let registry = PackCatalog.registry(activePack: workflow.packID)
-            try GateGuard.checkApprovable(phase: prior, dataRoot: dataRoot,
-                requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: prior, registry: registry))
+        try refusing(as: .reviewChangedSource) {
+            try GateGuard.requirePriorApproved(gates, order: contract.order, phase: phase)
+            if let index = contract.order.firstIndex(of: phase), index > 0 {
+                let prior = contract.order[index - 1]
+                let registry = PackCatalog.registry(activePack: workflow.packID)
+                try GateGuard.checkApprovable(phase: prior, dataRoot: dataRoot,
+                    requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: prior, registry: registry))
+            }
+        }
+    }
+
+    /// A refusal tells the host whether the agent corrects its call or the user reviews an earlier phase.
+    private func refusing(as kind: ToolFailureKind, _ check: () throws -> Void) throws {
+        do { try check() } catch let error as ToolError where error.kind != .agentCorrection { throw error } catch {
+            throw ToolError(error.localizedDescription, kind: kind)
         }
     }
 
@@ -837,7 +759,6 @@ final class PipelineAgentHarness {
         let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
         let phase = coreGatePhases.first { !gates.get($0).approved } ?? "finish"
         let parts = [try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase),
-                     StoryCausalityContext.prompt(dataRoot: dataRoot, phase: phase),
                      TakeRepairPlan.runtimeInstructions(phase: phase)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
@@ -910,7 +831,6 @@ final class PipelineAgentHarness {
             try guardPhaseWork(
                 phase: phase,
                 dataRoot: dataRoot,
-                declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract
             )

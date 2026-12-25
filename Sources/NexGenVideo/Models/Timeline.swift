@@ -104,8 +104,6 @@ struct TimelineMarker: Codable, Sendable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, startFrame, durationFrames, title, note, type, color
-        case legacyName = "name"
-        case legacyComment = "comment"
     }
 
     init(
@@ -128,9 +126,7 @@ struct TimelineMarker: Codable, Sendable, Equatable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let title = (try? c.decode(String.self, forKey: .title))
-            ?? (try? c.decode(String.self, forKey: .legacyName))
-            ?? "Marker"
+        let title = (try? c.decode(String.self, forKey: .title)) ?? "Marker"
         let startFrame = min(max((try? c.decode(Int.self, forKey: .startFrame)) ?? 0, 0), Self.maxFrame)
         let durationFrames = min(
             max((try? c.decode(Int.self, forKey: .durationFrames)) ?? 0, 0),
@@ -141,9 +137,7 @@ struct TimelineMarker: Codable, Sendable, Equatable, Identifiable {
             startFrame: startFrame,
             durationFrames: durationFrames,
             title: title,
-            note: (try? c.decode(String.self, forKey: .note))
-                ?? (try? c.decode(String.self, forKey: .legacyComment))
-                ?? "",
+            note: (try? c.decode(String.self, forKey: .note)) ?? "",
             type: try? c.decode(Kind.self, forKey: .type),
             color: try? c.decode(TextStyle.RGBA.self, forKey: .color)
         )
@@ -604,30 +598,14 @@ struct Transform: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case centerX, centerY, width, height, rotation, flipHorizontal, flipVertical
-        // Legacy keys
-        case x, y
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let w = try c.decodeIfPresent(Double.self, forKey: .width) ?? 1
-        let h = try c.decodeIfPresent(Double.self, forKey: .height) ?? 1
-        if let cx = try c.decodeIfPresent(Double.self, forKey: .centerX) {
-            self.centerX = cx
-        } else if let oldX = try c.decodeIfPresent(Double.self, forKey: .x) {
-            self.centerX = oldX + w - 0.5
-        } else {
-            self.centerX = 0.5
-        }
-        if let cy = try c.decodeIfPresent(Double.self, forKey: .centerY) {
-            self.centerY = cy
-        } else if let oldY = try c.decodeIfPresent(Double.self, forKey: .y) {
-            self.centerY = oldY + h - 0.5
-        } else {
-            self.centerY = 0.5
-        }
-        self.width = w
-        self.height = h
+        self.centerX = try c.decodeIfPresent(Double.self, forKey: .centerX) ?? 0.5
+        self.centerY = try c.decodeIfPresent(Double.self, forKey: .centerY) ?? 0.5
+        self.width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 1
+        self.height = try c.decodeIfPresent(Double.self, forKey: .height) ?? 1
         self.rotation = try c.decodeIfPresent(Double.self, forKey: .rotation) ?? 0
         self.flipHorizontal = try c.decodeIfPresent(Bool.self, forKey: .flipHorizontal) ?? false
         self.flipVertical = try c.decodeIfPresent(Bool.self, forKey: .flipVertical) ?? false

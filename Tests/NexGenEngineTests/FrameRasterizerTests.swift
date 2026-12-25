@@ -44,6 +44,36 @@ struct FrameRasterizerTests {
         #expect(plan.targetSize == (64, 36))
     }
 
+    @Test("a top or bottom anchor keeps that side of the image")
+    func verticalAnchorKeepsItsSide() throws {
+        let dir = try Self.tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let width = 32, height = 64
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue
+        // Row 0 of the pixel buffer is the top of the image: red above, blue below.
+        var pixels = [UInt8]()
+        for row in 0..<height {
+            for _ in 0..<width { pixels += row < height / 2 ? [255, 0, 0, 255] : [0, 0, 255, 255] }
+        }
+        let provider = try #require(CGDataProvider(data: Data(pixels) as CFData))
+        let image = try #require(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let master = dir.appendingPathComponent("master.png")
+        try FrameRasterizer.savePNG(image, to: master)
+
+        for (anchor, isRed) in [(CropAnchor.top, true), (CropAnchor.bottom, false)] {
+            let dest = dir.appendingPathComponent("\(anchor.rawValue).png")
+            _ = try FrameRasterizer.generateCrop(masterPath: master, dest: dest, targetAspect: "1:1", anchor: anchor)
+            let context = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: space, bitmapInfo: info))
+            context.draw(try FrameRasterizer.loadImage(at: dest), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let pixel = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+            #expect((pixel[0] > pixel[2]) == isRed, "\(anchor.rawValue)")
+        }
+    }
+
     @Test("generates a pan pair with both crops present at the planned size")
     func generatePanPairWritesBothPNGs() throws {
         let dir = try Self.tempDir()

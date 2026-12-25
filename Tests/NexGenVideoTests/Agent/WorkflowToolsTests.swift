@@ -14,7 +14,7 @@ import NexGenEngine
 @Suite("Workflow (engine) tools")
 struct WorkflowToolsTests {
 
-    /// A throwaway scaffolded project; returns (harness, dataRoot, cleanup-root).
+    /// A throwaway core production; returns (harness, dataRoot, cleanup-root).
     private func scaffold(
         enforceHardGates: Bool = false,
         providerActivation: @escaping () -> ProviderActivation = {
@@ -34,7 +34,7 @@ struct WorkflowToolsTests {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("wf-tools-\(UUID().uuidString)", isDirectory: true)
         let home = tmp.appendingPathComponent("proj", isDirectory: true)
-        let dataRoot = try ProjectScaffold.initProject(home: home, name: "demo", mode: .beat)
+        let dataRoot = try CurrentProductionProjectFixture.create(at: home, name: "demo")
         return (
             ToolHarness(
                 enforceHardGates: enforceHardGates,
@@ -64,166 +64,6 @@ struct WorkflowToolsTests {
         )
     }
 
-    private func hybridRoutingDependencies() -> (
-        activation: ProviderActivation,
-        candidates: ProductionRouteCandidateProvider
-    ) {
-        let modelID = "fixture-video-edit"
-        let endpoint = "generate_video"
-        let videoCaps = VideoCaps(
-            durations: [6],
-            resolutions: ["720p"],
-            aspectRatios: ["16:9"],
-            supportsFirstFrame: false,
-            supportsLastFrame: false,
-            maxReferenceImages: 0,
-            maxReferenceVideos: 0,
-            maxReferenceAudios: 0,
-            maxTotalReferences: 0,
-            maxCombinedVideoRefSeconds: nil,
-            maxCombinedAudioRefSeconds: nil,
-            framesAndReferencesExclusive: false,
-            referenceTagNoun: "video",
-            requiresSourceVideo: true,
-            requiresReferenceImage: false
-        )
-        let resolvedVideo = ResolvedVideoOfferingCapabilitiesV1(
-            videoCapabilities: videoCaps,
-            supportsNativeAudio: false
-        )
-        let offer = ProviderOffer(
-            provider: .higgsfield,
-            transport: .mcp,
-            providerRef: endpoint,
-            modelParam: modelID,
-            mcpMediaRoles: ["video"],
-            productionInputPolicy: resolvedVideo.inputPolicy,
-            resolvedVideoCapabilities: resolvedVideo
-        )
-        let offering = CatalogOfferingIdentity.make(
-            offer: offer,
-            modelID: modelID,
-            modality: .video
-        )
-        let evidence = CapabilityEvidenceV1(
-            sourceTitle: "Fixture MCP video-edit schema",
-            observedAt: "2026-08-31T00:00:00Z",
-            kind: .providerSchema,
-            confidence: 1
-        )
-        let exactOrigin = ResolvedCapabilityOriginV1(
-            kind: .exact,
-            profileID: "fixture-video-edit"
-        )
-        let endpointOrigin = ResolvedCapabilityOriginV1(
-            kind: .endpointOverlay,
-            profileID: "fixture-video-edit-endpoint",
-            endpointID: endpoint
-        )
-        func value<Value>(
-            _ value: Value,
-            semantics: CapabilityValueSemanticsV1 = .hardAPILimit,
-            origin: ResolvedCapabilityOriginV1
-        ) -> ResolvedCapabilityValueV1<Value>
-        where Value: Codable & Sendable & Equatable {
-            ResolvedCapabilityValueV1(
-                value: value,
-                semantics: semantics,
-                origin: origin,
-                evidence: [evidence]
-            )
-        }
-        func fields(origin: ResolvedCapabilityOriginV1) -> ResolvedCapabilityFieldsV1 {
-            ResolvedCapabilityFieldsV1(
-                integers: [
-                    CapabilityFieldIDV1.visibleCharacters: value(0, origin: origin),
-                    CapabilityFieldIDV1.referenceImages: value(0, origin: origin),
-                    CapabilityFieldIDV1.referenceVideos: value(0, origin: origin),
-                    CapabilityFieldIDV1.referenceAudios: value(0, origin: origin),
-                    CapabilityFieldIDV1.totalReferences: value(0, origin: origin),
-                ],
-                decimals: [
-                    CapabilityFieldIDV1.durationMinimum: value(6.0, origin: origin),
-                    CapabilityFieldIDV1.durationMaximum: value(6.0, origin: origin),
-                ],
-                booleans: [
-                    CapabilityFieldIDV1.nativeAudio: value(false, origin: origin),
-                    CapabilityFieldIDV1.firstFrame: value(false, origin: origin),
-                    CapabilityFieldIDV1.lastFrame: value(false, origin: origin),
-                    CapabilityFieldIDV1.sourceVideo: value(true, origin: origin),
-                    CapabilityFieldIDV1.sourceVideoRequired: value(true, origin: origin),
-                    CapabilityFieldIDV1.framesCountTowardImageReferenceLimit:
-                        value(false, origin: origin),
-                    CapabilityFieldIDV1.framesCountTowardTotalReferenceLimit:
-                        value(false, origin: origin),
-                ],
-                strings: [
-                    CapabilityFieldIDV1.modes: value(
-                        ["video-to-video"],
-                        semantics: .supportedSet,
-                        origin: origin
-                    ),
-                    CapabilityFieldIDV1.aspectRatios: value(
-                        ["16:9"],
-                        semantics: .supportedSet,
-                        origin: origin
-                    ),
-                    CapabilityFieldIDV1.resolutions: value(
-                        ["720p"],
-                        semantics: .supportedSet,
-                        origin: origin
-                    ),
-                ],
-                integerLists: [
-                    CapabilityFieldIDV1.durationValues: value(
-                        [6],
-                        semantics: .supportedSet,
-                        origin: origin
-                    ),
-                ]
-            )
-        }
-        let capability = ResolvedOfferingCapabilityProfileV1(
-            offering: offering,
-            intrinsic: ResolvedCapabilityProfileV1(
-                requestedIdentity: nil,
-                resolvedIdentity: nil,
-                defensiveProfileID: nil,
-                researchNeeded: false,
-                fields: fields(origin: exactOrigin)
-            ),
-            effective: ResolvedCapabilityProfileV1(
-                requestedIdentity: nil,
-                resolvedIdentity: nil,
-                defensiveProfileID: nil,
-                researchNeeded: false,
-                fields: fields(origin: endpointOrigin)
-            )
-        )
-        let editEntry = CatalogEntry(
-            id: modelID,
-            kind: .video,
-            displayName: "Fixture Video Edit",
-            allowedEndpoints: [endpoint],
-            responseShape: .video,
-            uiCapabilities: .video(videoCaps),
-            offers: [offer],
-            resolvedOfferingCapabilities: [capability]
-        )
-        let catalog = ModelCatalog()
-        catalog.load(entries: ModelCatalog.launchEntries + [editEntry])
-        catalog.applyDiscovered([editEntry], for: .higgsfield)
-        catalog.setProviderDiscoveryState(.ready(modelCount: 1), for: .higgsfield)
-        let activation = ProviderActivation(active: [
-            ProviderActivation.Key(provider: .fal, transport: .api),
-            ProviderActivation.Key(provider: .higgsfield, transport: .mcp),
-        ])
-        return (
-            activation,
-            { catalog.productionRouteCandidates(activation: $0) }
-        )
-    }
-
     private func declineIntakeStep(
         _ id: String,
         pack: String = "musicvideo",
@@ -245,12 +85,8 @@ struct WorkflowToolsTests {
     ) throws -> ProjectPackBinding {
         try #require(pack == "musicvideo")
         let home = FrameInventory.projectHome(of: dataRoot)
+        try ProjectPluginSettings.setProductionContract(nil, projectURL: home)
         return try CurrentMusicvideoFixture.activate(at: home)
-    }
-
-    private func activateCore(dataRoot: URL) throws {
-        try ProjectPluginSettings.setProductionContract(.current, projectURL: FrameInventory.projectHome(of: dataRoot))
-        try PhaseContractRuntime.initializeWorkflowState(dataRoot: dataRoot, workflow: HostWorkflowKey.core(.current))
     }
 
     private func recordLineage(_ phase: String, dataRoot: URL) throws {
@@ -266,514 +102,6 @@ struct WorkflowToolsTests {
 
     private func recordAnalysisLineage(dataRoot: URL) throws {
         try recordLineage("analysis", dataRoot: dataRoot)
-    }
-
-    private func recordLegacyLineage(_ phase: String, dataRoot: URL) throws {
-        try PipelineLineageStore.record(phase: phase,
-            snapshot: MusicvideoPipelineLineage.snapshot(phase: phase, dataRoot: dataRoot), dataRoot: dataRoot)
-    }
-
-    private func minimalShotlist(
-        project: String = "demo",
-        keyframeStrategy: KeyframeStrategy = .start,
-        productionPlan: ShotProductionPlan? = nil,
-        generator: String = "test",
-        duration: Double = 4
-    ) throws -> Shotlist {
-        let shot = try Shot(
-            id: "s001", section: "verse", timeStart: 0.0, timeEnd: duration, durationS: duration,
-            type: .performance, description: "d", visualPrompt: "p", mood: "m",
-            keyframeStrategy: keyframeStrategy,
-            productionPlan: productionPlan
-        )
-        let song = try Song(title: "t", audioPath: "a.wav", analysisPath: "an.json", bpm: 120.0, durationS: duration)
-        return try Shotlist(
-            schema_: shotlistSchemaVersion, mode: .section, project: project, song: song,
-            generated: "2026-01-01", generator: generator, shots: [shot]
-        )
-    }
-
-    private func generatedExecutionShotInput(
-        id: String = "s001",
-        duration: Double = 14,
-        firstFrame: Bool = true
-    ) -> [String: Any] {
-        var input: [String: Any] = [
-            "id": id,
-            "source_mode": ExecutionSourceModeV1.generated.rawValue,
-            "start_state": [
-                "summary": "The shot begins.",
-                "entity_state_ids": [],
-            ],
-            "end_state": [
-                "summary": "The shot ends.",
-                "entity_state_ids": [],
-            ],
-            "blocking": [],
-            "timed_action_beats": [],
-            "acceptance": [[
-                "id": "accept-\(id)",
-                "requirement": "Keep the composition intact.",
-                "severity": "required",
-            ]],
-            "generation_requirement": [
-                "modality_id": CapabilityModalityV1.video.rawValue,
-                "mode_ids": [firstFrame ? "image-to-video" : "text-to-video"],
-                "duration": [
-                    "minimum_seconds": duration,
-                    "maximum_seconds": duration,
-                    "allows_automatic": false,
-                ],
-                "requires_output_audio": false,
-            ],
-            "core_inputs": firstFrame
-                ? ["first_frame_mode_id": "image-to-video"]
-                : [:],
-            "reference_demands": [],
-        ]
-        if firstFrame {
-            input["conditioning"] = [
-                "strategy": ConditioningStrategyKindV1.firstFrame.rawValue,
-                "rationale": "Start from the approved first frame.",
-                "mode_ids": ["image-to-video"],
-            ]
-        }
-        return input
-    }
-
-    private func importedExecutionShotInput(id: String = "s001") -> [String: Any] {
-        [
-            "id": id,
-            "source_mode": ExecutionSourceModeV1.imported.rawValue,
-            "start_state": [
-                "summary": "The shot begins.",
-                "entity_state_ids": [],
-            ],
-            "end_state": [
-                "summary": "The shot ends.",
-                "entity_state_ids": [],
-            ],
-            "blocking": [],
-            "timed_action_beats": [],
-            "acceptance": [[
-                "id": "accept-\(id)",
-                "requirement": "Keep the composition intact.",
-                "severity": "required",
-            ]],
-            "primary_action": "The performer enters the yard.",
-            "camera": ["movement_id": "static"],
-            "continuity_locks": [],
-            "renderability": "green",
-            "risks": [],
-        ]
-    }
-
-    private func executionShotInput(_ shot: Shot) -> [String: Any] {
-        var result: [String: Any] = [
-            "id": shot.id,
-            "source_mode": shot.sourceMode.rawValue,
-            "start_state": [
-                "summary": "The shot begins.",
-                "entity_state_ids": [],
-            ],
-            "end_state": [
-                "summary": "The shot ends.",
-                "entity_state_ids": [],
-            ],
-            "blocking": [],
-            "timed_action_beats": [],
-            "acceptance": [[
-                "id": "accept-\(shot.id)",
-                "requirement": "Keep the composition intact.",
-                "severity": "required",
-            ]],
-        ]
-        switch shot.sourceMode {
-        case .generated, .aiEnhanced:
-            var coreInputs: [String: Any] = [:]
-            let modeIDs: [String]
-            if shot.sourceMode == .aiEnhanced {
-                modeIDs = ["video-to-video"]
-                coreInputs["source_video_mode_id"] = "video-to-video"
-            } else if shot.chainWithPreviousEnd {
-                modeIDs = ["image-to-video"]
-                coreInputs["predecessor_last_frame_mode_id"] = "image-to-video"
-            } else if shot.keyframeStrategy != .none {
-                modeIDs = ["image-to-video"]
-                coreInputs["first_frame_mode_id"] = "image-to-video"
-                if shot.keyframeStrategy == .startEnd {
-                    coreInputs["last_frame_mode_id"] = "image-to-video"
-                }
-            } else {
-                modeIDs = ["text-to-video"]
-            }
-            result["generation_requirement"] = [
-                "modality_id": CapabilityModalityV1.video.rawValue,
-                "mode_ids": modeIDs,
-                "duration": [
-                    "minimum_seconds": Double(CutHandles.orderableGrossDuration(for: shot, forceAll: true)),
-                    "maximum_seconds": Double(CutHandles.orderableGrossDuration(for: shot, forceAll: true)),
-                    "allows_automatic": false,
-                ],
-                "requires_output_audio": false,
-            ]
-            result["core_inputs"] = coreInputs
-            if shot.sourceMode == .generated {
-                result["reference_demands"] = []
-            }
-        case .imported:
-            result["primary_action"] = "The performer enters the yard."
-            result["camera"] = ["movement_id": "static"]
-            result["continuity_locks"] = []
-            result["renderability"] = "green"
-            result["risks"] = []
-        }
-        return result
-    }
-
-    private func publishExecutionShotlist(
-        _ shotlist: Shotlist,
-        dataRoot: URL,
-        finalResolution: VideoResolution = .res1080p
-    ) throws -> [PipelineExecutionShotInput] {
-        let audioURL = dataRoot.appendingPathComponent(shotlist.song.audioPath)
-        let analysisURL = dataRoot.appendingPathComponent(shotlist.song.analysisPath)
-        for (url, bytes) in [
-            (audioURL, Data("audio".utf8)),
-            (analysisURL, Data("{}".utf8)),
-            (
-                PipelineLayout.url(PipelineLayout.productionDesignFile, in: dataRoot),
-                Data("production design".utf8)
-            ),
-            (
-                PipelineLayout.url(PipelineLayout.treatmentCurrentFile, in: dataRoot),
-                Data("treatment".utf8)
-            ),
-            (
-                PipelineLayout.url(PipelineLayout.storyboardCurrentFile, in: dataRoot),
-                Data("storyboard".utf8)
-            ),
-        ] {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try bytes.write(to: url, options: .atomic)
-        }
-        let store = YAMLArtifactStore(dataRoot: dataRoot)
-        try store.save(
-            try Brief(
-                project: shotlist.project,
-                generated: "2026-08-31T00:00:00Z",
-                mission: .demo,
-                targetPlatform: "Test",
-                aspectRatio: .landscape16x9,
-                projectMode: Mode.section.rawValue,
-                conceptType: .abstract,
-                visualMedium: .animation2d,
-                visualMediumNotes: "Flat 2D animation",
-                figures: .none,
-                lyricsIntegration: .metaphorical,
-                finalResolution: finalResolution
-            ),
-            to: PipelineLayout.briefFile
-        )
-        try store.save(
-            try Bible(
-                project: shotlist.project,
-                generated: "2026-08-31T00:00:00Z",
-                generator: "test"
-            ),
-            to: PipelineLayout.bibleFile
-        )
-        let objects = shotlist.shots.map(executionShotInput)
-        let inputs = try JSONDecoder().decode(
-            [PipelineExecutionShotInput].self,
-            from: JSONSerialization.data(withJSONObject: objects, options: [.sortedKeys])
-        )
-        _ = try PipelineShotlistWriter.write(
-            shotlist,
-            executionInputs: inputs,
-            referenceCheck: .activatedRoutes([], discoveryComplete: true),
-            dataRoot: dataRoot,
-            declaredPack: nil,
-            declaredProductionContract: nil
-        )
-        return inputs
-    }
-
-    private func prepareNativeSourceExecution(
-        dataRoot: URL,
-        chainedSuccessor: Bool = false,
-        finalResolution: VideoResolution = .res1080p
-    ) throws -> [PipelineExecutionShotInput] {
-        let plan = try ShotProductionPlan(
-            primaryAction: "Hold the composition.",
-            cameraMovement: .static,
-            renderability: .green
-        )
-        let shots = try [
-            Shot(
-                id: "s001",
-                section: "one",
-                timeStart: 0,
-                timeEnd: 4,
-                durationS: 4,
-                type: .performance,
-                description: "First shot",
-                visualPrompt: "First frame",
-                mood: "calm",
-                keyframeStrategy: .none,
-                productionPlan: plan
-            ),
-            Shot(
-                id: "s002",
-                section: "two",
-                timeStart: 4,
-                timeEnd: 8,
-                durationS: 4,
-                type: .performance,
-                description: "Second shot",
-                visualPrompt: "Second frame",
-                mood: "calm",
-                keyframeStrategy: .none,
-                chainWithPreviousEnd: chainedSuccessor,
-                productionPlan: plan
-            ),
-        ]
-        let shotlist = try Shotlist(
-            schema_: shotlistSchemaVersion,
-            mode: .section,
-            project: "demo",
-            song: try Song(
-                title: "Song",
-                audioPath: "audio/song.wav",
-                analysisPath: "analysis/song.json",
-                bpm: 120,
-                durationS: 8
-            ),
-            generated: "2026-08-31T00:00:00Z",
-            generator: "test",
-            shots: shots
-        )
-        return try publishExecutionShotlist(
-            shotlist,
-            dataRoot: dataRoot,
-            finalResolution: finalResolution
-        )
-    }
-
-    private func recursiveFileBytes(in root: URL) throws -> [String: Data] {
-        guard let enumerator = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: [.isRegularFileKey]
-        ) else { return [:] }
-        var result: [String: Data] = [:]
-        for case let url as URL in enumerator {
-            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                continue
-            }
-            let path = String(url.path.dropFirst(root.path.count + 1))
-            result[path] = try Data(contentsOf: url)
-        }
-        return result
-    }
-
-    private func addGeneratedVideo(
-        _ id: String,
-        at url: URL,
-        to harness: ToolHarness,
-        dataRoot: URL,
-        model: String = "video-model",
-        sourceVideoAssetId: String? = nil,
-        shotId: String = "s001",
-        currentRouting: PipelineProductionRouteSelection? = nil
-    ) throws {
-        try Data(id.utf8).write(to: url)
-        let shot = try #require(
-            try loadShotlist(dataRoot: dataRoot)?.shots.first {
-                $0.id == shotId
-            }
-        )
-        let requirements = shot.requiredVideoPromptDirectives(revision: .current, cameraDuty: false)
-            .joined(separator: ". ")
-        let prompt = "Compiled provider prompt for \(id)."
-            + (requirements.isEmpty ? "" : " \(requirements)")
-        let selectedModel = currentRouting?.modelID ?? model
-        let selectedRequirement = currentRouting?.requirement
-        let duration = Int(
-            (selectedRequirement?.duration?.preferredSeconds
-                ?? selectedRequirement?.duration?.minimumSeconds
-                ?? selectedRequirement?.duration?.maximumSeconds
-                ?? 4).rounded()
-        )
-        var input = GenerationInput(
-            prompt: prompt,
-            model: selectedModel,
-            duration: duration,
-            aspectRatio: selectedRequirement?.aspectRatio ?? "16:9",
-            resolution: selectedRequirement?.resolution
-        )
-        input.videoDuration = .seconds(duration)
-        input.generateAudio = selectedRequirement?.requiresOutputAudio ?? false
-        input.promptShotId = shotId
-        input.promptProjectKey = dataRoot.standardizedFileURL
-            .resolvingSymlinksInPath().path
-        input.promptShotFingerprint = try PromptCompiler.shotFingerprint(shot)
-        if let currentRouting {
-            let (proof, submitted) = try currentRoutingProof(
-                currentRouting,
-                harness: harness,
-                dataRoot: dataRoot
-            )
-            let grouped = Dictionary(
-                grouping: submitted,
-                by: { ProductionIdentifierNormalizerV1.canonical($0.semanticJobID) }
-            )
-            input.sourceVideoAssetId = grouped[
-                CoreReferenceSemanticJobIDV1.sourceVideo
-            ]?.first?.mediaAssetID
-            input.startFrameAssetId = (
-                grouped[CoreReferenceSemanticJobIDV1.predecessorLastFrame]
-                    ?? grouped[CoreReferenceSemanticJobIDV1.firstFrame]
-            )?.first?.mediaAssetID
-            input.endFrameAssetId = grouped[
-                CoreReferenceSemanticJobIDV1.lastFrame
-            ]?.first?.mediaAssetID
-            let ordinary = submitted.filter {
-                ![
-                    CoreReferenceSemanticJobIDV1.sourceVideo,
-                    CoreReferenceSemanticJobIDV1.firstFrame,
-                    CoreReferenceSemanticJobIDV1.predecessorLastFrame,
-                    CoreReferenceSemanticJobIDV1.lastFrame,
-                ].contains(ProductionIdentifierNormalizerV1.canonical($0.semanticJobID))
-            }
-            input.referenceImageAssetIds = ordinary.filter {
-                $0.modalityID == AssetPhysicalModalityV1.image.rawValue
-            }.map(\.mediaAssetID)
-            input.referenceVideoAssetIds = ordinary.filter {
-                $0.modalityID == AssetPhysicalModalityV1.video.rawValue
-            }.map(\.mediaAssetID)
-            input.referenceAudioAssetIds = ordinary.filter {
-                $0.modalityID == AssetPhysicalModalityV1.audio.rawValue
-            }.map(\.mediaAssetID)
-            input.productionRouting = proof
-        } else {
-            input.sourceVideoAssetId = sourceVideoAssetId
-            input.productionRouting = PipelineProductionRoutingTests.generationInput(
-                requirement: ProductionRequirementV1(
-                    modalityID: CapabilityModalityV1.video.rawValue,
-                    modeIDs: ["text-to-video"],
-                    visibleEntityCount: 0,
-                    duration: RequestedDurationV1(
-                        preferredSeconds: 4,
-                        minimumSeconds: 4,
-                        maximumSeconds: 4
-                    ),
-                    aspectRatio: "16:9",
-                    requiresOutputAudio: false
-                ),
-                modelID: model,
-                projectID: "demo",
-                shotID: shotId
-            ).productionRouting
-        }
-        harness.editor.mediaAssets.append(
-            MediaAsset(
-                id: id,
-                url: url,
-                type: .video,
-                name: id,
-                generationInput: input
-            )
-        )
-    }
-
-    private func currentRoutingProof(
-        _ selection: PipelineProductionRouteSelection,
-        harness: ToolHarness,
-        dataRoot: URL
-    ) throws -> (
-        ProductionGenerationRoutingProofV1,
-        [ProductionGenerationRoutingBindingV1]
-    ) {
-        let offeringCapabilities = try #require(
-            selection.target.binding?.resolvedVideoCapabilities
-        )
-        let (assetGraph, demandSet, _) = try PipelineProductionInputsWriter.load(
-            shotID: selection.route.shotID,
-            dataRoot: dataRoot
-        )
-        let submitted = try selection.referencePlan.bindings.map { binding in
-            let plannedURL = try ProjectLocalFile.requireHash(
-                binding.sha256,
-                at: binding.path,
-                dataRoot: dataRoot
-            ).standardizedFileURL.resolvingSymlinksInPath()
-            let media = try #require(harness.editor.mediaAssets.first {
-                $0.url.standardizedFileURL.resolvingSymlinksInPath() == plannedURL
-            })
-            return ProductionGenerationRoutingBindingV1(
-                demandID: binding.demandID,
-                graphAssetID: binding.assetID,
-                graphAssetVersion: binding.assetVersion,
-                mediaAssetID: media.id,
-                path: binding.path,
-                sha256: binding.sha256,
-                modalityID: binding.modality.rawValue,
-                semanticJobID: binding.semanticJobID,
-                inputSlotID: binding.inputSlotID,
-                modeID: binding.modeID
-            )
-        }
-        let capabilitiesData = try ReferencePlanCanonicalCodecV2.encode(
-            offeringCapabilities
-        )
-        let proof = ProductionGenerationRoutingProofV1(
-            projectID: selection.route.projectID,
-            shotID: selection.route.shotID,
-            modelID: selection.modelID,
-            providerID: selection.target.provider.rawValue,
-            transportID: selection.target.transport.rawValue,
-            endpointID: selection.target.endpoint,
-            modelParam: selection.target.binding?.modelParam,
-            offeringID: selection.route.offering.offeringID,
-            requirement: selection.requirement,
-            route: selection.route,
-            referencePlan: selection.referencePlan,
-            routeArtifactSHA256: selection.routeArtifactSHA256,
-            requirementSHA256: selection.route.requirementSHA256,
-            capabilitiesSHA256: selection.route.capabilitiesSHA256,
-            routeSHA256: selection.route.routeSHA256,
-            referencePlanSHA256: selection.referencePlanSHA256,
-            orderedBindingsSHA256: selection.orderedBindingsSHA256,
-            orderedBindings: submitted,
-            offeringCapabilities: offeringCapabilities,
-            offeringCapabilitiesSHA256: FileDigest.sha256(of: capabilitiesData),
-            historicalAssetGraph: assetGraph,
-            historicalDemandSet: demandSet
-        )
-        return (proof, submitted)
-    }
-
-    private func addSourceVideo(
-        _ id: String,
-        at url: URL,
-        to harness: ToolHarness
-    ) throws {
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try Data(id.utf8).write(to: url)
-        harness.editor.mediaAssets.append(
-            MediaAsset(
-                id: id,
-                url: url,
-                type: .video,
-                name: id
-            )
-        )
     }
 
     private func addGeneratedImage(
@@ -854,81 +182,53 @@ struct WorkflowToolsTests {
         ]
     }
 
-    // MARK: - init_project → get_project_state
+    // MARK: - get_project_state
 
-    @Test("init_project scaffolds a project and get_project_state matches the state.json golden keys")
-    func initThenState() async throws {
-        let (h, _, cleanup) = try scaffold()
+    @Test("a plain editing project sends production tools to Start Production, not to a reopen")
+    func plainProjectHasNoProduction() async throws {
+        let h = ToolHarness()
+        let package = FileManager.default.temporaryDirectory.appendingPathComponent("plain-\(UUID().uuidString).ngv", isDirectory: true)
+        try Fixtures.prepareProjectPackage(at: package)
+        h.editor.projectURL = package
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: package)
+        }
+        let result = await h.runRaw("get_project_state")
+        #expect(result.isError)
+        #expect(ToolHarness.textOf(result).contains("Start Production in the app first"), "\(ToolHarness.textOf(result))")
+    }
+
+    @Test("get_project_state of a new production carries the state.json golden keys")
+    func newProductionState() async throws {
+        let (h, dataRoot, cleanup) = try scaffold()
         defer { try? FileManager.default.removeItem(at: cleanup) }
-
-        // init_project into a fresh home, then read its state.
-        let freshHome = cleanup.appendingPathComponent("fresh", isDirectory: true)
-        let initJSON = try await h.runOK("init_project", args: [
-            "home_dir": freshHome.path, "name": "basic-project",
-        ]) as? [String: Any]
-        #expect(initJSON?["created"] as? Bool == true)
-        #expect(initJSON?["project"] as? String == "basic-project")
-        let dataRoot = try #require(initJSON?["data_root"] as? String)
-
-        let state = try await h.runOK("get_project_state", args: ["project_dir": dataRoot]) as? [String: Any]
+        let state = try await h.runOK("get_project_state", args: ["project_dir": dataRoot.path]) as? [String: Any]
         // The committed golden's top-level keys (Tests/NexGenEngineTests/Goldens/basic-project/state.json).
         for key in ["project", "mode", "budget_eur", "budget_spent_eur", "budget_remaining_eur", "phases", "next_phase"] {
             #expect(state?[key] != nil, "state missing key \(key)")
         }
-        #expect(state?["project"] as? String == "basic-project")
-        #expect(state?["mode"] as? String == "beat")
+        #expect(state?["project"] as? String == "demo")
         #expect(state?["next_phase"] as? String == "project_init")
         let phases = try #require(state?["phases"] as? [[String: Any]])
         #expect(phases.first?["phase"] as? String == "project_init")
         #expect(phases.first?["state"] as? String == "pending")
     }
 
-    @Test("init_project on an existing project errors, not crashes")
-    func initTwiceErrors() async throws {
-        let (h, _, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let home = cleanup.appendingPathComponent("dupe", isDirectory: true)
-        _ = try await h.runOK("init_project", args: ["home_dir": home.path, "name": "x"])
-        let result = await h.runRaw("init_project", args: ["home_dir": home.path, "name": "x"])
-        #expect(result.isError)
-    }
-
-    @Test("init_project redirects an open saved package to its working copy")
-    func initProjectCannotBypassWorkingCopy() async throws {
-        let cleanup = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wf-init-working-\(UUID().uuidString)", isDirectory: true)
-        let savedHome = cleanup.appendingPathComponent("Project.ngv", isDirectory: true)
-        try Fixtures.prepareProjectPackage(at: savedHome)
-        let h = ToolHarness()
-        h.editor.projectURL = savedHome
-        defer {
-            h.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let liveHome = try #require(h.editor.workingRoot)
-
-        _ = try await h.runOK("init_project", args: [
-            "home_dir": savedHome.path,
-            "name": "working-project",
-        ])
-
-        #expect(FileManager.default.fileExists(
-            atPath: liveHome.appendingPathComponent("pipeline/project.yaml").path
-        ))
-        #expect(!FileManager.default.fileExists(
-            atPath: savedHome.appendingPathComponent("pipeline/project.yaml").path
-        ))
-    }
-
     // MARK: - list_phases / get_ui_contract
 
-    @Test("list_phases returns the ordered core pipeline")
-    func listPhases() async throws {
+    @Test("without an open project list_phases and get_ui_contract describe the current production phases")
+    func phasesWithoutProject() async throws {
         let h = ToolHarness()
-        let phases = try await h.runOK("list_phases") as? [Any]
-        #expect(phases?.first as? String == "project_init")
-        #expect(phases?.last as? String == "render")
-        #expect(phases?.count == coreGatePhases.count)
+        let phases = try #require(try await h.runOK("list_phases") as? [String])
+        #expect(phases == ["project_init", "brief", "production_design", "treatment", "script", "storyboard",
+            "shot_planning", "bible", "shotlist", "sanity", "frames", "render_review", "render"])
+        let contract = try #require(try await h.runOK("get_ui_contract") as? [String: Any])
+        #expect(contract["surfaces"] as? [String] == ["choice", "prose", "review"])
+        let surfaces = try #require(contract["phases"] as? [String: [String: Any]])
+        #expect(Set(surfaces.keys) == Set(phases))
+        #expect(surfaces["brief"]?["surface"] as? String == "prose")
+        #expect(surfaces["shot_planning"]?["surface"] as? String == "review")
     }
 
     @Test("list_phases folds in the active pack's phases at their declared placement")
@@ -963,17 +263,6 @@ struct WorkflowToolsTests {
         #expect(analysisIdx < briefIdx)
     }
 
-    @Test("get_ui_contract exposes surfaces and a per-phase entry")
-    func uiContract() async throws {
-        let h = ToolHarness()
-        let contract = try await h.runOK("get_ui_contract") as? [String: Any]
-        #expect(contract?["surfaces"] as? [String] == ["choice", "prose", "review"])
-        let phases = try #require(contract?["phases"] as? [String: Any])
-        let brief = try #require(phases["brief"] as? [String: Any])
-        #expect(brief["surface"] as? String == "prose")
-        #expect(brief["task_class"] as? String == "interpretation")
-    }
-
     // MARK: - approve_gate / set_gate_state / rewind round-trip
 
     @Test("approve_gate, set_gate_state, and rewind round-trip through gates.yaml")
@@ -983,7 +272,6 @@ struct WorkflowToolsTests {
             h.editor.releaseWorkingCopy()
             try? FileManager.default.removeItem(at: cleanup)
         }
-        try activateCore(dataRoot: savedRoot)
         let dataRoot = try h.openProject(dataRoot: savedRoot)
         let dir = dataRoot.path
 
@@ -1042,7 +330,6 @@ struct WorkflowToolsTests {
             h.editor.releaseWorkingCopy()
             try? FileManager.default.removeItem(at: cleanup)
         }
-        try activateCore(dataRoot: savedRoot)
         let dataRoot = try h.openProject(dataRoot: savedRoot)
         let dir = dataRoot.path
         let home = FrameInventory.projectHome(of: dataRoot)
@@ -1338,7 +625,6 @@ struct WorkflowToolsTests {
     func completedPipelineKeepsRewindAvailable() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
         defer { try? FileManager.default.removeItem(at: cleanup) }
-        try activateCore(dataRoot: dataRoot)
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
         for phase in ProductionWorkflowV2.corePhases {
@@ -1363,7 +649,6 @@ struct WorkflowToolsTests {
     func nativeEditLockIsBusyNotFailed() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
         defer { try? FileManager.default.removeItem(at: cleanup) }
-        try activateCore(dataRoot: dataRoot)
         let coordinator = h.editor.pipelinePhaseRunCoordinator, home = FrameInventory.projectHome(of: dataRoot)
         let id = try #require(coordinator.beginMutation(projectRoot: dataRoot, label: "Edit Shot Planning"))
         let busy = await NativeGateWriter.controlReadiness(projectDir: home, phase: nil, declaredPack: nil, declaredProductionContract: .current,
@@ -1525,7 +810,7 @@ struct WorkflowToolsTests {
             let styleURL = dataRoot.appendingPathComponent("import/western.png")
             try FullflowAcceptanceFixture.writeReference(to: styleURL)
             let styleBytes = try Data(contentsOf: styleURL)
-            let stylePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "production_design/refs", leaf: "western.png", dataRoot: dataRoot)
+            let stylePath = try ProductionOutputNamespace.outputPath(area: "production_design/refs", leaf: "western.png", dataRoot: dataRoot)
             _ = try await h.runOK("copy_project_file", args: [
                 "project_dir": dataRoot.path,
                 "from": "import/western.png",
@@ -1546,8 +831,8 @@ struct WorkflowToolsTests {
         let cleanup = context.packageURL.deletingLastPathComponent().appendingPathComponent("copy-escape-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: cleanup) }
         let importDir = dataRoot.appendingPathComponent("import/characters/mouse", isDirectory: true)
-        let mousePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/front.png", dataRoot: dataRoot)
-        let variantPath = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse-red/front.png", dataRoot: dataRoot)
+        let mousePath = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/front.png", dataRoot: dataRoot)
+        let variantPath = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse-red/front.png", dataRoot: dataRoot)
 
         let confirmationURL = dataRoot.appendingPathComponent(
             PipelineLayout.confirmedIdentityAssetsFile
@@ -1654,7 +939,7 @@ struct WorkflowToolsTests {
         ])
         #expect(canonicalArtifact.isError == true)
 
-        let canonicalSourceDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/gates.png", dataRoot: dataRoot)
+        let canonicalSourceDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/gates.png", dataRoot: dataRoot)
         let gatesBeforeCanonicalSource = try Data(contentsOf: dataRoot.appendingPathComponent(PipelineLayout.gatesFile))
         let canonicalSource = await h.runRaw("copy_project_file", args: [
             "project_dir": dataRoot.path,
@@ -1669,7 +954,7 @@ struct WorkflowToolsTests {
         // A symlink escaping the project is refused too.
         let outside = cleanup.appendingPathComponent("outside", isDirectory: true)
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-        let symlinkDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "link/stolen.png", dataRoot: dataRoot)
+        let symlinkDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "link/stolen.png", dataRoot: dataRoot)
         try FileManager.default.createSymbolicLink(
             at: dataRoot.appendingPathComponent(symlinkDestination).deletingLastPathComponent(),
             withDestinationURL: outside
@@ -1681,70 +966,6 @@ struct WorkflowToolsTests {
         ])
         #expect(symlinkEscape.isError == true)
         #expect(!FileManager.default.fileExists(atPath: outside.appendingPathComponent("stolen.png").path))
-    }
-
-    @Test("recover_confirmed_identity_provenance performs explicit audited recovery")
-    func confirmedIdentityProvenanceRecoveryTool() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try activatePack("musicvideo", dataRoot: dataRoot)
-        let sourcePath = "import/characters/mouse/face.png"
-        let targetPath = "bible/refs/mouse/face.png"
-        for path in [sourcePath, targetPath] {
-            let url = dataRoot.appendingPathComponent(path)
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try Data("confirmed".utf8).write(to: url)
-        }
-        try ConfirmedIdentityAssetStoreV1.recordIntake(
-            role: .character,
-            identityName: "Mouse",
-            identitySlug: "mouse",
-            paths: [sourcePath],
-            dataRoot: dataRoot,
-            confirmedAt: "2026-09-21T00:00:00Z"
-        )
-        var mixed = try ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot)
-        let source = try #require(mixed.entries[sourcePath])
-        let idData = Data(
-            "\(source.id)\n\(targetPath)\n\(source.sha256)".utf8
-        )
-        mixed.entries[targetPath] = ConfirmedIdentityAssetV1(
-            id: "confirmed-identity-\(FileDigest.sha256(of: idData))",
-            role: source.role,
-            identityName: source.identityName,
-            identitySlug: source.identitySlug,
-            path: targetPath,
-            sha256: source.sha256,
-            originalPath: source.path,
-            originalSHA256: source.originalSHA256,
-            confirmedAt: source.confirmedAt
-        )
-        try JSONArtifactStore(dataRoot: dataRoot).save(
-            mixed,
-            to: PipelineLayout.confirmedIdentityAssetsFile
-        )
-        let gatesURL = PipelineLayout.url(PipelineLayout.gatesFile, in: dataRoot)
-        let gatesBefore = try Data(contentsOf: gatesURL)
-
-        let result = try #require(try await h.runOK(
-            "recover_confirmed_identity_provenance",
-            args: ["project_dir": dataRoot.path]
-        ) as? [String: Any])
-
-        #expect(result["recovered_targets"] as? [String] == [targetPath])
-        #expect(result["discarded_non_bible_targets"] as? [String] == [])
-        #expect(result["discarded_stale_targets"] as? [String] == [])
-        #expect(result["gates_changed"] as? Bool == false)
-        #expect(try Data(contentsOf: gatesURL) == gatesBefore)
-        #expect(try ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot)
-            .entries[targetPath] == nil)
-        #expect(try ConfirmedIdentityAssetStoreV1.currentEntry(
-            targetPath,
-            dataRoot: dataRoot
-        ) != nil)
     }
 
     @Test("Production V2 stages generated and confirmed identity lighting anchors in the output folder")
@@ -1763,7 +984,7 @@ struct WorkflowToolsTests {
             let generated = try #require(try await h.runOK("copy_project_file", args: anchorArgs) as? [String: Any])
             let generatedPath = try #require(generated["to"] as? String)
             #expect(generatedPath.hasSuffix("/lighting_anchor.png"))
-            #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(generatedPath, area: "production_design/lighting", dataRoot: dataRoot))
+            #expect(ProductionOutputNamespace.isNamespacedOutput(generatedPath, area: "production_design/lighting", dataRoot: dataRoot))
             #expect(generated["generated_provenance"] as? Bool == true)
             #expect(try Data(contentsOf: dataRoot.appendingPathComponent(generatedPath)) == Data(contentsOf: generatedURL))
             #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/lighting_anchor.png").path))
@@ -1783,7 +1004,7 @@ struct WorkflowToolsTests {
             ]) as? [String: Any])
             let identityPath = try #require(identity["to"] as? String)
             #expect(identityPath.hasSuffix("/harbor.png"))
-            #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(identityPath, area: "production_design/lighting", dataRoot: dataRoot))
+            #expect(ProductionOutputNamespace.isNamespacedOutput(identityPath, area: "production_design/lighting", dataRoot: dataRoot))
             #expect(identity["identity_look_reference_provenance"] as? Bool == true)
             #expect(identity["confirmed_identity_provenance"] as? Bool == false)
             let proof = try PipelineAssetProofDocument.load(dataRoot: dataRoot, scope: "production_design")
@@ -1809,7 +1030,7 @@ struct WorkflowToolsTests {
         let dataRoot = context.dataRoot
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         var design = try store.load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
-        #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(design.lightingAnchor, area: "production_design/lighting", dataRoot: dataRoot))
+        #expect(ProductionOutputNamespace.isNamespacedOutput(design.lightingAnchor, area: "production_design/lighting", dataRoot: dataRoot))
         #expect(try store.load(Gates.self, at: PipelineLayout.gatesFile).gates["production_design"]?.approved == true)
         try MusicvideoProductionGateV2.requireCurrent(phase: "production_design", dataRoot: dataRoot)
 
@@ -1822,41 +1043,6 @@ struct WorkflowToolsTests {
                 try MusicvideoProductionGateV2.requireCurrent(phase: "production_design", dataRoot: dataRoot)
             }
         }
-    }
-
-    @Test("Only Music Video versions with the output-folder gate take a namespaced lighting anchor")
-    func namespacedLightingAnchorNeedsCurrentGate() {
-        func key(_ packID: String?, _ version: String?, _ contract: String) -> HostWorkflowKey {
-            HostWorkflowKey(packID: packID, packVersion: version, projectSchema: "musicvideo/3.0.0",
-                manifestSchema: "test", contractID: contract, engineContract: EngineContract.current)
-        }
-        #expect(!key("musicvideo", "0.7.2", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
-        #expect(key("musicvideo", "0.7.3", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
-        #expect(key("musicvideo", "0.8.0", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
-        #expect(key(nil, nil, "core.production.v2").acceptsNamespacedLightingAnchor)
-        #expect(!key("musicvideo", "0.7.3", "musicvideo.pipeline.v1").acceptsNamespacedLightingAnchor)
-        #expect(!key("fixture-fiction", "9.0.0", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
-    }
-
-    @Test("Outside production V2 the lighting anchor keeps its fixed path")
-    func lightingAnchorKeepsFixedPathOutsideV2() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let generated = FrameInventory.projectHome(of: dataRoot).appendingPathComponent("generated-anchor.png")
-        try addGeneratedImage("generated-anchor", at: generated, to: h)
-        let copy = try #require(try await h.runOK("copy_project_file", args: [
-            "project_dir": dataRoot.path, "media": "generated-anchor", "to": "production_design/lighting_anchor.png",
-        ]) as? [String: Any])
-        #expect(copy["to"] as? String == "production_design/lighting_anchor.png")
-        #expect(try Data(contentsOf: dataRoot.appendingPathComponent("production_design/lighting_anchor.png")) == Data(contentsOf: generated))
-        let area = await h.runRaw("copy_project_file", args: [
-            "project_dir": dataRoot.path, "media": "generated-anchor", "to": "production_design/lighting/anchor.png",
-        ])
-        #expect(area.isError)
-        #expect(ToolHarness.textOf(area).contains("writes only Production Design or Bible image assets"))
-        #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/lighting/anchor.png").path))
-        #expect(MusicvideoGateChecks.isProductionDesignLightingAnchorPath("production_design/lighting_anchor.png", dataRoot: dataRoot))
-        #expect(!MusicvideoGateChecks.isProductionDesignLightingAnchorPath("production_design/lighting/anchor.png", dataRoot: dataRoot))
     }
 
     @Test("copy_project_file cannot stage assets across phase boundaries")
@@ -1913,16 +1099,15 @@ struct WorkflowToolsTests {
         let upload = imports.appendingPathComponent("ordinary.png")
         let uploadBytes = Data("ordinary uploaded image".utf8)
         try uploadBytes.write(to: upload)
-        _ = try await h.runOK("copy_project_file", args: [
-            "project_dir": dataRoot.path, "from": "import/ordinary.png", "to": "bible/refs/upload.png",
-        ])
-        #expect(try Data(contentsOf: dataRoot.appendingPathComponent("bible/refs/upload.png")) == uploadBytes)
+        func copied(_ source: [String: Any], to destination: String) async throws -> Data {
+            let args = source.merging(["project_dir": dataRoot.path, "to": destination]) { $1 }
+            let result = try await h.runOK("copy_project_file", args: args) as? [String: Any]
+            return try Data(contentsOf: dataRoot.appendingPathComponent(try #require(result?["to"] as? String)))
+        }
+        #expect(try await copied(["from": "import/ordinary.png"], to: "bible/refs/upload.png") == uploadBytes)
         let generated = FrameInventory.projectHome(of: dataRoot).appendingPathComponent("ordinary-generated.png")
         try addGeneratedImage("ordinary-generated", at: generated, to: h)
-        _ = try await h.runOK("copy_project_file", args: [
-            "project_dir": dataRoot.path, "media": "ordinary-generated", "to": "production_design/refs/generated.png",
-        ])
-        #expect(try Data(contentsOf: dataRoot.appendingPathComponent("production_design/refs/generated.png")) == Data(contentsOf: generated))
+        #expect(try await copied(["media": "ordinary-generated"], to: "production_design/refs/generated.png") == Data(contentsOf: generated))
         let nativeDirectory = imports.appendingPathComponent("filmflow/snapshot/images")
         try FileManager.default.createDirectory(at: nativeDirectory, withIntermediateDirectories: true)
         let nativeSource = nativeDirectory.appendingPathComponent("host.png")
@@ -1958,8 +1143,8 @@ struct WorkflowToolsTests {
         try await ProductionPlanningAcceptanceFixture.approve("shot_planning", in: context)
         let h = ToolHarness(editor: context.editor, executor: context.executor)
         let dataRoot = context.dataRoot
-        let confirmedDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/confirmed.png", dataRoot: dataRoot)
-        let generatedDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/generated.png", dataRoot: dataRoot)
+        let confirmedDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/confirmed.png", dataRoot: dataRoot)
+        let generatedDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/generated.png", dataRoot: dataRoot)
         let confirmedPath = "import/characters/mouse/front.png"
         let confirmedURL = dataRoot.appendingPathComponent(confirmedPath)
         try FileManager.default.createDirectory(
@@ -2026,7 +1211,7 @@ struct WorkflowToolsTests {
     }
 
     private func outputNamespaceID(dataRoot: URL) throws -> String {
-        let url = dataRoot.appendingPathComponent(ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)
+        let url = dataRoot.appendingPathComponent(ProductionOutputNamespace.relativePath)
         let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         return try #require(object["id"] as? String)
     }
@@ -2216,7 +1401,8 @@ struct WorkflowToolsTests {
         #expect(try Data(contentsOf: gatesURL) == gatesBefore)
 
         let mismatchedSettings = try JSONSerialization.data(
-            withJSONObject: ["activePlugin": "other"]
+            withJSONObject: ["activePlugin": "other", "activePluginVersion": "1.0.0",
+                             "activePluginProjectSchema": "other/1.0.0"]
         )
         try mismatchedSettings.write(
             to: workingHome.appendingPathComponent("ngv.json"),
@@ -2349,6 +1535,7 @@ struct WorkflowToolsTests {
             version: "1.0.0",
             projectSchema: "\(pack)/1.0.0"
         ))
+        try ProjectPluginSettings.setProductionContract(nil, projectURL: package)
         try ProjectPluginSettings.setActivePlugin(binding, projectURL: package)
         try Fixtures.prepareProjectPackage(at: package)
         h.editor.projectURL = package
@@ -2757,65 +1944,6 @@ struct WorkflowToolsTests {
         #expect(ProjectActivityView.costLabel(entry: unpriced, outcome: outcome()) == "Cost unknown")
     }
 
-    @Test("storyboard writer rejects declared direction-only set anchors")
-    func storyboardWriterRejectsDirectionOnlySetAnchors() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let steps: [[String: Any]] = (1...4).map { index in
-            var blocking: [[String: Any]] = []
-            if index == 1 {
-                blocking = [[
-                    "character_ref": "performer",
-                    "position": "left third",
-                    "pose": "standing",
-                    "gaze": "toward camera",
-                    "relation_to_set": "beside the screen edge",
-                    "set_anchor": "screen-left edge",
-                ]]
-            }
-            return [
-                "id": "intro.\(String(format: "%02d", index))",
-                "function": "story",
-                "source_mode": "generated",
-                "subject": "The performer waits.",
-                "camera": "Wide static frame.",
-                "setting_hint": "yard",
-                "location_view_request": "wide",
-                "character_view_request": [],
-                "prop_request": [],
-                "framing": "wide",
-                "visible_zones": ["screen-left edge"],
-                "zone_introduces": index == 1 ? ["screen-left edge"] : [],
-                "camera_setup": [
-                    "height": "eye_level",
-                    "angle": "frontal",
-                    "lens_hint": "wide",
-                ],
-                "character_blocking": blocking,
-            ]
-        }
-
-        let result = await h.runRaw("write_storyboard", args: [
-            "project_dir": dataRoot.path,
-            "origin": "agent_proposal",
-            "summary_oneline": "The performer waits.",
-            "planned_location_ids": ["yard"],
-            "sections": [[
-                "id": "intro",
-                "label": "intro",
-                "time_start": 0,
-                "time_end": 12,
-                "energy": "low",
-                "function": "aufbau",
-                "steps": steps,
-            ]],
-        ])
-
-        #expect(result.isError)
-        #expect(ToolHarness.textOf(result).contains("concrete set_anchor"))
-        #expect(try StoryboardStore.load(dataRoot: dataRoot, version: .current) == nil)
-    }
-
     @Test("typed planning writers persist current canonical artifacts")
     func typedPlanningWritersPersistArtifacts() async throws {
         let project = try await prepareReferenceShotlistProject(timedActionBeats: [.init(timeSeconds: 0, action: "The shape settles")])
@@ -2859,421 +1987,6 @@ struct WorkflowToolsTests {
         #expect(saved.findings.map(\.code) == report.findings.map(\.code.rawValue))
     }
 
-    @Test("legacy typed planning writers preserve DTO validation and artifact contents")
-    func legacyTypedPlanningWritersPersistArtifacts() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-
-        _ = try writeMeasuredAnalysis(dataRoot: dataRoot, readableTrack: true)
-        try YAMLArtifactStore(dataRoot: dataRoot).save(
-            try Brief(
-                project: "demo",
-                generated: "2026-07-26T00:00:00Z",
-                mission: .demo,
-                targetPlatform: "YouTube",
-                aspectRatio: .landscape16x9,
-                projectMode: "section",
-                budgetEur: 50,
-                conceptType: .narrative,
-                visualMedium: .animation2d,
-                visualMediumNotes: "restrained hand-drawn animation",
-                figures: .none,
-                lyricsIntegration: .metaphorical
-            ),
-            to: PipelineLayout.briefFile
-        )
-        try recordAnalysisLineage(dataRoot: dataRoot)
-        try recordLegacyLineage("brief", dataRoot: dataRoot)
-
-        _ = try await h.runOK("write_production_design", args: [
-            "project_dir": dataRoot.path,
-            "visual_medium": "2d_animation",
-            "refs": [],
-            "color_script": [[
-                "section": "intro",
-                "description": "Muted blue dawn.",
-            ]],
-        ])
-        let design = try YAMLArtifactStore(dataRoot: dataRoot).load(
-            ProductionDesign.self,
-            at: "production_design/production_design.yaml"
-        )
-        #expect(design.project == "demo")
-        #expect(design.colorScript["intro"] == "Muted blue dawn.")
-        try recordLegacyLineage("production_design", dataRoot: dataRoot)
-
-        _ = try await h.runOK("write_treatment", args: [
-            "project_dir": dataRoot.path,
-            "origin": "agent_proposal",
-            "summary_oneline": "A quiet dawn begins the film.",
-            "body_markdown": "The empty yard holds until the performer arrives.",
-            "causality_plan": [
-                "mode": "narrative", "applicationReason": "A single establishing beat opens this section.",
-                "beats": [["id": "arrival", "sceneID": "yard", "excerpt": "The empty yard holds until the performer arrives.", "elementIDs": []]],
-                "chronology": ["arrival"], "edges": [], "elements": [], "stateChanges": [], "unresolvedDecisions": [],
-                "changeReview": [
-                    "reviewer": "test director", "upstreamCause": "The approved brief calls for a quiet opening.",
-                    "downstreamConsequence": "The yard establishes the later performance space.", "affectedBeatIDs": ["arrival"],
-                    "checks": StoryCausalityDraftV1.ReviewQuestion.allCases.map {
-                        ["question": $0.rawValue, "verdict": "notApplicable", "explanation": "This initial single-beat section contains no subplot or revision dependency."]
-                    },
-                ],
-            ],
-        ])
-        let treatment = try TreatmentStore.load(dataRoot: dataRoot)
-        #expect(treatment.meta.project == "demo")
-        #expect(treatment.meta.version == 1)
-        try recordLegacyLineage("treatment", dataRoot: dataRoot)
-
-        let storyboardSections: [[String: Any]] = [("intro", 0, 4), ("verse", 4, 12)].map { section, start, end in
-            let steps: [[String: Any]] = (1...4).map { index in
-                [
-                    "id": "\(section).\(String(format: "%02d", index))",
-                    "function": index == 1 ? "transition" : "story",
-                    "source_mode": "generated",
-                    "subject": "The empty yard waits before sunrise.",
-                    "camera": "Wide static frame.",
-                    "setting_hint": "yard",
-                    "location_view_request": "wide",
-                    "character_view_request": [],
-                    "prop_request": [],
-                    "framing": "wide",
-                    "visible_zones": ["yard_main"],
-                    "zone_introduces": index == 1 ? ["yard_main"] : [],
-                    "camera_setup": [
-                        "height": "eye_level",
-                        "angle": "frontal",
-                        "lens_hint": "wide",
-                    ],
-                    "character_blocking": [],
-                ]
-            }
-            return ["id": section, "label": section, "time_start": start, "time_end": end,
-                "energy": "low", "function": "aufbau", "steps": steps]
-        }
-        let storyboardSteps = storyboardSections.flatMap { $0["steps"] as? [[String: Any]] ?? [] }
-        var proposal: [String: Any] = [
-            "project_dir": dataRoot.path,
-            "origin": "agent_proposal",
-            "summary_oneline": "The yard wakes.",
-            "planned_location_ids": ["yard"],
-            "causality_bindings": storyboardSteps.map { ["stepID": $0["id"]!, "beatIDs": ["arrival"], "reason": "Coverage of the approved arrival beat."] },
-            "sections": storyboardSections,
-        ]
-        proposal["planned_location_ids"] = ["main_street"]
-        let unresolved = await h.runRaw("write_storyboard", args: proposal)
-        #expect(unresolved.isError)
-        #expect(ToolHarness.textOf(unresolved).contains("intro.01"))
-        #expect(try StoryboardStore.load(dataRoot: dataRoot) == nil)
-        proposal["planned_location_ids"] = ["yard"]
-        _ = try await h.runOK("write_storyboard", args: proposal)
-        #expect(try StoryboardLocationPlan.read(dataRoot: dataRoot)?.ids == ["yard"])
-        let storyboard = try #require(
-            try StoryboardStore.load(
-                dataRoot: dataRoot,
-                version: .current
-            )
-        )
-        #expect(storyboard.sections.first?.steps.first?.framing == "wide")
-        try recordLegacyLineage("storyboard", dataRoot: dataRoot)
-
-        let anchor = dataRoot.appendingPathComponent("bible/yard-wide.png")
-        try FileManager.default.createDirectory(
-            at: anchor.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try FullflowAcceptanceFixture.writeReference(to: anchor)
-        try savePipelineAssetProof(
-            PipelineAssetProof(
-                project: "demo",
-                scope: "bible",
-                entries: [
-                    "bible/yard-wide.png": PipelineAssetProofEntry(
-                        path: "bible/yard-wide.png",
-                        sha256: try FileDigest.sha256(of: anchor),
-                        providerPrompt: "Compiled provider prompt",
-                        generationModel: "image-model",
-                        sourceMediaId: "yard-wide"
-                    ),
-                ]
-            ),
-            dataRoot: dataRoot
-        )
-        try ImageVerdictFixture.saveMatches(path: "bible/yard-wide.png",
-            subjects: [.init(kind: .location, entityID: "yard", name: "Schoolyard", view: "wide")], dataRoot: dataRoot)
-        let location: [String: Any] = [
-            "id": "yard",
-            "name": "Schoolyard",
-            "visual_prompt": "A quiet hand-drawn schoolyard at blue hour.",
-            "attributes": [],
-            "reference_images": [],
-            "sheets": [["view": "wide", "path": "bible/yard-wide.png"]],
-            "view_purpose": [["view": "wide", "purpose": "establishing"]],
-            "floorplan": "",
-            "zones": [[
-                "id": "yard_main",
-                "description": "Main yard",
-                "status": "clean",
-                "bible_assets": ["bible/yard-wide.png"],
-            ]],
-            "scene3d": [
-                "panorama": "",
-                "provider": "",
-                "povs": [],
-            ],
-        ]
-        _ = try await h.runOK("write_bible", args: [
-            "project_dir": dataRoot.path,
-            "look": ["style": "restrained hand-drawn animation"],
-            "characters": [],
-            "ensembles": [],
-            "props": [],
-            "locations": [location],
-        ])
-        let bible = try #require(try loadBible(dataRoot: dataRoot))
-        #expect(bible.locations.first?.sheets["wide"] == "bible/yard-wide.png")
-        try recordLegacyLineage("bible", dataRoot: dataRoot)
-
-        let shot: [String: Any] = [
-            "id": "s001",
-            "section": "intro",
-            "time_start": 0,
-            "time_end": 12,
-            "duration_s": 12,
-            "type": "performance",
-            "source_mode": "generated",
-            "description": "The performer enters the yard.",
-            "visual_prompt": "At t=0 the empty hand-drawn yard waits in a wide blue-hour frame.",
-            "mood": "restrained",
-            "character_refs": [],
-            "character_views": [],
-            "keyframe_strategy": "start",
-            "visible_zones": ["yard_main"],
-            "zone_introduces": [],
-            "character_blocking": [],
-            "prop_refs": [],
-            "prop_views": [],
-            "redo": false,
-            "scene_video_provider": "fal",
-            "seedance_input_mode": "keyframe",
-            "reference_image_refs": [],
-            "chain_with_previous_end": false,
-            "transition_in": "hard_cut",
-            "transition_out": "hard_cut",
-            "production_plan": [
-                "primary_action": "The performer enters the yard.",
-                "camera_movement": "static",
-                "narrative_beat": "establish",
-                "renderability": "green",
-                "risks": [],
-                "continuity_locks": [],
-                "blocking_anchors": [],
-            ],
-        ]
-        var generatedExecution = generatedExecutionShotInput()
-        generatedExecution["storyboard_step_ids"] = storyboardSteps.compactMap { $0["id"] as? String }
-        func rejectedShotlist(_ arguments: [String: Any], expectedVersion: Int? = nil) async throws -> ToolResult {
-            h.executor.resetPipelineRepairAttempts()
-            let result = await h.runRaw("write_shotlist", args: arguments)
-            try #require(result.isError, "\(ToolHarness.textOf(result))")
-            try #require(latestShotlistVersion(dataRoot: dataRoot) == expectedVersion)
-            return result
-        }
-        var missingPlanShot = shot
-        missingPlanShot.removeValue(forKey: "production_plan")
-        let missingPlan = try await rejectedShotlist([
-            "project_dir": dataRoot.path,
-            "shots": [missingPlanShot],
-            "execution_shots": [generatedExecution],
-        ])
-        #expect(missingPlan.isError)
-        #expect(ToolHarness.textOf(missingPlan).contains("production_plan"))
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-
-        var oversizedShot = shot
-        var oversizedPlan = try #require(
-            oversizedShot["production_plan"] as? [String: Any]
-        )
-        oversizedPlan["primary_action"] = String(
-            repeating: "x",
-            count: ShotProductionPlan.singleDirectiveMaximumLength + 1
-        )
-        oversizedShot["production_plan"] = oversizedPlan
-        let oversized = try await rejectedShotlist([
-            "project_dir": dataRoot.path,
-            "shots": [oversizedShot],
-            "execution_shots": [generatedExecution],
-        ])
-        #expect(oversized.isError)
-        #expect(
-            ToolHarness.textOf(oversized).contains(
-                "expected at most \(ShotProductionPlan.singleDirectiveMaximumLength) character(s)"
-            )
-        )
-
-        var unanchoredShot = shot
-        unanchoredShot["character_refs"] = ["performer"]
-        unanchoredShot["character_blocking"] = [[
-            "character_ref": "performer",
-            "position": "near the doorway",
-            "pose": "standing",
-            "gaze": "toward the yard",
-            "relation_to_set": "beside the doorway",
-        ]]
-        var unanchoredPlan = try #require(unanchoredShot["production_plan"] as? [String: Any])
-        unanchoredPlan["blocking_anchors"] = [[
-            "character_ref": "performer",
-            "set_anchor": "   ",
-        ]]
-        unanchoredShot["production_plan"] = unanchoredPlan
-        let unanchored = try await rejectedShotlist([
-            "project_dir": dataRoot.path,
-            "shots": [unanchoredShot],
-            "execution_shots": [generatedExecution],
-        ])
-        #expect(unanchored.isError)
-        #expect(ToolHarness.textOf(unanchored).contains("production_plan.blocking_anchors[0].set_anchor: expected pattern"))
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-
-        var directionOnlyShot = unanchoredShot
-        directionOnlyShot["character_blocking"] = [[
-            "character_ref": "performer",
-            "position": "near the doorway",
-            "pose": "standing",
-            "gaze": "toward the yard",
-            "relation_to_set": "beside the doorway",
-        ]]
-        var directionOnlyPlan = try #require(
-            directionOnlyShot["production_plan"] as? [String: Any]
-        )
-        directionOnlyPlan["blocking_anchors"] = [[
-            "character_ref": "performer",
-            "set_anchor": "screen-right",
-        ]]
-        directionOnlyShot["production_plan"] = directionOnlyPlan
-        let directionOnly = try await rejectedShotlist([
-            "project_dir": dataRoot.path,
-            "shots": [directionOnlyShot],
-            "execution_shots": [generatedExecution],
-        ])
-        #expect(directionOnly.isError)
-        #expect(ToolHarness.textOf(directionOnly).contains("production_plan.blocking_anchors[0].set_anchor: expected pattern"))
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-
-        var missingRelationShot = unanchoredShot
-        missingRelationShot["character_blocking"] = [[
-            "character_ref": "performer",
-            "position": "near the doorway",
-            "pose": "standing",
-            "gaze": "toward the yard",
-            "relation_to_set": "",
-        ]]
-        var missingRelationPlan = try #require(
-            missingRelationShot["production_plan"] as? [String: Any]
-        )
-        missingRelationPlan["blocking_anchors"] = [[
-            "character_ref": "performer",
-            "set_anchor": "hall doorway",
-        ]]
-        missingRelationShot["production_plan"] = missingRelationPlan
-        let missingRelation = try await rejectedShotlist([
-            "project_dir": dataRoot.path,
-            "shots": [missingRelationShot],
-            "execution_shots": [generatedExecution],
-        ])
-        #expect(missingRelation.isError)
-        #expect(ToolHarness.textOf(missingRelation).contains("expected at least 1 character"))
-
-        h.executor.resetPipelineRepairAttempts()
-        _ = try await h.runOK("write_shotlist", args: [
-            "project_dir": dataRoot.path,
-            "shots": [shot],
-            "execution_shots": [generatedExecution],
-        ])
-        let shotlist = try #require(try loadShotlist(dataRoot: dataRoot))
-        #expect(shotlist.project == "demo")
-        #expect(shotlist.song.bpm == 120)
-        #expect(shotlist.shots.map(\.id) == ["s001"])
-
-        var importedShot = shot
-        importedShot["source_mode"] = "imported"
-        importedShot["keyframe_strategy"] = "none"
-        let importedWithPlan = try await rejectedShotlist([
-            "project_dir": dataRoot.path,
-            "shots": [importedShot],
-            "execution_shots": [importedExecutionShotInput()],
-        ], expectedVersion: 1)
-        #expect(importedWithPlan.isError)
-        #expect(ToolHarness.textOf(importedWithPlan).contains("production_plan"))
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == 1)
-
-        importedShot.removeValue(forKey: "production_plan")
-        var importedExecution = importedExecutionShotInput()
-        importedExecution["storyboard_step_ids"] = storyboardSteps.compactMap { $0["id"] as? String }
-        h.executor.resetPipelineRepairAttempts()
-        _ = try await h.runOK("write_shotlist", args: [
-            "project_dir": dataRoot.path,
-            "shots": [importedShot],
-            "execution_shots": [importedExecution],
-        ])
-        let importedShotlist = try #require(try loadShotlist(dataRoot: dataRoot))
-        #expect(importedShotlist.shots.first?.sourceMode == .imported)
-        #expect(importedShotlist.shots.first?.productionPlan == nil)
-    }
-
-    @Test("bound production profiles reject missing narrative beats and false set anchors",
-        arguments: ["missing_beat", "direction_anchor", "undeclared_anchor"])
-    func boundProductionProfilesRejectInvalidShotPlans(_ defect: String) throws {
-        let (_, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let binding = try activatePack("musicvideo", dataRoot: dataRoot)
-        let brief = try Brief(project: "demo", generated: "2026-07-26T00:00:00Z", mission: .demo,
-            targetPlatform: "YouTube", aspectRatio: .landscape16x9, projectMode: "section", budgetEur: 50,
-            conceptType: .narrative, visualMedium: .animation2d,
-            visualMediumNotes: "restrained hand-drawn animation", figures: .none, lyricsIntegration: .metaphorical)
-        try YAMLArtifactStore(dataRoot: dataRoot).save(brief, to: PipelineLayout.briefFile)
-        #expect(PackCatalog.registry(activePack: binding.id).activeProductionProfileIDs(
-            metadata: ["concept_type": brief.conceptType.rawValue]) == [.generativeFilm, .narrativeStorytelling])
-
-        let plan = try ShotProductionPlan(primaryAction: "The performer enters the yard.",
-            cameraMovement: .static, narrativeBeat: .establish, renderability: .green,
-            blockingAnchors: [.init(characterRef: "performer", setAnchor: "yard_main")])
-        var shotlist = try minimalShotlist(productionPlan: plan)
-        shotlist.shots[0].characterRefs = ["performer"]
-        shotlist.shots[0].visibleZones = ["yard_main"]
-        shotlist.shots[0].characterBlocking = [try CharacterBlocking(characterRef: "performer",
-            position: "near the doorway", pose: "standing", gaze: "toward the yard", relationToSet: "beside the doorway")]
-        try PipelineShotlistWriter.validate(shotlist, dataRoot: dataRoot,
-            declaredPack: binding.id, declaredBinding: binding, declaredProductionContract: nil)
-
-        var invalid = shotlist
-        let expected: String
-        switch defect {
-        case "missing_beat":
-            invalid.shots[0].productionPlan?.narrativeBeat = nil
-            expected = "narrative_beat"
-        case "direction_anchor":
-            invalid.shots[0].visibleZones = ["screen-left edge"]
-            invalid.shots[0].productionPlan?.blockingAnchors[0].setAnchor = "screen-left edge"
-            expected = "prop_refs or visible_zones"
-        case "undeclared_anchor":
-            invalid.shots[0].productionPlan?.blockingAnchors[0].setAnchor = "unlisted_archway"
-            expected = "prop_refs or visible_zones"
-        default:
-            Issue.record("Unknown production-profile defect: \(defect).")
-            return
-        }
-        do {
-            try PipelineShotlistWriter.validate(invalid, dataRoot: dataRoot,
-                declaredPack: binding.id, declaredBinding: binding, declaredProductionContract: nil)
-            Issue.record("Expected the active production profile to reject \(defect).")
-        } catch let error as ToolError {
-            #expect(error.localizedDescription.contains(expected), "\(error.localizedDescription)")
-        }
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-        #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(PipelineLayout.executionPlanFile).path))
-    }
-
     private struct PublishedReferenceRoute {
         let offeringID: String
         let semanticJobID: String
@@ -3283,30 +1996,7 @@ struct WorkflowToolsTests {
         let resolution: VideoResolution
     }
 
-    private struct ReferenceShotlistProject {
-        let harness: ToolHarness
-        let dataRoot: URL
-        let cleanup: URL
-        let binding: ProjectPackBinding?
-        let activation: ProviderActivation
-        let candidates: ProductionRouteCandidateProvider
-        let route: PublishedReferenceRoute
-    }
-
-    /// Bible entity id → (image sheet view, project path).
-    private static let referenceSheets: [String: (view: String, path: String)] = [
-        "mouse": ("front", "bible/mouse-front.png"),
-        "street": ("wide", "bible/street-wide.png"),
-        "cheese": ("hero", "bible/cheese-hero.png"),
-    ]
-
-    private static let referenceShots: [(id: String, steps: [String], entities: [String])] = [
-        ("s001", ["intro.01", "intro.02"], ["mouse", "street"]),
-        ("s002", ["intro.03"], ["street", "cheese"]),
-        ("s003", ["intro.04"], ["mouse", "cheese", "street"]),
-    ]
-
-    /// Contract anchor plus a published route that takes three anchors in a 4 s 16:9 shot.
+    /// Contract anchor plus a published route that takes one image anchor in a 16:9 shot of the given length.
     private func publishedReferenceRoute(
         _ harness: ToolHarness,
         dataRoot: URL,
@@ -3325,7 +2015,6 @@ struct WorkflowToolsTests {
         let modelsObject = try await harness.runOK("list_models")
         let models = try #require(modelsObject as? [String: Any])
         let routes = try #require(models["production_routes"] as? [[String: Any]])
-        let anchorsPerShot = Self.referenceShots.map { $0.entities.count }.max() ?? 0
         let reservedModes: Set<String> = ["edit", "video-edit", "extend", "video-extend"]
         var choices: [(offeringID: String, mode: String, resolution: VideoResolution)] = []
         for route in routes {
@@ -3363,8 +2052,8 @@ struct WorkflowToolsTests {
                       .first(where: strings(CapabilityFieldIDV1.resolutions).contains)
                       .flatMap(VideoResolution.init(rawValue:)),
                   integer(CapabilityFieldIDV1.visibleCharacters) >= 1,
-                  integer(CapabilityFieldIDV1.referenceImages) >= anchorsPerShot,
-                  integer(CapabilityFieldIDV1.totalReferences) >= anchorsPerShot,
+                  integer(CapabilityFieldIDV1.referenceImages) >= 1,
+                  integer(CapabilityFieldIDV1.totalReferences) >= 1,
                   fitsDuration else {
                 continue
             }
@@ -3372,7 +2061,7 @@ struct WorkflowToolsTests {
         }
         let choice = try #require(
             choices.sorted { $0.offeringID < $1.offeringID }.first,
-            "No published route takes \(anchorsPerShot) image anchors in a \(durationSeconds) s 16:9 shot."
+            "No published route takes an image anchor in a \(durationSeconds) s 16:9 shot."
         )
         return PublishedReferenceRoute(
             offeringID: choice.offeringID,
@@ -3455,301 +2144,6 @@ struct WorkflowToolsTests {
             candidates: routing.candidates, activation: routing.activation, assetID: asset.id)
     }
 
-    /// Generic legacy writers retain their independent DTO and reference-routing coverage.
-    private func prepareLegacyReferenceShotlistProject() async throws -> ReferenceShotlistProject {
-        let routing = falRoutingDependencies()
-        let (setup, savedRoot, cleanup) = try scaffold(
-            providerActivation: { routing.activation },
-            productionRouteCandidates: routing.candidates,
-            catalogReadiness: { true },
-            modelAvailability: ModelAvailabilityGate(),
-            isModelEnabled: { _ in true }
-        )
-        let binding: ProjectPackBinding? = nil
-        let harness = ToolHarness(
-            enforceHardGates: true,
-            providerActivation: { routing.activation },
-            productionRouteCandidates: routing.candidates,
-            catalogReadiness: { true },
-            modelAvailability: ModelAvailabilityGate(),
-            isModelEnabled: { _ in true }
-        )
-        var ready = false
-        defer {
-            if !ready {
-                harness.editor.releaseWorkingCopy()
-                try? FileManager.default.removeItem(at: cleanup)
-            }
-        }
-        let dataRoot = try harness.openProject(dataRoot: savedRoot)
-        let route = try await publishedReferenceRoute(harness, dataRoot: dataRoot)
-
-        _ = try writeMeasuredAnalysis(dataRoot: dataRoot, readableTrack: true)
-        _ = try await setup.runOK("write_analysis_interpretation", args: [
-            "project_dir": dataRoot.path,
-            "tempo_multiplier": 1.0,
-            "section_labels": [
-                ["index": 0, "label": "intro", "confidence": 0.9],
-                ["index": 1, "label": "verse", "confidence": 0.9],
-            ],
-            "anomalies": [],
-            "overall_character": "Measured pulse with a clear opening and development.",
-        ])
-        try recordAnalysisLineage(dataRoot: dataRoot)
-        // The Bible gate requires Brief, Production Design and look.style to carry this verbatim.
-        let style = "restrained hand-drawn animation"
-        try YAMLArtifactStore(dataRoot: dataRoot).save(
-            try Brief(
-                project: "demo",
-                generated: "2026-10-16T00:00:00Z",
-                mission: .demo,
-                targetPlatform: "YouTube",
-                aspectRatio: .landscape16x9,
-                projectMode: "section",
-                budgetEur: 50,
-                conceptType: .narrative,
-                visualMedium: .animation2d,
-                visualMediumNotes: style,
-                figures: .othersOnly,
-                lyricsIntegration: .metaphorical,
-                finalResolution: route.resolution
-            ),
-            to: PipelineLayout.briefFile
-        )
-        try recordLegacyLineage("brief", dataRoot: dataRoot)
-
-        _ = try await setup.runOK("write_production_design", args: [
-            "project_dir": dataRoot.path,
-            "visual_medium": "2d_animation",
-            "visual_medium_notes": style,
-            "refs": [],
-            "color_script": [["section": "intro", "description": "Muted blue dawn."]],
-        ])
-        try recordLegacyLineage("production_design", dataRoot: dataRoot)
-
-        _ = try await setup.runOK("write_treatment", args: [
-            "project_dir": dataRoot.path,
-            "origin": "agent_proposal",
-            "summary_oneline": "A mouse crosses a quiet street at dawn.",
-            "body_markdown": "The empty street holds until the mouse arrives for the cheese.",
-            "causality_plan": [
-                "mode": "narrative", "applicationReason": "A single establishing beat opens this section.",
-                "beats": [["id": "arrival", "sceneID": "street", "excerpt": "The empty street holds until the mouse arrives for the cheese.", "elementIDs": []]],
-                "chronology": ["arrival"], "edges": [], "elements": [], "stateChanges": [], "unresolvedDecisions": [],
-                "changeReview": [
-                    "reviewer": "test director", "upstreamCause": "The approved brief calls for a quiet opening.",
-                    "downstreamConsequence": "The street establishes the later chase.", "affectedBeatIDs": ["arrival"],
-                    "checks": StoryCausalityDraftV1.ReviewQuestion.allCases.map {
-                        ["question": $0.rawValue, "verdict": "notApplicable", "explanation": "This initial single-beat section contains no subplot or revision dependency."]
-                    },
-                ],
-            ],
-        ])
-        try recordLegacyLineage("treatment", dataRoot: dataRoot)
-
-        let steps: [[String: Any]] = (1...4).map { index in
-            [
-                "id": "intro.\(String(format: "%02d", index))",
-                "function": index == 1 ? "transition" : "story",
-                "source_mode": "generated",
-                "subject": "The mouse crosses the empty street toward the cheese.",
-                "camera": "Wide static frame.",
-                "setting_hint": "street",
-                "location_view_request": "wide",
-                "character_view_request": [],
-                "prop_request": [],
-                "framing": "wide",
-                "visible_zones": ["street_main"],
-                "zone_introduces": index == 1 ? ["street_main"] : [],
-                "camera_setup": ["height": "eye_level", "angle": "frontal", "lens_hint": "wide"],
-                "character_blocking": [],
-            ]
-        }
-        _ = try await setup.runOK("write_storyboard", args: [
-            "project_dir": dataRoot.path,
-            "origin": "agent_proposal",
-            "summary_oneline": "The street wakes.",
-            "planned_location_ids": ["street"],
-            "causality_bindings": steps.map {
-                ["stepID": $0["id"]!, "beatIDs": ["arrival"], "reason": "Coverage of the approved arrival beat."]
-            },
-            "sections": [[
-                "id": "intro", "label": "intro", "time_start": 0, "time_end": 12,
-                "energy": "low", "function": "aufbau", "steps": steps,
-            ]],
-        ])
-        try recordLegacyLineage("storyboard", dataRoot: dataRoot)
-
-        var proofEntries: [String: PipelineAssetProofEntry] = [:]
-        for (entity, sheet) in Self.referenceSheets {
-            let url = dataRoot.appendingPathComponent(sheet.path)
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try FullflowAcceptanceFixture.writeReference(to: url)
-            proofEntries[sheet.path] = PipelineAssetProofEntry(
-                path: sheet.path,
-                sha256: try FileDigest.sha256(of: url),
-                providerPrompt: "Compiled provider prompt for \(entity)",
-                generationModel: "image-model",
-                sourceMediaId: "bible-\(entity)"
-            )
-        }
-        try savePipelineAssetProof(
-            PipelineAssetProof(project: "demo", scope: "bible", entries: proofEntries),
-            dataRoot: dataRoot
-        )
-        for (entity, kind) in [("mouse", ImageVerdictV1.Kind.character), ("cheese", .prop), ("street", .location)] {
-            let sheet = Self.referenceSheets[entity]!
-            try ImageVerdictFixture.saveMatches(path: sheet.path,
-                subjects: [.init(kind: kind, entityID: entity, name: entity, view: sheet.view)], dataRoot: dataRoot)
-        }
-        func entity(_ id: String, name: String, prompt: String) -> [String: Any] {
-            let sheet = Self.referenceSheets[id]!
-            return [
-                "id": id,
-                "name": name,
-                "visual_prompt": prompt,
-                "attributes": [],
-                "reference_images": [],
-                "sheets": [["view": sheet.view, "path": sheet.path]],
-            ]
-        }
-        var location = entity("street", name: "Street", prompt: "A quiet hand-drawn street at blue hour.")
-        location["view_purpose"] = [["view": "wide", "purpose": "establishing"]]
-        location["floorplan"] = ""
-        location["zones"] = [[
-            "id": "street_main",
-            "description": "Main street",
-            "status": "clean",
-            "bible_assets": [Self.referenceSheets["street"]!.path],
-        ]]
-        location["scene3d"] = ["panorama": "", "provider": "", "povs": []]
-        _ = try await setup.runOK("write_bible", args: [
-            "project_dir": dataRoot.path,
-            "look": ["style": style],
-            "characters": [entity("mouse", name: "Mouse", prompt: "A small grey hand-drawn mouse.")],
-            "ensembles": [],
-            "props": [entity("cheese", name: "Cheese", prompt: "A yellow wedge of cheese.")],
-            "locations": [location],
-        ])
-        try recordLegacyLineage("bible", dataRoot: dataRoot)
-
-        let store = YAMLArtifactStore(dataRoot: dataRoot)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in ["project_init", "analysis", "brief", "production_design", "treatment", "storyboard", "bible"] {
-            GatesOperations.approve(&gates, phase: phase)
-        }
-        try store.save(gates, to: PipelineLayout.gatesFile)
-        ready = true
-        return ReferenceShotlistProject(
-            harness: harness,
-            dataRoot: dataRoot,
-            cleanup: cleanup,
-            binding: binding,
-            activation: routing.activation,
-            candidates: routing.candidates,
-            route: route
-        )
-    }
-
-    /// write_shotlist arguments whose reference demands copy only published contract and route values.
-    private func referenceShotlistArguments(_ route: PublishedReferenceRoute) -> [String: Any] {
-        var shots: [[String: Any]] = []
-        var executions: [[String: Any]] = []
-        for (index, planned) in Self.referenceShots.enumerated() {
-            let start = Double(index) * 4
-            let sheets = planned.entities.map { (entity: $0, sheet: Self.referenceSheets[$0]!) }
-            shots.append([
-                "id": planned.id,
-                "section": "intro",
-                "time_start": start,
-                "time_end": start + 4,
-                "duration_s": 4,
-                "type": "performance",
-                "source_mode": "generated",
-                "description": "The mouse crosses the street toward the cheese.",
-                "visual_prompt": "At t=0 the hand-drawn street waits in a wide blue-hour frame.",
-                "mood": "restrained",
-                "character_refs": planned.entities.contains("mouse") ? ["mouse"] : [],
-                "character_views": [],
-                "keyframe_strategy": "none",
-                "visible_zones": ["street_main"],
-                "zone_introduces": [],
-                "character_blocking": [],
-                "prop_refs": planned.entities.contains("cheese") ? ["cheese"] : [],
-                "prop_views": [],
-                "redo": false,
-                "scene_video_provider": "fal",
-                "seedance_input_mode": "reference",
-                "reference_image_refs": sheets.map { $0.sheet.path },
-                "chain_with_previous_end": false,
-                "transition_in": "hard_cut",
-                "transition_out": "hard_cut",
-                "production_plan": [
-                    "primary_action": "The mouse crosses the street.",
-                    "camera_movement": "static",
-                    "narrative_beat": "establish",
-                    "renderability": "green",
-                    "risks": [],
-                    "continuity_locks": [],
-                    "blocking_anchors": [],
-                ],
-            ])
-            let demands: [[String: Any]] = sheets.map { item in
-                [
-                    "id": "\(planned.id)-\(item.entity)",
-                    "asset_path": item.sheet.path,
-                    "modality": route.modality,
-                    "semantic_job_id": route.semanticJobID,
-                    "is_required": true,
-                    "priority": 0,
-                    "preservation_scope_ids": [],
-                    "exclusion_demand_ids": [],
-                    "input_slot_id": route.inputSlotID,
-                    "mode_id": route.modeID,
-                    "identity_lock": false,
-                    "entity_id": item.entity,
-                    "canon_ids": [],
-                    "view_id": item.sheet.view,
-                ]
-            }
-            executions.append([
-                "id": planned.id,
-                "storyboard_step_ids": planned.steps,
-                "source_mode": ExecutionSourceModeV1.generated.rawValue,
-                "start_state": ["summary": "The street is empty.", "entity_state_ids": []],
-                "end_state": ["summary": "The mouse has crossed.", "entity_state_ids": []],
-                "blocking": [],
-                "timed_action_beats": [],
-                "acceptance": [[
-                    "id": "accept-\(planned.id)",
-                    "requirement": "Every anchored entity stays recognizable.",
-                    "severity": "required",
-                ]],
-                "generation_requirement": [
-                    "modality_id": CapabilityModalityV1.video.rawValue,
-                    "mode_ids": [route.modeID],
-                    "duration": ["minimum_seconds": 6, "maximum_seconds": 6, "allows_automatic": false],
-                    "requires_output_audio": false,
-                ],
-                "core_inputs": [:],
-                "reference_demands": demands,
-                "conditioning": [
-                    "strategy": ConditioningStrategyKindV1.referenceAnchor.rawValue,
-                    "rationale": "Hold the Bible identities of every anchored entity.",
-                    "mode_ids": [route.modeID],
-                    "anchor_demand_ids": demands.compactMap { $0["id"] as? String },
-                ],
-            ])
-        }
-        return [
-            "shots": shots,
-            "execution_shots": executions,
-        ]
-    }
-
     @Test("get_project_state and list_models publish the reference contract and routed input slots")
     func referenceContractIsPublished() async throws {
         let routing = falRoutingDependencies()
@@ -3811,15 +2205,33 @@ struct WorkflowToolsTests {
         let before = try store.load(Gates.self, at: PipelineLayout.gatesFile)
         #expect(earlier.allSatisfy { before.get($0).approved })
         #expect(context.editor.projectState?.nextPhaseName == "shotlist")
-        _ = try await project.harness.runOK("write_shotlist", args: [
-            "origin": "agentProposal", "proposal": ProductionPlanningAcceptanceFixture.object(project.proposal),
-        ])
+        let proposal = try #require(try ProductionPlanningAcceptanceFixture.object(project.proposal) as? [String: Any])
+        var guessed = proposal
+        var shots = try #require(guessed["shots"] as? [[String: Any]])
+        var demands = try #require(shots[0]["referenceDemands"] as? [[String: Any]])
+        demands[0]["semantic_job_id"] = "location"
+        shots[0]["referenceDemands"] = demands
+        guessed["shots"] = shots
+        let refused = await project.harness.runRaw("write_shotlist", args: ["origin": "agentProposal", "proposal": guessed])
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("referenceDemands[0].semantic_job_id"), "\(ToolHarness.textOf(refused))")
+        #expect(ToolHarness.textOf(refused).contains(CoreReferenceSemanticJobIDV1.referenceAnchor))
+        #expect(try ProductionPlanningLineageV2.latestProjectionRevision(dataRoot: context.dataRoot) == nil)
+        _ = try await project.harness.runOK("write_shotlist", args: ["origin": "agentProposal", "proposal": proposal])
         #expect(context.editor.agentService.pendingDialog == nil)
         let after = try store.load(Gates.self, at: PipelineLayout.gatesFile)
         for phase in earlier {
             #expect(after.get(phase) == before.get(phase), "gate \(phase) changed")
         }
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: context.dataRoot)
+        let shotIDs = projection.shots.map { "`\($0.id)`" }
+        let scenes = try ProductionPlanningLineageV2.script(dataRoot: context.dataRoot).scenes.map(\.title)
+        for (gate, names) in [("script", scenes), ("storyboard", shotIDs), ("shot_planning", shotIDs),
+                              ("shotlist", shotIDs + projection.shots.map(\.primaryAction))] {
+            let shown = try await project.harness.runOK("show_artifact", args: ["gate": gate]) as? [String: Any]
+            let markdown = try #require(shown?["markdown"] as? String)
+            for name in names { #expect(markdown.contains(name), "\(gate): \(name)") }
+        }
         let promotion = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: context.dataRoot)
         for shot in projection.shots {
             let demands = try PipelineShotPlanningPromotionStore.plannedDemands(for: shot.id, promotion: promotion, dataRoot: context.dataRoot)
@@ -3839,63 +2251,33 @@ struct WorkflowToolsTests {
         #expect(readiness.isReady, "\(readiness.blocker ?? "")")
     }
 
-    @Test("write_shotlist schema rejects invented roles; the writer rejects retired and unroutable slots")
-    func writeShotlistRejectsGuessedReferenceIdentifiers() async throws {
-        let project = try await prepareLegacyReferenceShotlistProject()
-        defer {
-            project.harness.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: project.cleanup)
-        }
-        let h = project.harness
-        let dataRoot = project.dataRoot
-        let valid = referenceShotlistArguments(project.route).merging(
-            ["project_dir": dataRoot.path]
-        ) { _, new in new }
-        func firstDemandChanged(_ field: String, to value: String) throws -> [String: Any] {
-            var arguments = valid
-            var executions = try #require(arguments["execution_shots"] as? [[String: Any]])
-            var demands = try #require(executions[0]["reference_demands"] as? [[String: Any]])
-            demands[0][field] = value
-            executions[0]["reference_demands"] = demands
-            arguments["execution_shots"] = executions
-            return arguments
-        }
-        func rejected(_ arguments: [String: Any]) async -> String {
-            h.executor.resetPipelineRepairAttempts()
-            let result = await h.runRaw("write_shotlist", args: arguments)
-            #expect(result.isError)
-            #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-            #expect(h.editor.agentService.pendingDialog == nil)
-            return ToolHarness.textOf(result)
-        }
+    @Test("write_treatment refuses an empty summary and a body without the Brief's look, then stores the corrected text")
+    func treatmentCarriesSummaryAndLook() async throws {
+        let look = "restrained hand-drawn animation"
+        let context = try await ProductionPlanningAcceptanceFixture.makeScript(beforeDesignApproval: { context in
+            try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: [
+                "visual_medium": "2d_animation", "visual_medium_notes": look, "refs": [], "color_script": [],
+            ], in: context)
+        }, beforeBriefApproval: { context in
+            try await ProductionPlanningAcceptanceFixture.run("write_brief", args: ProductionPlanningAcceptanceFixture.coreBrief
+                .merging(["visual_medium": "2d_animation", "visual_medium_notes": look]) { $1 }, in: context)
+        }, stopBeforeTreatment: true)
+        defer { context.document.close() }
+        let current = context.dataRoot.appendingPathComponent(PipelineLayout.treatmentCurrentFile)
+        let arguments = try ProductionPlanningAcceptanceFixture.treatmentArguments()
+        let body = try #require(arguments["body_markdown"] as? String)
 
-        for role in ["location", "environment", "core.location", "foo.bar"] {
-            let arguments = try firstDemandChanged("semantic_job_id", to: role)
-            let text = await rejected(arguments)
-            #expect(text.contains("execution_shots[0].reference_demands[0].semantic_job_id"), "\(text)")
-            #expect(text.contains("expected one of"), "\(text)")
-            #expect(text.contains(CoreReferenceSemanticJobIDV1.referenceAnchor), "\(text)")
-        }
+        let withoutLook = await context.executor.execute(name: "write_treatment", args: arguments)
+        #expect(withoutLook.isError)
+        #expect(ToolHarness.textOf(withoutLook).contains("word for word: \"\(look)\""), "\(ToolHarness.textOf(withoutLook))")
+        let complete = arguments.merging(["body_markdown": body + "\n\nLook: " + look + "."]) { $1 }
+        let withoutSummary = await context.executor.execute(name: "write_treatment", args: complete.merging(["summary_oneline": " "]) { $1 })
+        #expect(withoutSummary.isError)
+        #expect(ToolHarness.textOf(withoutSummary).contains("summary_oneline"))
+        #expect(!FileManager.default.fileExists(atPath: current.path))
 
-        let retiredSlot = try firstDemandChanged("input_slot_id", to: "reference.image.anchor")
-        let retired = await rejected(retiredSlot)
-        #expect(retired.contains("execution_shot[s001].reference_demands[0].input_slot_id"), "\(retired)")
-        #expect(retired.contains("retired"), "\(retired)")
-        #expect(retired.contains(CoreReferenceInputSlotIDV1.referenceImage), "\(retired)")
-
-        let videoSlot = try firstDemandChanged("input_slot_id", to: CoreReferenceInputSlotIDV1.referenceVideo)
-        let unroutable = await rejected(videoSlot)
-        #expect(unroutable.contains("execution_shot[s001].reference_demands[0].input_slot_id"), "\(unroutable)")
-        #expect(unroutable.contains("no activated video route offers"), "\(unroutable)")
-
-        let undeclaredMode = try firstDemandChanged("mode_id", to: "fixture-unoffered")
-        let foreignMode = await rejected(undeclaredMode)
-        #expect(foreignMode.contains("execution_shot[s001].generation_requirement.mode_ids"), "\(foreignMode)")
-        #expect(foreignMode.contains("fixture-unoffered"), "\(foreignMode)")
-
-        h.executor.resetPipelineRepairAttempts()
-        _ = try await h.runOK("write_shotlist", args: valid)
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == 1)
+        try await ProductionPlanningAcceptanceFixture.run("write_treatment", args: complete, in: context)
+        #expect(try TreatmentStore.load(dataRoot: context.dataRoot).bodyMarkdown.contains(look))
     }
 
     @Test("planning writers reject project-path symlink escapes")
@@ -3959,1228 +2341,6 @@ struct WorkflowToolsTests {
                     "production_design/production_design.yaml"
                 ).path
             )
-        )
-    }
-
-    @Test("native shot source edits use the canonical pipeline data root")
-    func nativeShotSourceEditUsesPipelineDataRoot() async throws {
-        let cleanup = FileManager.default.temporaryDirectory
-            .appendingPathComponent(
-                "shot-source-root-\(UUID().uuidString)",
-                isDirectory: true
-            )
-        let package = cleanup.appendingPathComponent(
-            "Project.ngv",
-            isDirectory: true
-        )
-        try Fixtures.prepareProjectPackage(at: package)
-        _ = try ProjectScaffold.initProject(
-            home: package,
-            name: "demo",
-            mode: .beat
-        )
-
-        let harness = ToolHarness()
-        harness.editor.projectURL = package
-        defer {
-            harness.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let workingHome = try #require(harness.editor.workingRoot)
-        let workingDataRoot = try #require(
-            DataRootResolver.dataRoot(of: workingHome)
-        )
-        let initialInputs = try prepareNativeSourceExecution(
-            dataRoot: workingDataRoot
-        )
-        let store = YAMLArtifactStore(dataRoot: workingDataRoot)
-        var gates = try store.load(
-            Gates.self,
-            at: PipelineLayout.gatesFile
-        )
-        for phase in coreGatePhases.prefix(while: { $0 != "shotlist" }) {
-            GatesOperations.approve(&gates, phase: phase)
-        }
-        try store.save(gates, to: PipelineLayout.gatesFile)
-        let unchangedInput = initialInputs[1]
-
-        let changed = await harness.editor.setShotSourceMode(
-            shotId: "s001",
-            to: .imported
-        )
-
-        #expect(changed)
-        #expect(FileManager.default.fileExists(
-            atPath: workingHome.appendingPathComponent(".ngv-dirty").path
-        ))
-        let shotlist = try #require(
-            try loadShotlist(dataRoot: workingDataRoot)
-        )
-        #expect(shotlist.shots.first?.sourceMode == .imported)
-        #expect(shotlist.shots.first?.productionPlan == nil)
-        #expect(shotlist.shots.first?.sourcePath == nil)
-        #expect(
-            !FileManager.default.fileExists(
-                atPath: workingHome.appendingPathComponent(
-                    "shotlist",
-                    isDirectory: true
-                ).path
-            )
-        )
-        #expect(latestShotlistVersion(dataRoot: workingDataRoot) == 2)
-        try PipelineExecutionPlanWriter.requireCurrentShotlistBinding(
-            dataRoot: workingDataRoot
-        )
-        let (executionPlan, context) = try PipelineExecutionPlanWriter.load(
-            dataRoot: workingDataRoot
-        )
-        #expect(executionPlan.shots.map(\.sourceMode) == [.imported, .generated])
-        #expect(context.artifacts.contains {
-            $0.role == PipelineExecutionShotInputStore.artifactRole
-                && $0.path == PipelineLayout.executionShotInputsFile
-        })
-        let storedInputs = try PipelineExecutionShotInputStore.loadCurrent(
-            dataRoot: workingDataRoot
-        ).executionShots
-        #expect(storedInputs[0].sourceMode == .imported)
-        #expect(storedInputs[1] == unchangedInput)
-        let productionInputs = try PipelineProductionInputsWriter.load(
-            shotID: "s002",
-            dataRoot: workingDataRoot
-        )
-        #expect(productionInputs.1.shotID == "s002")
-        #expect(productionInputs.2.shotID == "s002")
-        #expect(!FileManager.default.fileExists(
-            atPath: PipelineLayout.url(
-                PipelineLayout.referenceDemandSetFile(shotID: "s001"),
-                in: workingDataRoot
-            ).path
-        ))
-        #expect(!FileManager.default.fileExists(
-            atPath: PipelineLayout.url(
-                PipelineLayout.productionInputTemplateFile(shotID: "s001"),
-                in: workingDataRoot
-            ).path
-        ))
-
-        let beforeFailure = try recursiveFileBytes(in: workingHome)
-        let invalidEnhancement = await harness.editor.setShotSourceMode(
-            shotId: "s001",
-            to: .aiEnhanced
-        )
-        #expect(!invalidEnhancement)
-        #expect(latestShotlistVersion(dataRoot: workingDataRoot) == 2)
-        #expect(try recursiveFileBytes(in: workingHome) == beforeFailure)
-    }
-
-    @Test("native source edit preserves a successor's exact chain binding")
-    func nativeShotSourceEditRejectsChainRetargeting() async throws {
-        let cleanup = FileManager.default.temporaryDirectory
-            .appendingPathComponent(
-                "shot-source-chain-\(UUID().uuidString)",
-                isDirectory: true
-            )
-        let package = cleanup.appendingPathComponent("Project.ngv", isDirectory: true)
-        try Fixtures.prepareProjectPackage(at: package)
-        let packageDataRoot = try ProjectScaffold.initProject(
-            home: package,
-            name: "demo",
-            mode: .beat
-        )
-        _ = try prepareNativeSourceExecution(
-            dataRoot: packageDataRoot,
-            chainedSuccessor: true
-        )
-
-        let harness = ToolHarness()
-        harness.editor.projectURL = package
-        defer {
-            harness.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let workingHome = try #require(harness.editor.workingRoot)
-        let workingDataRoot = try #require(DataRootResolver.dataRoot(of: workingHome))
-        let store = YAMLArtifactStore(dataRoot: workingDataRoot)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in coreGatePhases.prefix(while: { $0 != "shotlist" }) {
-            GatesOperations.approve(&gates, phase: phase)
-        }
-        try store.save(gates, to: PipelineLayout.gatesFile)
-        let before = try recursiveFileBytes(in: workingHome)
-
-        let changed = await harness.editor.setShotSourceMode(
-            shotId: "s001",
-            to: .imported
-        )
-
-        #expect(!changed)
-        #expect(try recursiveFileBytes(in: workingHome) == before)
-        try PipelineExecutionPlanWriter.requireCurrentShotlistBinding(
-            dataRoot: workingDataRoot
-        )
-        let shotlist = try #require(try loadShotlist(dataRoot: workingDataRoot))
-        #expect(ChainContinuity.chainPredecessor(shotlist, shotId: "s002") == "s001")
-    }
-
-    @Test("shotlist writes fail closed when declared pack state is unreadable")
-    func shotlistWriteRejectsUnreadablePackState() throws {
-        let (_, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let binding = try activatePack("musicvideo", dataRoot: dataRoot)
-        let home = FrameInventory.projectHome(of: dataRoot)
-        #expect(try ProjectPackGate.requireMutation(projectURL: home,
-            declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil) == "musicvideo")
-        try Data("{broken".utf8).write(to: home.appendingPathComponent(ProjectPluginSettings.filename))
-        #expect(ProjectPluginSettings.bindingResolution(projectURL: home) == .unreadable)
-
-        do {
-            _ = try PipelineShotlistWriter.write(
-                try minimalShotlist(),
-                dataRoot: dataRoot,
-                declaredPack: "musicvideo",
-                declaredBinding: binding,
-                declaredProductionContract: nil
-            )
-            Issue.record("The writer accepted unreadable live format settings.")
-        } catch let error as ToolError {
-            #expect(error.message == "This project's format settings are unreadable, so it can't be saved.")
-        }
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-    }
-
-    @Test("shotlist writer rejects a same-ID version change before writing")
-    func shotlistWriteRejectsSameIDPackVersionChange() throws {
-        let (_, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let trusted = try activatePack("musicvideo", dataRoot: dataRoot)
-        let sibling = try #require(ProjectPackBinding(
-            id: trusted.id,
-            version: "0.4.5",
-            projectSchema: trusted.projectSchema
-        ))
-        try ProjectPluginSettings.setActivePlugin(
-            sibling,
-            projectURL: FrameInventory.projectHome(of: dataRoot)
-        )
-
-        #expect(throws: ToolError.self) {
-            _ = try PipelineShotlistWriter.write(
-                try minimalShotlist(),
-                dataRoot: dataRoot,
-                declaredPack: trusted.id,
-                declaredBinding: trusted,
-                declaredProductionContract: nil
-            )
-        }
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-    }
-
-    @Test("shotlist writes fail closed when the Brief is unreadable")
-    func shotlistWriteRejectsUnreadableBrief() throws {
-        let (_, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        try Data("{broken".utf8).write(
-            to: PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
-        )
-
-        #expect(throws: ToolError.self) {
-            _ = try PipelineShotlistWriter.write(
-                try minimalShotlist(),
-                dataRoot: dataRoot,
-                declaredPack: nil,
-                declaredProductionContract: nil
-            )
-        }
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-    }
-
-    @Test("native shot source edits cannot bypass the current pipeline phase")
-    func nativeShotSourceEditRequiresCurrentPhase() async throws {
-        let cleanup = FileManager.default.temporaryDirectory
-            .appendingPathComponent(
-                "shot-source-phase-\(UUID().uuidString)",
-                isDirectory: true
-            )
-        let package = cleanup.appendingPathComponent(
-            "Project.ngv",
-            isDirectory: true
-        )
-        try Fixtures.prepareProjectPackage(at: package)
-        let packageDataRoot = try ProjectScaffold.initProject(
-            home: package,
-            name: "demo",
-            mode: .beat
-        )
-        try activatePack("musicvideo", dataRoot: packageDataRoot)
-        _ = try saveShotlist(try minimalShotlist(), to: packageDataRoot)
-
-        let harness = ToolHarness()
-        harness.editor.projectURL = package
-        defer {
-            harness.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let workingDataRoot = try #require(
-            harness.editor.workingRoot.flatMap {
-                DataRootResolver.dataRoot(of: $0)
-            }
-        )
-
-        let changed = await harness.editor.setShotSourceMode(
-            shotId: "s001",
-            to: .imported
-        )
-
-        #expect(!changed)
-        #expect(latestShotlistVersion(dataRoot: workingDataRoot) == 1)
-        let shotlist = try #require(
-            try loadShotlist(dataRoot: workingDataRoot)
-        )
-        #expect(shotlist.shots.first?.sourceMode == .generated)
-    }
-
-    @Test("record_render then get_render_manifest / next_render_shot reflect the entry")
-    func renderManifestRoundTrip() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(
-            try minimalShotlist(keyframeStrategy: .none),
-            to: dataRoot
-        )
-        let dir = dataRoot.path
-        let video = FrameInventory.projectHome(of: dataRoot)
-            .appendingPathComponent("s001.mp4")
-        try addGeneratedVideo(
-            "s001-video",
-            at: video,
-            to: h,
-            dataRoot: dataRoot
-        )
-
-        let recorded = try await h.runOK("record_render", args: [
-            "project_dir": dir, "phase": "preview", "shot_id": "s001",
-            "output": "s001-video", "cost_eur": 1.5,
-        ]) as? [String: Any]
-        #expect(recorded?["shot_id"] as? String == "s001")
-        #expect(recorded?["status"] as? String == "rendered")
-        #expect(recorded?["reported_phase_cost_eur"] as? Double == 1.5)
-
-        let manifest = try await h.runOK("get_render_manifest", args: ["project_dir": dir, "phase": "preview"]) as? [String: Any]
-        #expect(manifest?["phase"] as? String == "preview")
-        let entries = try #require(manifest?["entries"] as? [String: Any])
-        #expect(entries["s001"] != nil)
-        let summary = try #require(manifest?["summary"] as? [String: Any])
-        #expect(summary["total"] as? Int == 1)
-        #expect(summary["rendered"] as? Int == 1)
-        #expect(summary["reported_phase_cost_eur"] as? Double == 1.5)
-        let proof = try loadRenderProofManifest(
-            dataRoot: dataRoot,
-            phase: "preview"
-        )
-        let entryProof = try #require(proof.entries["s001"])
-        #expect(entryProof.output == "s001.mp4")
-        #expect(entryProof.generationModel == "video-model")
-        #expect(
-            entryProof.providerPrompt
-                == "Compiled provider prompt for s001-video."
-        )
-        #expect(entryProof.outputSha256 == (try FileDigest.sha256(of: video)))
-
-        // s001 rendered → next_render_shot reports done.
-        let next = try await h.runOK("next_render_shot", args: ["project_dir": dir, "phase": "preview"]) as? [String: Any]
-        #expect(next?["done"] as? Bool == true)
-
-        try Data("replaced-outside-the-render-path".utf8).write(to: video)
-        let stale = await h.runRaw(
-            "next_render_shot",
-            args: ["project_dir": dir, "phase": "preview"]
-        )
-        #expect(stale.isError)
-        #expect(
-            ToolHarness.textOf(stale).contains("publication is unreadable")
-                || ToolHarness.textOf(stale).contains("does not match")
-        )
-        let staleManifest = await h.runRaw(
-            "get_render_manifest",
-            args: ["project_dir": dir, "phase": "preview"]
-        )
-        #expect(staleManifest.isError)
-    }
-
-    @Test("record_render preserves the submitted asset provenance when URLs collide")
-    func renderManifestUsesSubmittedAssetProvenance() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(
-            try minimalShotlist(keyframeStrategy: .none),
-            to: dataRoot
-        )
-        let video = FrameInventory.projectHome(of: dataRoot)
-            .appendingPathComponent("s001.mp4")
-        try Data("current".utf8).write(to: video)
-        h.editor.mediaAssets.append(
-            MediaAsset(
-                id: "stale-video",
-                url: video,
-                type: .video,
-                name: "stale",
-                generationInput: GenerationInput(
-                    prompt: "Stale provider prompt.",
-                    model: "stale-model",
-                    duration: 4,
-                    aspectRatio: "16:9"
-                )
-            )
-        )
-        try addGeneratedVideo(
-            "current-video",
-            at: video,
-            to: h,
-            dataRoot: dataRoot
-        )
-
-        _ = try await h.runOK("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "preview",
-            "shot_id": "s001",
-            "output": "current-video",
-        ])
-
-        let proof = try loadRenderProofManifest(
-            dataRoot: dataRoot,
-            phase: "preview"
-        )
-        #expect(
-            proof.entries["s001"]?.providerPrompt
-                == "Compiled provider prompt for current-video."
-        )
-        #expect(proof.entries["s001"]?.generationModel == "video-model")
-    }
-
-    @Test("record_render rejects media compiled for another shot")
-    func renderManifestRejectsAnotherShotBinding() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(
-            try minimalShotlist(keyframeStrategy: .none),
-            to: dataRoot
-        )
-        let video = FrameInventory.projectHome(of: dataRoot)
-            .appendingPathComponent("wrong-shot.mp4")
-        try addGeneratedVideo(
-            "wrong-shot",
-            at: video,
-            to: h,
-            dataRoot: dataRoot
-        )
-        let asset = try #require(
-            h.editor.mediaAssets.first { $0.id == "wrong-shot" }
-        )
-        var input = try #require(asset.generationInput)
-        input.promptShotId = "s999"
-        asset.generationInput = input
-
-        let result = await h.runRaw("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "preview",
-            "shot_id": "s001",
-            "output": "wrong-shot",
-        ])
-
-        #expect(result.isError)
-        #expect(
-            ToolHarness.textOf(result)
-                .contains("was not compiled for shot 's001'")
-        )
-    }
-
-    @Test("record_render rejects media compiled before the shot plan changed")
-    func renderManifestRejectsStalePlanBinding() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let firstPlan = try ShotProductionPlan(
-            primaryAction: "The performer crosses the doorway.",
-            cameraMovement: .static,
-            renderability: .green
-        )
-        _ = try saveShotlist(
-            try minimalShotlist(
-                keyframeStrategy: .none,
-                productionPlan: firstPlan
-            ),
-            to: dataRoot
-        )
-        let video = FrameInventory.projectHome(of: dataRoot)
-            .appendingPathComponent("stale-plan.mp4")
-        try addGeneratedVideo(
-            "stale-plan",
-            at: video,
-            to: h,
-            dataRoot: dataRoot
-        )
-        let revisedPlan = try ShotProductionPlan(
-            primaryAction: "The performer stops inside the doorway.",
-            cameraMovement: .dollyIn,
-            renderability: .green
-        )
-        _ = try saveShotlist(
-            try minimalShotlist(
-                keyframeStrategy: .none,
-                productionPlan: revisedPlan
-            ),
-            to: dataRoot
-        )
-
-        let result = await h.runRaw("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "preview",
-            "shot_id": "s001",
-            "output": "stale-plan",
-        ])
-
-        #expect(result.isError)
-        #expect(
-            ToolHarness.textOf(result)
-                .contains("current shot production plan")
-        )
-    }
-
-    @Test("next render shot hands a chained shot the predecessor's exact last frame")
-    func nextRenderShotResolvesChainStart() async throws {
-        let routing = falRoutingDependencies()
-        let (h, dataRoot, cleanup) = try scaffold(
-            providerActivation: { routing.activation },
-            productionRouteCandidates: routing.candidates
-        )
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try prepareNativeSourceExecution(
-            dataRoot: dataRoot,
-            chainedSuccessor: true,
-            finalResolution: .res720p
-        )
-        let home = FrameInventory.projectHome(of: dataRoot)
-        let firstVideo = home.appendingPathComponent("s001.mp4")
-        let lastFrame = home.appendingPathComponent("s001-last.png")
-        let first = try await h.runOK(
-            "next_render_shot",
-            args: [
-                "project_dir": dataRoot.path,
-                "phase": "preview",
-            ]
-        ) as? [String: Any]
-        #expect(first?["shot_id"] as? String == "s001")
-        let firstRouting = try PipelineProductionRouting.requireCurrent(
-            shotID: "s001",
-            dataRoot: dataRoot,
-            activation: routing.activation,
-            candidateProvider: routing.candidates
-        )
-        try addGeneratedVideo(
-            "s001-video",
-            at: firstVideo,
-            to: h,
-            dataRoot: dataRoot,
-            currentRouting: firstRouting
-        )
-        try addGeneratedImage("s001-last", at: lastFrame, to: h)
-        let generationInput = try #require(
-            h.editor.mediaAssets.first { $0.id == "s001-video" }?.generationInput
-        )
-        let generationRouting = try #require(generationInput.productionRouting)
-        let outputSHA256 = try FileDigest.sha256(of: firstVideo)
-        var manifest = RenderManifest(project: "demo", phase: "preview")
-        record(
-            &manifest,
-            shotId: "s001",
-            output: "s001.mp4",
-            costEur: 1,
-            phase: "preview",
-            lastFramePath: "s001-last.png"
-        )
-        let proof = RenderProofManifest(
-            project: "demo",
-            phase: "preview",
-            entries: [
-                "s001": RenderProofEntry(
-                    shotId: "s001",
-                    output: "s001.mp4",
-                    outputSha256: outputSHA256,
-                    providerPrompt: generationInput.prompt,
-                    generationModel: generationInput.model
-                ),
-            ]
-        )
-        let routingProof = PipelineRenderRoutingProofManifestV1(
-            project: "demo",
-            phase: "preview",
-            entries: [
-                "s001": PipelineRenderRoutingProofEntryV1(
-                    shotID: "s001",
-                    output: "s001.mp4",
-                    outputSHA256: outputSHA256,
-                    generation: generationRouting
-                ),
-            ]
-        )
-        let lastFrameData = try Data(contentsOf: lastFrame)
-        let lastFrameProof = RenderLastFrameProofV1(
-            shotID: "s001",
-            phase: "preview",
-            path: "s001-last.png",
-            sha256: FileDigest.sha256(of: lastFrameData),
-            sourceOutput: "s001.mp4",
-            sourceOutputSHA256: outputSHA256,
-            extractedAt: "2026-08-31T00:00:00+00:00"
-        )
-        _ = try PipelineRenderRecordWriter.publish(
-            manifest: manifest,
-            proof: proof,
-            routingProof: routingProof,
-            framesManifest: nil,
-            replacingShotID: "s001",
-            preparedLastFrame: .init(
-                proof: lastFrameProof,
-                data: lastFrameData
-            ),
-            expectedPublicationTransactionID: nil,
-            dataRoot: dataRoot,
-            declaredProductionContract: nil
-        )
-
-        let next = try await h.runOK(
-            "next_render_shot",
-            args: [
-                "project_dir": dataRoot.path,
-                "phase": "preview",
-            ]
-        ) as? [String: Any]
-
-        #expect(next?["shot_id"] as? String == "s002")
-        #expect(next?["chain_with_previous_end"] as? Bool == true)
-        #expect(
-            next?["chain_start_frame_media_ref"] as? String
-                == "s001-last"
-        )
-        #expect(
-            next?["chain_start_frame_path"] as? String
-                == "s001-last.png"
-        )
-    }
-
-    @Test("get_frames_manifest exposes role-aware prompt and exact-file audit state")
-    func framesManifestReadSurface() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let image = FrameInventory.projectHome(of: dataRoot)
-            .appendingPathComponent("s001.png")
-        try Data("frame-v1".utf8).write(to: image)
-        try saveFramesManifest(
-            FramesManifest(
-                project: "demo",
-                generated: "2026-07-26T00:00:00Z",
-                shots: [
-                    ShotFrames(
-                        shotId: "s001",
-                        keyframeStrategy: "start",
-                        frames: [
-                            FrameEntry(
-                                role: "start",
-                                path: "s001.png",
-                                runwayModel: "image-model",
-                                providerPrompt: "Compiled provider prompt"
-                            ),
-                        ]
-                    ),
-                ]
-            ),
-            dataRoot: dataRoot
-        )
-        let digest = SHA256.hash(data: try Data(contentsOf: image))
-            .map { String(format: "%02x", $0) }
-            .joined()
-        let checks = Dictionary(uniqueKeysWithValues: standardAuditCheckKeys.map {
-            ($0, AuditCheck(status: .clean))
-        })
-        try saveFrameAudit(
-            try FrameAudit(
-                shotId: "s001",
-                renderPath: "s001.png",
-                renderSha256: digest,
-                generated: "2026-07-26T00:00:00Z",
-                auditor: "test",
-                checks: checks,
-                overall: .clean
-            ),
-            dataRoot: dataRoot
-        )
-
-        let current = try #require(
-            try await h.runOK(
-                "get_frames_manifest",
-                args: ["project_dir": dataRoot.path]
-            ) as? [String: Any]
-        )
-        let shots = try #require(current["shots"] as? [[String: Any]])
-        let frames = try #require(shots.first?["frames"] as? [[String: Any]])
-        #expect(frames.first?["provider_prompt"] as? String == "Compiled provider prompt")
-        let audit = try #require(frames.first?["audit"] as? [String: Any])
-        #expect(audit["current_image"] as? Bool == true)
-
-        try Data("frame-v2".utf8).write(to: image)
-        let stale = try #require(
-            try await h.runOK(
-                "get_frames_manifest",
-                args: ["project_dir": dataRoot.path]
-            ) as? [String: Any]
-        )
-        let staleShots = try #require(stale["shots"] as? [[String: Any]])
-        let staleFrames = try #require(staleShots.first?["frames"] as? [[String: Any]])
-        let staleAudit = try #require(staleFrames.first?["audit"] as? [String: Any])
-        #expect(staleAudit["current_image"] as? Bool == false)
-    }
-
-    @Test("Frames queue requires and records every start_end role")
-    func framesQueueIsRoleAware() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let shot = try Shot(
-            id: "s001",
-            section: "verse",
-            timeStart: 0,
-            timeEnd: 4,
-            durationS: 4,
-            type: .performance,
-            description: "d",
-            visualPrompt: "p",
-            mood: "m",
-            keyframeStrategy: .startEnd
-        )
-        let song = try Song(
-            title: "t",
-            audioPath: "a.wav",
-            analysisPath: "an.json",
-            bpm: 120,
-            durationS: 4
-        )
-        _ = try saveShotlist(
-            try Shotlist(
-                schema_: shotlistSchemaVersion,
-                mode: .section,
-                project: "demo",
-                song: song,
-                generated: "2026-07-26",
-                generator: "test",
-                shots: [shot]
-            ),
-            to: dataRoot
-        )
-
-        let first = try #require(
-            try await h.runOK(
-                "next_render_shot",
-                args: ["project_dir": dataRoot.path, "phase": "frames"]
-            ) as? [String: Any]
-        )
-        #expect(first["shot_id"] as? String == "s001")
-        #expect(first["role"] as? String == "start")
-
-        let home = FrameInventory.projectHome(of: dataRoot)
-        func addGeneratedFrame(_ id: String) throws {
-            let url = home.appendingPathComponent("\(id).png")
-            try Data(id.utf8).write(to: url)
-            var input = GenerationInput(
-                prompt: "Compiled \(id)",
-                model: "image-model",
-                duration: 0,
-                aspectRatio: "16:9"
-            )
-            input.intent = "Frame \(id)"
-            input.promptShotId = "s001"
-            input.promptProjectKey = dataRoot.standardizedFileURL
-                .resolvingSymlinksInPath().path
-            input.promptShotFingerprint = try PromptCompiler.shotFingerprint(shot)
-            h.editor.mediaAssets.append(
-                MediaAsset(
-                    id: id,
-                    url: url,
-                    type: .image,
-                    name: id,
-                    generationInput: input
-                )
-            )
-        }
-
-        try addGeneratedFrame("start-frame")
-        _ = try await h.runOK("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "frames",
-            "shot_id": "s001",
-            "role": "start",
-            "output": "start-frame",
-        ])
-        let second = try #require(
-            try await h.runOK(
-                "next_render_shot",
-                args: ["project_dir": dataRoot.path, "phase": "frames"]
-            ) as? [String: Any]
-        )
-        #expect(second["shot_id"] as? String == "s001")
-        #expect(second["role"] as? String == "end")
-
-        try addGeneratedFrame("end-frame")
-        _ = try await h.runOK("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "frames",
-            "shot_id": "s001",
-            "role": "end",
-            "output": "end-frame",
-        ])
-        let done = try #require(
-            try await h.runOK(
-                "next_render_shot",
-                args: ["project_dir": dataRoot.path, "phase": "frames"]
-            ) as? [String: Any]
-        )
-        #expect(done["done"] as? Bool == true)
-        let manifest = try loadFramesManifest(dataRoot: dataRoot)
-        #expect(Set(manifest.shot("s001")?.frames.map(\.role) ?? []) == ["start", "end"])
-    }
-
-    @Test("Frames recording rejects images without generation provenance")
-    func framesRecordRequiresGenerationProvenance() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(try minimalShotlist(), to: dataRoot)
-        let image = FrameInventory.projectHome(of: dataRoot)
-            .appendingPathComponent("manual.png")
-        try Data("manual".utf8).write(to: image)
-        h.editor.mediaAssets.append(
-            MediaAsset(
-                id: "manual-image",
-                url: image,
-                type: .image,
-                name: "manual"
-            )
-        )
-
-        let result = await h.runRaw("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "frames",
-            "shot_id": "s001",
-            "role": "start",
-            "output": "manual.png",
-        ])
-
-        #expect(result.isError)
-        #expect(ToolHarness.textOf(result).contains("no generation provenance"))
-        let framesURL = PipelineLayout.url(
-            PipelineLayout.framesManifestFile,
-            in: dataRoot
-        )
-        #expect(!FileManager.default.fileExists(atPath: framesURL.path))
-    }
-
-    @Test("video recording rejects files without generation provenance")
-    func videoRecordRequiresGenerationProvenance() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(try minimalShotlist(), to: dataRoot)
-        let video = FrameInventory.projectHome(of: dataRoot)
-            .appendingPathComponent("manual.mp4")
-        try Data("manual".utf8).write(to: video)
-        h.editor.mediaAssets.append(
-            MediaAsset(
-                id: "manual-video",
-                url: video,
-                type: .video,
-                name: "manual"
-            )
-        )
-
-        let result = await h.runRaw("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "final",
-            "shot_id": "s001",
-            "output": "manual.mp4",
-        ])
-
-        #expect(result.isError)
-        #expect(ToolHarness.textOf(result).contains("no generation provenance"))
-        let manifest = try loadRenderManifest(
-            dataRoot: dataRoot,
-            phase: "final"
-        )
-        #expect(manifest.entries.isEmpty)
-    }
-
-    @Test("record_render rejects media that is still rendering")
-    func recordRenderRequiresCompletedMedia() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(
-            try minimalShotlist(keyframeStrategy: .none),
-            to: dataRoot
-        )
-        let video = FrameInventory.projectHome(of: dataRoot)
-            .appendingPathComponent("s001.mp4")
-        try addGeneratedVideo(
-            "s001-video",
-            at: video,
-            to: h,
-            dataRoot: dataRoot
-        )
-        let asset = try #require(
-            h.editor.mediaAssets.first { $0.id == "s001-video" }
-        )
-        asset.generationStatus = .rendering
-
-        let result = await h.runRaw("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "preview",
-            "shot_id": "s001",
-            "output": "s001-video",
-        ])
-
-        #expect(result.isError)
-        #expect(ToolHarness.textOf(result).contains("not completed media"))
-        let manifest = try loadRenderManifest(
-            dataRoot: dataRoot,
-            phase: "preview"
-        )
-        #expect(manifest.entries.isEmpty)
-    }
-
-    @Test("render tools refuse and preserve a corrupt manifest")
-    func corruptRenderManifestIsNotOverwritten() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(try minimalShotlist(), to: dataRoot)
-        let manifestURL = PipelineLayout.url(
-            PipelineLayout.renderManifestFile(phase: "preview"),
-            in: dataRoot
-        )
-        try FileManager.default.createDirectory(
-            at: manifestURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        let corrupt = Data("{\"entries\":".utf8)
-        try corrupt.write(to: manifestURL)
-        try Data("render".utf8).write(
-            to: FrameInventory.projectHome(of: dataRoot)
-                .appendingPathComponent("s001.mp4")
-        )
-
-        let next = await h.runRaw("next_render_shot", args: [
-            "project_dir": dataRoot.path,
-            "phase": "preview",
-        ])
-        let record = await h.runRaw("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "preview",
-            "shot_id": "s001",
-            "output": "s001.mp4",
-        ])
-
-        #expect(next.isError)
-        #expect(record.isError)
-        #expect(try Data(contentsOf: manifestURL) == corrupt)
-    }
-
-    @Test("next_render_shot surfaces the first unrendered shot's prompt")
-    func nextRenderShotPending() async throws {
-        let routing = falRoutingDependencies()
-        let (h, dataRoot, cleanup) = try scaffold(
-            providerActivation: { routing.activation },
-            productionRouteCandidates: routing.candidates
-        )
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let plan = try ShotProductionPlan(
-            primaryAction: "performer turns toward camera",
-            cameraMovement: .static,
-            narrativeBeat: .performance,
-            renderability: .yellow,
-            risks: [.identityDrift],
-            rescueCut: "Cut to a profile reaction",
-            continuityLocks: ["silver jacket"]
-        )
-        _ = try publishExecutionShotlist(
-            try minimalShotlist(
-                keyframeStrategy: .none,
-                productionPlan: plan
-            ),
-            dataRoot: dataRoot,
-            finalResolution: .res720p
-        )
-        let next = try await h.runOK("next_render_shot", args: ["project_dir": dataRoot.path, "phase": "preview"]) as? [String: Any]
-        #expect(next?["done"] as? Bool == false)
-        #expect(next?["shot_id"] as? String == "s001")
-        #expect(next?["visual_prompt"] as? String == "p")
-        #expect(next?["source_mode"] as? String == "generated")
-        let renderedPlan = next?["production_plan"] as? [String: Any]
-        #expect(renderedPlan?["primary_action"] as? String == "performer turns toward camera")
-        #expect(renderedPlan?["camera_movement"] as? String == "static")
-        #expect(renderedPlan?["rescue_cut"] as? String == "Cut to a profile reaction")
-    }
-
-    /// A 3-shot shotlist: s001 imported, s002 generated, s003 ai_enhanced.
-    private func hybridShotlist() throws -> Shotlist {
-        func shot(_ id: String, _ start: Double, _ mode: SourceMode) throws -> Shot {
-            let productionPlan = mode == .imported
-                ? nil
-                : try ShotProductionPlan(
-                    primaryAction: "Hold the composition.",
-                    cameraMovement: .static,
-                    renderability: .green
-                )
-            return try Shot(
-                id: id, section: "verse", timeStart: start, timeEnd: start + 4.0, durationS: 4.0,
-                type: .performance, sourceMode: mode, description: "d",
-                visualPrompt: "p", mood: "m", keyframeStrategy: .none,
-                sourcePath: mode == .aiEnhanced
-                    ? "media/s003-source.mp4"
-                    : nil,
-                productionPlan: productionPlan
-            )
-        }
-        let song = try Song(title: "t", audioPath: "a.wav", analysisPath: "an.json", bpm: 120.0, durationS: 12.0)
-        return try Shotlist(
-            schema_: shotlistSchemaVersion, mode: .section, project: "demo", song: song,
-            generated: "2026-01-01", generator: "test",
-            shots: [
-                try shot("s001", 0.0, .imported),
-                try shot("s002", 4.0, .generated),
-                try shot("s003", 8.0, .aiEnhanced),
-            ]
-        )
-    }
-
-    @Test("next_render_shot skips imported shots and returns ai_enhanced with its source_mode")
-    func nextRenderShotSkipsLiveAction() async throws {
-        let routing = hybridRoutingDependencies()
-        let (h, dataRoot, cleanup) = try scaffold(
-            providerActivation: { routing.activation },
-            productionRouteCandidates: routing.candidates
-        )
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let dir = dataRoot.path
-        let home = FrameInventory.projectHome(of: dataRoot)
-        try addSourceVideo(
-            "s003-source",
-            at: home.appendingPathComponent("media/s003-source.mp4"),
-            to: h
-        )
-        _ = try publishExecutionShotlist(
-            try hybridShotlist(),
-            dataRoot: dataRoot,
-            finalResolution: .res720p
-        )
-        // s001 is imported → skipped; the first render shot is the generated s002.
-        let first = try await h.runOK("next_render_shot", args: ["project_dir": dir, "phase": "preview"]) as? [String: Any]
-        #expect(first?["shot_id"] as? String == "s002")
-        #expect(first?["source_mode"] as? String == "generated")
-        let firstRouting = try PipelineProductionRouting.requireCurrent(
-            shotID: "s002",
-            dataRoot: dataRoot,
-            activation: routing.activation,
-            candidateProvider: routing.candidates
-        )
-        try addGeneratedVideo(
-            "s002-video",
-            at: home.appendingPathComponent("s002.mp4"),
-            to: h,
-            dataRoot: dataRoot,
-            shotId: "s002",
-            currentRouting: firstRouting
-        )
-
-        // Record s002 → the enhanced s003 is next (enhanced shots ARE queued).
-        _ = try await h.runOK("record_render", args: [
-            "project_dir": dir, "phase": "preview", "shot_id": "s002",
-            "output": "s002-video", "cost_eur": 1.0,
-        ])
-        let second = try await h.runOK("next_render_shot", args: ["project_dir": dir, "phase": "preview"]) as? [String: Any]
-        #expect(second?["shot_id"] as? String == "s003")
-        #expect(second?["source_mode"] as? String == "ai_enhanced")
-        #expect(second?["source_video_media_ref"] as? String == "s003-source")
-        #expect(second?["source_video_path"] as? String == "media/s003-source.mp4")
-        let currentRouting = try PipelineProductionRouting.requireCurrent(
-            shotID: "s003",
-            dataRoot: dataRoot,
-            activation: routing.activation,
-            candidateProvider: routing.candidates
-        )
-        #expect(currentRouting.modelID == "fixture-video-edit")
-        #expect(currentRouting.requirement.duration?.preferredSeconds == 6)
-        try addGeneratedVideo(
-            "s003-video",
-            at: home.appendingPathComponent("s003.mp4"),
-            to: h,
-            dataRoot: dataRoot,
-            shotId: "s003",
-            currentRouting: currentRouting
-        )
-
-        // Record s003 → done. s001 (imported) never appears, so the queue is empty.
-        _ = try await h.runOK("record_render", args: [
-            "project_dir": dir, "phase": "preview", "shot_id": "s003",
-            "output": "s003-video", "cost_eur": 1.0,
-        ])
-        let done = try await h.runOK("next_render_shot", args: ["project_dir": dir, "phase": "preview"]) as? [String: Any]
-        #expect(done?["done"] as? Bool == true)
-    }
-
-    @Test("next_render_shot rejects an AI-enhanced source that escapes through a symlink")
-    func nextRenderShotRejectsEnhancedSourceSymlinkEscape() async throws {
-        let routing = falRoutingDependencies()
-        let (h, dataRoot, cleanup) = try scaffold(
-            providerActivation: { routing.activation },
-            productionRouteCandidates: routing.candidates
-        )
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let home = FrameInventory.projectHome(of: dataRoot)
-        let outside = cleanup.appendingPathComponent("outside.mp4")
-        try Data("outside".utf8).write(to: outside)
-        let source = home.appendingPathComponent("media/s003-source.mp4")
-        try addSourceVideo(
-            "s003-source",
-            at: source,
-            to: h
-        )
-        _ = try publishExecutionShotlist(
-            try hybridShotlist(),
-            dataRoot: dataRoot
-        )
-        try addGeneratedVideo(
-            "s002-video",
-            at: home.appendingPathComponent("s002.mp4"),
-            to: h,
-            dataRoot: dataRoot,
-            shotId: "s002"
-        )
-        _ = try await h.runOK("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "preview",
-            "shot_id": "s002",
-            "output": "s002-video",
-        ])
-        try FileManager.default.removeItem(at: source)
-        try FileManager.default.createSymbolicLink(
-            at: source,
-            withDestinationURL: outside
-        )
-
-        let result = await h.runRaw("next_render_shot", args: [
-            "project_dir": dataRoot.path,
-            "phase": "preview",
-        ])
-
-        #expect(result.isError)
-        #expect(
-            ToolHarness.textOf(result).contains(
-                "no current project-local source video"
-            )
-        )
-    }
-
-    @Test("write_shotlist rejects AI-enhanced shots without a durable source")
-    func shotlistWriterRequiresEnhancedSource() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        try YAMLArtifactStore(dataRoot: dataRoot).save(
-            try Brief(
-                project: "demo",
-                generated: "2026-07-26T00:00:00Z",
-                mission: .demo,
-                targetPlatform: "YouTube",
-                aspectRatio: .landscape16x9,
-                projectMode: "section",
-                budgetEur: 50,
-                conceptType: .narrative,
-                visualMedium: .animation2d,
-                visualMediumNotes: "restrained hand-drawn animation",
-                tone: [.quiet],
-                figures: .none,
-                lyricsIntegration: .metaphorical
-            ),
-            to: PipelineLayout.briefFile
-        )
-        _ = try writeMeasuredAnalysis(dataRoot: dataRoot)
-        let shot: [String: Any] = [
-            "id": "s001",
-            "section": "verse",
-            "time_start": 0,
-            "time_end": 12,
-            "duration_s": 12,
-            "type": "performance",
-            "source_mode": "ai_enhanced",
-            "description": "Enhance the imported performance.",
-            "visual_prompt": "Preserve the performance and restyle the surface.",
-            "mood": "restrained",
-            "character_refs": [],
-            "character_views": [],
-            "keyframe_strategy": "none",
-            "visible_zones": [],
-            "zone_introduces": [],
-            "character_blocking": [],
-            "prop_refs": [],
-            "prop_views": [],
-            "redo": false,
-            "scene_video_provider": "runway",
-            "seedance_input_mode": "keyframe",
-            "reference_image_refs": [],
-            "chain_with_previous_end": false,
-            "transition_in": "hard_cut",
-            "transition_out": "hard_cut",
-            "production_plan": [
-                "primary_action": "Restyle the imported performance.",
-                "camera_movement": "static",
-                "narrative_beat": "action",
-                "renderability": "green",
-                "risks": [],
-                "continuity_locks": [],
-                "blocking_anchors": [],
-            ],
-        ]
-
-        let result = await h.runRaw("write_shotlist", args: [
-            "project_dir": dataRoot.path,
-            "shots": [shot],
-            "execution_shots": [generatedExecutionShotInput()],
-        ])
-
-        #expect(result.isError)
-        #expect(
-            ToolHarness.textOf(result).contains(
-                "source_path"
-            )
-        )
-        #expect(try loadShotlist(dataRoot: dataRoot) == nil)
-    }
-
-    @Test("record_render never admits imported shots into a provider manifest")
-    func renderManifestRejectsImportedShots() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(try hybridShotlist(), to: dataRoot)
-
-        let result = await h.runRaw("record_render", args: [
-            "project_dir": dataRoot.path,
-            "phase": "final",
-            "shot_id": "s001",
-            "status": "failed",
-        ])
-
-        #expect(result.isError)
-        #expect(
-            ToolHarness.textOf(result).contains(
-                "does not belong in a provider render manifest"
-            )
-        )
-        #expect(
-            (try loadRenderManifest(
-                dataRoot: dataRoot,
-                phase: "final"
-            )).entries.isEmpty
         )
     }
 
@@ -5535,10 +2695,9 @@ struct WorkflowToolsTests {
         defer { try? FileManager.default.removeItem(at: cleanup) }
         let analysisURL = try writeMeasuredAnalysis(dataRoot: dataRoot)
         let before = try Data(contentsOf: analysisURL)
-        try ProjectPluginSettings.setActivePlugin(
-            "unavailable-pack",
-            projectURL: FrameInventory.projectHome(of: dataRoot)
-        )
+        let home = FrameInventory.projectHome(of: dataRoot)
+        try ProjectPluginSettings.setProductionContract(nil, projectURL: home)
+        try ProjectPluginSettings.setActivePlugin("unavailable-pack", projectURL: home)
 
         let result = await h.runRaw(
             "write_analysis_interpretation",
@@ -5914,135 +3073,5 @@ struct WorkflowToolsTests {
         // An unknown gate never raises — it returns the "no display artifact" note.
         let unknown = try await h.runOK("show_artifact", args: ["project_dir": dataRoot.path, "gate": "nope"]) as? [String: Any]
         #expect((unknown?["markdown"] as? String)?.contains("no display artifact") == true)
-    }
-}
-
-extension WorkflowToolsTests {
-    private func legacyRouteChangeCatalog(defaults: UserDefaults) throws -> ModelCatalog {
-        let evidence = CapabilityEvidenceV1(
-            sourceTitle: "WorkflowToolsTests synthetic two-model route-change fixture",
-            observedAt: "2026-10-21T00:00:00Z", kind: .providerSchema, confidence: 1
-        )
-        let entries = try [
-            "bytedance/seedance-2.0/text-to-video",
-            "bytedance/seedance-2.5/text-to-video",
-        ].map { modelID -> CatalogEntry in
-            var entry = try #require(FalModelRegistry.model(for: modelID)?.entry)
-            let offer = try #require(entry.offers?.first { $0.provider == .fal && $0.transport == .api })
-            let policy = try #require(offer.productionInputPolicy)
-            let offering = CatalogOfferingIdentity.make(offer: offer, modelID: modelID, modality: .video)
-            func fields(origin: ResolvedCapabilityOriginV1) -> ResolvedCapabilityFieldsV1 {
-                func value<Value>(_ value: Value, semantics: CapabilityValueSemanticsV1 = .hardAPILimit)
-                    -> ResolvedCapabilityValueV1<Value> where Value: Codable & Sendable & Equatable {
-                    .init(value: value, semantics: semantics, origin: origin, evidence: [evidence])
-                }
-                return ResolvedCapabilityFieldsV1(
-                    integers: [
-                        CapabilityFieldIDV1.visibleCharacters: value(0),
-                        CapabilityFieldIDV1.referenceImages: value(0),
-                        CapabilityFieldIDV1.referenceVideos: value(0),
-                        CapabilityFieldIDV1.referenceAudios: value(0),
-                        CapabilityFieldIDV1.totalReferences: value(0),
-                    ],
-                    decimals: [
-                        CapabilityFieldIDV1.durationMinimum: value(5.0),
-                        CapabilityFieldIDV1.durationMaximum: value(5.0),
-                    ],
-                    booleans: [
-                        CapabilityFieldIDV1.firstFrame: value(false),
-                        CapabilityFieldIDV1.lastFrame: value(false),
-                        CapabilityFieldIDV1.sourceVideo: value(false),
-                        CapabilityFieldIDV1.sourceVideoRequired: value(policy.requiresSourceVideo),
-                        CapabilityFieldIDV1.framesCountTowardImageReferenceLimit: value(policy.framesCountTowardImageReferenceLimit),
-                        CapabilityFieldIDV1.framesCountTowardTotalReferenceLimit: value(policy.framesCountTowardTotalReferenceLimit),
-                        CapabilityFieldIDV1.nativeAudio: value(false),
-                    ],
-                    strings: [
-                        CapabilityFieldIDV1.modes: value(["text-to-video"], semantics: .supportedSet),
-                        CapabilityFieldIDV1.inputKinds: value(["text"], semantics: .supportedSet),
-                        CapabilityFieldIDV1.outputKinds: value(["video"], semantics: .supportedSet),
-                        CapabilityFieldIDV1.aspectRatios: value(["16:9"], semantics: .supportedSet),
-                        CapabilityFieldIDV1.resolutions: value(["720p"], semantics: .supportedSet),
-                    ],
-                    integerLists: [CapabilityFieldIDV1.durationValues: value([5], semantics: .supportedSet)]
-                )
-            }
-            entry.offers = [offer]
-            entry.resolvedOfferingCapabilities = [ResolvedOfferingCapabilityProfileV1(
-                offering: offering,
-                intrinsic: ResolvedCapabilityProfileV1(
-                    requestedIdentity: nil, resolvedIdentity: nil, defensiveProfileID: nil,
-                    researchNeeded: false,
-                    fields: fields(origin: .init(kind: .exact, profileID: "fixture-route-change/\(modelID)"))
-                ),
-                effective: ResolvedCapabilityProfileV1(
-                    requestedIdentity: nil, resolvedIdentity: nil, defensiveProfileID: nil,
-                    researchNeeded: false,
-                    fields: fields(origin: .init(kind: .endpointOverlay,
-                        profileID: "fixture-route-change-endpoint/\(modelID)", endpointID: offering.endpointID))
-                )
-            )]
-            return entry
-        }
-        let catalog = ModelCatalog(preferences: ModelPreferences(defaults: defaults))
-        catalog.load(entries: entries)
-        #expect(catalog.lastError == nil)
-        return catalog
-    }
-
-    @Test("approved legacy route changes recompile against the newly selected model")
-    func approvedLegacyRouteChangeRecompilesForCurrentModel() async throws {
-        let defaultsDomain = "WorkflowRouteChange-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsDomain))
-        defer { defaults.removePersistentDomain(forName: defaultsDomain) }
-        let catalog = try legacyRouteChangeCatalog(defaults: defaults)
-        let activation = ProviderActivation(active: [ProviderActivation.Key(provider: .fal, transport: .api)])
-        let candidates: ProductionRouteCandidateProvider = { catalog.productionRouteCandidates(activation: $0) }
-        let (h, originalRoot, cleanup) = try scaffold(providerActivation: { activation }, productionRouteCandidates: candidates)
-        let home = FrameInventory.projectHome(of: originalRoot)
-        defer {
-            h.editor.releaseWorkingCopy()
-            if let key = ProjectIdentity.existingKey(for: home) { ProjectWorkingCopy.discard(key: key) }
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let plan = try ShotProductionPlan(primaryAction: "Hold the empty stage.", cameraMovement: .static, renderability: .green)
-        let shotlist = try minimalShotlist(keyframeStrategy: .none, productionPlan: plan, duration: 3)
-        let shot = try #require(shotlist.shots.first)
-        #expect(CutHandles.orderableGrossDuration(for: shot, forceAll: true) == 5)
-        _ = try publishExecutionShotlist(shotlist,
-            dataRoot: originalRoot, finalResolution: .res720p)
-        try Fixtures.prepareProjectPackage(at: home)
-        h.editor.projectURL = home
-        h.editor.generationBatchCoordinator.modelCatalog = catalog
-        h.editor.generationBatchCoordinator.providerActivation = { activation }
-        let working = try #require(h.editor.workingRoot)
-        let root = try #require(DataRootResolver.dataRoot(of: working))
-        let options = try PipelineProductionRouting.resolveOptions(shotID: "s001", dataRoot: root,
-            activation: activation, candidateProvider: candidates)
-        #expect(Set(options.map(\.modelID)) == Set([
-            "bytedance/seedance-2.0/text-to-video",
-            "bytedance/seedance-2.5/text-to-video",
-        ]))
-        let first = try #require(options.first)
-        let second = try #require(options.first(where: { $0.modelID != first.modelID }))
-        _ = try PipelineProductionRouting.resolveAndWrite(shotID: "s001", dataRoot: root,
-            target: first.target, activation: activation, candidateProvider: candidates, declaredProductionContract: nil)
-        let compiled = try await PromptCompiler.compile(intent: "A quiet empty stage remains still.",
-            modelId: first.modelID, modality: .video, editor: h.editor, shotId: "s001",
-            shot: try PromptCompiler.currentShotProjection(editor: h.editor, shotId: "s001"), modelCatalog: catalog)
-        let selected = try PipelineProductionRouting.resolveAndWrite(shotID: "s001", dataRoot: root,
-            target: second.target, activation: activation, candidateProvider: candidates, declaredProductionContract: nil)
-        await #expect(throws: (any Error).self) {
-            _ = try await PromptCompiler.recompile(token: compiled.token, text: compiled.text,
-                for: second.modelID, editor: h.editor, modelCatalog: catalog)
-        }
-        let adapted = try await PromptCompiler.recompile(token: compiled.token, text: compiled.text,
-            for: second.modelID, editor: h.editor, allowCurrentRoutingChange: true, modelCatalog: catalog)
-        #expect(adapted.binding.routeArtifactSHA256 == selected.routeArtifactSHA256)
-        #expect(adapted.binding.shotFingerprint == compiled.binding.shotFingerprint)
-        #expect(PromptCompiler.validate(token: adapted.token, text: adapted.text,
-            modelId: second.modelID, binding: adapted.binding))
-        #expect(!PromptCompiler.validate(token: compiled.token, text: compiled.text,
-            modelId: second.modelID, binding: compiled.binding))
     }
 }

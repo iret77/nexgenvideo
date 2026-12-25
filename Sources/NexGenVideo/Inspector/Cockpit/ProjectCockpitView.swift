@@ -168,9 +168,7 @@ struct ProjectCockpitView: View {
                     case .productionDesign: ProductionDesignWorkspaceView()
                     case .script: ScriptPanelView()
                     case .storyboard:
-                        if editor.usesProductionPlanningV2 {
-                            StoryboardPlanningView(session: editor.openWorkingCopyGeneration).id(editor.openWorkingCopyGeneration)
-                        } else { StoryboardPanelView() }
+                        StoryboardPlanningView(session: editor.openWorkingCopyGeneration).id(editor.openWorkingCopyGeneration)
                     case .shotPlanning: ShotPlanningView()
                     case .renderReview: ProductionRenderReviewView(draft: editor.renderReviewDraft, starting: shownStatus == .notStarted)
                     case .bible: BiblePanelView()
@@ -188,8 +186,7 @@ struct ProjectCockpitView: View {
                         } else {
                             PipelinePanelView()
                         }
-                    case .shotlist:
-                        if editor.usesProductionPlanningV2 { ProductionPlanView() } else { ShotlistPanelView() }
+                    case .shotlist: ProductionPlanView()
                     case .review: ReviewPanelView()
                     case .project: ProjectSettingsView()
                     }

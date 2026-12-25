@@ -16,7 +16,7 @@ enum ProductionPanoramaRecoveryAcceptance {
               let receipt = try await Task.detached(operation: { try PipelinePanoramaStore.current(location: location, dataRoot: root) }).value,
               let pov = receipt.views.first else { throw failed("The actual first panorama selection is missing.") }
         let copy = try await Task.detached {
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "negative-pov-" + UUID().uuidString.lowercased() + ".png", dataRoot: root)
+            let path = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "negative-pov-" + UUID().uuidString.lowercased() + ".png", dataRoot: root)
             _ = try ProjectLocalFile.ensureDirectory((path as NSString).deletingLastPathComponent, dataRoot: root)
             try FileManager.default.copyItem(at: ProjectLocalFile.requireHash(pov.image.sha256, at: pov.image.path, dataRoot: root), to: root.appendingPathComponent(path))
             return path

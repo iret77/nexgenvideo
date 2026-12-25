@@ -22,4 +22,11 @@ struct CropPlannerTests {
         #expect(plan.box == (0, 0, 1600, 900))
         #expect(plan.targetSize == (1600, 900))
     }
+
+    @Test("an aspect that is no finite positive ratio is refused", arguments: ["inf:inf", "nan:1", "1:inf", "0:1", "16x9"])
+    func planCropRefusesUnusableAspect(aspect: String) {
+        #expect(throws: CropPlannerError.invalidAspect(aspect)) {
+            try planCrop(masterSize: (1600, 900), targetAspect: aspect)
+        }
+    }
 }

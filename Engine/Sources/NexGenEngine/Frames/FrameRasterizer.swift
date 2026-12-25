@@ -82,15 +82,14 @@ public enum FrameRasterizer {
     }
 
     /// Crops `image` to `box` (left, top, right, bottom — PIL convention) and
-    /// writes the result as PNG to `dest`. CGImage's origin is bottom-left,
-    /// so the PIL top-down box is flipped vertically before cropping.
+    /// writes the result as PNG to `dest`. `CGImage.cropping(to:)` counts from the
+    /// top-left pixel as well, so the box is used as it is.
     static func cropAndSavePNG(
         _ image: CGImage, box: (left: Int, top: Int, right: Int, bottom: Int), to dest: URL
     ) throws {
         let width = box.right - box.left
         let height = box.bottom - box.top
-        let flippedY = image.height - box.bottom
-        let rect = CGRect(x: box.left, y: flippedY, width: width, height: height)
+        let rect = CGRect(x: box.left, y: box.top, width: width, height: height)
         guard let cropped = image.cropping(to: rect) else {
             throw FrameRasterizerError.cropFailed
         }

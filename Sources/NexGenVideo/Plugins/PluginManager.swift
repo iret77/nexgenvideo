@@ -83,7 +83,6 @@ struct InstalledPluginVersion: Identifiable, Equatable, Sendable {
     let displayName: String
     let projectSchema: String
     let bundleURL: URL
-    let isLegacy: Bool
     let isPresentOnDisk: Bool
     let isResident: Bool
 
@@ -304,6 +303,7 @@ final class PluginManager {
         _ entry: PluginCatalog.Entry, appVersion: String?
     ) -> PluginIncompatibility? {
         guard PluginPaths.isValidID(entry.id), PluginPaths.isValidVersion(entry.version),
+              PluginGate.isValidProjectSchema(entry.projectSchema, packID: entry.id),
               PluginInstaller.isHTTPS(entry.url) else {
             return .malformedMetadata("invalid catalog entry")
         }
@@ -341,26 +341,21 @@ final class PluginManager {
     }
 
     private static func scanInstalledVersions() -> [InstalledPluginVersion] {
-        let root = PluginPaths.installDirectory.standardizedFileURL
         var byID: [String: InstalledPluginVersion] = [:]
         for bundleURL in PluginPaths.installedBundles() {
             guard let info = PluginBundleInfo(bundleURL: bundleURL),
                   PluginPaths.isValidID(info.id),
                   PluginPaths.isValidVersion(info.version) else { continue }
-            let legacy = bundleURL.deletingLastPathComponent().standardizedFileURL == root
             let item = InstalledPluginVersion(
                 packID: info.id,
                 version: info.version,
                 displayName: info.displayName.isEmpty ? info.id : info.displayName,
                 projectSchema: info.projectSchema,
                 bundleURL: bundleURL,
-                isLegacy: legacy,
                 isPresentOnDisk: true,
                 isResident: PluginLoader.residentVersion(id: info.id) == info.version
             )
-            if byID[item.id] == nil || !legacy {
-                byID[item.id] = item
-            }
+            byID[item.id] = item
         }
         for record in PluginLoader.residentRecordsForInventory() {
             guard byID["\(record.id)@\(record.version)"] == nil else { continue }
@@ -370,7 +365,6 @@ final class PluginManager {
                 displayName: record.displayName,
                 projectSchema: record.projectSchema,
                 bundleURL: record.bundleURL,
-                isLegacy: false,
                 isPresentOnDisk: false,
                 isResident: true
             )

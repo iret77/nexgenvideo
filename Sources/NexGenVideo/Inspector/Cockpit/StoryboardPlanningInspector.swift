@@ -55,6 +55,7 @@ enum FramingDisplay {
 }
 
 struct StoryboardPlanningInspector: View {
+    static let fieldProbePrefix = "storyboard.inspector.field."
     let selection: StoryboardPlanningSelection
 
     var body: some View {
@@ -98,7 +99,7 @@ struct StoryboardPlanningInspector: View {
             Text(title).foregroundStyle(selected ? AppTheme.Text.primaryColor : AppTheme.Text.secondaryColor)
             Text(value).textSelection(.enabled)
         }
-        .reviewAcceptanceProbe(StoryboardShotInspector.fieldProbePrefix + title, text: value)
+        .reviewAcceptanceProbe(Self.fieldProbePrefix + title, text: value)
     }
 
     private func seconds(_ ticks: Int64) -> String { PackSurfaceFormat.position(selection.timebase.seconds(for: ticks)) }

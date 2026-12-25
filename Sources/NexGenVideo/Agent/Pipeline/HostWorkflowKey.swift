@@ -30,16 +30,6 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
 
     static func isMusicvideoV2(version: String) -> Bool { musicvideoV2EngineContract(version: version) != nil }
 
-    /// The first Music Video version whose Production Design gate accepts an anchor in the output folder.
-    static let firstNamespacedLightingAnchorMusicvideoVersion = "0.7.3"
-
-    var acceptsNamespacedLightingAnchor: Bool {
-        guard isProductionV2 else { return false }
-        guard let packID else { return true }
-        guard packID == "musicvideo", let version = packVersion.flatMap({ SemanticVersion($0) }),
-              let first = SemanticVersion(Self.firstNamespacedLightingAnchorMusicvideoVersion) else { return false }
-        return version >= first
-    }
     /// True for every Music Video version above the superseded 0.6.0: they share the current V2 workflow contract.
     static func isCurrentMusicvideoV2(version: String) -> Bool {
         guard let parsed = SemanticVersion(version), let superseded = SemanticVersion(supersededMusicvideoV2Version) else { return false }
@@ -206,9 +196,9 @@ extension PhaseContractRuntime {
         let phases = try order(workflow: workflow)
         let gates = Gates(project: existing.project, gates: Dictionary(uniqueKeysWithValues: phases.map { ($0, Gate()) }))
         try ArtifactTransaction.perform(paths: [dataRoot.appendingPathComponent(PipelineLayout.gatesFile),
-            dataRoot.appendingPathComponent(ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)], dataRoot: dataRoot) {
+            dataRoot.appendingPathComponent(ProductionOutputNamespace.relativePath)], dataRoot: dataRoot) {
             try store.save(gates, to: PipelineLayout.gatesFile)
-            try ProductionWorkflowRecoveryMigration.initializeOutputNamespace(dataRoot: dataRoot, workflow: workflow)
+            try ProductionOutputNamespace.initialize(dataRoot: dataRoot, workflow: workflow)
         }
     }
 
@@ -222,7 +212,7 @@ extension PhaseContractRuntime {
         guard Set(existing.gates.keys) == Set(try order(workflow: workflow)) else {
             throw GateBlocked("The production setup is incomplete. Reopen the project before starting production.")
         }
-        try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: dataRoot)
+        try ProductionOutputNamespace.require(dataRoot: dataRoot)
     }
 
     private static func exactPackContract(binding: ProjectPackBinding) throws -> ResolvedPhaseContract {

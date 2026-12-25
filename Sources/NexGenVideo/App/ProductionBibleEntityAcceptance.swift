@@ -33,7 +33,7 @@ enum ProductionBibleEntityAcceptance {
                 var sheets: [String: String] = [:]
                 for output in question.outputs where output.subject?.name == name {
                     guard let view = output.subject?.view else { throw failed("The generated sheet lost its typed view.") }
-                    let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "location-\(index)-" + view + ".png", dataRoot: root)
+                    let path = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "location-\(index)-" + view + ".png", dataRoot: root)
                     try await ProductionPlanningAcceptanceFixture.run("copy_project_file", args: ["media": output.id, "to": path], in: context)
                     sheets[view] = path
                 }
@@ -197,7 +197,7 @@ enum ProductionBibleEntityAcceptance {
               submitted == prompts, MusicvideoGenerationHTTP.unexpectedRequests.isEmpty else { throw failed("The approved image did not complete through its actual adapter.") }
         let receipt = try GenerationOutputReceipt.load(assetID: id, home: home)
         guard receipt.package.id == batch.payload.items.first?.package.id, receipt.output.sha256 == FileDigest.sha256(of: sheetBytes) else { throw failed("The Bible image lacks its actual package/output binding.") }
-        let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "typed-reference.png", dataRoot: root)
+        let path = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "typed-reference.png", dataRoot: root)
         try await ProductionPlanningAcceptanceFixture.run("copy_project_file", args: ["media": id, "to": path], in: context)
         try await Task.detached {
             try FileManager.default.copyItem(at: ProjectLocalFile.resolve(GenerationOutputReceipt.path(assetID: id), dataRoot: home),

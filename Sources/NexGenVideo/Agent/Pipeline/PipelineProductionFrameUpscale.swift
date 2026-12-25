@@ -34,7 +34,7 @@ enum PipelineProductionFrameUpscale {
                 let index = try Candidates.load(shotID: shot.id, role: role, project: projection.header.projectID, dataRoot: dataRoot)
                 for reference in index.candidates {
                     let value = try Candidates.candidate(reference, index: index, dataRoot: dataRoot)
-                    guard value.receipt.generation.assetID == assetID else { continue }
+                    guard (value.receipt.crop?.output.id ?? value.receipt.generation.assetID) == assetID else { continue }
                     _ = try PipelineProductionFramesWriter.requireEvidence(receipt: value.receipt, usage: value.usage,
                         projection: projection, dataRoot: dataRoot)
                     return .init(candidate: reference, shotID: shot.id, role: role,
@@ -57,14 +57,15 @@ enum PipelineProductionFrameUpscale {
     }
 
     static func candidate(of original: Candidate, source: CanonicalArtifactReferenceV1, completed: GenerationOutputReceipt,
-                          evidence: [CanonicalArtifactReferenceV1], output: String) -> Candidate {
+                          crop: FrameCropV1?, evidence: [CanonicalArtifactReferenceV1], output: String) throws -> Candidate {
         let old = original.receipt
         let frame = FrameEntry(role: old.role, path: output, prompt: old.frame.prompt, runwayModel: old.frame.runwayModel,
             providerPrompt: old.frame.providerPrompt, multiRefHints: old.frame.multiRefHints)
-        return Candidate(receipt: .init(schema: schema, shotID: old.shotID, role: old.role, projection: old.projection,
-                compilation: old.compilation, generation: completed, inputs: old.inputs + [source] + evidence, frame: frame,
+        return try Candidate(receipt: .init(schema: schema, shotID: old.shotID, role: old.role, projection: old.projection,
+                compilation: old.compilation, generation: completed, crop: crop, inputs: old.inputs + [source] + evidence, frame: frame,
                 upscaleSource: source),
-            usage: .init(shotID: old.shotID, role: old.role, outputPath: output, outputSHA256: completed.output.sha256,
+            usage: .init(shotID: old.shotID, role: old.role, outputPath: output,
+                outputSHA256: PipelineProductionFramesWriter.deliveredImage(generation: completed, crop: crop).sha256,
                 modelID: original.usage.modelID, generationPackageID: original.usage.generationPackageID, plan: original.usage.plan))
     }
 
@@ -86,9 +87,9 @@ enum PipelineProductionFrameUpscale {
             id: completed.assetID, role: "host.generation-output-receipt", dataRoot: home)
         let evidence = try PipelineGenerationEvidenceSnapshot.requireReferences(originals: [output, completed.package, completed.output],
             inputs: receipt.inputs, home: home, dataRoot: dataRoot, area: .frames)
-        guard candidate(of: original, source: source, completed: completed, evidence: evidence, output: receipt.frame.path)
+        guard try candidate(of: original, source: source, completed: completed, crop: receipt.crop, evidence: evidence, output: receipt.frame.path)
                 == Candidate(receipt: receipt, usage: usage) else { throw changed() }
-        let image = try ProjectLocalFile.requireHash(completed.output.sha256, at: receipt.frame.path, dataRoot: dataRoot)
+        let image = try ProjectLocalFile.requireHash(usage.outputSHA256, at: receipt.frame.path, dataRoot: dataRoot)
         _ = try FrameRasterizer.loadImage(at: image)
         return receipt.frame
     }

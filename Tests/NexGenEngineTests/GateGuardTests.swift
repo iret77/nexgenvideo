@@ -319,29 +319,6 @@ struct GateGuardTests {
         return url
     }
 
-    private func writeGeneratedBibleProof(
-        _ root: URL,
-        path: String
-    ) throws {
-        let url = root.appendingPathComponent(path)
-        try savePipelineAssetProof(
-            PipelineAssetProof(
-                project: "demo",
-                scope: "bible",
-                entries: [
-                    path: PipelineAssetProofEntry(
-                        path: path,
-                        sha256: try FileDigest.sha256(of: url),
-                        providerPrompt: "Compiled sheet prompt",
-                        generationModel: "image-model",
-                        sourceMediaId: "generated-sheet"
-                    ),
-                ]
-            ),
-            dataRoot: root
-        )
-    }
-
     @Test("a late lyric marker cannot create a system boundary at track end")
     func lateLyricMarkerDoesNotCreateBoundary() throws {
         let root = try tempRoot()
@@ -729,47 +706,6 @@ struct GateGuardTests {
         try FrameReferenceUsageStoreV1.encode(usage).write(
             to: url,
             options: .atomic
-        )
-    }
-
-    private func storyboardSteps(
-        locationView: String = "wide",
-        firstBlocking: [[String: String]] = []
-    ) throws -> [Step] {
-        try (1...4).map { index in
-            try Step(
-                id: "intro.\(String(format: "%02d", index))",
-                function: index == 1 ? .transition : .story,
-                subject: "The performer holds opening pose \(index).",
-                camera: "Wide static frame.",
-                settingHint: "yard, from the gate",
-                locationViewRequest: locationView,
-                framing: "wide",
-                cameraSetup: [
-                    "height": "eye_level",
-                    "angle": "frontal",
-                    "lens_hint": "wide",
-                ],
-                characterBlocking: index == 1 ? firstBlocking : []
-            )
-        }
-    }
-
-    private func writePlanningStyle(_ root: URL) throws {
-        try YAMLArtifactStore(dataRoot: root).save(
-            try brief(),
-            to: PipelineLayout.briefFile
-        )
-        try YAMLArtifactStore(dataRoot: root).save(
-            try ProductionDesign(
-                project: "demo",
-                generated: "2026-07-26T00:00:00Z",
-                generator: "test",
-                visualMedium: .animation2d,
-                visualMediumNotes: "restrained hand-drawn animation",
-                colorScript: ["intro": "Muted blue dawn."]
-            ),
-            to: "production_design/production_design.yaml"
         )
     }
 
@@ -1523,102 +1459,8 @@ struct GateGuardTests {
         }
     }
 
-    @Test("storyboard gate binds every section to the measured analysis timeline")
-    func storyboardRequirement() throws {
-        let root = try tempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        try writeAnalysis(
-            root,
-            beats: [0, 0.5, 1],
-            downbeats: [0, 2],
-            duration: 12,
-            sectionLabels: [[
-                "index": "0",
-                "label": "intro",
-                "confidence": "0.9",
-            ]]
-        )
-        let steps = try storyboardSteps()
-        let valid = try Storyboard(
-            meta: try StoryboardMeta(
-                project: "demo",
-                version: 1,
-                generated: "2026-07-26T00:00:00Z",
-                summaryOneline: "A measured opening."
-            ),
-            sections: [
-                try Section(
-                    id: "intro",
-                    label: "intro",
-                    timeStart: 0,
-                    timeEnd: 12,
-                    energy: "low",
-                    function: "aufbau",
-                    steps: steps
-                ),
-            ]
-        )
-        try StoryboardStore.save(valid, to: root)
-        try MusicvideoGateChecks.requireRealStoryboard(dataRoot: root)
-
-        let unanchored = try Storyboard(
-            meta: try StoryboardMeta(
-                project: "demo",
-                version: 2,
-                generated: "2026-07-26T00:00:00Z",
-                summaryOneline: "An unanchored opening."
-            ),
-            sections: [
-                try Section(
-                    id: "intro",
-                    label: "intro",
-                    timeStart: 0,
-                    timeEnd: 12,
-                    energy: "low",
-                    function: "aufbau",
-                    steps: try storyboardSteps(firstBlocking: [[
-                        "character_ref": "performer",
-                        "position": "left third",
-                        "pose": "standing",
-                        "gaze": "toward the yard",
-                        "relation_to_set": "beside the gate",
-                        "set_anchor": "screen-left",
-                    ]])
-                ),
-            ]
-        )
-        try StoryboardStore.save(unanchored, to: root)
-        #expect(throws: GateBlocked.self) {
-            try MusicvideoGateChecks.requireRealStoryboard(dataRoot: root)
-        }
-
-        let truncated = try Storyboard(
-            meta: try StoryboardMeta(
-                project: "demo",
-                version: 3,
-                generated: "2026-07-26T00:00:00Z",
-                summaryOneline: "An incomplete opening."
-            ),
-            sections: [
-                try Section(
-                    id: "intro",
-                    label: "intro",
-                    timeStart: 0,
-                    timeEnd: 6,
-                    energy: "low",
-                    function: "aufbau",
-                    steps: steps
-                ),
-            ]
-        )
-        try StoryboardStore.save(truncated, to: root)
-        #expect(throws: GateBlocked.self) {
-            try MusicvideoGateChecks.requireRealStoryboard(dataRoot: root)
-        }
-    }
-
-    @Test("planning gates accept coherent artifacts and enforce shot plan ownership")
-    func coherentPlanningArtifacts() throws {
+    @Test("Brief and Production Design gates accept coherent artifacts")
+    func coherentBriefAndDesign() throws {
         let root = try tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         try writeAnalysis(
@@ -1655,129 +1497,6 @@ struct GateGuardTests {
             to: "production_design/production_design.yaml"
         )
         try MusicvideoGateChecks.requireRealProductionDesign(dataRoot: root)
-
-        try TreatmentStore.save(
-            Treatment(
-                meta: try TreatmentMeta(
-                    project: "demo",
-                    version: 1,
-                    generated: "2026-07-26T00:00:00Z",
-                    origin: .agentProposal,
-                    generator: "test",
-                    summaryOneline: "A restrained dawn resolves into motion."
-                ),
-                bodyMarkdown: "The restrained hand-drawn animation observes "
-                    + "the empty yard before the day begins."
-            ),
-            to: root
-        )
-        try MusicvideoGateChecks.requireRealTreatment(dataRoot: root)
-
-        let steps = try storyboardSteps()
-        try StoryboardStore.save(
-            try Storyboard(
-                meta: try StoryboardMeta(
-                    project: "demo",
-                    version: 1,
-                    generated: "2026-07-26T00:00:00Z",
-                    summaryOneline: "A restrained dawn."
-                ),
-                sections: [
-                    try Section(
-                        id: "intro",
-                        label: "intro",
-                        timeStart: 0,
-                        timeEnd: 12,
-                        energy: "low",
-                        function: "aufbau",
-                        steps: steps
-                    ),
-                ]
-            ),
-            to: root
-        )
-        try MusicvideoGateChecks.requireRealStoryboard(dataRoot: root)
-
-        let anchor = root.appendingPathComponent("bible/yard-wide.png")
-        try FileManager.default.createDirectory(
-            at: anchor.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try Data("anchor".utf8).write(to: anchor)
-        try YAMLArtifactStore(dataRoot: root).save(
-            try Bible(
-                project: "demo",
-                generated: "2026-07-26T00:00:00Z",
-                generator: "test",
-                look: LookGuide(style: "restrained hand-drawn animation"),
-                locations: [
-                    try Location(
-                        id: "yard",
-                        name: "Schoolyard",
-                        visualPrompt: "A quiet schoolyard at blue hour.",
-                        sheets: ["wide": "bible/yard-wide.png"]
-                    ),
-                ]
-            ),
-            to: PipelineLayout.bibleFile
-        )
-        try writeGeneratedBibleProof(
-            root,
-            path: "bible/yard-wide.png"
-        )
-        try MusicvideoGateChecks.requireRealBible(dataRoot: root)
-
-        _ = try saveShotlistWithExecutionPlan(try shotlist(), to: root)
-        try MusicvideoGateChecks.requireRealShotlist(dataRoot: root)
-
-        _ = try saveShotlistWithExecutionPlan(
-            try shotlist(generator: "shotlist-agent@write_shotlist"),
-            to: root
-        )
-        try MusicvideoGateChecks.requireRealShotlist(dataRoot: root)
-
-        _ = try saveShotlistWithExecutionPlan(
-            try shotlist(generator: "shotlist-agent@write_shotlist/v3"),
-            to: root
-        )
-        try MusicvideoGateChecks.requireRealShotlist(dataRoot: root)
-
-        _ = try saveShotlistWithExecutionPlan(
-            try shotlist(generator: Shotlist.agentWriterGenerator),
-            to: root
-        )
-        #expect(throws: GateBlocked.self) {
-            try MusicvideoGateChecks.requireRealShotlist(dataRoot: root)
-        }
-
-        let plan = try ShotProductionPlan(
-            primaryAction: "The performer holds the opening pose.",
-            cameraMovement: .static,
-            narrativeBeat: .establish,
-            renderability: .green,
-            continuityLocks: []
-        )
-        _ = try saveShotlistWithExecutionPlan(
-            try shotlist(
-                keyframeStrategy: .none,
-                sourceMode: .imported,
-                productionPlan: plan,
-                generator: Shotlist.agentWriterGenerator
-            ),
-            to: root
-        )
-        #expect(throws: GateBlocked.self) {
-            try MusicvideoGateChecks.requireRealShotlist(dataRoot: root)
-        }
-
-        _ = try saveShotlistWithExecutionPlan(
-            try shotlist(
-                productionPlan: plan,
-                generator: Shotlist.agentWriterGenerator
-            ),
-            to: root
-        )
-        try MusicvideoGateChecks.requireRealShotlist(dataRoot: root)
     }
 
     @Test("planning gates reject non-image reference files")
@@ -1834,98 +1553,10 @@ struct GateGuardTests {
         }
     }
 
-    @Test("bible gate requires every view demanded by the storyboard")
-    func bibleRequiresStoryboardViews() throws {
+    @Test("a confirmed Canon image counts only for its own role, id, name and bytes")
+    func confirmedCanonImage() throws {
         let root = try tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        try writePlanningStyle(root)
-        let steps = try storyboardSteps(locationView: "entrance")
-        try StoryboardStore.save(
-            try Storyboard(
-                meta: try StoryboardMeta(
-                    project: "demo",
-                    version: 1,
-                    generated: "2026-07-26T00:00:00Z",
-                    summaryOneline: "The gate opens the film."
-                ),
-                sections: [
-                    try Section(
-                        id: "intro",
-                        label: "intro",
-                        timeStart: 0,
-                        timeEnd: 12,
-                        energy: "low",
-                        function: "aufbau",
-                        steps: steps
-                    ),
-                ]
-            ),
-            to: root
-        )
-        let anchor = root.appendingPathComponent("bible/wide.png")
-        try FileManager.default.createDirectory(
-            at: anchor.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try Data("anchor".utf8).write(to: anchor)
-        let missing = try Bible(
-            project: "demo",
-            generated: "2026-07-26T00:00:00Z",
-            generator: "test",
-            look: LookGuide(style: "restrained hand-drawn animation"),
-            locations: [
-                try Location(
-                    id: "yard",
-                    name: "Schoolyard",
-                    visualPrompt: "A quiet schoolyard.",
-                    sheets: ["wide": "bible/wide.png"]
-                ),
-            ]
-        )
-        try YAMLArtifactStore(dataRoot: root).save(
-            missing,
-            to: PipelineLayout.bibleFile
-        )
-        try writeGeneratedBibleProof(
-            root,
-            path: "bible/wide.png"
-        )
-        do {
-            try MusicvideoGateChecks.requireRealBible(dataRoot: root)
-            Issue.record("Bible approval must require the requested location view")
-        } catch let failure as PhaseArtifactFailure {
-            #expect(failure.requirement == .locationViews)
-            #expect(failure.diagnostic.contains("entrance"))
-        }
-    }
-
-    @Test("bible gate accepts an explicitly confirmed existing Canon view")
-    func bibleAcceptsConfirmedCanonView() throws {
-        let root = try tempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        try writePlanningStyle(root)
-        try StoryboardStore.save(
-            try Storyboard(
-                meta: try StoryboardMeta(
-                    project: "demo",
-                    version: 1,
-                    generated: "2026-07-26T00:00:00Z",
-                    summaryOneline: "The yard establishes the film."
-                ),
-                sections: [
-                    try Section(
-                        id: "intro",
-                        label: "intro",
-                        timeStart: 0,
-                        timeEnd: 12,
-                        energy: "low",
-                        function: "aufbau",
-                        steps: try storyboardSteps()
-                    ),
-                ]
-            ),
-            to: root
-        )
         let path = "import/locations/yard/wide.png"
         let image = root.appendingPathComponent(path)
         try FileManager.default.createDirectory(
@@ -1933,71 +1564,21 @@ struct GateGuardTests {
             withIntermediateDirectories: true
         )
         try Data("confirmed-canon".utf8).write(to: image)
-        try ConfirmedIdentityAssetStoreV1.recordIntake(
-            role: .character,
-            identityName: "Schoolyard",
-            identitySlug: "yard",
-            paths: [path],
-            dataRoot: root,
-            confirmedAt: "2026-07-26T00:00:00Z"
-        )
-        try YAMLArtifactStore(dataRoot: root).save(
-            try Bible(
-                project: "demo",
-                generated: "2026-07-26T00:00:00Z",
-                generator: "test",
-                look: LookGuide(style: "restrained hand-drawn animation"),
-                locations: [
-                    try Location(
-                        id: "yard",
-                        name: "Schoolyard",
-                        visualPrompt: "A quiet schoolyard at blue hour.",
-                        sheets: ["wide": path]
-                    ),
-                ]
-            ),
-            to: PipelineLayout.bibleFile
-        )
-
-        #expect(throws: PhaseArtifactFailure.self) {
-            try MusicvideoGateChecks.requireRealBible(dataRoot: root)
+        func isConfirmed(as role: ConfirmedIdentityAssetRoleV1, name: String, slug: String) throws -> Bool {
+            try ConfirmedIdentityAssetStoreV1.recordIntake(role: role, identityName: name, identitySlug: slug,
+                paths: [path], dataRoot: root, confirmedAt: "2026-07-26T00:00:00Z")
+            return try matches()
         }
-        try ConfirmedIdentityAssetStoreV1.recordIntake(
-            role: .location,
-            identityName: "Different location",
-            identitySlug: "other-yard",
-            paths: [path],
-            dataRoot: root,
-            confirmedAt: "2026-07-26T00:00:00Z"
-        )
-        #expect(throws: PhaseArtifactFailure.self) {
-            try MusicvideoGateChecks.requireRealBible(dataRoot: root)
+        func matches() throws -> Bool {
+            try ConfirmedIdentityAssetStoreV1.matchesCurrent(path, role: .location, identityID: "yard",
+                identityName: "Schoolyard", dataRoot: root)
         }
-        try ConfirmedIdentityAssetStoreV1.recordIntake(
-            role: .location,
-            identityName: "Schoolyard",
-            identitySlug: "other-yard",
-            paths: [path],
-            dataRoot: root,
-            confirmedAt: "2026-07-26T00:00:00Z"
-        )
-        #expect(throws: PhaseArtifactFailure.self) {
-            try MusicvideoGateChecks.requireRealBible(dataRoot: root)
-        }
-        try ConfirmedIdentityAssetStoreV1.recordIntake(
-            role: .location,
-            identityName: "Schoolyard",
-            identitySlug: "yard",
-            paths: [path],
-            dataRoot: root,
-            confirmedAt: "2026-07-26T00:00:00Z"
-        )
-        try MusicvideoGateChecks.requireRealBible(dataRoot: root)
-
+        #expect(try !isConfirmed(as: .character, name: "Schoolyard", slug: "yard"))
+        #expect(try !isConfirmed(as: .location, name: "Different location", slug: "yard"))
+        #expect(try !isConfirmed(as: .location, name: "Schoolyard", slug: "other-yard"))
+        #expect(try isConfirmed(as: .location, name: "Schoolyard", slug: "yard"))
         try Data("changed-after-confirmation".utf8).write(to: image)
-        #expect(throws: PhaseArtifactFailure.self) {
-            try MusicvideoGateChecks.requireRealBible(dataRoot: root)
-        }
+        #expect(try !matches())
     }
 
     @Test("frames gate requires every role, compiled prompt, complete current audit, and exact hash")

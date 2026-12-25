@@ -34,17 +34,10 @@ struct AgentBlocksView: View {
     private func probeText(_ block: AgentBlock) -> String {
         let object: [String: Any]
         switch block {
-        case .headline(let text, let symbol):
-            var value: [String: Any] = ["type": "headline", "text": text]
-            if let symbol { value["symbol"] = symbol }
-            object = value
+        case .headline(let text): object = ["type": "headline", "text": text]
         case .text(let body): object = ["type": "text", "body": body]
         case .status(let badges):
-            object = ["type": "status", "badges": badges.map { badge -> [String: Any] in
-                var value: [String: Any] = ["label": badge.label, "value": badge.value]
-                if let symbol = badge.symbol { value["symbol"] = symbol }
-                return value
-            }]
+            object = ["type": "status", "badges": badges.map { ["label": $0.label, "value": $0.value] }]
         case .keyValue(let title, let rows):
             var value: [String: Any] = ["type": "keyvalue", "rows": rows.map { [$0.0, $0.1] }]
             if let title { value["title"] = title }
@@ -58,18 +51,11 @@ struct AgentBlocksView: View {
     @ViewBuilder
     private func blockView(_ block: AgentBlock) -> some View {
         switch block {
-        case .headline(let text, let symbol):
-            HStack(spacing: AppTheme.Spacing.sm) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Accent.primary)
-                }
-                Text(text)
-                    .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(AppTheme.Text.primaryColor)
-            }
-            .padding(.top, AppTheme.Spacing.xs)
+        case .headline(let text):
+            Text(text)
+                .interfaceFont(size: AppTheme.Typography.reading, weight: AppTheme.FontWeight.semibold)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+                .padding(.top, AppTheme.Spacing.xs)
 
         case .text(let body):
             MarkdownText(text: body)
@@ -129,11 +115,6 @@ struct AgentBlocksView: View {
 
     private func badgeView(_ badge: AgentBlock.Badge) -> some View {
         HStack(spacing: AppTheme.Spacing.xs) {
-            if let symbol = badge.symbol {
-                Image(systemName: symbol)
-                    .interfaceFont(size: AppTheme.Typography.metadata)
-                    .foregroundStyle(AppTheme.Accent.primary)
-            }
             Text(badge.label)
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.mutedColor)

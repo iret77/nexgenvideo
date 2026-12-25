@@ -5,8 +5,8 @@ import Testing
 
 @Suite("ProjectIdentity")
 struct ProjectIdentityTests {
-    /// A throwaway `.ngv` package dir, optionally seeded with an `ngv.json` (to simulate a pre-UUID
-    /// project or one already carrying an active plugin).
+    /// A throwaway `.ngv` package dir, optionally seeded with an `ngv.json` (such as one that
+    /// already names a format pack).
     private func tempPackage(ngvJSON: [String: Any]? = nil) throws -> URL {
         let pkg = FileManager.default.temporaryDirectory
             .appendingPathComponent("ngv-id-\(UUID().uuidString).ngv", isDirectory: true)
@@ -35,11 +35,12 @@ struct ProjectIdentityTests {
         #expect(try ProjectIdentity.uuid(for: a) != ProjectIdentity.uuid(for: b))
     }
 
-    @Test("migration: a pre-UUID package keeps its active plugin and gains an id")
-    func migratesPreservingPlugin() throws {
-        let pkg = try tempPackage(ngvJSON: ["activePlugin": "musicvideo"])
+    @Test("a package without an id keeps its format pack and gains one")
+    func gainsIDPreservingPlugin() throws {
+        let pkg = try tempPackage(ngvJSON: ["activePlugin": "musicvideo", "activePluginVersion": "0.7.4",
+                                            "activePluginProjectSchema": "musicvideo/3.0.0"])
         defer { try? FileManager.default.removeItem(at: pkg) }
-        _ = try ProjectIdentity.uuid(for: pkg)   // triggers migration write
+        _ = try ProjectIdentity.uuid(for: pkg)
         #expect(ProjectPluginSettings.activePlugin(projectURL: pkg) == "musicvideo")
         #expect(try ProjectIdentity.uuid(for: pkg).isEmpty == false)
     }

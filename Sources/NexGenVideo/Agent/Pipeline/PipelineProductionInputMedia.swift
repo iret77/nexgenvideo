@@ -122,7 +122,7 @@ enum PipelineProductionInputMedia {
                 try initial.0.requireCurrent(dataRoot: access.dataRoot)
                 let source = try VerifiedFile.capture(selection.source, dataRoot: access.dataRoot)
                 let bytes = try Data(contentsOf: staged)
-                let outputPath = try ProductionWorkflowRecoveryMigration.outputPath(area: "execution/resources",
+                let outputPath = try ProductionOutputNamespace.outputPath(area: "execution/resources",
                     leaf: "input-\(identity)." + (selection.modality == .video ? "mov" : "m4a"), dataRoot: access.dataRoot)
                 let fence = try PipelineSpatialSceneAuthority.SourceFence.capture(dataRoot: access.dataRoot,
                     additionalCanonicalPaths: [selection.source.path, receiptPath, outputPath])

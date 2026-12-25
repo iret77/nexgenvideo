@@ -35,9 +35,9 @@ on:
         type: string
         default: ''
       settings_scope:
-        description: Settings or Recovery cases for a settings followup
+        description: Settings cases for a settings followup
         type: choice
-        options: [all, settings, settings100, settings125, settings150, packrecovery, packrecovery100, packrecovery125, packrecovery150]
+        options: [all, settings100, settings125, settings150]
         default: all
       interface_scale:
         description: Text size for an externalgui followup
@@ -69,7 +69,7 @@ on:
         type: string
         default: ''
       settings_owner_acceptance:
-        description: Run native Settings and genuine pack Recovery/restart acceptance
+        description: Run native Settings acceptance with a published pack update
         type: boolean
         default: true
       smart_search_owner_acceptance:
@@ -148,8 +148,7 @@ jobs:
           if test_run and (mode != 'followup' or followup != 'externalgui'
                            or not re.fullmatch(r'[1-9][0-9]*', test_run)):
               raise SystemExit('UI test producer applies only to an externalgui followup.')
-          scopes = {'all', 'settings', 'settings100', 'settings125', 'settings150',
-                    'packrecovery', 'packrecovery100', 'packrecovery125', 'packrecovery150'}
+          scopes = {'all', 'settings100', 'settings125', 'settings150'}
           if mode not in {'initial', 'followup', 'qualification'}:
               raise SystemExit('Select initial, followup or qualification mode.')
           if settings not in scopes or scale not in {'all', '1', '1.25', '1.5'}:

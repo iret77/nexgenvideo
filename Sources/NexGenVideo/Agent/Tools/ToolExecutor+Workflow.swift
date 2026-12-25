@@ -20,9 +20,9 @@ extension ToolExecutor {
         let explicit = args.string("project_dir").map { URL(fileURLWithPath: $0) }
         let openRoot = editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
         if editor.projectURL != nil, openRoot == nil {
-            throw ToolError(
-                "The project working copy is unavailable. Reopen the project before accessing its pipeline."
-            )
+            throw ToolError(editor.workingRoot == nil
+                ? "The project working copy is unavailable. Reopen the project before accessing its pipeline."
+                : "This project has no production to work on. Start Production in the app first.")
         }
         guard explicit != nil || openRoot != nil else {
             throw ToolError("No project is open and no project_dir was given.")
@@ -30,7 +30,7 @@ extension ToolExecutor {
         guard let explicit else { return openRoot! }
         guard let explicitRoot = DataRootResolver.dataRoot(of: explicit) else {
             throw ToolError(
-                "Not a project (no pipeline/project.yaml): \(explicit.path). Run init_project first."
+                "Not a project (no pipeline/project.yaml): \(explicit.path). Start Production in the app first."
             )
         }
         guard let openRoot else { return explicitRoot }
@@ -53,22 +53,37 @@ extension ToolExecutor {
         ProjectPluginSettings.activePlugin(projectURL: FrameInventory.projectHome(of: dataRoot))
     }
 
-    /// The active pack contract's pipeline order for a project.
-    private func resolvedWorkflow(dataRoot: URL, editor: EditorViewModel) throws -> HostWorkflowKey? {
-        let declaration = try mutationPackDeclaration(editor, dataRoot: dataRoot)
-        return try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)
+    /// The production workflow the project declares; the pipeline tools work on nothing else.
+    func resolvedWorkflow(dataRoot: URL, editor: EditorViewModel) throws -> HostWorkflowKey {
+        try resolvedWorkflow(dataRoot: dataRoot, declaration: mutationPackDeclaration(editor, dataRoot: dataRoot))
+    }
+
+    func resolvedWorkflow(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration) throws -> HostWorkflowKey {
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
+            expectedProductionContract: declaration.productionContract), workflow.isProductionV2 else {
+            throw ToolError("This project has no production to work on. Start Production in the app first.")
+        }
+        return workflow
+    }
+
+    private func renderPhase(_ args: [String: Any]) throws -> String {
+        let phase = try args.requireString("phase")
+        guard ["frames", "final"].contains(phase) else {
+            throw ToolError("Unknown phase '\(phase)'. Expected frames or final.")
+        }
+        return phase
     }
 
     private func phaseOrder(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration) throws -> [String] {
-        let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)
-        return try workflow.map { try PhaseContractRuntime.order(workflow: $0) }
-            ?? PhaseContractRuntime.order(activePack: declaration.packName)
+        try PhaseContractRuntime.order(workflow: resolvedWorkflow(dataRoot: dataRoot, declaration: declaration))
     }
 
-    private func mergedPhaseOrder(dataRoot: URL, editor: EditorViewModel) throws -> [String] {
-        try phaseOrder(dataRoot: dataRoot, declaration: mutationPackDeclaration(editor, dataRoot: dataRoot))
+    /// The open project's production, or the format-neutral one while no production is open.
+    private func openWorkflow(_ editor: EditorViewModel) throws -> HostWorkflowKey {
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
+            return try .core(.current)
+        }
+        return try resolvedWorkflow(dataRoot: root, editor: editor)
     }
 
     private func readGates(dataRoot: URL) throws -> Gates {
@@ -84,86 +99,6 @@ extension ToolExecutor {
         }
     }
 
-    private func readShotlist(dataRoot: URL) throws -> Shotlist? {
-        do {
-            return try loadShotlist(dataRoot: dataRoot)
-        } catch {
-            throw ToolError(
-                "Couldn't read the shotlist. Repair or restore it before continuing: \(error)"
-            )
-        }
-    }
-
-    private func readRenderManifest(dataRoot: URL, phase: String) throws -> RenderManifest {
-        do {
-            try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(
-                dataRoot: dataRoot,
-                phase: phase
-            )
-            return try loadRenderManifest(dataRoot: dataRoot, phase: phase)
-        } catch {
-            throw ToolError(
-                "Couldn't read the \(phase) render manifest. Repair or restore it before continuing: \(error)"
-            )
-        }
-    }
-
-    private func readRenderProof(
-        dataRoot: URL,
-        phase: String
-    ) throws -> RenderProofManifest {
-        do {
-            try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(
-                dataRoot: dataRoot,
-                phase: phase
-            )
-            let proof = try loadRenderProofManifest(
-                dataRoot: dataRoot,
-                phase: phase
-            )
-            let project = try YAMLArtifactStore(dataRoot: dataRoot).load(
-                ProjectMeta.self,
-                at: PipelineLayout.projectFile
-            )
-            guard proof.schema == renderProofSchemaVersion,
-                  proof.project == project.project,
-                  proof.phase == phase else {
-                throw ToolError(
-                    "The \(phase) render provenance has invalid identity."
-                )
-            }
-            return proof
-        } catch let error as ToolError {
-            throw error
-        } catch {
-            throw ToolError(
-                "Couldn't read the \(phase) render provenance. Repair or restore "
-                    + "it before continuing: \(error)"
-            )
-        }
-    }
-
-    private func readRenderRoutingProof(
-        dataRoot: URL,
-        phase: String
-    ) throws -> PipelineRenderRoutingProofManifestV1 {
-        do {
-            try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(
-                dataRoot: dataRoot,
-                phase: phase
-            )
-            return try PipelineRenderRoutingProofStore.load(
-                dataRoot: dataRoot,
-                phase: phase
-            )
-        } catch {
-            throw ToolError(
-                "Couldn't read the \(phase) render-routing provenance. Repair or restore "
-                    + "it before continuing: \(error)"
-            )
-        }
-    }
-
     private func readFrameAudit(
         dataRoot: URL,
         shotId: String,
@@ -175,21 +110,6 @@ extension ToolExecutor {
             throw ToolError(
                 "Couldn't read the frame audit for \(shotId)-\(role). "
                     + "Repair or restore it before continuing: \(error)"
-            )
-        }
-    }
-
-    private func readBriefIfPresent(dataRoot: URL) throws -> Brief? {
-        let url = PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        do {
-            return try YAMLArtifactStore(dataRoot: dataRoot).load(
-                Brief.self,
-                at: PipelineLayout.briefFile
-            )
-        } catch {
-            throw ToolError(
-                "Couldn't read brief.yaml. Repair or restore it before continuing: \(error)"
             )
         }
     }
@@ -221,20 +141,9 @@ extension ToolExecutor {
     }
 
     func listPhasesTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
-        // An EXPLICIT project_dir must resolve or the error surfaces — silently answering with
-        // the core order would hide the pack (and its analysis gate) behind a typo. Only the
-        // truly projectless case (no arg, no open project) falls back to the bare core order.
-        let order: [String]
-        if args["project_dir"] != nil {
-            order = try mergedPhaseOrder(dataRoot: try resolveDataRoot(args, editor: editor), editor: editor)
-        } else {
-            if let root = try? resolveDataRoot(args, editor: editor) {
-                order = try mergedPhaseOrder(dataRoot: root, editor: editor)
-            } else {
-                order = coreGatePhases
-            }
-        }
-        return try jsonResult(order)
+        let workflow = args["project_dir"] == nil ? try openWorkflow(editor)
+            : try resolvedWorkflow(dataRoot: resolveDataRoot(args, editor: editor), editor: editor)
+        return try jsonResult(PhaseContractRuntime.order(workflow: workflow))
     }
 
     func getBible(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
@@ -245,7 +154,8 @@ extension ToolExecutor {
 
     func runSanityTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        guard let workflow = try resolvedWorkflow(dataRoot: root, editor: editor), workflow.isProductionV2 else {
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        guard try ProductionPlanningLineageV2.latestProjectionRevision(dataRoot: root) != nil else {
             throw ToolError("No production plan exists. Write and approve the shot list before running sanity.")
         }
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
@@ -400,19 +310,12 @@ extension ToolExecutor {
     /// YAML. The agent supplies the brief fields (validated against `BriefWriteContract`); the host
     /// injects the server-owned fields, decodes `Brief.self` (which enforces every enum + validation
     /// rule), and only then persists. On any violation nothing is written and the exact field is named.
-    func writeBriefTool(_ editor: EditorViewModel, _ args: [String: Any], allowsGenericMode: Bool = false) throws -> ToolResult {
+    func writeBriefTool(_ editor: EditorViewModel, _ args: [String: Any], acceptsGeneric: Bool) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         // `project_dir` is a control arg; every other key must be a known agent-facing brief field. The
         // server-owned fields are absent from allowedKeys, so passing one is rejected here.
         try validateUnknownKeys(args, allowed: BriefWriteContract.allowedKeys.union(["project_dir"]), path: "write_brief")
 
-        let acceptsGeneric: Bool
-        if allowsGenericMode {
-            let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-            let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-                expectedProductionContract: declaration.productionContract)
-            acceptsGeneric = workflow?.contractID == "core.production.v2" && workflow?.packID == nil
-        } else { acceptsGeneric = false }
         var payload: [String: Any] = [:]
         let packContract = try residentPackEngineContract(editor, dataRoot: root)
         for field in BriefWriteContract.fields where args[field.key] != nil {
@@ -500,18 +403,20 @@ extension ToolExecutor {
     }
 
     func getUIContractTool(_ editor: EditorViewModel) throws -> ToolResult {
-        let registry = PackCatalog.registry(activePack: editor.activePluginName)
-        let contract = UIContract.fullContract(packEntries: registry.uiContracts)
-        var phases: [String: Any] = [:]
-        for (phase, entry) in contract {
-            var info: [String: Any] = ["surface": entry.surface, "task_class": entry.taskClass]
+        let workflow = try openWorkflow(editor)
+        let contract = try JSONSerialization.jsonObject(
+            with: NativeCockpitReader.contractJSON(activePack: workflow.packID, workflow: workflow)) as? [String: Any]
+        guard var phases = contract?["phases"] as? [String: [String: Any]] else {
+            throw ToolError("The phase contract could not be read.")
+        }
+        let registry = PackCatalog.registry(activePack: workflow.packID)
+        for phase in phases.keys {
             // #174: engine-owned deterministic steps the host guarantees for this phase — the agent
             // orchestrates AROUND these (never re-runs or improvises a load-bearing step).
             let steps = registry.deterministicSteps(forPhase: phase)
             if !steps.isEmpty {
-                info["engine_steps"] = steps.map { ["id": $0.id, "summary": $0.summary] }
+                phases[phase]?["engine_steps"] = steps.map { ["id": $0.id, "summary": $0.summary] }
             }
-            phases[phase] = info
         }
         return try jsonResult(["surfaces": UIContract.surfaces, "phases": phases])
     }
@@ -521,101 +426,6 @@ extension ToolExecutor {
         let gate = try args.requireString("gate")
         let markdown = ShowArtifact.gate(gate, dataRoot: root)
         return try jsonResult(["gate": gate, "markdown": markdown])
-    }
-
-    // MARK: - Scaffold (WRITES)
-
-    /// Tool calls a Production V2 project refuses outright. The dispatcher checks them before it marks the
-    /// working copy dirty, so a refused call leaves a clean project clean.
-    func productionV2Refusal(tool: ToolName, args: [String: Any], editor: EditorViewModel) throws -> String? {
-        switch tool {
-        case .initProject:
-            // A production is started in the app, which creates its pipeline in one transaction; scaffolding here would bypass it.
-            let declaration = try mutationPackDeclaration(editor, projectURL: initProjectHome(editor, args))
-            guard declaration.productionContract != nil else { return nil }
-            return "Production is started in the app with Start Production; init_project sets up only format-pack projects."
-        case .recordRender:
-            // Production V2 records only Frames and final Render; the older render record would write outside its contract.
-            let phase = try args.requireString("phase")
-            guard phase != "frames", phase != "final" else { return nil }
-            let root = try resolveDataRoot(args, editor: editor)
-            guard try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true else { return nil }
-            return "Production V2 records renders only for phase frames or final."
-        default:
-            return nil
-        }
-    }
-
-    /// Defaults to the open project's working copy (⌘S syncs it into the package); an explicit
-    /// home_dir still works for out-of-band scaffolding.
-    private func initProjectHome(_ editor: EditorViewModel, _ args: [String: Any]) throws -> URL {
-        let home: URL
-        if let hd = args.string("home_dir"), !hd.isEmpty {
-            let explicit = URL(fileURLWithPath: hd)
-            if let projectURL = editor.projectURL {
-                guard let working = editor.workingRoot else {
-                    throw ToolError(
-                        "The project working copy is unavailable. Reopen the project before scaffolding."
-                    )
-                }
-                let requested = explicit.standardizedFileURL.resolvingSymlinksInPath()
-                let live = working.standardizedFileURL.resolvingSymlinksInPath()
-                let saved = projectURL.standardizedFileURL.resolvingSymlinksInPath()
-                guard requested == live || requested == saved else {
-                    throw ToolError("home_dir must name the open project's working copy.")
-                }
-                home = working
-            } else {
-                home = explicit
-            }
-        } else if let working = editor.workingRoot {
-            home = working
-        } else {
-            throw ToolError("No open project — pass home_dir to scaffold a project location.")
-        }
-        return home
-    }
-
-    func initProjectTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
-        let home = try initProjectHome(editor, args)
-        let name = try args.requireString("name")
-        let modeRaw = args.string("mode") ?? "beat"
-        guard let mode = Mode(rawValue: modeRaw) else {
-            throw ToolError("Unknown mode '\(modeRaw)'. Expected beat/section/multicam.")
-        }
-        let budget = args.double("budget_eur") ?? 50.0
-        let declaration = try mutationPackDeclaration(
-            editor,
-            projectURL: home
-        )
-        do {
-            _ = try ProjectPackGate.requireLiveMutation(
-                projectURL: home,
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding,
-                declaredProductionContract: declaration.productionContract
-            )
-        } catch {
-            throw ToolError(error.localizedDescription, kind: .reopenProject)
-        }
-        let extraDirs = PackCatalog.projectDirs(activePack: editor.activePluginName)
-        do {
-            _ = try ProjectPackGate.requireLiveMutation(
-                projectURL: home,
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding,
-                declaredProductionContract: declaration.productionContract
-            )
-            let dataRoot = try ProjectScaffold.initProject(
-                home: home, name: name, mode: mode, budgetEur: budget, extraDirs: extraDirs
-            )
-            // Refresh engine state now (not just at turn end) so the cockpit sees the pipeline
-            // immediately — the "Start production" affordances disable at once, no double-start window.
-            Task { await editor.refreshEngineState() }
-            return try jsonResult(["data_root": dataRoot.path, "project": name, "created": true])
-        } catch let e as ProjectScaffold.ScaffoldError {
-            throw ToolError("Couldn't scaffold project: \(e)")
-        }
     }
 
     // MARK: - Project files (list / copy — replaces shell Glob/cp in pack docs)
@@ -646,8 +456,7 @@ extension ToolExecutor {
 
     static func requirePipelineAssetCopyPath(
         _ relativePath: String,
-        source: Bool,
-        allowLightingArea: Bool = false
+        source: Bool
     ) throws {
         let path = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard path == relativePath,
@@ -670,7 +479,7 @@ extension ToolExecutor {
             let productionDesignAsset = path.hasPrefix(
                 "production_design/refs/"
             ) || path == fixedLightingAnchorPath
-                || (allowLightingArea && path.hasPrefix(lightingAnchorArea + "/"))
+                || path.hasPrefix(lightingAnchorArea + "/")
             let bibleAsset = path.hasPrefix("bible/")
                 && path != PipelineLayout.bibleFile
                 && path != PipelineLayout.assetProofFile(scope: "bible")
@@ -747,46 +556,34 @@ extension ToolExecutor {
             throw ToolError("Pass exactly one source: `from` or `media`.")
         }
         let requestedTo = try args.requireString("to")
-        var toRel = requestedTo
-        try Self.requirePipelineAssetCopyPath(toRel, source: false, allowLightingArea: true)
+        try Self.requirePipelineAssetCopyPath(requestedTo, source: false)
         try Self.requirePhaseOwnedCopyDestination(
-            toRel,
+            requestedTo,
             currentPhase: currentPhase
         )
         if let fromRel {
             try Self.requirePipelineAssetCopyPath(fromRel, source: true)
         }
-        let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)
-        if let workflow, workflow.isProductionV2 {
-            try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: root)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        try ProductionOutputNamespace.require(dataRoot: root)
+        let toRel: String
+        do {
+            toRel = try ProductionOutputNamespace.namespacedNewOutput(
+                requestedTo == Self.fixedLightingAnchorPath
+                    ? Self.lightingAnchorArea + "/lighting_anchor.png"
+                    : requestedTo,
+                dataRoot: root
+            )
+        } catch {
             let lightingRequest = requestedTo == Self.fixedLightingAnchorPath
                 || requestedTo.hasPrefix(Self.lightingAnchorArea + "/")
-            if lightingRequest, !workflow.acceptsNamespacedLightingAnchor {
-                throw ToolError(
-                    "This production's Music Video version keeps its lighting anchor path fixed, so copy_project_file "
-                        + "can't write it. Stage the image under production_design/refs/ as a look reference instead."
-                )
-            }
-            do {
-                toRel = try ProductionWorkflowRecoveryMigration.namespacedNewOutput(
-                    requestedTo == Self.fixedLightingAnchorPath
-                        ? Self.lightingAnchorArea + "/lighting_anchor.png"
-                        : requestedTo,
-                    dataRoot: root
-                )
-            } catch {
-                throw ToolError(lightingRequest
-                    ? "'\(requestedTo)' already holds a lighting anchor in this production's output folder or isn't a new path. "
-                        + "Stage the new anchor under a new file name in production_design/lighting/ and bind the path it returns."
-                    : "'\(requestedTo)' already exists or isn't a new output path for this production. "
-                        + "Stage the image under a new file name in production_design/refs/ or bible/.")
-            }
-            try Self.requirePipelineAssetCopyPath(toRel, source: false, allowLightingArea: true)
-        } else {
-            try Self.requirePipelineAssetCopyPath(toRel, source: false)
+            throw ToolError(lightingRequest
+                ? "'\(requestedTo)' already holds a lighting anchor in this production's output folder or isn't a new path. "
+                    + "Stage the new anchor under a new file name in production_design/lighting/ and bind the path it returns."
+                : "'\(requestedTo)' already exists or isn't a new output path for this production. "
+                    + "Stage the image under a new file name in production_design/refs/ or bible/.")
         }
+        try Self.requirePipelineAssetCopyPath(toRel, source: false)
         let to = try Self.resolveInside(root, toRel)
         let sourceAsset = try mediaID.map {
             try asset($0, editor: editor)
@@ -851,11 +648,6 @@ extension ToolExecutor {
         } else {
             false
         }
-        if carriesConfirmedIdentity, workflow != (try HostWorkflowKey.core(.current)) {
-            try ConfirmedIdentityProvenanceRecovery.requireCompatibleBinding(
-                declaration.binding
-            )
-        }
         let scope = toRel.hasPrefix("production_design/")
             ? "production_design"
             : "bible"
@@ -879,9 +671,7 @@ extension ToolExecutor {
                 paths: transactionPaths,
                 dataRoot: root
             ) {
-                if workflow?.isProductionV2 == true {
-                    try ProductionWorkflowRecoveryMigration.requireNewOutput(toRel, dataRoot: root)
-                }
+                try ProductionOutputNamespace.requireNewOutput(toRel, dataRoot: root)
                 try FileManager.default.createDirectory(
                     at: to.deletingLastPathComponent(),
                     withIntermediateDirectories: true
@@ -961,62 +751,6 @@ extension ToolExecutor {
                 + "\(assignedRole) intake holds these exact bytes. Stage the confirmed copy from import/ "
                 + "instead, or ask the user to confirm this image in the \(assignedRole) intake first."
         )
-    }
-
-    func recoverConfirmedIdentityProvenanceTool(
-        _ editor: EditorViewModel,
-        _ args: [String: Any]
-    ) throws -> ToolResult {
-        let root = try resolveDataRoot(args, editor: editor)
-        let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        try ConfirmedIdentityProvenanceRecovery.requireCompatibleBinding(
-            declaration.binding
-        )
-        guard let status = ConfirmedIdentityProvenanceRecovery.status(
-            dataRoot: root
-        ) else {
-            throw ToolError(
-                "No legacy confirmed-identity provenance needs recovery."
-            )
-        }
-        guard status.eligible else {
-            throw ToolError(
-                status.blocker
-                    ?? "Confirmed-identity provenance is not recoverable."
-            )
-        }
-        let mutationID = try reservePipelineMutation(
-            label: "Recover identity-reference provenance",
-            dataRoot: root,
-            editor: editor
-        )
-        defer {
-            editor.pipelinePhaseRunCoordinator.endMutation(
-                projectRoot: root,
-                id: mutationID
-            )
-        }
-        _ = try ProjectPackGate.requireLiveMutation(
-            projectURL: FrameInventory.projectHome(of: root),
-            declaredPack: declaration.packName,
-            declaredBinding: declaration.binding,
-            declaredProductionContract: declaration.productionContract
-        )
-        guard let result = try ConfirmedIdentityAssetStoreV1
-            .recoverLegacyAdoptions(dataRoot: root) else {
-            throw ToolError(
-                "No legacy confirmed-identity provenance needs recovery."
-            )
-        }
-        return try jsonResult([
-            "recovered_targets": result.recoveredTargets,
-            "discarded_non_bible_targets": result.discardedNonBibleTargets,
-            "discarded_stale_targets": result.discardedStaleTargets,
-            "legacy_manifest_sha256": result.legacyManifestSHA256,
-            "recovered_manifest_sha256": result.recoveredManifestSHA256,
-            "receipt_id": result.receiptID,
-            "gates_changed": false,
-        ])
     }
 
     private func updatePipelineAssetProof(
@@ -1324,13 +1058,9 @@ extension ToolExecutor {
         phase: String,
         root: URL,
         declaredPack: String?
-    ) async throws -> GateArtifactFingerprint? {
-        let workflow: HostWorkflowKey?
-        if let editor { workflow = try resolvedWorkflow(dataRoot: root, editor: editor) }
-        else { workflow = nil }
+    ) async throws -> GateArtifactFingerprint {
         guard let snapshot = await hostArtifactSnapshot(phase: phase, dataRoot: root, declaredPack: declaredPack), snapshot.exists else {
-            if workflow?.isProductionV2 == true { throw ToolError("The current production artifact cannot be bound to this approval. Repair it before requesting approval.") }
-            return nil
+            throw ToolError("The current production artifact cannot be bound to this approval. Repair it before requesting approval.")
         }
         guard let bytes = snapshot.bytes else { throw ToolError("The artifact cannot be bound to this review. Repair it before requesting approval.") }
         return GateArtifactFingerprint(path: snapshot.path, sha256: FileDigest.sha256(of: bytes),
@@ -1699,9 +1429,10 @@ extension ToolExecutor {
 
     func nextRenderShotTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        let phase = try args.requireString("phase")
+        let phase = try renderPhase(args)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        if phase == "frames", try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
+        if phase == "frames" {
             let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "frames")
             try PipelineProductionFramesWriter.prepare(access: access)
             guard let pending = try PipelineProductionFramesWriter.nextPending(dataRoot: root) else {
@@ -1714,764 +1445,53 @@ extension ToolExecutor {
                     endBoundary: projection.endFrameBoundaries[pending.shot.id]),
                 "instruction": "Compile this exact visual_prompt for this shot with compile_prompt (image), passing frameRole equal to this role. Generate one image through phase cost approval, open the actual image with inspect_media, record_render its completed media with this role, then save_frame_audit with the observationReceipt of that inspection."])
         }
-        if phase == "final", try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
-            let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "render")
-            try PipelineProductionRenderWriter.prepare(access: access)
-            guard let shot = try PipelineProductionRenderWriter.nextPending(dataRoot: root) else {
-                return try jsonResult(["phase": phase, "shot_id": NSNull(), "done": true])
-            }
-            if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
-                return try jsonResult(["phase": phase, "shot_id": shot.id, "done": false,
-                    "delivery_mode": "timeline_animated_still", "video_generation_required": false,
-                    "instruction": "Record this shot with record_render; the host reuses its exact approved Frames image without another generation."])
-            }
-            try await awaitProviderCatalogs()
-            _ = try await PipelineProductionInputMaterializer.prepare(shotID: shot.id, editor: editor,
-                catalog: editor.generationBatchCoordinator.modelCatalog)
-            guard let review = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: root),
-                  let reviewed = review.shots.first(where: { $0.shotID == shot.id }), let ref = reviewed.compiledPrompt else {
-                throw ToolError("The final shot has no approved compiled Render Review.")
-            }
-            try PipelineRenderReviewWriter.requireCurrent(review, root)
-            let approved = try ProductionCompiledPromptStore.load(ref, dataRoot: root)
-            let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-            guard let timing = projection.timing(for: shot.id) else { throw ToolError("The final shot has no canonical timing.") }
-            let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: approved.modelID,
-                modality: .video, aspectRatio: shot.generationRequirement?.aspectRatio ?? "",
-                durationSeconds: projection.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks),
-                editor: editor, shotId: shot.id,
-                shot: PipelineProductionPromptCompiler.shotProjection(shotID: shot.id, dataRoot: root),
-                modelCatalog: editor.generationBatchCoordinator.modelCatalog)
-            guard compiled.text == approved.text, compiled.binding == approved.binding else {
-                throw ToolError("The actual final request changed after Render Review. Rewind and review it before generation.")
-            }
-            try access.revalidate()
-            let promptReview = FinishedPromptGate.review(compiled.text, modality: .video, modelID: approved.modelID,
-                source: .plan(step: "Shot Planning or Shot List"))
-            return try jsonResult(["phase": phase, "shot_id": shot.id, "done": false,
-                "source_mode": shot.sourceMode.rawValue, "generation_model": approved.modelID,
-                "compiled_prompt": compiled.text, "compileToken": compiled.token, "readingTasks": promptReview.readingTasks,
-                "visual_prompt": shot.primaryAction, "video_generation_required": true,
-                "instruction": "Submit this exact compiled prompt, compileToken, shot_id and generation_model through generate_video and phase cost approval. Its ordered inputs are supplied by the host. Record the completed media with record_render, review its six native take passes, then select that take before assembly."])
-        }
-        guard let shotlist = try readShotlist(dataRoot: root) else {
-            throw ToolError("No shotlist yet. Plan and approve the shots before rendering.")
-        }
-        let deliveryModes: [String: ShotDeliveryModeV1]
-        do {
-            deliveryModes = try renderDeliveryModes(
-                phase: phase,
-                shotlist: shotlist,
-                dataRoot: root
-            )
-        } catch PipelineExecutionPlanError.referencedFileInvalid(let path) {
-            if let sourceShot = shotlist.shots.first(where: {
-                $0.sourceMode == .aiEnhanced && $0.sourcePath == path
-            }) {
-                throw ToolError(
-                    "Shot '\(sourceShot.id)' has no current project-local source video at '\(path)'. "
-                        + "Restore the declared source or rewind the Shot List."
-                )
-            }
-            throw ToolError(
-                "The current execution plan references a missing or stale file at '\(path)'."
-            )
-        }
-        try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(
-            dataRoot: root,
-            phase: phase
-        )
-        let renderManifest = phase == "frames"
-            ? nil
-            : try readRenderManifest(dataRoot: root, phase: phase)
-        let renderProof = phase == "frames"
-            ? nil
-            : try readRenderProof(dataRoot: root, phase: phase)
-        let renderRoutingProof = phase == "frames"
-            ? nil
-            : try readRenderRoutingProof(dataRoot: root, phase: phase)
-        let shot: Shot?
-        let frameRole: String?
-        if phase == "frames" {
-            let framesURL = PipelineLayout.url(
-                PipelineLayout.framesManifestFile,
-                in: root
-            )
-            let frames: FramesManifest?
-            if FileManager.default.fileExists(atPath: framesURL.path) {
-                do {
-                    frames = try loadFramesManifest(dataRoot: root)
-                } catch {
-                    throw ToolError(
-                        "Couldn't read frames/manifest.json. Repair or restore it "
-                            + "before continuing: \(error)"
-                    )
-                }
-            } else {
-                frames = nil
-            }
-            let pending = await nextFrameRole(
-                shotlist: shotlist,
-                manifest: frames,
-                editor: editor,
-                dataRoot: root
-            )
-            shot = pending?.shot
-            frameRole = pending?.role
-        } else {
-            guard let renderManifest else {
-                throw ToolError("The \(phase) render manifest is unavailable.")
-            }
-            let ordered = shotlist.shots
-                .filter { $0.sourceMode != .imported }
-            let pending = ordered.first {
-                !isCurrentRender(
-                    renderManifest.entries[$0.id],
-                    proof: renderProof?.entries[$0.id],
-                    routingProof: renderRoutingProof?.entries[$0.id],
-                    shot: $0,
-                    deliveryMode: deliveryModes[$0.id] ?? .providerVideo,
-                    dataRoot: root
-                )
-            }
-            shot = pending
-            frameRole = nil
-        }
-        guard let shot else {
+        let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "render")
+        try PipelineProductionRenderWriter.prepare(access: access)
+        guard let shot = try PipelineProductionRenderWriter.nextPending(dataRoot: root) else {
             return try jsonResult(["phase": phase, "shot_id": NSNull(), "done": true])
         }
-        let shotId = shot.id
-        let deliveryMode = deliveryModes[shotId]
-        let productionRouting: PipelineProductionRouteSelection?
-        if phase != "frames",
-           shot.sourceMode != .imported,
-           deliveryMode != .timelineAnimatedStill {
-            try await awaitProviderCatalogs()
-            do {
-                try await PipelineProductionInputsWriter.refresh(
-                    shotID: shotId,
-                    phase: phase,
-                    dataRoot: root,
-                    declaredPack: declaration.packName,
-                    declaredBinding: declaration.binding,
-                    declaredProductionContract: declaration.productionContract
-                )
-                productionRouting = try PipelineProductionRouting.resolveAndWrite(
-                    shotID: shotId,
-                    dataRoot: root,
-                    activation: providerActivation(),
-                    candidateProvider: productionRouteCandidates,
-                    declaredPack: declaration.packName,
-                    declaredBinding: declaration.binding,
-                    declaredProductionContract: declaration.productionContract
-                )
-            } catch let error as PipelineProductionRoutingError {
-                switch error {
-                case .noMatchingRoute(let noMatch):
-                    let deficits = noMatch.evaluations.flatMap { evaluation in
-                        evaluation.deficits.map {
-                            "\(evaluation.candidate.capabilities.offering.offeringID):\($0.code.rawValue)"
-                                + " required \($0.requiredValue)"
-                                + ($0.availableValue.map { ", available \($0)" } ?? "")
-                        }
-                    }
-                    let recoveryActions = noMatch.recoveryActions.map(\.rawValue)
-                    throw ToolError(
-                        "No activated live provider route satisfies shot '\(shotId)' exactly. "
-                            + "Requirement: \(noMatch.requirementSHA256). "
-                            + "Deficits: \(deficits.joined(separator: ", ")). "
-                            + "Recovery actions: \(recoveryActions.joined(separator: ", ")). "
-                            + "Do not reduce the requirement without the user's decision."
-                    )
-                case .requiredInputsUnsupported(let failure):
-                    let deficits = failure.deficits.map { deficit in
-                        "\(deficit.demandID ?? "unknown"):\(deficit.code.rawValue) at \(deficit.scopeID)"
-                            + (deficit.requiredValue.map { " required \($0)" } ?? "")
-                            + (deficit.availableValue.map { ", available \($0)" } ?? "")
-                    }
-                    throw ToolError(
-                        "The selected route cannot bind every required input for shot '\(shotId)'. "
-                            + "Deficits: \(deficits.joined(separator: ", "))."
-                    )
-                case .providerAdapterUnsupported(let offerings):
-                    throw ToolError(
-                        "The live provider offerings match shot '\(shotId)' on paper, but their "
-                            + "installed request adapters cannot preserve the exact requirement "
-                            + "and ordered inputs: "
-                            + offerings.map(\.offeringID).joined(separator: ", ")
-                            + ". Refresh provider capabilities or choose a fully supported route."
-                    )
-                case .providerInputsUnsatisfiable(let reasons):
-                    throw ToolError(
-                        "No live provider route can take the inputs shot '\(shotId)' plans: "
-                            + reasons.joined(separator: " ")
-                            + " Choose a model whose schema accepts these inputs, or change the shot's inputs with the user's decision."
-                    )
-                default:
-                    throw ToolError(
-                        "The production route for shot '\(shotId)' is missing or stale: \(error)."
-                    )
-                }
-            } catch PipelineExecutionPlanError.referencedFileInvalid(let path) {
-                if shot.sourceMode == .aiEnhanced {
-                    throw ToolError(
-                        "Shot '\(shotId)' has no current project-local source video at '\(path)'. "
-                            + "Restore the declared source or rewind the Shot List."
-                    )
-                }
-                throw ToolError(
-                    "The production route for shot '\(shotId)' could not be resolved: "
-                        + "the referenced file at '\(path)' is invalid."
-                )
-            } catch {
-                throw ToolError(
-                    "The production route for shot '\(shotId)' could not be resolved: \(error)."
-                )
-            }
-        } else {
-            productionRouting = nil
+        if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
+            return try jsonResult(["phase": phase, "shot_id": shot.id, "done": false,
+                "delivery_mode": "timeline_animated_still", "video_generation_required": false,
+                "instruction": "Record this shot with record_render; the host reuses its exact approved Frames image without another generation."])
         }
-
-        var body: [String: Any] = [
-            "phase": phase,
-            "shot_id": shotId,
-            "done": false,
-            "source_mode": shot.sourceMode.rawValue,
-            "visual_prompt": shot.visualPrompt,
-            "framing": shot.framing.map { $0.rawValue as Any } ?? NSNull(),
-            "camera": shot.cameraSetup.map { $0.promptProse() as Any } ?? NSNull(),
-            "chain_with_previous_end": shot.chainWithPreviousEnd,
-        ]
-        if let deliveryMode {
-            body["delivery_mode"] = deliveryMode.rawValue
-            body["video_generation_required"] = deliveryMode == .providerVideo
+        try await awaitProviderCatalogs()
+        _ = try await PipelineProductionInputMaterializer.prepare(shotID: shot.id, editor: editor,
+            catalog: editor.generationBatchCoordinator.modelCatalog)
+        guard let review = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: root),
+              let reviewed = review.shots.first(where: { $0.shotID == shot.id }), let ref = reviewed.compiledPrompt else {
+            throw ToolError("The final shot has no approved compiled Render Review.")
         }
-        if deliveryMode == .timelineAnimatedStill {
-            let still = try currentStillDeliveryFrame(
-                shotID: shotId,
-                dataRoot: root
-            )
-            guard let asset = await resolveRenderedAsset(
-                still.path,
-                editor: editor,
-                dataRoot: root
-            ) else {
-                throw ToolError(
-                    "The accepted still for shot '\(shotId)' is no longer registered as project media."
-                )
-            }
-            body["output_media_ref"] = asset.id
-            body["output_path"] = still.path
-            body["output_sha256"] = still.sha256
-            body["record_action"] = "Call record_render with this exact output_media_ref. Do not call a video-generation tool."
+        try PipelineRenderReviewWriter.requireCurrent(review, root)
+        let approved = try ProductionCompiledPromptStore.load(ref, dataRoot: root)
+        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        guard let timing = projection.timing(for: shot.id) else { throw ToolError("The final shot has no canonical timing.") }
+        let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: approved.modelID,
+            modality: .video, aspectRatio: shot.generationRequirement?.aspectRatio ?? "",
+            durationSeconds: projection.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks),
+            editor: editor, shotId: shot.id,
+            shot: PipelineProductionPromptCompiler.shotProjection(shotID: shot.id, dataRoot: root),
+            modelCatalog: editor.generationBatchCoordinator.modelCatalog)
+        guard compiled.text == approved.text, compiled.binding == approved.binding else {
+            throw ToolError("The actual final request changed after Render Review. Rewind and review it before generation.")
         }
-        if let productionRouting {
-            body["generation_model"] = productionRouting.modelID
-            body["production_route"] = [
-                "provider_id": productionRouting.route.offering.providerID,
-                "offering_id": productionRouting.route.offering.offeringID,
-                "endpoint_id": productionRouting.route.offering.endpointID,
-                "requirement_sha256": productionRouting.route.requirementSHA256,
-                "capabilities_sha256": productionRouting.route.capabilitiesSHA256,
-                "route_sha256": productionRouting.route.routeSHA256,
-                "reference_plan_path": PipelineLayout.referencePlanFile(shotID: shotId),
-            ]
-            var exactInputs: [[String: Any]] = []
-            var referenceImages: [[String: Any]] = []
-            var referenceVideos: [[String: Any]] = []
-            var referenceAudio: [[String: Any]] = []
-            for binding in productionRouting.referencePlan.bindings {
-                guard let asset = await resolveRenderedAsset(
-                    binding.path,
-                    editor: editor,
-                    dataRoot: root
-                ) else {
-                    throw ToolError(
-                        "Required reference '\(binding.demandID)' is no longer resolvable at "
-                            + "\(binding.path). Rebuild the AssetGraph and route before rendering."
-                    )
-                }
-                let item: [String: Any] = [
-                    "demand_id": binding.demandID,
-                    "asset_id": binding.assetID,
-                    "asset_version": binding.assetVersion,
-                    "media_ref": asset.id,
-                    "path": binding.path,
-                    "sha256": binding.sha256,
-                    "modality": binding.modality.rawValue,
-                    "semantic_job_id": binding.semanticJobID,
-                    "input_slot_id": binding.inputSlotID,
-                    "mode_id": binding.modeID,
-                    "required": binding.isRequired,
-                ]
-                exactInputs.append(item)
-                switch binding.semanticJobID {
-                case CoreReferenceSemanticJobIDV1.firstFrame:
-                    body["start_frame_media_ref"] = asset.id
-                case CoreReferenceSemanticJobIDV1.predecessorLastFrame:
-                    body["chain_start_frame_media_ref"] = asset.id
-                    body["chain_start_frame_path"] = binding.path
-                case CoreReferenceSemanticJobIDV1.lastFrame:
-                    body["end_frame_media_ref"] = asset.id
-                case CoreReferenceSemanticJobIDV1.sourceVideo:
-                    body["source_video_media_ref"] = asset.id
-                    body["source_video_path"] = binding.path
-                default:
-                    switch binding.modality {
-                    case .image: referenceImages.append(item)
-                    case .video: referenceVideos.append(item)
-                    case .audio: referenceAudio.append(item)
-                    case .geometry: break
-                    }
-                }
-            }
-            body["reference_plan"] = exactInputs
-            body["reference_plan_sha256"] = FileDigest.sha256(
-                of: try ReferencePlanCanonicalCodecV2.encode(
-                    productionRouting.referencePlan
-                )
-            )
-            if !referenceImages.isEmpty { body["reference_images"] = referenceImages }
-            if !referenceVideos.isEmpty { body["reference_videos"] = referenceVideos }
-            if !referenceAudio.isEmpty { body["reference_audio"] = referenceAudio }
-            if !productionRouting.referencePlan.optionalDrops.isEmpty {
-                body["optional_reference_drops"] = productionRouting.referencePlan.optionalDrops.map {
-                    [
-                        "demand_id": $0.demandID,
-                        "reason": $0.reason.rawValue,
-                        "detail": $0.detail,
-                    ]
-                }
-            }
-        }
-        if let plan = shot.productionPlan {
-            body["production_plan"] = [
-                "primary_action": plan.primaryAction,
-                "camera_movement": plan.cameraMovement.rawValue,
-                "camera_movement_detail": plan.cameraMovementDetail.map { $0 as Any } ?? NSNull(),
-                "narrative_beat": plan.narrativeBeat.map { $0.rawValue as Any } ?? NSNull(),
-                "renderability": plan.renderability.rawValue,
-                "risks": plan.risks.map(\.rawValue),
-                "rescue_cut": plan.rescueCut.map { $0 as Any } ?? NSNull(),
-                "match_action_cue": plan.matchActionCue.map { $0 as Any } ?? NSNull(),
-                "continuity_locks": plan.continuityLocks,
-                "blocking_anchors": plan.blockingAnchors.map {
-                    [
-                        "character_ref": $0.characterRef,
-                        "set_anchor": $0.setAnchor,
-                    ]
-                },
-            ]
-        }
-        if let frameRole { body["role"] = frameRole }
-        if productionRouting == nil,
-           phase != "frames",
-           shot.sourceMode == .aiEnhanced {
-            guard let sourcePath = shot.sourcePath,
-                  let source = await resolveRenderedAsset(
-                      sourcePath,
-                      editor: editor,
-                      dataRoot: root
-                  ) else {
-                throw ToolError(
-                    "\(shot.id) has no current project-local source video. "
-                        + "Rewind to Shot List and assign source_path before rendering."
-                )
-            }
-            body["source_video_media_ref"] = source.id
-            body["source_video_path"] = sourcePath
-        }
-        // #213: cut handles as content. When the plan puts a fade/crossfade on a side (or the global
-        // override forces it), the shot renders overlap material there — so the agent orders the GROSS
-        // duration from the model and trims the timeline clip to the NET window. Hard-cut shots carry no
-        // handle (gross == net) and are unchanged. The temporal structure is composed into the prompt by
-        // compile_prompt(shotId); here the agent gets the durations to order and to place.
-        if phase != "frames" {
-            let forceHandles = (try? YAMLArtifactStore(dataRoot: root).load(
-                Brief.self,
-                at: PipelineLayout.briefFile
-            ))?.cutHandlesMode == .withOverlap
-            let h = CutHandles.handles(for: shot, forceAll: forceHandles)
-            if h.pre > 0 || h.post > 0 {
-                body["net_duration_s"] = shot.durationS
-                body["render_duration_s"] = CutHandles.orderableGrossDuration(
-                    for: shot,
-                    forceAll: forceHandles
-                )
-                body["handle_pre_s"] = h.pre
-                body["handle_post_s"] = h.post
-                body["handle_note"] = "Order render_duration_s from the model exactly as given (it is "
-                    + "already a whole second). The compiled prompt holds \(h.pre)s before and \(h.post)s "
-                    + "after. Place the clip trimmed to net_duration_s (in-point at \(h.pre)s), so the "
-                    + "handle material sits just off the visible cut for the fade."
-            }
-        }
-        // #196: when this shot chains off its predecessor, hand the agent the predecessor's extracted
-        // last frame (recorded by record_render) as the start-frame condition — pass it straight to the
-        // generate tool's startFrameMediaRef. Absent until the predecessor has rendered.
-        if productionRouting == nil,
-           phase != "frames",
-           shot.chainWithPreviousEnd,
-           let predId = ChainContinuity.chainPredecessor(shotlist, shotId: shotId),
-           let lastFrame = renderManifest?.entries[predId]?.lastFramePath,
-           let asset = await resolveRenderedAsset(lastFrame, editor: editor, dataRoot: root) {
-            body["chain_start_frame_media_ref"] = asset.id
-            body["chain_start_frame_path"] = lastFrame
-        }
-        // #195: the deterministic reference plan for this shot — bible sheets scored by view priority
-        // plus inherited identity-anchor frames stacked on top (multi-shot character consistency). Each
-        // planned ref is resolved to a media_ref the agent passes straight to the generate tool's
-        // referenceImageMediaRefs, so the ported planner drives the render instead of the agent guessing.
-        if productionRouting == nil,
-           shot.sourceMode == .generated,
-           let plan = PackCatalog.registry(activePack: activePluginFor(dataRoot: root))
-            .referencePlanProvider?.planReferences(dataRoot: root, shotId: shotId) {
-            var refImages: [[String: Any]] = []
-            for ref in plan.refs {
-                guard let asset = await resolveRenderedAsset(
-                    ref.path,
-                    editor: editor,
-                    dataRoot: root
-                ) else { continue }
-                refImages.append([
-                    "media_ref": asset.id, "path": ref.path, "kind": ref.kind,
-                    "view": ref.view, "score": ref.score, "purpose": ref.purpose,
-                ])
-            }
-            if !refImages.isEmpty { body["reference_images"] = refImages }
-            if !plan.warnings.isEmpty { body["reference_warnings"] = plan.warnings }
-        }
-        if let style = try ProductionStyleStoreV1.load(dataRoot: root) {
-            body["style_frame_checks"] = Dictionary(uniqueKeysWithValues: style.criteria.filter {
-                $0.scope == .frame && $0.evidenceKind == .image
-            }.map { ($0.auditKey, $0.expected) })
-            body["style_review_instruction"] = "Inspect the current image with inspect_media and return its observationReceipt as observation_receipt to save_frame_audit. Report each style_frame_checks key with a concrete observation. Timing, camera movement, sequence, and audio criteria require separate media review; never claim them from a still."
-        }
-        return try jsonResult(body)
-    }
-
-    private struct CurrentStillDeliveryFrame {
-        let path: String
-        let sha256: String
-        let providerPrompt: String
-        let generationModel: String
-    }
-
-    private func renderDeliveryModes(
-        phase: String,
-        shotlist: Shotlist,
-        dataRoot: URL
-    ) throws -> [String: ShotDeliveryModeV1] {
-        guard phase != "frames" else { return [:] }
-        let planURL = PipelineLayout.url(
-            PipelineLayout.executionPlanFile,
-            in: dataRoot
-        )
-        if FileManager.default.fileExists(atPath: planURL.path) {
-            return try PipelineShotDelivery.modes(dataRoot: dataRoot)
-        }
-        return Dictionary(uniqueKeysWithValues: shotlist.shots.compactMap {
-            $0.sourceMode == .imported ? nil : ($0.id, .providerVideo)
-        })
-    }
-
-    private func currentStillDeliveryFrame(
-        shotID: String,
-        dataRoot: URL
-    ) throws -> CurrentStillDeliveryFrame {
-        _ = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(
-            dataRoot: dataRoot,
-            phase: "frames"
-        )
-        let frames = try loadFramesManifest(dataRoot: dataRoot)
-        guard let frame = frames.shot(shotID)?.frames.first(where: {
-            $0.role == "start"
-        }) else {
-            throw ToolError(
-                "Shot '\(shotID)' has no generated start image for still delivery."
-            )
-        }
-        let url = try ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot)
-        guard ProjectMediaExtensions.images.contains(
-            url.pathExtension.lowercased()
-        ) else {
-            throw ToolError("Shot '\(shotID)' still delivery is not an image.")
-        }
-        let sha256 = try FileDigest.sha256(of: url)
-        guard let audit = try loadFrameAudit(
-            dataRoot: dataRoot,
-            shotId: shotID,
-            role: "start"
-        ),
-              audit.renderPath == frame.path,
-              audit.renderSha256 == sha256 else {
-            throw ToolError(
-                "Inspect and audit the current start image for shot '\(shotID)' before still delivery."
-            )
-        }
-        try FrameAuditExpectations.requireCurrent(audit, dataRoot: dataRoot)
-        if let style = try ProductionStyleStoreV1.load(dataRoot: dataRoot) {
-            try FrameObservationStoreV1.requireStyleAudit(
-                audit,
-                style: style,
-                dataRoot: dataRoot
-            )
-        } else {
-            try FrameAuditAcceptanceStoreV1.requireResolved(
-                audit: audit,
-                dataRoot: dataRoot
-            )
-        }
-        return CurrentStillDeliveryFrame(
-            path: frame.path,
-            sha256: sha256,
-            providerPrompt: frame.providerPrompt,
-            generationModel: frame.runwayModel
-        )
-    }
-
-    private func isCurrentRender(
-        _ entry: RenderEntry?,
-        proof: RenderProofEntry?,
-        routingProof: PipelineRenderRoutingProofEntryV1?,
-        shot: Shot,
-        deliveryMode: ShotDeliveryModeV1,
-        dataRoot: URL
-    ) -> Bool {
-        switch deliveryMode {
-        case .providerVideo:
-            return isCurrentVideoRender(
-                entry,
-                proof: proof,
-                routingProof: routingProof,
-                shot: shot,
-                dataRoot: dataRoot
-            )
-        case .timelineAnimatedStill:
-            guard routingProof == nil,
-                  let entry,
-                  let proof,
-                  entry.status == .rendered,
-                  entry.shotId == shot.id,
-                  proof.shotId == shot.id,
-                  entry.output == proof.output,
-                  let still = try? currentStillDeliveryFrame(
-                    shotID: shot.id,
-                    dataRoot: dataRoot
-                  ),
-                  proof.output == still.path,
-                  proof.outputSha256 == still.sha256,
-                  proof.providerPrompt == still.providerPrompt,
-                  proof.generationModel == still.generationModel else {
-                return false
-            }
-            return true
-        }
-    }
-
-    private func isCurrentVideoRender(
-        _ entry: RenderEntry?,
-        proof: RenderProofEntry?,
-        routingProof: PipelineRenderRoutingProofEntryV1?,
-        shot: Shot,
-        dataRoot: URL
-    ) -> Bool {
-        guard let revision = try? ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) else { return false }
-        guard let entry,
-              let proof,
-              let routingProof,
-              entry.status == .rendered,
-              let output = entry.output,
-              entry.shotId == proof.shotId,
-              entry.shotId == routingProof.shotID,
-              output == proof.output,
-              output == routingProof.output,
-              proof.outputSha256 == routingProof.outputSHA256,
-              proof.generationModel == routingProof.generation.modelID,
-              routingProof.generation.shotID == shot.id,
-              let url = renderedFileURL(output, dataRoot: dataRoot),
-              ProjectMediaExtensions.videos.contains(
-                  url.pathExtension.lowercased()
-              ),
-              !proof.providerPrompt.trimmingCharacters(
-                in: .whitespacesAndNewlines
-              ).isEmpty,
-              !proof.generationModel.trimmingCharacters(
-                in: .whitespacesAndNewlines
-              ).isEmpty,
-              ComplianceLinter.lintLockedDirectives(
-                proof.providerPrompt,
-                lockedDirectives: shot.requiredVideoPromptDirectives(
-                    revision: revision,
-                    cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(modelID: proof.generationModel)
-                )
-              ).isEmpty,
-              ProductionPromptPolicy.videoPromptViolations(
-                proof.providerPrompt,
-                expectedMovement: shot.productionPlan?.cameraMovement,
-                expectedMovementDetail: shot.productionPlan?.cameraMovementDetail,
-                projectsCamera: VideoPromptCameraDutyV1.requiresCameraLine(modelID: proof.generationModel) ? true : nil
-              ).isEmpty,
-              (try? FileDigest.sha256(of: url)) == proof.outputSha256 else {
-            return false
-        }
-        guard (try? PipelineProductionRouting.validateHistoricalProof(
-            routingProof.generation,
-            dataRoot: dataRoot
-        )) != nil else {
-            return false
-        }
-        return exactCurrentRenderRoutingInputs(
-            routingProof.generation,
-            proof: proof,
-            dataRoot: dataRoot
-        )
-    }
-
-    private func exactCurrentRenderRoutingInputs(
-        _ routing: ProductionGenerationRoutingProofV1,
-        proof: RenderProofEntry,
-        dataRoot: URL
-    ) -> Bool {
-        var sourceUsed = false
-        var startUsed = false
-        var endUsed = false
-        var imageIndex = 0
-        var videoIndex = 0
-        var audioIndex = 0
-        var actual: [RenderInputProof] = []
-
-        for binding in routing.orderedBindings {
-            let input: RenderInputProof?
-            switch binding.semanticJobID {
-            case CoreReferenceSemanticJobIDV1.sourceVideo:
-                guard !sourceUsed else { return false }
-                sourceUsed = true
-                input = proof.sourceVideo
-            case CoreReferenceSemanticJobIDV1.firstFrame,
-                 CoreReferenceSemanticJobIDV1.predecessorLastFrame:
-                guard !startUsed else { return false }
-                startUsed = true
-                input = proof.startFrame
-            case CoreReferenceSemanticJobIDV1.lastFrame:
-                guard !endUsed else { return false }
-                endUsed = true
-                input = proof.endFrame
-            default:
-                switch binding.modalityID {
-                case AssetPhysicalModalityV1.image.rawValue:
-                    input = proof.referenceImages.indices.contains(imageIndex)
-                        ? proof.referenceImages[imageIndex]
-                        : nil
-                    imageIndex += 1
-                case AssetPhysicalModalityV1.video.rawValue:
-                    input = proof.referenceVideos.indices.contains(videoIndex)
-                        ? proof.referenceVideos[videoIndex]
-                        : nil
-                    videoIndex += 1
-                case AssetPhysicalModalityV1.audio.rawValue:
-                    input = proof.referenceAudio.indices.contains(audioIndex)
-                        ? proof.referenceAudio[audioIndex]
-                        : nil
-                    audioIndex += 1
-                case AssetPhysicalModalityV1.geometry.rawValue:
-                    return false
-                default:
-                    return false
-                }
-            }
-            guard let input else { return false }
-            actual.append(input)
-        }
-        guard sourceUsed == (proof.sourceVideo != nil),
-              startUsed == (proof.startFrame != nil),
-              endUsed == (proof.endFrame != nil),
-              imageIndex == proof.referenceImages.count,
-              videoIndex == proof.referenceVideos.count,
-              audioIndex == proof.referenceAudio.count,
-              actual.count == routing.orderedBindings.count else {
-            return false
-        }
-        return zip(routing.orderedBindings, actual).allSatisfy { pair in
-            let (binding, input) = pair
-            return binding.sha256 == input.sha256
-                && sameCurrentRenderInputPath(
-                    binding.path,
-                    input.path,
-                    dataRoot: dataRoot
-                )
-                && isCurrentRenderInput(input, dataRoot: dataRoot)
-        }
-    }
-
-    private func isCurrentRenderInput(
-        _ proof: RenderInputProof,
-        dataRoot: URL
-    ) -> Bool {
-        let home = FrameInventory.projectHome(of: dataRoot)
-            .standardizedFileURL
-            .resolvingSymlinksInPath()
-        guard !proof.path.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        ).isEmpty,
-        !NSString(string: proof.path).isAbsolutePath,
-        !proof.path.split(separator: "/").contains("..") else {
-            return false
-        }
-        for base in [dataRoot, home] {
-            let url = base.appendingPathComponent(proof.path)
-                .standardizedFileURL
-                .resolvingSymlinksInPath()
-            guard url.path.hasPrefix(home.path + "/") else { continue }
-            if (try? FileDigest.sha256(of: url)) == proof.sha256 {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func sameCurrentRenderInputPath(
-        _ lhs: String,
-        _ rhs: String,
-        dataRoot: URL
-    ) -> Bool {
-        let home = FrameInventory.projectHome(of: dataRoot)
-            .standardizedFileURL
-            .resolvingSymlinksInPath()
-        func file(_ path: String) -> URL? {
-            guard !path.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ).isEmpty,
-            !NSString(string: path).isAbsolutePath,
-            !path.split(separator: "/").contains("..") else {
-                return nil
-            }
-            for base in [dataRoot, home] {
-                let url = base.appendingPathComponent(path)
-                    .standardizedFileURL
-                    .resolvingSymlinksInPath()
-                if url.path.hasPrefix(home.path + "/"),
-                   FileManager.default.fileExists(atPath: url.path) {
-                    return url
-                }
-            }
-            return nil
-        }
-        guard let left = file(lhs), let right = file(rhs) else {
-            return false
-        }
-        return left == right
+        let promptReview = FinishedPromptGate.review(compiled.text, modality: .video, modelID: approved.modelID,
+            source: .plan(step: "Shot Planning or Shot List"))
+        try access.revalidate()
+        return try jsonResult(["phase": phase, "shot_id": shot.id, "done": false,
+            "source_mode": shot.sourceMode.rawValue, "generation_model": approved.modelID,
+            "compiled_prompt": compiled.text, "compileToken": compiled.token,
+            "readingTasks": promptReview.readingTasks, "visual_prompt": shot.primaryAction, "video_generation_required": true,
+            "instruction": "Submit this exact compiled prompt, compileToken, shot_id and generation_model through generate_video and phase cost approval. Its ordered inputs are supplied by the host. Record the completed media with record_render, review its six native take passes, then select that take before assembly."])
     }
 
     func recordRenderTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        let phase = try args.requireString("phase")
+        let phase = try renderPhase(args)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        if phase == "frames", try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
+        if phase == "frames" {
             let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "frames")
-            guard (args.string("status") ?? "rendered") == "rendered" else {
-                throw ToolError("Failed or pending generation remains in its actual generation job. Record only the completed replacement image; the previous frame remains available until then.")
-            }
             let shotID = try args.requireString("shot_id")
             let role = args.string("role") ?? "start"
             let output = try args.requireString("output")
@@ -2484,408 +1504,34 @@ extension ToolExecutor {
                 "status": result.isActive ? "rendered" : "candidate", "selected": result.isActive,
                 "candidate_id": result.candidateID, "output": result.frame.path])
         }
-        if phase == "final", try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
-            guard args.string("expected_take_id") == nil else {
-                throw ToolError("Select a reviewed take through the native take review. Agent recording cannot confirm a native selection.")
-            }
-            guard (args.string("status") ?? "rendered") == "rendered" else {
-                throw ToolError("Keep failed or pending output in its actual generation job. Record only its completed replacement.")
-            }
-            let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "render")
-            try PipelineProductionRenderWriter.prepare(access: access)
-            let shotID = try args.requireString("shot_id")
-            let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-            if let shot = projection.shots.first(where: { $0.id == shotID }),
-               ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
-                let delivery = try PipelineProductionRenderWriter.recordStill(shotID: shotID, access: access)
-                return try jsonResult(["phase": phase, "shot_id": shotID, "status": "rendered",
-                    "delivery_proof": delivery.path, "additional_generation": false])
-            }
-            guard let media = await resolveRenderedAsset(try args.requireString("output"), editor: editor, dataRoot: root) else {
-                throw ToolError("The completed output is not available in this project's media library.")
-            }
-            let value = try await PipelineProductionRenderWriter.record(shotID: shotID, media: media, access: access, editor: editor)
+        let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "render")
+        try PipelineProductionRenderWriter.prepare(access: access)
+        let shotID = try args.requireString("shot_id")
+        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        if let shot = projection.shots.first(where: { $0.id == shotID }),
+           ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
+            let delivery = try PipelineProductionRenderWriter.recordStill(shotID: shotID, access: access)
             return try jsonResult(["phase": phase, "shot_id": shotID, "status": "rendered",
-                "output": value.output.path, "take_id": value.takeID, "selected": false])
+                "delivery_proof": delivery.path, "additional_generation": false])
         }
-        let mutationSnapshot = try PipelineRenderRecordWriter.loadMutationSnapshot(
-            dataRoot: root,
-            phase: phase,
-            declaredPack: declaration.packName,
-            declaredBinding: declaration.binding,
-            declaredProductionContract: declaration.productionContract
-        )
-        let expectedPublication = mutationSnapshot.publication
-        let shotId = try args.requireString("shot_id")
-        var output = args.string("output")
-        let costEur = args.double("cost_eur") ?? 0.0
-        let statusRaw = args.string("status") ?? "rendered"
-        guard let status = RenderStatus(rawValue: statusRaw) else {
-            throw ToolError("Unknown status '\(statusRaw)'. Expected rendered/pending/failed.")
+        guard let media = await resolveRenderedAsset(try args.requireString("output"), editor: editor, dataRoot: root) else {
+            throw ToolError("The completed output is not available in this project's media library.")
         }
-        guard let shotlist = try readShotlist(dataRoot: root),
-              let shot = shotlist.shots.first(where: { $0.id == shotId }) else {
-            throw ToolError(
-                "No shot '\(shotId)' in the current shotlist. "
-                    + "Use the shot id returned by next_render_shot."
-            )
-        }
-        if phase != "frames", shot.sourceMode == .imported {
-            throw ToolError(
-                "\(shot.id) uses source_mode=imported and does not belong in a "
-                    + "provider render manifest. Place its source footage on the timeline."
-            )
-        }
-        let deliveryModes = try renderDeliveryModes(
-            phase: phase,
-            shotlist: shotlist,
-            dataRoot: root
-        )
-        let deliveryMode = deliveryModes[shotId]
-        if args.string("expected_take_id") != nil,
-           status != .rendered
-            || phase == "frames"
-            || deliveryMode == .timelineAnimatedStill {
-            throw ToolError(
-                "Selecting an existing take requires a rendered video result."
-            )
-        }
-        if deliveryMode == .timelineAnimatedStill, costEur != 0 {
-            throw ToolError(
-                "Still delivery reuses its accepted Frames output and has no additional render cost."
-            )
-        }
-        var completedAsset: MediaAsset?
-        var updatedFrames: FramesManifest?
-        var frameReferenceArtifacts: [String: Data] = [:]
-        if status == .rendered {
-            guard let submitted = output, !submitted.isEmpty else {
-                throw ToolError(
-                    "A rendered result needs output pointing to completed project media."
-                )
-            }
-            guard let asset = await resolveRenderedAsset(
-                submitted,
-                editor: editor,
-                dataRoot: root
-            ), FileManager.default.fileExists(atPath: asset.url.path) else {
-                throw ToolError(
-                    "Rendered output '\(submitted)' is not completed media on disk. "
-                        + "Wait for get_media to report it ready, then record it."
-                )
-            }
-            guard asset.generationStatus == .none else {
-                throw ToolError(
-                    "Rendered output '\(submitted)' is not completed media on disk. "
-                        + "Wait for get_media to report it ready, then record it."
-                )
-            }
-            let projectHome = FrameInventory.projectHome(of: root)
-                .standardizedFileURL
-                .resolvingSymlinksInPath()
-            let assetURL = asset.url.standardizedFileURL
-                .resolvingSymlinksInPath()
-            guard assetURL.path.hasPrefix(projectHome.path + "/"),
-                  (try? assetURL.resourceValues(
-                    forKeys: [.isRegularFileKey]
-                  ).isRegularFile) == true else {
-                throw ToolError(
-                    "Rendered output must be a regular file in the open project."
-                )
-            }
-            let expectedType: ClipType = phase == "frames"
-                || deliveryMode == .timelineAnimatedStill
-                ? .image
-                : .video
-            guard asset.type == expectedType else {
-                throw ToolError(
-                    "\(phase) output must be \(expectedType.rawValue) media, "
-                        + "but '\(submitted)' is \(asset.type.rawValue)."
-                )
-            }
-            completedAsset = asset
-            output = FrameInventory.relativePath(
-                of: assetURL,
-                to: projectHome
-            )
-            if deliveryMode == .timelineAnimatedStill {
-                let still = try currentStillDeliveryFrame(
-                    shotID: shotId,
-                    dataRoot: root
-                )
-                guard output == still.path,
-                      try FileDigest.sha256(of: assetURL) == still.sha256 else {
-                    throw ToolError(
-                        "Still delivery must record the exact accepted start image for shot '\(shotId)'."
-                    )
-                }
-            }
-            if phase == "frames" {
-                updatedFrames = try updatedFramesManifest(
-                    shot: shot,
-                    asset: asset,
-                    role: args.string("role"),
-                    shotlist: shotlist,
-                    existing: mutationSnapshot.framesManifest,
-                    dataRoot: root
-                )
-            }
-        }
-        var manifest = mutationSnapshot.manifest
-        var proof = mutationSnapshot.proof
-        var routingProof = mutationSnapshot.routingProof
-        record(&manifest, shotId: shotId, output: output, costEur: costEur, status: status, phase: phase)
-        // #231: stamp what this render was ACTUALLY conditioned on. Read off the submitted GenerationInput — the record
-        // of the real submission — not off the agent's say-so.
-        if status == .rendered, let output, !output.isEmpty {
-            guard let completedAsset else {
-                throw ToolError("The rendered output was not registered as project media.")
-            }
-            let entryProof = try stampRenderInputs(
-                &manifest,
-                shotId: shotId,
-                output: output,
-                asset: completedAsset,
-                shot: shot,
-                editor: editor,
-                useStillRequirements: phase == "frames"
-                    || deliveryMode == .timelineAnimatedStill,
-                dataRoot: root
-            )
-            if phase == "frames" {
-                let role = args.string("role") ?? "start"
-                if PackCatalog.registry(
-                    activePack: declaration.packName
-                ).frameReferencePlanProvider != nil {
-                    let usage = try frameReferenceUsage(
-                        asset: completedAsset,
-                        shot: shot,
-                        role: role,
-                        output: output,
-                        proof: entryProof,
-                        editor: editor,
-                        dataRoot: root
-                    )
-                    frameReferenceArtifacts[
-                        FrameReferenceUsageStoreV1.path(
-                            shotID: shotId,
-                            role: role
-                        )
-                    ] = try FrameReferenceUsageStoreV1.encode(usage)
-                }
-            }
-            proof?.entries[shotId] = entryProof
-            if let expectedTakeID = args.string("expected_take_id") {
-                guard phase != "frames", PipelineRenderTakeStore.identity(eventID: completedAsset.id, outputSHA256: entryProof.outputSha256) == expectedTakeID else {
-                    throw ToolError("The selected take's event or output changed. Refresh the take history.")
-                }
-                let take = try PipelineRenderTakeStore.take(id: expectedTakeID, dataRoot: root)
-                guard take.phase == phase, take.shotID == shotId else {
-                    throw ToolError("That take belongs to \(take.phase)/\(take.shotID). Select a take recorded for this phase and shot.")
-                }
-                guard let review = try TakeReview.load(take: take, dataRoot: root), review.accepted else {
-                    throw ToolError("Review and accept the exact take before selecting it.")
-                }
-            }
-            if phase != "frames",
-               deliveryMode != .timelineAnimatedStill {
-                guard let generationRouting = completedAsset.generationInput?.productionRouting else {
-                    throw ToolError(
-                        "The rendered video has no exact production-routing provenance."
-                    )
-                }
-                do {
-                    try PipelineProductionRouting.validateHistoricalProof(
-                        generationRouting,
-                        dataRoot: root
-                    )
-                } catch {
-                    throw ToolError(
-                        "The rendered video's production route or ReferencePlan is stale: \(error)."
-                    )
-                }
-                guard exactCurrentRenderRoutingInputs(
-                    generationRouting,
-                    proof: entryProof,
-                    dataRoot: root
-                ) else {
-                    throw ToolError(
-                        "The rendered video's actual inputs do not match the exact ordered "
-                            + "ReferencePlan submission."
-                    )
-                }
-                routingProof?.entries[shotId] = PipelineRenderRoutingProofEntryV1(
-                    shotID: shotId,
-                    output: output,
-                    outputSHA256: entryProof.outputSha256,
-                    generation: generationRouting
-                )
-            } else if deliveryMode == .timelineAnimatedStill {
-                routingProof?.entries.removeValue(forKey: shotId)
-            }
-        } else {
-            proof?.entries.removeValue(forKey: shotId)
-            routingProof?.entries.removeValue(forKey: shotId)
-        }
-        if phase == "frames", updatedFrames == nil {
-            guard let existingFrames = mutationSnapshot.framesManifest else {
-                throw ToolError("The Frames manifest is unavailable.")
-            }
-            var reconciled = try existingFrames.reconciled(with: shotlist)
-            reconciled.shots.removeAll { $0.shotId == shotId }
-            updatedFrames = reconciled
-        }
-        let preparedLastFrame: PipelineRenderRecordWriter.PreparedLastFrame?
-        if phase != "frames",
-           status == .rendered,
-           ChainContinuity.needsLastFrame(shotlist, shotId: shotId) {
-            guard let completedAsset,
-                  let output,
-                  let entryProof = proof?.entries[shotId] else {
-                throw ToolError(
-                    "The required chained last frame has no exact source render proof."
-                )
-            }
-            preparedLastFrame = try await prepareRequiredChainLastFrame(
-                shotId: shotId,
-                output: output,
-                asset: completedAsset,
-                proof: entryProof,
-                phase: phase,
-                dataRoot: root
-            )
-            guard var entry = manifest.entries[shotId] else {
-                throw ToolError("The render manifest lost shot '\(shotId)'.")
-            }
-            entry.lastFramePath = preparedLastFrame?.proof.path
-            manifest.entries[shotId] = entry
-        } else {
-            preparedLastFrame = nil
-        }
-        do {
-            try PipelineRenderRecordWriter.publish(
-                manifest: manifest,
-                proof: proof,
-                routingProof: routingProof,
-                framesManifest: updatedFrames,
-                replacingShotID: shotId,
-                preparedLastFrame: preparedLastFrame,
-                completedTake: phase == "frames"
-                    || deliveryMode == .timelineAnimatedStill
-                    ? nil
-                    : completedAsset.flatMap { asset in
-                    asset.generationInput.map { PipelineRenderTakeStore.Completed(eventID: asset.id, generationInput: $0, reviewedSelection: args.string("expected_take_id") != nil) }
-                },
-                additionalArtifacts: frameReferenceArtifacts,
-                stillShotIDs: Set(deliveryModes.compactMap {
-                    $0.value == .timelineAnimatedStill ? $0.key : nil
-                }),
-                expectedPublicationTransactionID: expectedPublication?.transactionID,
-                dataRoot: root,
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding,
-                declaredProductionContract: declaration.productionContract
-            )
-        } catch {
-            throw ToolError(
-                "Nothing was recorded because the render transaction failed: \(error.localizedDescription)"
-            )
-        }
-        let entry = manifest.entries[shotId]
-        return try jsonResult([
-            "phase": phase,
-            "shot_id": shotId,
-            "status": entry?.status.rawValue ?? statusRaw,
-            "output": entry?.output.map { $0 as Any } ?? NSNull(),
-            "reported_cost_eur": entry?.costEur ?? costEur,
-            "updated_at": entry?.updatedAt.map { $0 as Any } ?? NSNull(),
-            "reported_phase_cost_eur": spent(manifest),
-        ])
+        let value = try await PipelineProductionRenderWriter.record(shotID: shotID, media: media, access: access, editor: editor)
+        return try jsonResult(["phase": phase, "shot_id": shotID, "status": "rendered",
+            "output": value.output.path, "take_id": value.takeID, "selected": false])
     }
 
     func getRenderManifestTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        let phase = try args.requireString("phase")
-        let shotlist = try readShotlist(dataRoot: root)
-        let ordered = shotlist?.shots
-            .filter {
-                phase == "frames"
-                    ? $0.sourceMode == .generated
-                        && $0.keyframeStrategy != .none
-                    : $0.sourceMode != .imported
-            }
-            .map(\.id) ?? []
-        let manifest = try readRenderManifest(dataRoot: root, phase: phase)
-        let proof = phase == "frames"
-            ? nil
-            : try readRenderProof(dataRoot: root, phase: phase)
-        let routingProof = phase == "frames"
-            ? nil
-            : try readRenderRoutingProof(dataRoot: root, phase: phase)
-        let deliveryModes = try shotlist.map {
-            try renderDeliveryModes(
-                phase: phase,
-                shotlist: $0,
-                dataRoot: root
-            )
-        } ?? [:]
-        var entries: [String: Any] = [:]
-        for (sid, e) in manifest.entries {
-            let entryProof = proof?.entries[sid]
-            let currentOutput = phase == "frames"
-                ? e.status == .rendered
-                : shotlist?.shots.first(where: { $0.id == sid }).map {
-                    isCurrentRender(
-                        e,
-                        proof: entryProof,
-                        routingProof: routingProof?.entries[sid],
-                        shot: $0,
-                        deliveryMode: deliveryModes[sid] ?? .providerVideo,
-                        dataRoot: root
-                    )
-                } ?? false
-            entries[sid] = [
-                "shot_id": e.shotId,
-                "phase": e.phase,
-                "status": e.status.rawValue,
-                "output": e.output.map { $0 as Any } ?? NSNull(),
-                "current_output": currentOutput,
-                "reported_cost_eur": e.costEur,
-                "updated_at": e.updatedAt.map { $0 as Any } ?? NSNull(),
-                "generation_model": entryProof
-                    .map { $0.generationModel as Any } ?? NSNull(),
-                "output_sha256": entryProof
-                    .map { $0.outputSha256 as Any } ?? NSNull(),
-            ]
-        }
-        var rendered = 0
-        var failed = 0
-        var pending = 0
-        for shotID in ordered {
-            let entry = manifest.entries[shotID]
-            let currentOutput = phase == "frames"
-                ? entry?.status == .rendered
-                : shotlist?.shots.first(where: {
-                    $0.id == shotID
-                }).map {
-                    isCurrentRender(
-                        entry,
-                        proof: proof?.entries[shotID],
-                        routingProof: routingProof?.entries[shotID],
-                        shot: $0,
-                        deliveryMode: deliveryModes[shotID] ?? .providerVideo,
-                        dataRoot: root
-                    )
-                } ?? false
-            if currentOutput {
-                rendered += 1
-            } else if entry?.status == .failed {
-                failed += 1
-            } else {
-                pending += 1
-            }
-        }
-        let takeIndex = try PipelineRenderTakeStore.load(dataRoot: root, project: manifest.project, phase: phase)
+        let phase = try renderPhase(args)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        let project = projection.header.projectID
+        let shots = phase == "frames" ? frameRows(projection: projection, dataRoot: root)
+            : deliveryRows(projection: projection, dataRoot: root)
+        let missing = shots.filter { $0["status"] as? String != "rendered" }.compactMap { $0["shot_id"] as? String }
+        let takeIndex = try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: phase)
         let requestedTake = args.string("take_id")
         if let requestedTake, !takeIndex.takeIDs.contains(requestedTake) { throw ToolError("The requested take is not recorded in this render phase.") }
         let takes: [[String: Any]] = try takeIndex.takeIDs.filter { requestedTake == nil || $0 == requestedTake }.map { id in
@@ -2936,23 +1582,51 @@ extension ToolExecutor {
             }
         }
         var payload: [String: Any] = [
-            "project": manifest.project,
+            "project": project,
             "phase": phase,
-            "entries": entries,
+            "shots": shots,
+            "missing": missing,
             "takes": takes,
             "iteration_decisions": iterationDecisions,
             "iteration_decision_errors": iterationDecisionErrors,
             "summary": [
-                "total": ordered.count,
-                "rendered": rendered,
-                "pending": pending,
-                "failed": failed,
-                "reported_phase_cost_eur": spent(manifest),
+                "total": shots.count,
+                "rendered": shots.count - missing.count,
+                "pending": missing.count,
             ],
         ]
-        payload.merge(try PipelineProductionTakeGate.manifestReport(phase: phase, shotIDs: ordered,
-            takeShotIDs: Set(takes.compactMap { $0["shot_id"] as? String }), project: manifest.project, dataRoot: root)) { current, _ in current }
+        payload.merge(try PipelineProductionTakeGate.manifestReport(phase: phase, shotIDs: shots.compactMap { $0["shot_id"] as? String },
+            takeShotIDs: Set(takes.compactMap { $0["shot_id"] as? String }), project: project, dataRoot: root)) { current, _ in current }
         return try jsonResult(payload)
+    }
+
+    /// The plan's shots that need images, in plan order, each with the start and end images it needs and has.
+    private func frameRows(projection: ProductionPlanProjectionV1, dataRoot: URL) -> [[String: Any]] {
+        projection.shots.compactMap { shot -> [String: Any]? in
+            let roles = projection.requiredFrameRoles(for: shot.id)
+            guard !roles.isEmpty else { return nil }
+            var outputs: [String: String] = [:], missing: [String] = [], changed: [String: String] = [:]
+            for role in roles {
+                do {
+                    if let frame = try PipelineProductionFramesWriter.recordedFrame(shotID: shot.id, role: role,
+                        projection: projection, dataRoot: dataRoot) { outputs[role] = frame.path } else { missing.append(role) }
+                } catch { changed[role] = error.localizedDescription }
+            }
+            return ["shot_id": shot.id, "required_roles": roles, "outputs": outputs, "missing_roles": missing,
+                "changed_roles": changed, "status": outputs.count == roles.count ? "rendered" : "pending"]
+        }
+    }
+
+    /// The plan's shots that need a final render, in plan order; imported footage needs none.
+    private func deliveryRows(projection: ProductionPlanProjectionV1, dataRoot: URL) -> [[String: Any]] {
+        projection.shots.filter { $0.sourceMode != .imported }.map { shot -> [String: Any] in
+            let output = PipelineProductionRenderWriter.deliveredOutput(of: shot, dataRoot: dataRoot)
+            return ["shot_id": shot.id, "required_roles": projection.requiredFrameRoles(for: shot.id),
+                "delivery_mode": ShotDeliveryModeResolverV1.resolve(shot).map { $0.rawValue as Any } ?? NSNull(),
+                "output": output.map { $0.path as Any } ?? NSNull(),
+                "output_sha256": output.map { $0.sha256 as Any } ?? NSNull(),
+                "status": output == nil ? "pending" : "rendered"]
+        }
     }
 
     func getFramesManifestTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
@@ -3078,19 +1752,7 @@ extension ToolExecutor {
         guard try resolveDataRoot(args, editor: editor) == root else { throw ToolError("The project changed while its frame was read. Audit the open project's frame.") }
 
         // Expected per standard check comes from the shot spec, never the model.
-        var expected: [String: String]
-        if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, dataRoot: root) {
-            expected = normalized
-        } else {
-            let shotlist = try readShotlist(dataRoot: root)
-            guard let shot = shotlist?.shots.first(where: { $0.id == shotId }) else {
-                throw ToolError("No canonical shot exists for this frame audit: " + shotId)
-            }
-            let executionShot = try FrameAuditExpectations.executionShot(shotID: shotId, role: role, dataRoot: root)
-            expected = try FrameAuditExpectations.make(shot: shot, role: role, execution: executionShot,
-                brief: try readBriefIfPresent(dataRoot: root), bible: try loadBible(dataRoot: root),
-                boundary: try FrameAuditExpectations.boundary(shotID: shotId, role: role, dataRoot: root))
-        }
+        var expected = try FrameAuditExpectations.expected(shotID: shotId, role: role, dataRoot: root)
         let style = try ProductionStyleStoreV1.load(dataRoot: root)
         let styleCriteria = style?.criteria.filter { $0.scope == .frame && $0.evidenceKind == .image } ?? []
         for criterion in styleCriteria { expected[criterion.auditKey] = criterion.expected }
@@ -3155,11 +1817,6 @@ extension ToolExecutor {
         }
         checks[FrameObservationStoreV1.auditKey] = AuditCheck(status: .clean, expected: observation.receipt.sourceSHA256,
             observed: observation.receipt.id, note: observation.receipt.transmittedImageSHA256)
-        let missing = standardAuditCheckKeys.filter { checks[$0] == nil }
-        guard missing.isEmpty else {
-            throw ToolError("`checks` is missing required standard keys: \(missing.joined(separator: ", ")). "
-                + "All 10 must be present (use status \"n/a\" where the spec doesn't constrain it).")
-        }
 
         let audit: FrameAudit
         do {
@@ -3198,18 +1855,7 @@ extension ToolExecutor {
         var body = audit.map { frameAuditJSON($0, exists: true, dataRoot: root) }
             ?? ["exists": false, "shot_id": shotId, "role": role]
         do {
-            var expected: [String: String]
-            if let normalized = try FrameAuditExpectations.productionExpected(shotID: shotId, role: role, dataRoot: root) {
-                expected = normalized
-            } else {
-                guard let shot = try readShotlist(dataRoot: root)?.shots.first(where: { $0.id == shotId }) else {
-                    throw ToolError("The canonical shot is missing. The saved audit is historical only.")
-                }
-                expected = try FrameAuditExpectations.make(shot: shot, role: role,
-                    execution: FrameAuditExpectations.executionShot(shotID: shotId, role: role, dataRoot: root),
-                    brief: readBriefIfPresent(dataRoot: root), bible: loadBible(dataRoot: root),
-                    boundary: FrameAuditExpectations.boundary(shotID: shotId, role: role, dataRoot: root))
-            }
+            var expected = try FrameAuditExpectations.expected(shotID: shotId, role: role, dataRoot: root)
             if let style = try ProductionStyleStoreV1.load(dataRoot: root) {
                 for criterion in style.criteria where criterion.scope == .frame && criterion.evidenceKind == .image {
                     expected[criterion.auditKey] = criterion.expected
@@ -3218,7 +1864,7 @@ extension ToolExecutor {
             }
             body["current_expected"] = expected
             body["current_expected_available"] = true
-            body["inspection_instruction"] = "Inspect the actual image against current_expected. The legacy anchor_at_t0 key describes the requested start or end boundary. Supply concrete observations, or explain why a check is not applicable."
+            body["inspection_instruction"] = "Inspect the actual image against current_expected. The anchor_at_t0 key describes the requested start or end boundary. Supply concrete observations, or explain why a check is not applicable."
         } catch {
             body["expected_unavailable"] = error.localizedDescription
             body["current_expected_available"] = false
@@ -3227,10 +1873,6 @@ extension ToolExecutor {
         return try jsonResult(body)
     }
 
-    /// #199: deterministic render-larger-then-crop. Resolves the source frame (explicit path or the
-    /// shot's recorded frame), crops it to the target aspect via the pure `planCrop` geometry, writes
-    /// the result into the durable media library, and imports it as a usable asset. This is the
-    /// invocation surface the ported `CropPlanner`/`FrameRasterizer` lacked (they were test-only).
     /// #166: cut the location's camera views out of ONE panorama, so the layout survives an angle
     /// change. Deterministic and free — the geometry is the product here, not a model's guess.
     func extractScene3dPovsTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
@@ -3257,14 +1899,10 @@ extension ToolExecutor {
         guard (64...4096).contains(width), (64...4096).contains(height) else {
             throw ToolError("POV width and height must each be between 64 and 4096 pixels.")
         }
-        let outDir: URL
-        if try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible",
-                leaf: UUID().uuidString.lowercased() + "/" + locationId + "/scene3d/povs", dataRoot: root)
-            outDir = root.appendingPathComponent(path, isDirectory: true)
-        } else {
-            outDir = root.appendingPathComponent("bible/\(locationId)/scene3d/povs_clay", isDirectory: true)
-        }
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        let path = try ProductionOutputNamespace.outputPath(area: "bible",
+            leaf: UUID().uuidString.lowercased() + "/" + locationId + "/scene3d/povs", dataRoot: root)
+        let outDir = root.appendingPathComponent(path, isDirectory: true)
 
         let written: [String: URL]
         do {
@@ -3415,91 +2053,62 @@ extension ToolExecutor {
         _ args: [String: Any]
     ) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
         let aspect = try args.requireString("aspect")
-        let shotId = try args.requireString("shot_id")
+        let shotID = try args.requireString("shot_id")
         let role = args.string("role") ?? "start"
         let anchor = CropAnchor(rawValue: args.string("anchor") ?? "center") ?? .center
+        let access = try PipelinePlanningWriteAccess(dataRoot: root,
+            declaration: mutationPackDeclaration(editor, dataRoot: root), phase: "frames")
+        guard try ProductionPlanningLineageV2.projection(dataRoot: root).requiredFrameRoles(for: shotID).contains(role) else {
+            throw ToolError("Shot \(shotID) needs no \(role) image. get_render_manifest lists the shots and the images they need.")
+        }
         let home = FrameInventory.projectHome(of: root)
-        guard let shotlist = try readShotlist(dataRoot: root),
-              let shot = shotlist.shots.first(where: { $0.id == shotId }) else {
-            throw ToolError("No current shot '\(shotId)' is available for crop provenance.")
+        let reference = try args.requireString("media")
+        let asset = editor.mediaAssets.first { $0.id == reference }
+            ?? renderedFileURL(reference, dataRoot: root).flatMap { existingProjectAsset(at: $0, editor: editor) }
+        guard let asset, let generated = try? GenerationOutputReceipt.load(assetID: asset.id, home: home),
+              let package = try? GenerationPackageV1.load(id: generated.package.id, home: home),
+              generated.modality == "image",
+              package.payload.generationInput.frameUpscaleSource.map({ $0.shotID == shotID && $0.role == role })
+                ?? (package.payload.binding.shotId == shotID && package.payload.binding.frameRole == role) else {
+            throw ToolError("crop_to_aspect needs an unchanged image generated for shot \(shotID) (\(role)). "
+                + "Generate the wider image for it first, then pass its media id.")
         }
-        guard shot.sourceMode == .generated, shot.keyframeStrategy != .none else {
-            throw ToolError("\(shotId) does not accept a generated Frames crop.")
-        }
-        let roles = shot.keyframeStrategy == .startEnd
-            ? ["start", "end"]
-            : ["start"]
-        guard roles.contains(role) else {
-            throw ToolError(
-                "\(shotId) uses keyframe_strategy=\(shot.keyframeStrategy.rawValue); "
-                    + "role '\(role)' is not valid for it."
-            )
-        }
-        guard let (masterURL, _) = resolveAuditedFrame(
-            shotId: shotId, role: role,
-            explicitPath: args.string("path"), home: home, dataRoot: root)
-        else {
-            throw ToolError("No source image for crop_to_aspect. Pass `path`, or record the target "
-                + "shot's requested frame first.")
-        }
-        let canonicalMaster = masterURL.standardizedFileURL
-            .resolvingSymlinksInPath()
-        let sourceAsset = editor.mediaAssets.reversed().first {
-            $0.url.standardizedFileURL.resolvingSymlinksInPath()
-                == canonicalMaster
-        }
-        let projectKey = editor.projectId ?? root.standardizedFileURL
-            .resolvingSymlinksInPath().path
-        let shotFingerprint = try PromptCompiler.shotFingerprint(shot)
-        let sourceInput = sourceAsset?.generationInput
-        let providerPrompt = sourceInput?.prompt.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        ) ?? ""
-        let generationModel = sourceInput?.model.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        ) ?? ""
-        guard let sourceInput,
-              sourceInput.promptShotId == shot.id,
-              sourceInput.promptProjectKey == projectKey,
-              sourceInput.promptShotFingerprint == shotFingerprint,
-              !providerPrompt.isEmpty,
-              !generationModel.isEmpty,
-              ProductionPromptPolicy.stillPromptViolations(
-                providerPrompt
-              ).isEmpty,
-              ComplianceLinter.lintLockedDirectives(
-                providerPrompt,
-                lockedDirectives: shot.stillProductionPromptRequirements
-              ).isEmpty else {
-            throw ToolError(
-                "crop_to_aspect requires a current shot-bound generated image. "
-                    + "Generate the wider frame for this shot first; an unbound Bible "
-                    + "master cannot enter Frames directly."
-            )
-        }
-        let mediaDir = home.appendingPathComponent(Project.mediaDirectoryName, isDirectory: true)
-        let dest = mediaDir.appendingPathComponent(
-            "\(masterURL.deletingPathExtension().lastPathComponent)-crop-\(aspect.replacingOccurrences(of: ":", with: "x")).png")
+        let master = try ProjectLocalFile.resolve(generated.output.path, dataRoot: home)
+        let name = "\(master.deletingPathExtension().lastPathComponent)-crop-\(aspect.replacingOccurrences(of: ":", with: "x"))"
+        let dest = home.appendingPathComponent(Project.mediaDirectoryName, isDirectory: true)
+            .appendingPathComponent(name + "-" + UUID().uuidString.lowercased() + ".png")
         let plan: CropPlan
         do {
-            plan = try FrameRasterizer.generateCrop(masterPath: masterURL, dest: dest, targetAspect: aspect, anchor: anchor)
+            plan = try await Task.detached(priority: .userInitiated) {
+                try FrameRasterizer.generateCrop(masterPath: master, dest: dest, targetAspect: aspect, anchor: anchor)
+            }.value
         } catch {
             throw ToolError("crop_to_aspect failed: \(error)")
         }
-        let asset = try await requiredDurableAsset(
+        let cropped = try await requiredDurableAsset(
             for: dest,
             editor: editor,
             context: "crop_to_aspect created the crop but couldn't register it"
         )
-        asset.generationInput = sourceInput
+        let output = CanonicalArtifactReferenceV1(id: cropped.id, role: "host.cropped-frame",
+            path: FrameInventory.relativePath(of: cropped.url, to: home), sha256: try FileDigest.sha256(of: cropped.url))
+        let record = FrameCropV1(source: generated.output, aspect: aspect, anchor: anchor.rawValue, output: output)
+        try access.publishSupporting([(FrameCropV1.path(assetID: cropped.id), try PlanningWriterIO.json(record))]) {
+            guard try FrameCropV1.loadIfPresent(assetID: cropped.id, dataRoot: root) == record else {
+                throw ToolError("The crop could not be recorded. Crop the image again.")
+            }
+        }
         return try jsonResult([
-            "asset_id": asset.id,
-            "output": FrameInventory.relativePath(of: dest, to: home),
+            "asset_id": cropped.id,
+            "source_asset_id": generated.assetID,
+            "output": output.path,
             "aspect": aspect,
             "anchor": anchor.rawValue,
             "target_size": ["width": plan.targetSize.width, "height": plan.targetSize.height],
             "box": ["left": plan.box.left, "top": plan.box.top, "right": plan.box.right, "bottom": plan.box.bottom],
+            "instruction": "Inspect the cropped image, record_render it for this shot and role with asset_id as output, then save_frame_audit.",
         ])
     }
 
@@ -3598,1087 +2207,17 @@ extension ToolExecutor {
 
     // MARK: - Canonical assembly
 
-    /// Apply exact reviewed sources through the core assembly contract. The active pack resolves
-    /// timing policy; Musicvideo retains beat sync and the song anchor through its legacy adapter.
+    /// Apply the exact approved production sources through the core assembly contract.
     func assembleTimelineTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        let phase = args.string("phase") ?? "final"
-        let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        if try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
-            guard phase == "final" else {
-                throw ToolError("Production assembly uses its canonical source ranges and explicit native take selections.")
-            }
-            let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "render")
-            let proof = try await PipelineProductionAssemblyWriter.assemble(editor: editor, access: access, driftAction: args.string("drift_action"), reviewedRanges: try assemblyReviewedRangeIDs(args))
-            return try jsonResult(["phase": phase, "shots_placed": proof.placements.count,
-                "assembly": ProductionPlanAssemblyProofV1.relativePath,
-                "instruction": "Inspect the actual timeline and complete Render approval. Subsequent editorial changes are reviewed in the final export review."])
-        }
-        let reviewedRangeIDs = try assemblyReviewedRangeIDs(args)
-
-        // Hard gate (terminal backstop): no assembly on an unapproved plan. Every phase up to and
-        // including shotlist — which, for musicvideo, includes the analysis gate that itself requires
-        // real measured beats/downbeats — must be approved before rendered shots hit the timeline.
-        let gates = try readGates(dataRoot: root)
-        do {
-            try GateGuard.requireChain(
-                gates,
-                order: try mergedPhaseOrder(dataRoot: root, editor: editor),
-                through: "shotlist"
-            )
-        } catch let blocked as GateBlocked {
-            throw ToolError(blocked.message)
-        }
-
-        let grid = BeatAssembly.loadBeatGrid(dataRoot: root)
-        if declaration.packName == "musicvideo", grid?.beats.isEmpty != false {
-            throw ToolError("Run analysis first: no beat analysis found (expected analysis/<song>.json with beats). Run run_phase(\"analysis\").")
-        }
-        guard let shotlist = try readShotlist(dataRoot: root) else {
-            throw ToolError("No shotlist yet. Plan the shots before assembling.")
-        }
-        let manifest = try readRenderManifest(dataRoot: root, phase: phase)
-        let execution: (ExecutionPlanV1, ProjectCreativeContextV1)?
-        let executionPlanURL = PipelineLayout.url(
-            PipelineLayout.executionPlanFile,
-            in: root
-        )
-        if FileManager.default.fileExists(atPath: executionPlanURL.path) {
-            do {
-                execution = try PipelineExecutionPlanWriter.load(dataRoot: root)
-            } catch {
-                throw ToolError(
-                    "The current execution plan cannot be assembled: "
-                        + error.localizedDescription
-                )
-            }
-        } else {
-            execution = nil
-        }
-        let executionShots: [String: ExecutionShotV1]
-        let executionMedia: [String: ProjectMediaReferenceV1]
-        if let execution {
-            executionShots = Dictionary(uniqueKeysWithValues:
-                execution.0.shots.map { ($0.id, $0) }
-            )
-            executionMedia = Dictionary(uniqueKeysWithValues:
-                execution.1.media.map { ($0.id, $0) }
-            )
-        } else {
-            executionShots = [:]
-            executionMedia = [:]
-        }
-        let deliveryModes = try renderDeliveryModes(
-            phase: phase,
-            shotlist: shotlist,
-            dataRoot: root
-        )
-
-        let fps = editor.timeline.fps
-        let tolerance = grid.map { $0.bpm > 0 ? (60.0 / $0.bpm) / 2.0 : 0.25 } ?? 0
-
-        // Filter to shots with a placeable rendered output; carry section flags from the full shotlist.
-        let shots = shotlist.shots
-        var planInputs: [BeatAssembly.ShotInput] = []
-        var assetForShot: [String: MediaAsset] = [:]
-        var sourcePathForShot: [String: String] = [:]
-        var skipped: [(id: String, reason: String)] = []
-        for (i, shot) in shots.enumerated() {
-            let startsSection = i == 0
-                || shot.section != shots[i - 1].section
-                || grid.map { BeatAssembly.nearSectionBoundary(shot.timeStart, sectionStarts: $0.sectionStarts, tolerance: tolerance) } == true
-            let endsSection = i == shots.count - 1
-                || shots[i + 1].section != shot.section
-                || grid.map { BeatAssembly.nearSectionBoundary(shot.timeEnd, sectionStarts: $0.sectionStarts, tolerance: tolerance) } == true
-
-            let output: String
-            if let rangeID = reviewedRangeIDs[shot.id] {
-                let range = try ReviewedTakeRange.load(id: rangeID, dataRoot: root)
-                output = range.source.path
-            } else if shot.sourceMode == .imported {
-                guard let executionShot = executionShots[shot.id],
-                      executionShot.sourceMode == .imported,
-                      let sourceAssetID = executionShot.sourceAssetID,
-                      let source = executionMedia[sourceAssetID],
-                      source.role == "core.project-media",
-                      shot.sourcePath == source.path else {
-                    throw ToolError(
-                        "Imported shot '\(shot.id)' has no exact current execution-plan source binding."
-                    )
-                }
-                do {
-                    _ = try ProjectLocalFile.requireHash(
-                        source.sha256,
-                        at: source.path,
-                        dataRoot: root
-                    )
-                } catch {
-                    throw ToolError(
-                        "Imported shot '\(shot.id)' no longer matches its approved source bytes."
-                    )
-                }
-                output = source.path
-            } else {
-                guard let entry = manifest.entries[shot.id],
-                      entry.status == .rendered,
-                      let renderedOutput = entry.output,
-                      !renderedOutput.isEmpty else {
-                    skipped.append((shot.id, "not rendered yet"))
-                    continue
-                }
-                output = renderedOutput
-            }
-            guard let asset = try await requiredRenderedAsset(
-                output,
-                editor: editor,
-                dataRoot: root
-            ) else {
-                skipped.append((shot.id, "rendered output not found on disk: \(output)"))
-                continue
-            }
-            assetForShot[shot.id] = asset
-            sourcePathForShot[shot.id] = output
-            planInputs.append(.init(
-                id: shot.id, timeStart: shot.timeStart, timeEnd: shot.timeEnd,
-                startsSection: startsSection, endsSection: endsSection
-            ))
-        }
-        guard skipped.isEmpty else {
-            let missing = skipped.map { "\($0.id): \($0.reason)" }.joined(separator: ", ")
-            throw ToolError("Assembly requires every selected shot source. Resolve these before the timeline changes: \(missing).")
-        }
-        guard !planInputs.isEmpty else {
-            throw ToolError(
-                "No rendered shots or current imported shot sources are available "
-                    + "for phase \"\(phase)\"."
-            )
-        }
-
-        let placements: [BeatAssembly.Placement]
-        if let grid, declaration.packName == "musicvideo" {
-            placements = BeatAssembly.plan(
-                beats: grid.beats, downbeats: grid.downbeats, fps: fps, shots: planInputs,
-                requiredDurationFrames: BeatAssembly.frame(seconds: grid.durationS, fps: fps)
-            )
-        } else if let grid {
-            placements = BeatAssembly.plan(beats: grid.beats, downbeats: grid.downbeats, fps: fps, shots: planInputs)
-        } else {
-            placements = planInputs.map {
-                let start = BeatAssembly.frame(seconds: $0.timeStart, fps: fps)
-                let end = BeatAssembly.frame(seconds: $0.timeEnd, fps: fps)
-                return BeatAssembly.Placement(
-                    shotId: $0.id,
-                    startFrame: start,
-                    durationFrames: max(1, end - start),
-                    cutSeconds: $0.timeStart,
-                    onDownbeat: false,
-                    atSectionBoundary: $0.startsSection
-                )
-            }
-        }
-        let song = declaration.packName == "musicvideo"
-            ? try await resolveSongAsset(dataRoot: root, editor: editor)
-            : nil
-        var sidecar = try loadAssemblySidecar(dataRoot: root)
-        if sidecar.videoTrackId == nil { sidecar.videoTrackId = "ngv-assembly-video-v1" }
-        if song != nil, sidecar.audioTrackId == nil { sidecar.audioTrackId = "ngv-assembly-audio-v1" }
-        let selectedMedia = try assemblySelectedMedia(
-            shotlist: shotlist,
-            placements: placements,
-            assetForShot: assetForShot,
-            deliveryModes: deliveryModes,
-            reviewedRangeIDs: reviewedRangeIDs,
-            phase: phase,
-            project: shotlist.project,
-            fps: fps,
-            dataRoot: root
-        )
-        try PipelineAssemblyStore.requireCurrentSources(selectedMedia, dataRoot: root)
-        let priorRegionFingerprint = try PipelineAssemblyStore.regionFingerprint(
-            timeline: editor.timeline,
-            videoTrackID: sidecar.videoTrackId,
-            audioTrackID: sidecar.audioTrackId
-        )
-        let policy = AssemblyPolicyV1(
-            id: declaration.packName == "musicvideo"
-                ? "musicvideo.beat-synced-assembly"
-                : "core.freeform-assembly",
-            version: declaration.binding?.version ?? "1.0.0",
-            timing: declaration.packName == "musicvideo" ? .musicSync : .freeform,
-            timelineFPS: fps,
-            requiredDurationFrames: declaration.packName == "musicvideo"
-                ? grid.map { BeatAssembly.frame(seconds: $0.durationS, fps: fps) }
-                : nil,
-            anchorAudioAtFrameZero: declaration.packName == "musicvideo",
-            snapToleranceFrames: BeatAssembly.frame(seconds: tolerance, fps: fps)
-        )
-        let policyData = try PipelineAssemblyStore.canonical(policy)
-        let previousAssembly = try PipelineAssemblyStore.load(dataRoot: root)
-        var plannedPlacements: [AssemblyPlacementV1] = []
-        for index in placements.indices {
-            let selected = selectedMedia[index]
-            let placement = placements[index]
-            plannedPlacements.append(AssemblyPlacementV1(
-                shotID: selected.shotID,
-                trackID: sidecar.videoTrackId ?? "ngv-assembly-video-v1",
-                timelineStartFrame: placement.startFrame,
-                sourceStartFrame: selected.sourceStartFrame,
-                sourceEndFrame: selected.sourceEndFrame
-            ))
-        }
-        let plan = AssemblyPlanV1(
-            projectID: shotlist.project,
-            phase: phase,
-            selectedMedia: selectedMedia,
-            placements: plannedPlacements,
-            existingRegionFingerprint: previousAssembly?.plan.existingRegionFingerprint
-                ?? priorRegionFingerprint,
-            policyPath: PipelineAssemblyStore.policyPath,
-            policySHA256: FileDigest.sha256(of: policyData)
-        )
-        let planData = try PipelineAssemblyStore.canonical(plan)
-        if let previousAssembly {
-            let currentRegion = try PipelineAssemblyStore.regionFingerprint(
-                timeline: editor.timeline,
-                videoTrackID: sidecar.videoTrackId,
-                audioTrackID: sidecar.audioTrackId
-            )
-            if currentRegion != previousAssembly.manifest.appliedRegionFingerprint {
-                let action = args.string("drift_action").flatMap {
-                    PipelineAssemblyStore.DriftAction(rawValue: $0)
-                }
-                if action == .adopt {
-                    let finished = try await PipelineDeliveryStore.adoptCurrentTimeline(
-                        editor: editor
-                    )
-                    return try jsonResult([
-                        "status": "adopted_for_finish",
-                        "timeline_sha256": finished.manifest.timelineSHA256,
-                        "finish_plan": FinishPlanV1.relativePath,
-                        "finished_timeline": FinishedTimelineManifestV1.relativePath,
-                        "assembly_manifest": NSNull(),
-                    ])
-                }
-                if action != .rebuild {
-                    throw ToolError("The previously assembled timeline region changed. Choose drift_action \"adopt\" to finish the current cut or \"rebuild\" to replace it from the canonical plan.")
-                }
-            }
-            let sameInputs = previousAssembly.policy == policy
-                && previousAssembly.plan.projectID == plan.projectID
-                && previousAssembly.plan.phase == plan.phase
-                && previousAssembly.plan.selectedMedia == plan.selectedMedia
-                && previousAssembly.plan.placements == plan.placements
-                && previousAssembly.plan.policyPath == plan.policyPath
-                && previousAssembly.plan.policySHA256 == plan.policySHA256
-            if sameInputs,
-               currentRegion == previousAssembly.manifest.appliedRegionFingerprint {
-                return try assemblyResult(
-                    manifest: previousAssembly.manifest,
-                    timeline: editor.timeline,
-                    bpm: grid?.bpm,
-                    songPresent: song != nil,
-                    songPlaced: false,
-                    songAlreadyPresent: song != nil
-                )
-            }
-        }
-        try AssemblyValidatorV1.validate(plan: plan, policy: policy)
-
-        var placedCount = 0
-        var placementProofs: [TimelineAssemblyProofV1.Placement] = []
-        var appliedPlacements: [AssemblyAppliedPlacementV1] = []
-        var songPlacedNow = false
-        var songAlreadyPresent = false
-        try editor.withTimelineSwap(actionName: "Assemble Timeline (Agent)") {
-            _ = try ProjectPackGate.requireLiveMutation(
-                projectURL: FrameInventory.projectHome(of: root),
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding,
-                declaredProductionContract: declaration.productionContract
-            )
-            // Dedicated assembly video track — reused across runs, cleared before each rebuild.
-            let videoTrackId = ensureAssemblyTrack(editor, existingId: sidecar.videoTrackId, type: .video)
-            sidecar.videoTrackId = videoTrackId
-            if let vi = editor.timeline.tracks.firstIndex(where: { $0.id == videoTrackId }) {
-                editor.timeline.tracks[vi].clips = []
-            }
-            for placement in placements {
-                guard let asset = assetForShot[placement.shotId],
-                      let selected = selectedMedia.first(where: { $0.shotID == placement.shotId }),
-                      let planned = plan.placements.first(where: { $0.shotID == placement.shotId }),
-                      let vi = editor.timeline.tracks.firstIndex(where: { $0.id == videoTrackId }) else { continue }
-                let appliedDuration = selected.sourceEndFrame - selected.sourceStartFrame
-                let clipIDs = editor.placeClip(
-                    asset: asset, trackIndex: vi, startFrame: placement.startFrame,
-                    durationFrames: appliedDuration, addLinkedAudio: false,
-                    trimStartFrame: selected.sourceStartFrame,
-                    trimEndFrame: {
-                        let sourceFrames = max(selected.sourceEndFrame, BeatAssembly.frame(seconds: asset.duration, fps: fps))
-                        return max(0, sourceFrames - selected.sourceEndFrame)
-                    }()
-                )
-                guard let clipID = clipIDs.first,
-                      let clipIndex = editor.timeline.tracks[vi].clips.firstIndex(where: {
-                        $0.id == clipID
-                      }),
-                      let output = sourcePathForShot[placement.shotId] else {
-                    throw ToolError(
-                        "The assembled clip for shot '\(placement.shotId)' could not be identified."
-                    )
-                }
-                let sourceSHA256 = try FileDigest.sha256(of: asset.url)
-                let isStill = deliveryModes[placement.shotId]
-                    == .timelineAnimatedStill
-                let motion: TimelineAssemblyProofV1.Placement.Motion?
-                if isStill {
-                    guard appliedDuration > 1 else {
-                        throw ToolError(
-                            "Animated still shot '\(placement.shotId)' needs at least two timeline frames."
-                        )
-                    }
-                    var clip = editor.timeline.tracks[vi].clips[clipIndex]
-                    let startSize = AnimPair(
-                        a: clip.transform.width,
-                        b: clip.transform.height
-                    )
-                    let endScale = 1.08
-                    let endSize = AnimPair(
-                        a: startSize.a * endScale,
-                        b: startSize.b * endScale
-                    )
-                    let startTopLeft = clip.transform.topLeft
-                    let endTopLeft = AnimPair(
-                        a: 0.5 - endSize.a / 2,
-                        b: 0.5 - endSize.b / 2
-                    )
-                    let lastFrame = max(1, appliedDuration - 1)
-                    clip.scaleTrack = KeyframeTrack(keyframes: [
-                        Keyframe(
-                            frame: 0,
-                            value: startSize,
-                            interpolationOut: .linear
-                        ),
-                        Keyframe(
-                            frame: lastFrame,
-                            value: endSize,
-                            interpolationOut: .linear
-                        ),
-                    ])
-                    clip.positionTrack = KeyframeTrack(keyframes: [
-                        Keyframe(
-                            frame: 0,
-                            value: AnimPair(
-                                a: startTopLeft.x,
-                                b: startTopLeft.y
-                            ),
-                            interpolationOut: .linear
-                        ),
-                        Keyframe(
-                            frame: lastFrame,
-                            value: endTopLeft,
-                            interpolationOut: .linear
-                        ),
-                    ])
-                    editor.timeline.tracks[vi].clips[clipIndex] = clip
-                    motion = TimelineAssemblyProofV1.Placement.Motion(
-                        kind: .kenBurnsZoom,
-                        startScale: 1,
-                        endScale: endScale
-                    )
-                } else {
-                    motion = nil
-                }
-                placementProofs.append(TimelineAssemblyProofV1.Placement(
-                    shotID: placement.shotId,
-                    clipID: clipID,
-                    sourcePath: output,
-                    sourceSHA256: sourceSHA256,
-                    sourceKind: isStill ? .stillImage : .video,
-                    startFrame: placement.startFrame,
-                    durationFrames: appliedDuration,
-                    motion: motion
-                ))
-                appliedPlacements.append(.init(
-                    selected: selected,
-                    placement: planned,
-                    clipIDs: clipIDs
-                ))
-                placedCount += 1
-            }
-
-            // Song is the sync anchor at frame 0 — placed only when not already on an audio track.
-            if let song {
-                let songClips = editor.timeline.tracks
-                    .filter { $0.type == .audio }
-                    .flatMap(\.clips)
-                    .filter { $0.mediaRef == song.id }
-                songAlreadyPresent = songClips.count == 1
-                    && songClips[0].startFrame == 0
-                if songAlreadyPresent {
-                    sidecar.audioTrackId = editor.timeline.tracks.first {
-                        $0.type == .audio
-                            && $0.clips.contains { $0.mediaRef == song.id }
-                    }?.id
-                } else {
-                    for index in editor.timeline.tracks.indices
-                    where editor.timeline.tracks[index].type == .audio {
-                        editor.timeline.tracks[index].clips.removeAll {
-                            $0.mediaRef == song.id
-                        }
-                    }
-                }
-                if !songAlreadyPresent {
-                    let audioTrackId = ensureAssemblyTrack(editor, existingId: sidecar.audioTrackId, type: .audio)
-                    sidecar.audioTrackId = audioTrackId
-                    if let ai = editor.timeline.tracks.firstIndex(where: { $0.id == audioTrackId }) {
-                        let songFrames = max(1, BeatAssembly.frame(seconds: grid?.durationS ?? song.duration, fps: fps))
-                        _ = editor.placeClip(
-                            asset: song, trackIndex: ai, startFrame: 0,
-                            durationFrames: songFrames, addLinkedAudio: false
-                        )
-                        songPlacedNow = true
-                    }
-                }
-            }
-            _ = try ProjectPackGate.requireLiveMutation(
-                projectURL: FrameInventory.projectHome(of: root),
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding,
-                declaredProductionContract: declaration.productionContract
-            )
-            guard let videoTrackID = sidecar.videoTrackId else {
-                throw ToolError("The assembly video track is unavailable.")
-            }
-            var audioPlacements: [PipelineMusicvideoAssemblyWriter.AudioPlacement] = []
-            for track in editor.timeline.tracks where track.type == .audio && !track.muted {
-                for clip in track.clips {
-                    guard clip.rawVolumeAt(frame: clip.startFrame) > 0,
-                          let asset = editor.mediaAssets.first(where: {
-                            $0.id == clip.mediaRef
-                          }) else {
-                        continue
-                    }
-                    audioPlacements.append(.init(
-                        mediaID: clip.mediaRef,
-                        clipID: clip.id,
-                        url: asset.url,
-                        isAudioOnlyAsset: asset.type == .audio,
-                        startFrame: clip.startFrame,
-                        durationFrames: clip.durationFrames
-                    ))
-                }
-            }
-            try saveAssemblySidecar(
-                sidecar,
-                proof: TimelineAssemblyProofV1(
-                    project: shotlist.project,
-                    phase: phase,
-                    timelineFPS: fps,
-                    videoTrackID: videoTrackID,
-                    audioTrackID: sidecar.audioTrackId,
-                    generatedAt: currentTimestamp(),
-                    placements: placementProofs
-                ),
-                audioPlacements: audioPlacements,
-                songMediaID: song?.id,
-                dataRoot: root,
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
-            )
-            let appliedRegion = try PipelineAssemblyStore.regionFingerprint(
-                timeline: editor.timeline,
-                videoTrackID: sidecar.videoTrackId,
-                audioTrackID: sidecar.audioTrackId
-            )
-            guard let appliedRegion else {
-                throw ToolError("The assembled timeline region could not be fingerprinted.")
-            }
-            let manifest = AssemblyManifestV1(
-                projectID: shotlist.project,
-                phase: phase,
-                planSHA256: FileDigest.sha256(of: planData),
-                policyID: policy.id,
-                policyVersion: policy.version,
-                policySHA256: plan.policySHA256,
-                priorRegionFingerprint: plan.existingRegionFingerprint,
-                appliedRegionFingerprint: appliedRegion,
-                timelineFingerprint: try PipelineAssemblyStore.fingerprint(timeline: editor.timeline),
-                idempotencyKey: PipelineAssemblyStore.idempotencyKey(planData: planData),
-                placements: appliedPlacements
-            )
-            try PipelineAssemblyStore.persist(
-                policy: policy,
-                plan: plan,
-                planData: planData,
-                manifest: manifest,
-                dataRoot: root
-            )
-        }
-
-        let videoTrackIndex = sidecar.videoTrackId.flatMap { id in
-            editor.timeline.tracks.firstIndex(where: { $0.id == id })
-        }
-        let totalFrames = placements.map { $0.startFrame + $0.durationFrames }.max() ?? 0
-
-        var songSummary: Any = NSNull()
-        if song != nil {
-            let audioIndex = sidecar.audioTrackId.flatMap { id in
-                editor.timeline.tracks.firstIndex(where: { $0.id == id })
-            }
-            songSummary = [
-                "track_index": audioIndex.map { $0 as Any } ?? NSNull(),
-                "placed": songPlacedNow,
-                "already_present": songAlreadyPresent,
-            ] as [String: Any]
-        }
-
-        let placementRows: [[String: Any]] = placements.map { placement in
-            [
-                "shot_id": placement.shotId,
-                "start_frame": placement.startFrame,
-                "duration_frames": placement.durationFrames,
-                "on_downbeat": placement.onDownbeat,
-                "at_section_boundary": placement.atSectionBoundary,
-                "clip_id": placementProofs.first(where: {
-                    $0.shotID == placement.shotId
-                }).map { $0.clipID as Any } ?? NSNull(),
-            ]
-        }
-        let skippedRows: [[String: String]] = skipped.map { ["shot_id": $0.id, "reason": $0.reason] }
-
-        return try jsonResult([
-            "phase": phase,
-            "fps": fps,
-            "bpm": grid?.bpm ?? 0,
-            "shots_placed": placedCount,
-            "total_frames": totalFrames,
-            "video_track_index": videoTrackIndex.map { $0 as Any } ?? NSNull(),
-            "song_track": songSummary,
-            "song_missing": song == nil,
-            "placements": placementRows,
-            "skipped": skippedRows,
-        ])
-    }
-
-    /// Find the dedicated assembly track by its stored id (reused across runs) or create a fresh one
-    /// — video at the top, audio appended. Returns the track's id.
-    private func ensureAssemblyTrack(_ editor: EditorViewModel, existingId: String?, type: ClipType) -> String {
-        if let id = existingId, editor.timeline.tracks.contains(where: { $0.id == id && $0.type == type }) {
-            return id
-        }
-        let index = type == .audio
-            ? editor.insertTrack(at: editor.timeline.tracks.count, type: .audio)
-            : editor.insertTrack(at: 0, type: .video)
-        if let existingId { editor.timeline.tracks[index].id = existingId }
-        return editor.timeline.tracks[index].id
-    }
-
-    private func nextFrameRole(
-        shotlist: Shotlist,
-        manifest: FramesManifest?,
-        editor: EditorViewModel,
-        dataRoot: URL
-    ) async -> (shot: Shot, role: String)? {
-        for shot in shotlist.shots where shot.sourceMode == .generated {
-            let roles: [String]
-            switch shot.keyframeStrategy {
-            case .none: continue
-            case .start: roles = ["start"]
-            case .startEnd: roles = ["start", "end"]
-            }
-            let recorded = manifest?.shot(shot.id)
-            for role in roles {
-                guard recorded?.keyframeStrategy == shot.keyframeStrategy.rawValue,
-                      let frame = recorded?.frames.first(where: { $0.role == role }),
-                      !frame.providerPrompt
-                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      !frame.runwayModel
-                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      ComplianceLinter.lintLockedDirectives(
-                        frame.providerPrompt,
-                        lockedDirectives: shot.stillProductionPromptRequirements
-                      ).isEmpty,
-                      ProductionPromptPolicy.stillPromptViolations(
-                        frame.providerPrompt
-                      ).isEmpty,
-                      await resolveRenderedAsset(
-                          frame.path,
-                          editor: editor,
-                          dataRoot: dataRoot
-                      ) != nil else {
-                    return (shot, role)
-                }
-            }
-        }
-        return nil
-    }
-
-    private func updatedFramesManifest(
-        shot: Shot,
-        asset: MediaAsset,
-        role requestedRole: String?,
-        shotlist: Shotlist,
-        existing: FramesManifest?,
-        dataRoot: URL
-    ) throws -> FramesManifest {
-        guard shot.sourceMode == .generated,
-              shot.keyframeStrategy != .none else {
-            throw ToolError(
-                "\(shot.id) does not require generated keyframes."
-            )
-        }
-        let role = requestedRole ?? "start"
-        let roles = shot.keyframeStrategy == .startEnd
-            ? ["start", "end"]
-            : ["start"]
-        guard roles.contains(role) else {
-            throw ToolError(
-                "\(shot.id) uses keyframe_strategy=\(shot.keyframeStrategy.rawValue); "
-                    + "role '\(role)' is not valid for it."
-            )
-        }
-        guard let gi = asset.generationInput else {
-            throw ToolError(
-                "The frame has no generation provenance. Record the completed result "
-                    + "returned by generate_image or crop_to_aspect."
-            )
-        }
-        guard !gi.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ToolError(
-                "The frame has no exact generation instruction and cannot enter the "
-                    + "authoritative Frames manifest."
-            )
-        }
-        let home = FrameInventory.projectHome(of: dataRoot)
-        let entry = FrameEntry(
-            role: role,
-            path: FrameInventory.relativePath(of: asset.url, to: home),
-            prompt: gi.intent ?? "",
-            runwayModel: gi.model,
-            approved: false,
-            providerPrompt: gi.prompt,
-            multiRefHints: gi.frameReferencePlan.map {
-                PromptComposer.frameReferenceHints($0.bindings)
-            } ?? [])
-        let current = existing ?? FramesManifest(
-                project: FrameInventory.projectName(of: dataRoot)
-                    ?? shotlist.project,
-                generated: currentTimestamp()
-            )
-        let reconciled: FramesManifest
-        do {
-            reconciled = try current.reconciled(with: shotlist)
-        } catch {
-            throw ToolError(
-                "Couldn't reconcile the Frames manifest with the current "
-                    + "shot list: \(error)"
-            )
-        }
-        return reconciled.upserting(
-            shotId: shot.id,
-            keyframeStrategy: shot.keyframeStrategy.rawValue,
-            frame: entry
-        )
-    }
-
-    /// #231 — record the render's actual conditioning (start frame + image references) on the manifest
-    /// entry, as project-home-relative paths, so a pure file-level check can compare them against the
-    /// deterministic plan. Read off the submitted `GenerationInput` — the record of the real submission.
-    ///
-    /// Semantic slots are authoritative; model lookup is only for older generated media.
-    private func stampRenderInputs(
-        _ manifest: inout RenderManifest, shotId: String, output: String,
-        asset: MediaAsset, shot: Shot, editor: EditorViewModel,
-        useStillRequirements: Bool = false,
-        dataRoot: URL
-    ) throws -> RenderProofEntry {
-        guard var entry = manifest.entries[shotId],
-              let gi = asset.generationInput else {
-            throw ToolError(
-                "The rendered video has no generation provenance. Record the completed "
-                    + "result returned by a schema-validated generate_video call."
-            )
-        }
-        guard gi.promptShotId == shotId else {
-            throw ToolError(
-                "The rendered media was not compiled for shot '\(shotId)'. "
-                    + "Generate it with that shotId before recording it."
-            )
-        }
-        let projectKey = editor.projectId ?? dataRoot.standardizedFileURL
-            .resolvingSymlinksInPath().path
-        let shotFingerprint = try PromptCompiler.shotFingerprint(shot)
-        guard gi.promptProjectKey == projectKey,
-              gi.promptShotFingerprint == shotFingerprint else {
-            throw ToolError(
-                "The rendered media was not compiled for this project's current "
-                    + "shot production plan. Generate it again before recording it."
-            )
-        }
-        let providerPrompt = gi.prompt
-        let generationModel = gi.model
-        guard !providerPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !generationModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ToolError(
-                "The rendered video has no compiled provider prompt or generation model."
-            )
-        }
-        // The exact projection the prompt was compiled under: the project's knowledge revision plus
-        // the steering recorded with the generation.
-        // A technique-candidate compile is the director's draft-batch test, never a production render.
-        guard gi.compileRecipe?.techniqueCandidate == nil else {
-            throw ToolError(
-                "This take was compiled as a prompting-technique candidate for the director's test. Record the chosen technique, compile the shot again and render that prompt for production."
-            )
-        }
-        let projection = try VideoPromptProjectionV1(
-            revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot),
-            steering: gi.compileRecipe?.steering ?? [],
-            cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(modelID: generationModel)
-        )
-        let requirements = useStillRequirements
-            ? shot.stillProductionPromptRequirements
-            : shot.videoProductionPromptRequirements(projection: projection)
-        let policyViolations = useStillRequirements
-            ? ProductionPromptPolicy.stillPromptViolations(providerPrompt)
-            : ProductionPromptPolicy.videoPromptViolations(
-                providerPrompt,
-                expectedMovement: shot.productionPlan?.cameraMovement,
-                expectedMovementDetail: shot.productionPlan?.cameraMovementDetail,
-                projectsCamera: projection.projects(.camera)
-            )
-        guard policyViolations.isEmpty else {
-            throw ToolError(
-                "The rendered media's provider prompt violates shot '\(shotId)'s "
-                    + "current production plan: \(policyViolations.joined(separator: "; "))."
-            )
-        }
-        guard ComplianceLinter.lintLockedDirectives(
-            providerPrompt,
-            lockedDirectives: requirements
-        ).isEmpty else {
-            throw ToolError(
-                "The rendered media's provider prompt does not match shot '\(shotId)'s "
-                    + "current production plan."
-            )
-        }
-        let outputDigest: String
-        do {
-            outputDigest = try FileDigest.sha256(of: asset.url)
-        } catch {
-            throw ToolError(
-                "The rendered video could not be fingerprinted: \(error)"
-            )
-        }
-        let home = FrameInventory.projectHome(of: dataRoot)
-            .standardizedFileURL
-            .resolvingSymlinksInPath()
-        func inputProofs(
-            _ assetIds: [String],
-            label: String
-        ) throws -> [RenderInputProof] {
-            try assetIds.map { id in
-                let source: MediaAsset
-                if id.hasPrefix("pipeline-reference:"), gi.productionRouting != nil {
-                    guard let packageID = gi.generationPackageID else {
-                        throw ToolError("\(label) '\(id)' has no approved generation package.")
-                    }
-                    try PipelineRenderTakeStore.requirePackage(input: gi, dataRoot: dataRoot)
-                    let package = try GenerationPackageV1.load(id: packageID, home: home)
-                    guard let receipt = package.payload.references.first(where: { $0.assetID == id }) else {
-                        throw ToolError("\(label) '\(id)' is not an approved generation input.")
-                    }
-                    source = try GenerationPackageInputs.resolveReference(receipt, package: package, editor: editor)
-                } else if let existing = editor.mediaAssets.first(where: {
-                    $0.id == id
-                }) {
-                    source = existing
-                } else {
-                    throw ToolError(
-                        "\(label) '\(id)' is no longer in the open project's media library."
-                    )
-                }
-                let url = source.url.standardizedFileURL
-                    .resolvingSymlinksInPath()
-                guard url.path.hasPrefix(home.path + "/"),
-                      (try? url.resourceValues(
-                        forKeys: [.isRegularFileKey]
-                      ).isRegularFile) == true else {
-                    throw ToolError(
-                        "\(label) '\(source.name)' must be a regular file in the open project."
-                    )
-                }
-                let digest: String
-                do {
-                    digest = try FileDigest.sha256(of: url)
-                } catch {
-                    throw ToolError(
-                        "\(label) '\(source.name)' could not be fingerprinted: \(error)"
-                    )
-                }
-                return RenderInputProof(
-                    path: FrameInventory.relativePath(of: url, to: home),
-                    sha256: digest
-                )
-            }
-        }
-        let imageURLIds = gi.imageURLAssetIds ?? []
-        var sourceVideo: RenderInputProof?
-        var startFrame: RenderInputProof?
-        var endFrame: RenderInputProof?
-        var referenceImages: [RenderInputProof] = []
-        let hasSemanticVideoSlots = gi.sourceVideoAssetId != nil
-            || gi.startFrameAssetId != nil
-            || gi.endFrameAssetId != nil
-            || gi.referenceImageAssetIds != nil
-            || gi.referenceVideoAssetIds != nil
-            || gi.referenceAudioAssetIds != nil
-        if let framePlan = gi.frameReferencePlan {
-            guard useStillRequirements, framePlan.isExecutable,
-                  framePlan.shotID == shotId else {
-                throw ToolError(
-                    "The generated image has an invalid semantic frame reference plan."
-                )
-            }
-            referenceImages = try framePlan.bindings.map { binding in
-                let url = try ProjectLocalFile.requireHash(
-                    binding.sha256,
-                    at: binding.path,
-                    dataRoot: dataRoot
-                )
-                return RenderInputProof(
-                    path: FrameInventory.relativePath(of: url, to: home),
-                    sha256: binding.sha256
-                )
-            }
-            entry.startFramePath = nil
-            entry.referencePaths = referenceImages.map(\.path)
-        } else if hasSemanticVideoSlots {
-            sourceVideo = try inputProofs(
-                gi.sourceVideoAssetId.map { [$0] } ?? [],
-                label: "Source video"
-            ).first
-            startFrame = try inputProofs(
-                gi.startFrameAssetId.map { [$0] } ?? [],
-                label: "Video start frame"
-            ).first
-            endFrame = try inputProofs(
-                gi.endFrameAssetId.map { [$0] } ?? [],
-                label: "Video end frame"
-            ).first
-            referenceImages = try inputProofs(
-                gi.referenceImageAssetIds ?? [],
-                label: "Video image reference"
-            )
-            entry.startFramePath = startFrame?.path
-            entry.referencePaths = referenceImages.map(\.path)
-        } else {
-            let legacySource = imageURLIds.first.flatMap { id in
-                editor.mediaAssets.first(where: { $0.id == id })
-            }?.type == .video
-            let videoCapabilities = VideoModelConfig.allModels
-                .first { $0.id == gi.model }
-                .flatMap { _ in
-                    GenerationService.dispatchTarget(
-                        modelId: gi.model,
-                        requiringSourceVideo: legacySource
-                    ).binding?.resolvedVideoCapabilities
-                }
-            switch videoCapabilities {
-            case .some(let capabilities)
-                where capabilities.inputPolicy.requiresSourceVideo:
-                entry.startFramePath = nil
-                let inputs = try inputProofs(
-                    imageURLIds,
-                    label: "Video-edit input"
-                )
-                sourceVideo = inputs.first
-                referenceImages = Array(inputs.dropFirst())
-                entry.referencePaths = referenceImages.map(\.path)
-            case .some:
-                let frames = try inputProofs(
-                    imageURLIds,
-                    label: "Video frame input"
-                )
-                startFrame = frames.first
-                endFrame = frames.dropFirst().first
-                referenceImages = try inputProofs(
-                    gi.referenceImageAssetIds ?? [],
-                    label: "Video image reference"
-                )
-                entry.startFramePath = startFrame?.path
-                entry.referencePaths = referenceImages.map(\.path)
-            case .none:
-                entry.startFramePath = nil
-                referenceImages = try inputProofs(
-                    imageURLIds,
-                    label: "Image reference"
-                )
-                entry.referencePaths = referenceImages.map(\.path)
-            }
-        }
-        let referenceVideos = try inputProofs(
-            gi.referenceVideoAssetIds ?? [],
-            label: "Video reference"
-        )
-        let referenceAudio = try inputProofs(
-            gi.referenceAudioAssetIds ?? [],
-            label: "Audio reference"
-        )
-        manifest.entries[shotId] = entry
-        return RenderProofEntry(
-            shotId: shotId,
-            output: output,
-            outputSha256: outputDigest,
-            providerPrompt: providerPrompt,
-            generationModel: generationModel,
-            sourceVideo: sourceVideo,
-            startFrame: startFrame,
-            endFrame: endFrame,
-            referenceImages: referenceImages,
-            referenceVideos: referenceVideos,
-            referenceAudio: referenceAudio
-        )
-    }
-
-    private func frameReferenceUsage(
-        asset: MediaAsset,
-        shot: Shot,
-        role: String,
-        output: String,
-        proof: RenderProofEntry,
-        editor: EditorViewModel,
-        dataRoot: URL
-    ) throws -> FrameReferenceUsageV1 {
-        guard let input = asset.generationInput,
-              let plan = input.frameReferencePlan,
-              plan.isExecutable,
-              plan.shotID == shot.id,
-              let packageID = input.generationPackageID,
-              let receipts = input.referenceReceipts else {
-            throw ToolError(
-                "The generated frame has no immutable semantic reference provenance."
-            )
-        }
-        let package = try GenerationPackageV1.load(
-            id: packageID,
-            home: FrameInventory.projectHome(of: dataRoot)
-        )
-        try package.validate()
-        let projectKey = editor.projectId ?? dataRoot.standardizedFileURL
-            .resolvingSymlinksInPath().path
-        guard package.payload.modality == "image",
-              package.payload.target.modelId == input.model,
-              package.payload.binding.projectKey == projectKey,
-              package.payload.binding.shotId == shot.id,
-              package.payload.binding.shotFingerprint
-                == (try PromptCompiler.shotFingerprint(shot)),
-              package.payload.binding.frameReferencePlanSHA256
-                == plan.fingerprint,
-              package.payload.generationInput.frameReferencePlan == plan,
-              package.payload.references == receipts,
-              receipts.count == plan.bindings.count,
-              zip(plan.bindings, receipts).allSatisfy({ pair in
-                  pair.0.sha256 == pair.1.sourceSHA256
-                      && pair.0.sha256 == pair.1.submittedSHA256
-              }),
-              proof.referenceImages.count == plan.bindings.count,
-              zip(plan.bindings, proof.referenceImages).allSatisfy({ pair in
-                  pair.0.sha256 == pair.1.sha256
-              }) else {
-            throw ToolError(
-                "The generated frame's package does not match its semantic reference plan."
-            )
-        }
-        return FrameReferenceUsageV1(
-            shotID: shot.id,
-            role: role,
-            outputPath: output,
-            outputSHA256: proof.outputSha256,
-            modelID: input.model,
-            generationPackageID: packageID,
-            plan: plan
-        )
-    }
-
-    private func prepareRequiredChainLastFrame(
-        shotId: String,
-        output: String,
-        asset: MediaAsset,
-        proof: RenderProofEntry,
-        phase: String,
-        dataRoot: URL
-    ) async throws -> PipelineRenderRecordWriter.PreparedLastFrame {
-        let sourceSHA256: String
-        do {
-            sourceSHA256 = try FileDigest.sha256(of: asset.url)
-        } catch {
-            throw ToolError(
-                "The chained render source could not be fingerprinted: \(error.localizedDescription)"
-            )
-        }
-        guard proof.shotId == shotId,
-              proof.output == output,
-              proof.outputSha256 == sourceSHA256 else {
-            throw ToolError(
-                "The chained last frame cannot be bound to the exact rendered source."
-            )
-        }
-        let data: Data
-        let extractor: String
-        let destination: URL
-        if asset.type == .image {
-            do {
-                data = try Data(contentsOf: asset.url)
-            } catch {
-                throw ToolError(
-                    "The chained still image could not be read: \(error.localizedDescription)"
-                )
-            }
-            extractor = RenderLastFrameProofV1.stillImagePassthroughID
-            destination = asset.url.deletingPathExtension()
-                .appendingPathExtension(
-                    "last_frame.\(asset.url.pathExtension.lowercased())"
-                )
-        } else {
-            let temporaryURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ngv-last-frame-\(UUID().uuidString).png")
-            defer { try? FileManager.default.removeItem(at: temporaryURL) }
-            do {
-                try await LastFrameExtractor.extractLastFrame(
-                    video: asset.url,
-                    dest: temporaryURL
-                )
-                data = try Data(contentsOf: temporaryURL)
-            } catch {
-                throw ToolError(
-                    "The successor requires this clip's last frame, but extraction failed: "
-                        + error.localizedDescription
-                )
-            }
-            extractor = RenderLastFrameProofV1.extractorID
-            destination = asset.url.deletingPathExtension()
-                .appendingPathExtension("last_frame.png")
-        }
-        guard !data.isEmpty else {
-            throw ToolError("The required chained last frame is empty.")
-        }
-        let home = FrameInventory.projectHome(of: dataRoot)
-        let relative = FrameInventory.relativePath(of: destination, to: home)
-        let frameProof = RenderLastFrameProofV1(
-            shotID: shotId,
-            phase: phase,
-            path: relative,
-            sha256: FileDigest.sha256(of: data),
-            sourceOutput: output,
-            sourceOutputSHA256: proof.outputSha256,
-            extractor: extractor,
-            extractedAt: currentTimestamp()
-        )
-        return PipelineRenderRecordWriter.PreparedLastFrame(
-            proof: frameProof,
-            data: data
-        )
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        let access = try PipelinePlanningWriteAccess(dataRoot: root,
+            declaration: mutationPackDeclaration(editor, dataRoot: root), phase: "render")
+        let proof = try await PipelineProductionAssemblyWriter.assemble(editor: editor, access: access,
+            driftAction: args.string("drift_action"), reviewedRanges: try assemblyReviewedRangeIDs(args))
+        return try jsonResult(["shots_placed": proof.placements.count,
+            "assembly": ProductionPlanAssemblyProofV1.relativePath,
+            "instruction": "Inspect the actual timeline and complete Render approval. Subsequent editorial changes are reviewed in the final export review."])
     }
 
     func resolveRenderedAsset(
@@ -4701,27 +2240,6 @@ extension ToolExecutor {
             return asset
         }
         return await editor.addMediaAsset(from: target)
-    }
-
-    private func requiredRenderedAsset(
-        _ output: String,
-        editor: EditorViewModel,
-        dataRoot: URL
-    ) async throws -> MediaAsset? {
-        if let asset = await resolveRenderedAsset(
-            output,
-            editor: editor,
-            dataRoot: dataRoot
-        ) {
-            return asset
-        }
-        guard renderedFileURL(output, dataRoot: dataRoot) != nil else {
-            return nil
-        }
-        throw ToolError(
-            "assemble_timeline found \(output) but couldn't register it "
-                + "as a regular file inside the project"
-        )
     }
 
     private func renderedFileURL(_ output: String, dataRoot: URL) -> URL? {
@@ -4767,30 +2285,6 @@ extension ToolExecutor {
         return matches.first
     }
 
-    /// The single song in `audio/` as a media asset (imported once, reused after), or nil when there
-    /// isn't exactly one song to anchor to.
-    private func resolveSongAsset(
-        dataRoot: URL,
-        editor: EditorViewModel
-    ) async throws -> MediaAsset? {
-        let songs = AudioProjectLayout.songFiles(dataRoot: dataRoot)
-        guard songs.count == 1, let songURL = songs.first else { return nil }
-        if let anchorId = editor.mediaManifest.songAnchorAssetId,
-           let anchored = editor.mediaAssets.first(where: { $0.id == anchorId }) {
-            return anchored
-        }
-        let idsBefore = Set(editor.mediaAssets.map(\.id))
-        let asset = try await requiredDurableAsset(
-            for: songURL,
-            editor: editor,
-            context: "assemble_timeline found the project song but couldn't register it"
-        )
-        editor.mediaManifest.songAnchorAssetId = asset.id
-        editor.mediaManifest.songAnchorOwnsAsset = !idsBefore.contains(asset.id)
-        editor.mediaManifest.intakeRoleByAssetID[asset.id] = "song"
-        return asset
-    }
-
     private func requiredDurableAsset(
         for fileURL: URL,
         editor: EditorViewModel,
@@ -4817,13 +2311,6 @@ extension ToolExecutor {
         return await editor.addMediaAsset(from: fileURL)
     }
 
-    /// Re-run state: the ids of the assembly video/audio tracks, persisted next to the other pipeline
-    /// artifacts so a later session rebuilds the same tracks instead of appending new ones.
-    private struct AssemblySidecar {
-        var videoTrackId: String? = nil
-        var audioTrackId: String? = nil
-    }
-
     private func assemblyReviewedRangeIDs(_ args: [String: Any]) throws -> [String: String] {
         guard let raw = args["reviewed_ranges"] else { return [:] }
         guard let rows = raw as? [[String: Any]] else {
@@ -4846,277 +2333,6 @@ extension ToolExecutor {
         return result
     }
 
-    private func assemblySelectedMedia(
-        shotlist: Shotlist,
-        placements: [BeatAssembly.Placement],
-        assetForShot: [String: MediaAsset],
-        deliveryModes: [String: ShotDeliveryModeV1],
-        reviewedRangeIDs: [String: String],
-        phase: String,
-        project: String,
-        fps: Int,
-        dataRoot: URL
-    ) throws -> [SelectedShotMediaV1] {
-        let shots = Dictionary(uniqueKeysWithValues: shotlist.shots.map { ($0.id, $0) })
-        let brief = try readBriefIfPresent(dataRoot: dataRoot)
-        let forceHandles = brief?.cutHandlesMode == .withOverlap
-        let takeIndex = try PipelineRenderTakeStore.load(
-            dataRoot: dataRoot,
-            project: project,
-            phase: phase
-        )
-        return try placements.map { placement in
-            guard let shot = shots[placement.shotId],
-                  let asset = assetForShot[placement.shotId] else {
-                throw ToolError("The assembly plan references an unresolved shot source.")
-            }
-            let sourceURL = asset.url.standardizedFileURL.resolvingSymlinksInPath()
-            let values = try sourceURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard values.isRegularFile == true, let byteCount = values.fileSize, byteCount > 0 else {
-                throw ToolError("Assembly source '\(placement.shotId)' is not a readable regular file.")
-            }
-            let sourcePath = sourcePathForAssembly(url: sourceURL, dataRoot: dataRoot)
-            let sourceSHA256 = try FileDigest.sha256(of: sourceURL)
-            if let rangeID = reviewedRangeIDs[placement.shotId] {
-                let range = try ReviewedTakeRange.load(id: rangeID, dataRoot: dataRoot)
-                let take = try PipelineRenderTakeStore.take(id: range.takeID, dataRoot: dataRoot)
-                let coversShot: Bool
-                if take.shotID == placement.shotId {
-                    coversShot = true
-                } else {
-                    coversShot = try assemblyTake(
-                        take.shotID,
-                        covers: placement.shotId,
-                        dataRoot: dataRoot
-                    )
-                }
-                guard range.range.fps == fps,
-                      range.source.path == sourcePath,
-                      range.source.sha256 == sourceSHA256,
-                      coversShot else {
-                    throw ToolError("Reviewed range '\(rangeID)' does not cover shot '\(placement.shotId)' at the current timeline rate.")
-                }
-                return SelectedShotMediaV1(
-                    shotID: placement.shotId,
-                    sourceKind: .reviewedTakeRange,
-                    sourcePath: sourcePath,
-                    sourceSHA256: sourceSHA256,
-                    sourceByteCount: Int64(byteCount),
-                    sourceFPS: fps,
-                    sourceStartFrame: range.range.startFrame,
-                    sourceEndFrame: range.range.endFrame,
-                    takeID: range.takeID,
-                    reviewPath: ReviewedTakeRange.path(id: rangeID),
-                    reviewSHA256: rangeID
-                )
-            }
-            if deliveryModes[placement.shotId] == .timelineAnimatedStill {
-                return SelectedShotMediaV1(
-                    shotID: placement.shotId,
-                    sourceKind: .timelineAnimatedStill,
-                    sourcePath: sourcePath,
-                    sourceSHA256: sourceSHA256,
-                    sourceByteCount: Int64(byteCount),
-                    sourceFPS: fps,
-                    sourceStartFrame: 0,
-                    sourceEndFrame: placement.durationFrames
-                )
-            }
-            if shot.sourceMode == .imported {
-                return SelectedShotMediaV1(
-                    shotID: placement.shotId,
-                    sourceKind: .importedSource,
-                    sourcePath: sourcePath,
-                    sourceSHA256: sourceSHA256,
-                    sourceByteCount: Int64(byteCount),
-                    sourceFPS: Int(asset.sourceFPS?.rounded() ?? Double(fps)),
-                    sourceStartFrame: 0,
-                    sourceEndFrame: placement.durationFrames
-                )
-            }
-            guard let takeID = takeIndex.selected[placement.shotId] else {
-                throw ToolError("Select and review a take for '\(placement.shotId)' before assembly.")
-            }
-            let take = try PipelineRenderTakeStore.take(id: takeID, dataRoot: dataRoot, phase: phase)
-            guard take.output.path == sourcePath, take.output.sha256 == sourceSHA256,
-                  let review = try TakeReview.load(take: take, dataRoot: dataRoot), review.accepted else {
-                throw ToolError("The selected take for '\(placement.shotId)' is missing, changed or not fully reviewed.")
-            }
-            let reviewPath = TakeReview.path(takeID: takeID)
-            let reviewData = try Data(contentsOf: ProjectLocalFile.resolve(reviewPath, dataRoot: dataRoot))
-            let durationFrames = max(
-                1,
-                BeatAssembly.frame(
-                    seconds: Double(review.durationValue) / Double(review.durationTimescale),
-                    fps: fps
-                )
-            )
-            let sourceStart = BeatAssembly.frame(
-                seconds: CutHandles.handles(for: shot, forceAll: forceHandles).pre,
-                fps: fps
-            )
-            let sourceEnd = sourceStart + placement.durationFrames
-            guard sourceEnd <= durationFrames else {
-                throw ToolError("The selected take for '\(placement.shotId)' is shorter than its planned timeline placement including cut handles. Select an explicit reviewed take range or generate and review a new take with the required handles.")
-            }
-            return SelectedShotMediaV1(
-                shotID: placement.shotId,
-                sourceKind: .generatedTake,
-                sourcePath: sourcePath,
-                sourceSHA256: sourceSHA256,
-                sourceByteCount: Int64(byteCount),
-                sourceFPS: fps,
-                sourceStartFrame: sourceStart,
-                sourceEndFrame: sourceEnd,
-                takeID: takeID,
-                reviewPath: reviewPath,
-                reviewSHA256: FileDigest.sha256(of: reviewData)
-            )
-        }
-    }
-
-    private func sourcePathForAssembly(url: URL, dataRoot: URL) -> String {
-        let root = dataRoot.standardizedFileURL.resolvingSymlinksInPath()
-        let home = FrameInventory.projectHome(of: dataRoot)
-            .standardizedFileURL.resolvingSymlinksInPath()
-        if url.path.hasPrefix(root.path + "/") {
-            return FrameInventory.relativePath(of: url, to: root)
-        }
-        return FrameInventory.relativePath(of: url, to: home)
-    }
-
-    private func assemblyTake(_ sourceShotID: String, covers targetShotID: String, dataRoot: URL) throws -> Bool {
-        let url = dataRoot.appendingPathComponent(ShotGenerationCutPlanV1.relativePath)
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        let plan = try JSONDecoder().decode(
-            ShotGenerationCutPlanV1.self,
-            from: Data(contentsOf: ProjectLocalFile.resolve(ShotGenerationCutPlanV1.relativePath, dataRoot: dataRoot))
-        )
-        guard plan.schema == ShotGenerationCutPlanV1.schemaVersion,
-              let generationID = plan.shots.first(where: { $0.shotID == sourceShotID })?.generationID else {
-            return false
-        }
-        return plan.shots.contains { $0.shotID == targetShotID && $0.generationID == generationID }
-    }
-
-    private func assemblyResult(
-        manifest: AssemblyManifestV1,
-        timeline: Timeline,
-        bpm: Double?,
-        songPresent: Bool,
-        songPlaced: Bool,
-        songAlreadyPresent: Bool
-    ) throws -> ToolResult {
-        let trackID = manifest.placements.first?.placement.trackID
-        let videoTrackIndex = trackID.flatMap { id in
-            timeline.tracks.firstIndex(where: { $0.id == id })
-        }
-        let totalFrames = manifest.placements.map {
-            $0.placement.timelineStartFrame
-                + $0.placement.sourceEndFrame
-                - $0.placement.sourceStartFrame
-        }.max() ?? 0
-        let rows: [[String: Any]] = manifest.placements.map {
-            [
-                "shot_id": $0.selected.shotID,
-                "start_frame": $0.placement.timelineStartFrame,
-                "duration_frames": $0.placement.sourceEndFrame - $0.placement.sourceStartFrame,
-                "source_start_frame": $0.placement.sourceStartFrame,
-                "source_end_frame": $0.placement.sourceEndFrame,
-                "clip_id": $0.clipIDs.first.map { $0 as Any } ?? NSNull(),
-            ]
-        }
-        let songTrack: Any = songPresent
-            ? ["placed": songPlaced, "already_present": songAlreadyPresent]
-            : NSNull()
-        return try jsonResult([
-            "phase": manifest.phase,
-            "fps": manifest.placements.first?.selected.sourceFPS ?? 0,
-            "bpm": bpm ?? 0,
-            "shots_placed": manifest.placements.count,
-            "total_frames": totalFrames,
-            "video_track_index": videoTrackIndex.map { $0 as Any } ?? NSNull(),
-            "song_track": songTrack,
-            "song_missing": !songPresent,
-            "placements": rows,
-            "skipped": [] as [[String: String]],
-            "idempotent": true,
-            "assembly_manifest": AssemblyManifestV1.relativePath,
-        ])
-    }
-
-    private func assemblySidecarURL(dataRoot: URL) -> URL {
-        dataRoot.appendingPathComponent("assembly.json")
-    }
-
-    private func loadAssemblySidecar(dataRoot: URL) throws -> AssemblySidecar {
-        let url = assemblySidecarURL(dataRoot: dataRoot)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return AssemblySidecar()
-        }
-        let data = try Data(contentsOf: url)
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        return AssemblySidecar(
-            videoTrackId: obj["video_track_id"] as? String,
-            audioTrackId: obj["audio_track_id"] as? String
-        )
-    }
-
-    private func saveAssemblySidecar(
-        _ sidecar: AssemblySidecar,
-        proof: TimelineAssemblyProofV1,
-        audioPlacements: [PipelineMusicvideoAssemblyWriter.AudioPlacement],
-        songMediaID: String?,
-        dataRoot: URL,
-        declaredPack: String?,
-        declaredBinding: ProjectPackBinding?
-    ) throws {
-        guard proof.videoTrackID == sidecar.videoTrackId,
-              proof.audioTrackID == sidecar.audioTrackId else {
-            throw ToolError("The assembly proof does not match its timeline tracks.")
-        }
-        try TimelineAssemblyProofValidatorV1.validate(proof)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(proof)
-        let assemblyURL = assemblySidecarURL(dataRoot: dataRoot)
-        let musicProofURL = PipelineLayout.url(
-            MusicAssemblyProofV1.relativePath,
-            in: dataRoot
-        )
-        let previousAssembly = try? Data(contentsOf: assemblyURL)
-        let previousMusicProof = try? Data(contentsOf: musicProofURL)
-        do {
-            try data.write(to: assemblyURL, options: .atomic)
-            try PipelineMusicvideoAssemblyWriter.writeIfRequired(
-                assembly: proof,
-                audioPlacements: audioPlacements,
-                songMediaID: songMediaID,
-                dataRoot: dataRoot,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding
-            )
-        } catch {
-            try restoreAssemblyFile(previousAssembly, at: assemblyURL)
-            try restoreAssemblyFile(previousMusicProof, at: musicProofURL)
-            throw error
-        }
-    }
-
-    private func restoreAssemblyFile(_ data: Data?, at url: URL) throws {
-        if let data {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try data.write(to: url, options: .atomic)
-        } else if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
-        }
-    }
-
     // MARK: - Phase runner
 
     /// Dispatch a pack-registered phase runner for the active pack. Planning phases have no code
@@ -5131,8 +2347,7 @@ extension ToolExecutor {
         let declaredPack = declaration.packName
         let declaredBinding = declaration.binding
         let declaredProductionContract = declaration.productionContract
-        let workflow = try resolvedWorkflow(dataRoot: root, editor: editor)
-        let normalized = workflow?.isProductionV2 == true
+        _ = try resolvedWorkflow(dataRoot: root, declaration: declaration)
         let resolvedPack: String?
         do {
             resolvedPack = try ProjectPackGate.requireLiveMutation(
@@ -5155,40 +2370,10 @@ extension ToolExecutor {
         // agent can neither skip nor improvise (file intake into the right dir, the one-song contract,
         // the assembly hand-off). A step that throws blocks the phase with its actionable message.
         let steps = registry.deterministicSteps(forPhase: phase)
-        let preparationArtifactPhase: String?
-        if steps.contains(where: { $0.id == "prepare_frames_manifest" }) {
-            preparationArtifactPhase = "frames"
-        } else if steps.contains(where: { $0.id == "prepare_final_render_manifest" }) {
-            preparationArtifactPhase = "final"
-        } else {
-            preparationArtifactPhase = nil
-        }
         let runDeterministicSteps: @Sendable (URL) throws -> Void = { dataRoot in
-            if normalized && phase == "frames" {
+            if phase == "frames" {
                 try PipelineProductionFramesWriter.prepare(access: PipelinePlanningWriteAccess(dataRoot: dataRoot,
                     declaration: declaration, phase: "frames"))
-            }
-            if !normalized, let preparationArtifactPhase {
-                guard let shotlist = try loadShotlist(dataRoot: dataRoot) else {
-                    throw PipelinePhaseBlocked(
-                        "\(phase) blocked by host preparation: the approved Shot List is missing."
-                    )
-                }
-                do {
-                    try PipelineRenderRecordWriter.reconcilePhasePreparation(
-                        shotlist: shotlist,
-                        phase: preparationArtifactPhase,
-                        dataRoot: dataRoot,
-                        declaredPack: declaredPack,
-                        declaredBinding: declaredBinding,
-                        declaredProductionContract: declaration.productionContract
-                    )
-                } catch {
-                    throw PipelinePhaseBlocked(
-                        "\(phase) blocked by host render-record preparation: "
-                            + error.localizedDescription
-                    )
-                }
             }
             for step in steps {
                 do {
@@ -5204,11 +2389,11 @@ extension ToolExecutor {
         let engineSteps: [[String: Any]] = steps.map { ["id": $0.id, "summary": $0.summary] }
 
         let runner: EngineRegistry.PhaseRunner?
-        if normalized && phase == "sanity" {
+        if phase == "sanity" {
             runner = { dataRoot in
                 _ = try ProductionPlanAuditV1.save(projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot), dataRoot: dataRoot)
             }
-        } else if normalized && phase == "frames" {
+        } else if phase == "frames" {
             runner = { _ in }
         } else {
             runner = registry.phases[phase]
@@ -5225,8 +2410,8 @@ extension ToolExecutor {
         let sourceFilename = AudioProjectLayout.songFiles(dataRoot: root)
             .first?
             .lastPathComponent
-        // V2 render lineage needs the assembled film; the assembly writer captures it.
-        let captureLineage = !(normalized && phase == "render")
+        // Render lineage needs the assembled film; the assembly writer captures it.
+        let captureLineage = phase != "render"
         let coordinatedRunner: EngineRegistry.PhaseRunner = { dataRoot in
             try ProjectWorkingCopy.transactPipeline(
                 at: dataRoot,
@@ -5264,7 +2449,7 @@ extension ToolExecutor {
             }
         }
         let coordinatedProgressRunner: EngineRegistry.ProgressPhaseRunner?
-        if runner != nil, !(normalized && ["sanity", "frames"].contains(phase)),
+        if runner != nil, !["sanity", "frames"].contains(phase),
            let progressRunner = registry.progressPhaseRunners[phase] {
             coordinatedProgressRunner = { dataRoot, progress in
                 try ProjectWorkingCopy.transactPipeline(

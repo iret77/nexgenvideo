@@ -124,7 +124,7 @@ def describe_treatments(root):
 
 def describe(project):
     project = project.resolve(strict=True)
-    for root in (project / "pipeline", project / "_studio", project):
+    for root in (project / "pipeline", project):
         if root.is_symlink():
             raise ValueError
         marker = root / "project.yaml"

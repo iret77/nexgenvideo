@@ -6,33 +6,22 @@ import Yams
 ///
 /// A project's *data root* is the directory that holds
 /// `project.yaml` / `gates.yaml` / `brief.yaml`:
-/// - Current layout: `<project-home>/pipeline/`.
-/// - Legacy: `<project-home>/_studio/` (pre-rename) or flat `<project-home>/`.
+/// - `<project-home>/pipeline/` for a project home.
+/// - The directory itself when it already is a data root.
 public enum DataRootResolver {
     /// The data-root subdirectory name.
     public static let pipelineDirname = "pipeline"
-    /// Pre-rename data-root name; still recognized so older projects open and migrate.
-    public static let legacyPipelineDirname = "_studio"
     /// The file whose presence (and validity) marks a project.
     public static let projectMarker = "project.yaml"
 
     /// Return the data root if `directory` is a project home or data root.
     ///
-    /// Checks `<directory>/pipeline/project.yaml`, then the legacy `_studio/`, then the
-    /// flat layout (`<directory>/project.yaml`). Returns `nil` if none marks a project.
+    /// Checks `<directory>/pipeline/project.yaml`, then `<directory>/project.yaml`.
+    /// Returns `nil` if none marks a project.
     public static func dataRoot(of directory: URL) -> URL? {
         let base = directory.standardizedFileURL
-        for name in [pipelineDirname, legacyPipelineDirname] {
-            let marker = base.appendingPathComponent(name).appendingPathComponent(projectMarker)
-            if isProjectMarker(marker) {
-                return base.appendingPathComponent(name)
-            }
-        }
-        let flatMarker = base.appendingPathComponent(projectMarker)
-        if isProjectMarker(flatMarker) {
-            return base
-        }
-        return nil
+        let pipeline = base.appendingPathComponent(pipelineDirname)
+        return [pipeline, base].first { isProjectMarker($0.appendingPathComponent(projectMarker)) }
     }
 
     /// True if `path` is a readable project.yaml with both mandatory ProjectMeta
