@@ -16,6 +16,7 @@ extension EditorViewModel {
 
     func inspectStoryboardShot(_ step: Step, section: Section) {
         updateStoryboardSelection(step, section: section)
+        inspectProductionShot()
         revealInspector()
     }
 }

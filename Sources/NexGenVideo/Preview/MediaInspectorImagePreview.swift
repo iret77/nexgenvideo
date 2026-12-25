@@ -188,6 +188,7 @@ private struct MediaInspectorVideoPreview: View {
             guard !Task.isCancelled, asset.url == url else { return }
             still = frame; loading = false
         }
+        .onChange(of: editor.isPlaying) { _, playing in if playing { stop() } }
         .onDisappear(perform: stop)
     }
 
@@ -249,6 +250,7 @@ private struct MediaInspectorAudioPreview: View {
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { notification in
             if let item = notification.object as? AVPlayerItem, item === player?.currentItem { stop() }
         }
+        .onChange(of: editor.isPlaying) { _, playing in if playing { stop() } }
         .onDisappear(perform: stop)
     }
 

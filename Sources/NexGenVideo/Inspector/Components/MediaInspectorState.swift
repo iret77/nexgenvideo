@@ -28,11 +28,24 @@ enum MediaInspectorState: Equatable, Sendable {
         let state: GenerationBatchJournal.State
         let detail: String?
         let hasVerifiedOutput: Bool
+
+        /// Nil while the request can still deliver or has delivered.
+        var stopped: MediaInspectorState? {
+            switch state {
+            case .canceled: .canceled
+            case .failed, .blocked: .notGenerated(reason: detail ?? "The provider returned no result.")
+            case .queued, .submitting, .running, .complete: nil
+            }
+        }
     }
 
     static func resolve(_ facts: Facts) -> Self {
         switch facts.status {
-        case .generating, .downloading, .rendering:
+        case .generating:
+            // A reopened request that stopped before it could resume keeps this status.
+            if let stopped = facts.execution?.stopped { return stopped }
+            return .working(facts.workingLabel)
+        case .downloading, .rendering:
             return .working(facts.workingLabel)
         case .failed(let message):
             if facts.status.isCanceled || facts.execution?.state == .canceled { return .canceled }
@@ -43,13 +56,8 @@ enum MediaInspectorState: Equatable, Sendable {
         }
         if facts.fileMissing {
             if let execution = facts.execution, !execution.hasVerifiedOutput {
-                switch execution.state {
-                case .queued, .submitting, .running: return .working(facts.workingLabel)
-                case .canceled: return .canceled
-                case .failed, .blocked:
-                    return .notGenerated(reason: execution.detail ?? "The provider returned no result.")
-                case .complete: break
-                }
+                if let stopped = execution.stopped { return stopped }
+                if execution.state != .complete { return .working(facts.workingLabel) }
             }
             return .offline
         }
@@ -171,11 +179,8 @@ extension EditorViewModel {
 
     /// Nil unless the Shot List still has the shot and nothing else in the project fills it.
     func mediaLoss(without asset: MediaAsset) async -> MediaInspectorLoss? {
-        guard let shotID = MediaInspectorLoss.shotID(asset.generationInput), let home = workingRoot else { return nil }
-        let finished = mediaAssets
-            .filter { $0.id != asset.id && $0.generationStatus == .none && !isMediaOffline($0.id) }
-            .map { (shotID: MediaInspectorLoss.shotID($0.generationInput), type: $0.type) }
-        guard !MediaInspectorLoss.isFilled(shotID, failed: asset.type, finished: finished) else { return nil }
+        guard let shotID = MediaInspectorLoss.shotID(asset.generationInput), let home = workingRoot,
+              !isShotFilled(without: asset) else { return nil }
         let order: [String]
         if usesProductionPlanningV2 {
             order = await Task.detached(priority: .utility) { () -> [String] in
@@ -187,7 +192,19 @@ extension EditorViewModel {
             order = shotlist?.shots.map(\.id) ?? []
         }
         guard workingRoot == home else { return nil }
-        return MediaInspectorLoss.find(shotID: shotID, failed: asset.type, finished: finished, order: order)
+        return MediaInspectorLoss.find(shotID: shotID, failed: asset.type, finished: finishedShotMedia(without: asset), order: order)
+    }
+
+    /// Another finished item already stands for the shot this one was made for.
+    func isShotFilled(without asset: MediaAsset) -> Bool {
+        guard let shotID = MediaInspectorLoss.shotID(asset.generationInput) else { return false }
+        return MediaInspectorLoss.isFilled(shotID, failed: asset.type, finished: finishedShotMedia(without: asset))
+    }
+
+    private func finishedShotMedia(without asset: MediaAsset) -> [(shotID: String?, type: ClipType)] {
+        mediaAssets
+            .filter { $0.id != asset.id && $0.generationStatus == .none && !isMediaOffline($0.id) }
+            .map { (shotID: MediaInspectorLoss.shotID($0.generationInput), type: $0.type) }
     }
 }
 

@@ -54,6 +54,7 @@ struct MediaOriginRecord: Sendable {
             }
         }
         guard let input else { return .init(identity: identity, input: nil, package: nil, failure: nil) }
+        try requireRecordedOutput(identity)
         guard let id = input.generationPackageID, let home = identity.home else {
             return .init(identity: identity, input: input, package: nil, failure: nil)
         }
@@ -66,6 +67,19 @@ struct MediaOriginRecord: Sendable {
         }
         try Task.checkCancellation()
         return .init(identity: identity, input: input, package: verified, failure: nil, projectReferences: projectReferences)
+    }
+
+    /// A generated item relinked to another file no longer shows what was generated.
+    private static func requireRecordedOutput(_ identity: Identity) throws {
+        guard let home = identity.home, FileManager.default.fileExists(atPath: identity.url.path) else { return }
+        let path = GenerationOutputReceipt.path(assetID: identity.assetID)
+        guard FileManager.default.fileExists(atPath: home.appendingPathComponent(path).path) else { return }
+        let receipt = try JSONDecoder().decode(GenerationOutputReceipt.self,
+            from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: home)))
+        if identity.url.standardizedFileURL == home.appendingPathComponent(receipt.output.path).standardizedFileURL { return }
+        guard try FileDigest.sha256(of: identity.url) == receipt.output.sha256 else {
+            throw GateBlocked("This file is not the one that was generated.")
+        }
     }
 
     var origin: MediaInspectorOrigin {

@@ -167,6 +167,7 @@ private struct MediaInspectorInputTile: View {
     let input: MediaInspectorInput
     @Environment(EditorViewModel.self) private var editor
     @State private var revision: MediaInspectorInputRevision?
+    @State private var opening: Task<Void, Never>?
 
     private var original: MediaAsset? { editor.mediaAssets.first { $0.id == input.assetID } }
     private struct CheckIdentity: Equatable {
@@ -202,11 +203,13 @@ private struct MediaInspectorInputTile: View {
             text: input.label + " · " + (revision?.statusText ?? "Checking"))
         .task(id: identity) {
             let request = identity
+            opening?.cancel()
             revision = nil
             let checked = await MediaInspectorInputRevision.verify(input, home: request.home)
             guard !Task.isCancelled, request == identity else { return }
             revision = checked
         }
+        .onDisappear { opening?.cancel() }
     }
 
     private func tile<Face: View>(@ViewBuilder _ face: () -> Face) -> some View {
@@ -253,12 +256,13 @@ private struct MediaInspectorInputTile: View {
     }
 
     private func openMedia() {
-        let request = identity
-        Task { @MainActor in
+        let request = identity, shown = editor.inspectedObject, file = original?.url
+        opening?.cancel()
+        opening = Task { @MainActor in
             let checked = await MediaInspectorInputRevision.verify(input, home: request.home)
-            guard request == identity else { return }
+            guard !Task.isCancelled, request == identity, editor.inspectedObject == shown else { return }
             revision = checked
-            guard checked.isAvailable, let original else { return }
+            guard checked.isAvailable, let original, original.url == file else { return }
             editor.selectMediaAsset(original)
             editor.mediaPanelRevealAssetId = original.id
         }

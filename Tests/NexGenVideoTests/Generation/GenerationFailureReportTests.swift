@@ -63,6 +63,18 @@ struct GenerationFailureReportTests {
         #expect(editor.currentGenerationFailure == nil)
     }
 
+    @Test func aLaterResultForTheSameShotClearsTheLoss() {
+        let editor = EditorViewModel()
+        let failed = asset("Red lantern", .failed("Refused")), later = asset("later", .generating)
+        failed.generationInput?.promptShotId = "shot"
+        later.generationInput?.promptShotId = "shot"
+        editor.mediaAssets = [failed, later]
+        editor.generationFailure = GenerationFailureReport(projectGeneration: nil, items: [item("Red lantern", loss: 3)])
+        #expect(editor.currentGenerationFailure?.message == "Red lantern is missing in Shot 3.")
+        later.generationStatus = .none
+        #expect(editor.currentGenerationFailure?.message == "Red lantern was not generated.")
+    }
+
     @Test func anotherProjectDoesNotInheritTheReport() {
         let report = GenerationFailureReport(projectGeneration: UUID(), items: [item("Red lantern")])
         #expect(report.current(projectGeneration: UUID(), failedIDs: ["Red lantern"]) == nil)

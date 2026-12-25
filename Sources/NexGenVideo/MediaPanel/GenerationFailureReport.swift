@@ -53,8 +53,15 @@ extension EditorViewModel {
 
     /// The report without items that no longer fail; nil hides the banner.
     var currentGenerationFailure: GenerationFailureReport? {
-        generationFailure?.current(projectGeneration: openWorkingCopyGeneration,
-            failedIDs: Set(mediaAssets.filter { $0.generationStatus.isFailed }.map(\.id)))
+        guard var report = generationFailure?.current(projectGeneration: openWorkingCopyGeneration,
+            failedIDs: Set(mediaAssets.filter { $0.generationStatus.isFailed }.map(\.id))) else { return nil }
+        for index in report.items.indices where report.items[index].loss != nil {
+            // A result that arrived since then may stand for the shot.
+            if let asset = mediaAssets.first(where: { $0.id == report.items[index].assetID }), isShotFilled(without: asset) {
+                report.items[index].loss = nil
+            }
+        }
+        return report
     }
 
     /// Opens Details of the first failed item; the banner stays for the items after it.

@@ -686,6 +686,7 @@ struct StoryboardPlanningView: View {
     private func select(_ tile: StoryboardBoardTile, snapshot: StoryboardBundleSnapshot, revealsInspector: Bool = true) {
         guard snapshot.timing.shots.indices.contains(tile.shotNumber - 1) else { return }
         select(shot: snapshot.timing.shots[tile.shotNumber - 1], number: tile.shotNumber, momentID: tile.momentID, snapshot: snapshot)
+        editor.inspectProductionShot()
         if revealsInspector { editor.revealInspector() }
     }
 

@@ -84,13 +84,13 @@ struct AgentTaskSelectionContext: Codable, Sendable, Equatable {
         if let displayed {
             bindSource(displayed)
         } else if editor.workspaceFocus == .production, editor.usesProductionPlanningV2,
-           editor.cockpitTab == .shotlist, let selected = editor.productionPlanSelection,
+           editor.cockpitTab == .shotlist, !editor.productionInspectsMedia, let selected = editor.productionPlanSelection,
            selected.home == editor.workingRoot, let shot = selected.shot {
             planningShotID = shot.id; planningRevision = selected.snapshot.projection.header.revision
             label = "Shot \(selected.snapshot.number(shot.id) ?? 0)"
             target = "production shot ID " + shot.id
         } else if editor.workspaceFocus == .production, editor.usesProductionPlanningV2,
-                  editor.cockpitTab == .storyboard, let selected = editor.storyboardPlanningSelection,
+                  editor.cockpitTab == .storyboard, !editor.productionInspectsMedia, let selected = editor.storyboardPlanningSelection,
                   selected.home == editor.workingRoot {
             planningShotID = selected.shot.id; planningFingerprint = selected.fingerprint
             label = "Storyboard Shot \(selected.number)"

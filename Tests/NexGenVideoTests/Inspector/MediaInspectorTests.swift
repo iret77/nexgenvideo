@@ -71,8 +71,14 @@ struct MediaInspectorTests {
         #expect(state(.canceled) == .canceled)
         #expect(state(.failed) == .notGenerated(reason: "Refused"))
         #expect(state(.complete, output: true) == .offline)
-        #expect(state(.failed, output: true) == .offline)
         #expect(state(.running, missing: false) == .ready)
+
+        func resumed(_ execution: GenerationBatchJournal.State) -> State {
+            .resolve(.init(status: .generating, isRequest: true, fileMissing: true,
+                execution: .init(state: execution, detail: "Restore the key.", hasVerifiedOutput: false)))
+        }
+        #expect(resumed(.blocked) == .notGenerated(reason: "Restore the key."))
+        #expect(resumed(.running) == .working("Generating..."))
     }
 
     @Test("chips name the size or duration and the model, never an ID")
@@ -320,6 +326,70 @@ struct MediaInspectorTests {
         try FileManager.default.removeItem(at: asset.url)
         asset.generationStatus = .none
         #expect(try await settle("media.asset.state", "File not found"))
+    }
+
+    @Test("in Production a selected media item replaces the shot's inspector until a shot is selected",
+          arguments: [CockpitTab.storyboard, .shotlist, .bible])
+    func productionPresentsMedia(tab: CockpitTab) throws {
+        let project = try Project()
+        defer { project.close() }
+        let editor = project.editor
+        let asset = try project.image("result", name: "Red lantern")
+        editor.setWorkspaceFocus(.production)
+        editor.cockpitTab = tab
+        editor.selectMediaAsset(asset)
+        #expect(editor.productionInspectsMedia)
+        #expect(editor.productionInspectorPresents(.mediaAsset(asset.id)))
+
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: ProductionInspectorView().environment(editor).environment(\.pipelineAcceptanceProbes, true)
+            .frame(width: AppTheme.Layout.productionInspectorMin, height: 900))
+        host.setFrameSize(NSSize(width: AppTheme.Layout.productionInspectorMin, height: 900))
+        host.layoutSubtreeIfNeeded()
+        #expect(probes(host).contains { $0.id == "asset.result.identity" && $0.text == "Red lantern" })
+
+        editor.inspectProductionShot()
+        #expect(!editor.productionInspectsMedia)
+    }
+
+    @Test("a relinked output is no longer the generated one")
+    func relinkedOutput() async throws {
+        let project = try Project()
+        defer { project.close() }
+        let asset = try project.image("result", name: "Red lantern")
+        var input = GenerationInput(prompt: "Fixture", model: "fixture", duration: 0, aspectRatio: "16:9")
+        input.spendTransactionId = "transaction"
+        asset.generationInput = input
+        let output = CanonicalArtifactReferenceV1(id: asset.id, role: "host.generated-output", path: "media/result.png",
+            sha256: try FileDigest.sha256(of: asset.url))
+        let receipt = GenerationOutputReceipt(schema: "generation-output-receipt/v1", projectKey: "fixture", assetID: asset.id,
+            modality: "image", output: output, package: output, input: input,
+            activity: .init(model: "fixture", costCredits: nil, createdAt: nil, spendTransactionId: "transaction"), spendEvents: [])
+        let path = project.home.appendingPathComponent(GenerationOutputReceipt.path(assetID: asset.id))
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(receipt).write(to: path)
+
+        func origin() async -> MediaInspectorOrigin {
+            await MediaOriginRecord.load(.init(asset, editor: project.editor)).origin
+        }
+        #expect(await origin() == .generated(modelID: "fixture", verified: true))
+        let copy = project.home.appendingPathComponent("media/copy.png")
+        try FileManager.default.copyItem(at: asset.url, to: copy)
+        asset.url = copy
+        #expect(await origin() == .generated(modelID: "fixture", verified: true))
+        try ProductionPlanningAcceptanceFixture.imageBytes(index: 1).write(to: copy)
+        #expect(await origin() == .generated(modelID: "fixture", verified: false))
+    }
+
+    @Test("a retried download keeps one library entry")
+    func oneEntryPerAsset() throws {
+        let project = try Project()
+        defer { project.close() }
+        let asset = try project.image("result", name: "Red lantern")
+        project.editor.importMediaAsset(asset, skipAppend: true)
+        asset.name = "Blue lantern"
+        project.editor.importMediaAsset(asset, skipAppend: true)
+        #expect(project.editor.mediaManifest.entries.filter { $0.id == "result" }.map(\.name) == ["Blue lantern"])
     }
 
     @Test("Revise Selection targets the displayed item whatever else is selected")

@@ -232,12 +232,31 @@ final class EditorViewModel {
             requiresDirection: true, originContext: context.hint)
     }
 
-    /// Outside the Storyboard and V2 Shot List inspectors, any non-clip object stays inspectable; task capture shares this rule.
+    /// The Storyboard and the V2 Shot List inspect their own shot; media stays inspectable in every phase. Task capture shares this rule.
     func productionInspectorPresents(_ object: InspectedObject) -> Bool {
-        guard cockpitTab != .storyboard, !(cockpitTab == .shotlist && usesProductionPlanningV2) else { return false }
         switch object {
-        case .entity, .look, .shot, .shotUse, .mediaAsset, .projectReference: return true
+        case .mediaAsset, .projectReference: return true
+        case .entity, .look, .shot, .shotUse: return !hasShotInspector
         case .clip: return false
+        }
+    }
+
+    private var hasShotInspector: Bool { cockpitTab == .storyboard || (cockpitTab == .shotlist && usesProductionPlanningV2) }
+
+    /// A media item selected after the shot takes the place of the shot's inspector.
+    var productionInspectsMedia: Bool {
+        switch inspectedObject {
+        case .mediaAsset(let id)?: mediaAssets.contains { $0.id == id }
+        case .projectReference(let id)?: projectReferenceImage(id) != nil
+        default: false
+        }
+    }
+
+    /// Selecting a shot returns the inspector to it.
+    func inspectProductionShot() {
+        switch inspectedObject {
+        case .mediaAsset?, .projectReference?: inspectedObject = nil
+        default: break
         }
     }
 
@@ -1203,9 +1222,20 @@ final class EditorViewModel {
     var presentedMaximizedPanel: FocusedPanel? {
         theaterActive ? .preview : productionActivityVisible ? nil : maximizedPanel
     }
-    var cockpitTab: CockpitTab = .pipeline
+    var cockpitTab: CockpitTab = .pipeline {
+        didSet { if cockpitTab != oldValue, hasShotInspector { inspectProductionShot() } }
+    }
     var storyboardPlanningSelection: StoryboardPlanningSelection?
-    var productionPlanSelection: ProductionPlanSelection?
+    var productionPlanSelection: ProductionPlanSelection? {
+        didSet {
+            guard let shot = productionPlanSelection?.shotID else { return }
+            // A reload of the plan puts the same shot back; only a selection by the user leaves the media item.
+            let restored = shot == lastProductionPlanShotID && productionPlanSelection != oldValue
+            lastProductionPlanShotID = shot
+            if !restored { inspectProductionShot() }
+        }
+    }
+    @ObservationIgnored private var lastProductionPlanShotID: String?
     var acknowledgedReviewRequests: Set<String> = []
     @ObservationIgnored private var decisionDraftsByProject: [URL: [String: DecisionNoteDraft]] = [:]
     func decisionNoteDraft(phase: String, action: DecisionNoteDraft.Action) -> DecisionNoteDraft {

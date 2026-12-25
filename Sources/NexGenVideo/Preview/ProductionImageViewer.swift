@@ -84,7 +84,9 @@ struct ProductionImageViewerHost: ViewModifier {
                 .allowsHitTesting(current == nil).accessibilityHidden(current != nil)
             if let current {
                 ProductionImageViewer(presentation: current) {
-                    editor.followProductionImage(current.images.first { $0.id == current.selectedID })
+                    if !leavesInspection(current) {
+                        editor.followProductionImage(current.images.first { $0.id == current.selectedID })
+                    }
                     editor.requestedImageThumbnailFocus = current.returnFocusID
                     presentation = nil
                 }
@@ -105,6 +107,12 @@ struct ProductionImageViewerHost: ViewModifier {
         .onChange(of: editor.cockpitTab) { _, _ in presentation = nil }
         .onChange(of: editor.cockpitPackSurfaceID) { _, _ in presentation = nil }
         .onChange(of: editor.workspaceFocus) { _, _ in presentation = nil }
+    }
+
+    /// A media item selected beside the open viewer stays inspected when the viewer closes.
+    private func leavesInspection(_ current: ProductionImagePresentation) -> Bool {
+        guard editor.productionInspectsMedia else { return false }
+        return !current.images.contains { $0.object == editor.inspectedObject }
     }
 }
 
@@ -438,9 +446,15 @@ struct PreviewImageWorkspace: View {
         let hosts = [.edit, .postproduction, .export].contains(editor.workspaceFocus)
         PreviewContainerView()
             .modifier(ProductionImageViewerHost(presentation: hosts ? $editor.productionImagePresentation : .constant(nil)))
-            .onChange(of: editor.activePreviewTabId) { _, _ in if hosts { editor.productionImagePresentation = nil } }
-            .onChange(of: editor.selectedMediaAssetIds) { _, _ in if hosts { editor.productionImagePresentation = nil } }
-            .onChange(of: editor.selectedClipIds) { _, _ in if hosts { editor.productionImagePresentation = nil } }
+            .onChange(of: editor.activePreviewTabId) { _, _ in if hosts { closeForSelection() } }
+            .onChange(of: editor.selectedMediaAssetIds) { _, _ in if hosts { closeForSelection() } }
+            .onChange(of: editor.selectedClipIds) { _, _ in if hosts { closeForSelection() } }
+    }
+
+    private func closeForSelection() {
+        guard let current = editor.productionImagePresentation else { return }
+        let shown = current.images.first { $0.id == current.selectedID }?.object
+        if shown == nil || shown != editor.selectionInspectedObject { editor.productionImagePresentation = nil }
     }
 }
 

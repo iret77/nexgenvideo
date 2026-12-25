@@ -59,7 +59,9 @@ struct ProductionInspectorView: View {
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
                 .padding(.horizontal, AppTheme.Spacing.md)
                 .panelHeaderBar()
-            if editor.cockpitTab == .storyboard, editor.usesProductionPlanningV2,
+            if editor.productionInspectsMedia {
+                InspectorView()
+            } else if editor.cockpitTab == .storyboard, editor.usesProductionPlanningV2,
                let selection = editor.storyboardPlanningSelection, selection.home == editor.workingRoot {
                 StoryboardPlanningInspector(selection: selection)
             } else if editor.cockpitTab == .shotlist, editor.usesProductionPlanningV2,
