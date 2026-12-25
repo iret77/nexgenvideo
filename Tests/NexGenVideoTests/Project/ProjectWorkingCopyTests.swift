@@ -46,7 +46,7 @@ struct ProjectWorkingCopyTests {
                 encoding: .utf8
             )
         }
-        try ProjectPluginSettings.setActivePlugin("musicvideo", projectURL: pkg)
+        try ProjectPluginSettings.setActivePlugin(CurrentMusicvideoFixture.binding, projectURL: pkg)
         _ = try ProjectIdentity.uuid(for: pkg)
         return pkg
     }
@@ -100,26 +100,59 @@ struct ProjectWorkingCopyTests {
         #expect(second.recoveredUnsaved == true)
     }
 
-    @Test("a Core binding cannot silently opt an existing Recovery copy into production")
-    func refusesUnconfirmedCoreRecovery() throws {
-        let pkg = try tempPackage()
-        try ProjectPluginSettings.setActivePlugin(Optional<ProjectPackBinding>.none, projectURL: pkg)
-        let key = uniqueKey()
+    @Test("a project with production data from an early version is refused and stays unchanged",
+          arguments: [DataRootResolver.pipelineDirname, "_studio", ""])
+    func refusesEarlyProductionData(directory: String) async throws {
+        let pkg = try tempPackage(pipelineName: directory)
+        try ProjectPluginSettings.setActivePlugin(nil, projectURL: pkg)
+        let key = try ProjectIdentity.key(for: pkg)
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
+        let saved = try fileContents(of: pkg)
+        do {
+            _ = try await VideoProject.load(from: pkg)
+            Issue.record("A project with early production data was opened")
+        } catch {
+            #expect(error.localizedDescription
+                == "This project can't be opened because its production was made with an early version of NexGenVideo.")
+        }
+        #expect(try fileContents(of: pkg) == saved)
+        #expect(!FileManager.default.fileExists(atPath: ProjectWorkingCopy.home(key).path))
+    }
+
+    @Test("a Recovery copy with production data from an early version is refused and both copies stay unchanged")
+    func refusesEarlyProductionRecovery() throws {
+        let pkg = try tempPackage(pipelineName: nil)
+        try ProjectPluginSettings.setActivePlugin(nil, projectURL: pkg)
+        let key = try ProjectIdentity.key(for: pkg)
         defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
         let opened = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
-        try ProjectPluginSettings.setProductionContract(.current, projectURL: opened.home)
+        let pipeline = opened.home.appendingPathComponent(DataRootResolver.pipelineDirname)
+        try FileManager.default.createDirectory(at: pipeline, withIntermediateDirectories: true)
+        try Data("project: demo\nmode: beat\n".utf8).write(to: pipeline.appendingPathComponent("project.yaml"))
         try ProjectWorkingCopy.markDirty(key: key)
-        #expect(throws: ProjectWorkingCopy.PersistError.self) {
+        let saved = try fileContents(of: pkg), unsaved = try fileContents(of: opened.home)
+        #expect(throws: UnsupportedProductionError.self) {
             try ProjectWorkingCopy.open(key: key, packageURL: pkg)
         }
-        #expect(ProjectPluginSettings.productionContractResolution(projectURL: pkg) == .absent)
-        #expect(ProjectPluginSettings.productionContractResolution(projectURL: opened.home) == .bound(.current))
+        #expect(try fileContents(of: pkg) == saved)
+        #expect(try fileContents(of: opened.home) == unsaved)
+    }
+
+    private func fileContents(of root: URL) throws -> [String: Data] {
+        var contents: [String: Data] = [:]
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) {
+            let url = root.appendingPathComponent(path)
+            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                contents[path] = try Data(contentsOf: url)
+            }
+        }
+        return contents
     }
 
     @Test("matching Core contracts recover later unsaved production work")
     func recoversMatchingCoreContract() throws {
         let pkg = try tempPackage()
-        try ProjectPluginSettings.setActivePlugin(Optional<ProjectPackBinding>.none, projectURL: pkg)
+        try ProjectPluginSettings.setActivePlugin(nil, projectURL: pkg)
         try ProjectPluginSettings.setProductionContract(.current, projectURL: pkg)
         let key = uniqueKey()
         defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
@@ -194,21 +227,9 @@ struct ProjectWorkingCopyTests {
         #expect(result.recoveredUnsaved == false)
     }
 
-    @Test("legacy _studio in the package is materialized into pipeline")
-    func materializesLegacy() throws {
-        let pkg = try tempPackage(pipelineName: DataRootResolver.legacyPipelineDirname)
-        let key = uniqueKey()
-        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
-
-        let result = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
-        let copied = result.home.appendingPathComponent(DataRootResolver.pipelineDirname)
-            .appendingPathComponent("project.yaml")
-        #expect(FileManager.default.fileExists(atPath: copied.path))
-    }
-
-    @Test("persist syncs the working copy into the package and retires legacy _studio")
+    @Test("persist syncs the working copy into the package")
     func persistRoundTrip() throws {
-        let pkg = try tempPackage(pipelineName: DataRootResolver.legacyPipelineDirname)
+        let pkg = try tempPackage()
         let key = uniqueKey()
         defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
 
@@ -222,9 +243,6 @@ struct ProjectWorkingCopyTests {
         let persisted = pkg.appendingPathComponent(DataRootResolver.pipelineDirname)
             .appendingPathComponent("bible.yaml")
         #expect((try? String(contentsOf: persisted, encoding: .utf8)) == "edited")
-        // The legacy dir is gone; the project carries only `pipeline/`.
-        #expect(!FileManager.default.fileExists(
-            atPath: pkg.appendingPathComponent(DataRootResolver.legacyPipelineDirname).path))
     }
 
     @Test("materialize mirrors ngv.json so the pack + its analysis gate load in-session")
@@ -232,7 +250,7 @@ struct ProjectWorkingCopyTests {
         try CurrentMusicvideoFixture.load()
         let pkg = try tempPackage()
         // The active pack lives in the PACKAGE's ngv.json (app metadata, sibling of pipeline/).
-        try ProjectPluginSettings.setActivePlugin("musicvideo", projectURL: pkg)
+        try ProjectPluginSettings.setActivePlugin(CurrentMusicvideoFixture.binding, projectURL: pkg)
         let key = uniqueKey()
         defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
 
@@ -641,30 +659,10 @@ struct ProjectWorkingCopyTests {
         #expect(try Data(contentsOf: opened.home.appendingPathComponent("ngv.json")) == recovered)
     }
 
-    @Test("a declared legacy upgrade can resume its exact migrated recovery")
-    func reopensLegacyUpgradeRecovery() throws {
-        let pkg = try tempPackage(pipelineName: nil)
-        let target = try musicvideoBinding(version: "0.5.1")
-        let key = try ProjectIdentity.key(for: pkg)
-        defer {
-            ProjectPackMigration.complete(projectURL: pkg)
-            ProjectWorkingCopy.discard(key: key)
-            try? FileManager.default.removeItem(at: pkg)
-        }
-        _ = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
-        try ProjectPackMigration.scheduleLegacy(projectURL: pkg, target: target)
-        try ProjectWorkingCopy.transact(key: key) { staging in
-            try ProjectPluginSettings.setActivePlugin(target, projectURL: staging)
-        }
-        #expect(try ProjectWorkingCopy.open(key: key, packageURL: pkg).recoveredUnsaved)
-        #expect(ProjectPluginSettings.bindingResolution(projectURL: pkg) == .legacy("musicvideo"))
-    }
-
     @Test("an upgraded editor trusts the authorized target without trusting later recovery edits")
     func upgradedEditorUsesAuthorizedTarget() throws {
         try CurrentMusicvideoFixture.load()
         let pkg = try tempPackage(pipelineName: nil)
-        _ = try ProjectScaffold.initProject(home: pkg, name: "Authorized production upgrade", mode: .beat)
         let source = try musicvideoBinding(version: "0.5.0")
         let target = try CurrentMusicvideoFixture.binding
         let unrelated = try musicvideoBinding(version: "0.9.9")
@@ -677,18 +675,12 @@ struct ProjectWorkingCopyTests {
             ProjectWorkingCopy.discard(key: key)
             try? FileManager.default.removeItem(at: pkg)
         }
-        let opened = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
-        let reset = try ProductionWorkflowRecoveryMigration.preview(projectURL: pkg, sourceRoot: opened.home,
-            source: .pack(source), target: .pack(target))
+        _ = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
         UserDefaults.standard.set(try JSONEncoder().encode(
-            ProjectPackMigration.Request(source: source, target: target, productionReset: reset)
-        ), forKey: "NGVPackMigration." + key)
+            ProjectPackMigration.Request(source: source, target: target)
+        ), forKey: ProjectPackMigration.keyPrefix + key)
         try ProjectWorkingCopy.transact(key: key) { staging in
-            try ProductionWorkflowRecoveryMigration.archiveAndReset(reset, staging: staging)
             try ProjectPluginSettings.setActivePlugin(target, projectURL: staging)
-            #expect(!ProjectPackMigration.authorizesRecoveredUpgrade(projectURL: pkg,
-                recoveryURL: staging, workingCopyKey: key))
-            try ProductionWorkflowRecoveryMigration.finish(reset, staging: staging)
         }
         let reopened = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
         editor.adoptWorkingCopy(reopened, key: key, packageURL: pkg)
@@ -716,79 +708,28 @@ struct ProjectWorkingCopyTests {
         }
     }
 
-    @Test("a Music Video project without started production upgrades to the current workflow by rebinding only")
-    func unstartedProductionUpgradeRebindsOnly() throws {
-        try CurrentMusicvideoFixture.load()
-        let pkg = try tempPackage(pipelineName: nil)
+    @Test("a format-pack upgrade rebinds only the Recovery copy and keeps every project file")
+    func migrationRebindsOnlyTheRecoveryCopy() throws {
+        let pkg = try tempPackage()
         // The upgrade transaction validates editable contents, so the kept chat must be a real session.
         let chatSession = ChatSession(title: "Saved chat", messages: [AgentMessage(role: .user, blocks: [.text("hi")])])
         try #require(ChatSessionStore.encodeSession(chatSession))
             .write(to: pkg.appendingPathComponent(ChatSessionStore.dirName).appendingPathComponent("saved.json"))
-        let source = try musicvideoBinding(version: HostWorkflowKey.supersededMusicvideoV2Version, schema: "musicvideo/3.0.0")
-        let target = try CurrentMusicvideoFixture.binding
+        let source = try musicvideoBinding(version: "0.5.0")
+        let target = try musicvideoBinding(version: "0.5.1")
         try ProjectPluginSettings.setActivePlugin(source, projectURL: pkg)
         let key = try ProjectIdentity.key(for: pkg)
-        defer {
-            ProjectPackMigration.complete(projectURL: pkg)
-            ProjectWorkingCopy.discard(key: key)
-            try? FileManager.default.removeItem(at: pkg)
-        }
-        let opened = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
-        let keptPaths = [Project.mediaDirectoryName + "/saved.mov", ChatSessionStore.dirName + "/saved.json", Project.timelineFilename]
-        let kept = try keptPaths.map { try Data(contentsOf: opened.home.appendingPathComponent($0)) }
-        #expect(!ProjectPackMigration.requiresProductionReset(target: target, roots: [opened.home, pkg]))
-        _ = try ProjectPackMigration.prepareSchedule(projectURL: pkg, source: source, target: target, sourceRoot: opened.home)
-        UserDefaults.standard.set(try JSONEncoder().encode(ProjectPackMigration.Request(source: source, target: target)),
-                                  forKey: ProjectPackMigration.keyPrefix + key)
-        do { _ = try ProjectPackMigration.applyPending(projectURL: pkg, workingCopyKey: key) }
-        catch let error as ProductionWorkflowRecoveryMigration.MigrationError { Issue.record("Rebinding upgrade demanded a production reset: \(error)") }
-        catch {}
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
+        let home = try ProjectWorkingCopy.open(key: key, packageURL: pkg).home
+        let kept = ["media/saved.mov", ChatSessionStore.dirName + "/saved.json", Project.timelineFilename, "pipeline/bible.yaml"]
+        let saved = try fileContents(of: pkg), before = try fileContents(of: home)
 
-        try ProjectPackMigration.migrateWorkingCopy(projectURL: pkg, key: key, target: target, migrate: { _ in })
+        try ProjectPackMigration.migrateWorkingCopy(key: key, target: target, migrate: { _ in })
 
-        let home = ProjectWorkingCopy.home(key)
         #expect(ProjectPluginSettings.bindingResolution(projectURL: home) == .bound(target))
-        #expect(ProjectPluginSettings.bindingResolution(projectURL: pkg) == .bound(source))
-        let after = try keptPaths.map { try Data(contentsOf: home.appendingPathComponent($0)) }
-        #expect(after == kept)
-        #expect(!ProjectPackMigration.hasProductionData(home))
-        let recovered = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
-        #expect(recovered.recoveredUnsaved)
-        #expect(ProjectPluginSettings.bindingResolution(projectURL: recovered.home) == .bound(target))
-
-        // Production started after the rebind stays recoverable; production data without that rebind does not.
-        try FileManager.default.createDirectory(at: home.appendingPathComponent(DataRootResolver.pipelineDirname),
-                                                withIntermediateDirectories: true)
-        #expect(ProjectPackMigration.authorizesRecoveredUpgrade(projectURL: pkg, recoveryURL: home, workingCopyKey: key))
-        UserDefaults.standard.removeObject(forKey: ProjectPackMigration.rebindKeyPrefix + key)
-        #expect(!ProjectPackMigration.authorizesRecoveredUpgrade(projectURL: pkg, recoveryURL: home, workingCopyKey: key))
-    }
-
-    @Test("a Music Video project with production data still needs the reviewed reset to upgrade")
-    func startedProductionUpgradeStillNeedsReset() throws {
-        try CurrentMusicvideoFixture.load()
-        let pkg = try tempPackage()
-        let source = try musicvideoBinding(version: HostWorkflowKey.supersededMusicvideoV2Version, schema: "musicvideo/3.0.0")
-        let target = try CurrentMusicvideoFixture.binding
-        try ProjectPluginSettings.setActivePlugin(source, projectURL: pkg)
-        let key = try ProjectIdentity.key(for: pkg)
-        defer {
-            ProjectPackMigration.complete(projectURL: pkg)
-            ProjectWorkingCopy.discard(key: key)
-            try? FileManager.default.removeItem(at: pkg)
-        }
-        let opened = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
-        let planning = try Data(contentsOf: opened.home.appendingPathComponent("pipeline/bible.yaml"))
-        #expect(ProjectPackMigration.requiresProductionReset(target: target, roots: [opened.home, pkg]))
-        #expect(throws: ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired) {
-            _ = try ProjectPackMigration.prepareSchedule(projectURL: pkg, source: source, target: target, sourceRoot: opened.home)
-        }
-        #expect(throws: ProductionWorkflowRecoveryMigration.MigrationError.confirmationRequired) {
-            try ProjectPackMigration.migrateWorkingCopy(projectURL: pkg, key: key, target: target, migrate: { _ in })
-        }
-        let home = ProjectWorkingCopy.home(key)
-        #expect(ProjectPluginSettings.bindingResolution(projectURL: home) == .bound(source))
-        #expect(try Data(contentsOf: home.appendingPathComponent("pipeline/bible.yaml")) == planning)
+        #expect(try fileContents(of: pkg) == saved)
+        let after = try fileContents(of: home)
+        for path in kept { #expect(after[path] != nil && after[path] == before[path]) }
     }
 
     @Test("a rejected Continue action reports failure in the agent instead of only the media tab")
@@ -831,7 +772,7 @@ struct ProjectWorkingCopyTests {
         #expect(editor.declaredPluginName == "musicvideo")
 
         try ProjectPluginSettings.setActivePlugin(
-            "other",
+            ProjectPackBinding(id: "other", version: "1.0.0", projectSchema: "other/1.0.0"),
             projectURL: home
         )
 
@@ -880,7 +821,7 @@ struct ProjectWorkingCopyTests {
         let first = try tempPackage(pipelineName: nil)
         let second = try tempPackage(pipelineName: nil)
         try ProjectPluginSettings.setActivePlugin(
-            nil as String?,
+            nil,
             projectURL: second
         )
         let editor = EditorViewModel()

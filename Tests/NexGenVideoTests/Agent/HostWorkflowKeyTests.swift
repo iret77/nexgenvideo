@@ -46,15 +46,14 @@ struct HostWorkflowKeyTests {
         }
         #expect(HostWorkflowKey.isCurrentMusicvideoV2(version: pinned.version))
         #expect(!HostWorkflowKey.isCurrentMusicvideoV2(version: superseded.version))
-        #expect(ProductionWorkflowRecoveryMigration.isProductionTarget(pinned))
+        #expect(ProjectPackMigration.usesProductionContract(pinned))
         #expect(ProjectPackMigration.compatibleUpgradeKind(source: pinned, target: live,
             targetMigratesFrom: [], hasRuntimeMigration: false) == nil)
         #expect(ProjectPackMigration.compatibleUpgradeKind(source: superseded, target: live,
-            targetMigratesFrom: [], hasRuntimeMigration: false) == .bindingOnly)
-        #expect(ProductionWorkflowRecoveryMigration.carriesApprovedPlanning(source: .pack(superseded), target: .pack(live)))
+            targetMigratesFrom: [], hasRuntimeMigration: false) == nil)
         #expect(PluginUpdateCenter.projectAttention(global: .restartRequired, target: live, current: pinned) == nil)
         #expect(PluginUpdateCenter.projectAttention(global: .updateAvailable, target: live, current: pinned) == nil)
-        #expect(PluginUpdateCenter.projectAttention(global: .restartRequired, target: live, current: superseded) == .restartRequired)
+        #expect(PluginUpdateCenter.projectAttention(global: .restartRequired, target: live, current: superseded) == nil)
     }
 
     /// A later pack whose manifest declares engine contract 13 runs the current V2 workflow without a host version list.
@@ -70,7 +69,7 @@ struct HostWorkflowKeyTests {
                     contractID: "musicvideo.pipeline.v2", engine: engine))
             }
         }
-        #expect(ProductionWorkflowRecoveryMigration.isProductionTarget(later))
+        #expect(ProjectPackMigration.usesProductionContract(later))
         #expect(ProjectPackMigration.compatibleUpgradeKind(source: live, target: later,
             targetMigratesFrom: [], hasRuntimeMigration: false) == nil)
         #expect(HostWorkflowKey.musicvideoV2EngineContract(version: "0.6.0") == 12)

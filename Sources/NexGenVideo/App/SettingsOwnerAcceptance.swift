@@ -5,7 +5,6 @@ import SwiftUI
 
 @MainActor
 enum SettingsOwnerAcceptance {
-    private static let recoveryDefaultsSuiteName = "native-pack-recovery.settings"
     static var isRequested: Bool { ProcessInfo.processInfo.environment["NGV_SETTINGS_OWNER_ACCEPTANCE"] == "1" }
 
     struct PackFixture: Decodable {
@@ -391,33 +390,6 @@ enum SettingsOwnerAcceptance {
             modelDiscovery: .init(isRefreshing: { local.catalogRefreshing }, refresh: {
                 local.catalogRefreshRequests += 1; local.catalogRefreshing = true
             }))
-    }
-
-    static func packRecoveryServices(directory: URL, pack: PackFixture, isolatedHome: URL) async throws -> (services: SettingsServices, projectURL: URL) {
-        try requireIsolatedPacks(isolatedHome)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard let defaults = UserDefaults(suiteName: recoveryDefaultsSuiteName) else {
-            throw GateBlocked("The isolated pack Settings store could not be opened.")
-        }
-        let local = LocalState(defaults: defaults, directory: directory)
-        let preferences = ModelPreferences(defaults: defaults)
-        let catalog = ModelCatalog(preferences: preferences)
-        let research = ModelCapabilityResearchController(store: .init(fileURL: directory.appendingPathComponent("unused-research.json")),
-            locateExecutable: { nil }, catalog: catalog)
-        let original = try await services(local: local, catalog: catalog, preferences: preferences,
-            research: research, pack: pack, isolatedHome: isolatedHome)
-        let projectURL = try requireOne(original.pluginActions.projectEntries()).url
-        ProjectRegistry.shared.register(projectURL)
-        let live = SettingsServices(defaults: original.defaults, catalog: original.catalog, preferences: original.preferences,
-            research: original.research, providers: original.providers, agent: original.agent,
-            externalMCP: original.externalMCP, storage: original.storage, plugins: original.plugins,
-            pluginActions: .live, providerActivation: original.providerActivation, general: original.general,
-            modelDiscovery: original.modelDiscovery)
-        return (live, projectURL)
-    }
-
-    static func clearPackRecoverySettings() {
-        UserDefaults.standard.removePersistentDomain(forName: recoveryDefaultsSuiteName)
     }
 
     static func requireIsolatedPacks(_ home: URL) throws {

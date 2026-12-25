@@ -4,7 +4,6 @@ Status: implementation in progress; no RC acceptance or new DMG.
 
 The source candidate is version 0.8.0 with Music Video 0.7.0. This is a version
 alignment for the pending batch, not a published release or acceptance result.
-The matrix retains Music Video 0.5.8 Recovery at 100%, 125% and 150%.
 It covers 121 execution combinations and 121 functional groups, all Pending.
 The native review-child owner fixture is prepared to produce, once executed,
 separate API and CLI-protocol evidence for prepare, cancellation, explicit resume

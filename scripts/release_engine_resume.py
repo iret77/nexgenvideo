@@ -87,7 +87,7 @@ PATHS = ORIGINAL_PATHS | {
     ".github/workflows/external-gui-acceptance.yml", ".github/workflows/settings-owner-acceptance.yml",
     "scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift",
     "scripts/external-gui/acceptance.py", "scripts/external-gui/transport.py",
-    "scripts/external-gui/transport_fixture.py", "scripts/pack_recovery_owner_acceptance.py",
+    "scripts/external-gui/transport_fixture.py",
     "scripts/release_acceptance_identity.py", "scripts/retained_release_runtime.py",
     "scripts/settings_owner_acceptance.py", "scripts/test_ci_workflow.py",
     "scripts/test_external_gui_test_bundle.py", "scripts/test_external_transport.py",

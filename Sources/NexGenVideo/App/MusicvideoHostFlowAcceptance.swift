@@ -86,24 +86,6 @@ final class MusicvideoHostFlowAcceptance {
         }
     }
 
-    static func openExisting(projectURL: URL, evidenceURL: URL) async throws -> MusicvideoHostFlowAcceptance {
-        try FileManager.default.createDirectory(at: evidenceURL, withIntermediateDirectories: true)
-        let runtime = RecordingRuntime(backend: .claudeCode)
-        let document = try await VideoProject.load(from: projectURL, agentService: makeService(runtime))
-        NSDocumentController.shared.addDocument(document)
-        MusicvideoNativeAcceptance.register(editor: document.editorViewModel, runtime: runtime)
-        let flow = MusicvideoHostFlowAcceptance(document: document, projectURL: projectURL, runtime: runtime, evidenceURL: evidenceURL)
-        do {
-            try await flow.presentDocument("reopened Music Video document is ready for input")
-        } catch {
-            // The caller owns this project and its evidence, so only the session closes.
-            flow.service.cancel()
-            flow.document.close()
-            throw error
-        }
-        return flow
-    }
-
     private func presentDocument(_ step: String) async throws {
         if document.windowControllers.isEmpty { document.makeWindowControllers() }
         document.showWindows()

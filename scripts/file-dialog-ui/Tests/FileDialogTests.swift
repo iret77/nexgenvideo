@@ -158,11 +158,6 @@ final class FileDialogTests: XCTestCase {
                     .open(render.appendingPathComponent("Foreground.png")), .open(render.appendingPathComponent("Background.png"))]
         case "settings":
             return [.cancel, .directory(base.appendingPathComponent("settings-owner-\(scale)"))]
-        case "packrecovery-start":
-            return [.open(base.appendingPathComponent("Retained original song.wav"))]
-        case "packrecovery-finish":
-            // Activation only: the resumed stable journey opens no file panel.
-            return []
         case "bpy", "bpy-storage-isolation":
             var steps: [Step] = []
             let movie = Step.open(base.appendingPathComponent("complete-shot/clay.mov"))

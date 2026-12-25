@@ -548,7 +548,7 @@ extension ToolExecutor {
         case .initProject:
             // A production is started in the app, which creates its pipeline in one transaction; scaffolding here would bypass it.
             let declaration = try mutationPackDeclaration(editor, projectURL: initProjectHome(editor, args))
-            guard declaration.productionContract != nil else { return nil }
+            guard declaration.packName == nil else { return nil }
             return "Production is started in the app with Start Production; init_project sets up only format-pack projects."
         case .recordRender:
             // Production V2 records only Frames and final Render; the older render record would write outside its contract.

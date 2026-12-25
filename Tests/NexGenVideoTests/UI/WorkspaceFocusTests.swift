@@ -232,31 +232,6 @@ struct WorkspaceFocusTests {
         #expect(editor.isInspectorPresented)
     }
 
-    @Test func storyboardRefreshKeepsActivityUntilTheUserInspectsAShot() throws {
-        let restoreDefaults = preservePanelDefaults()
-        defer { restoreDefaults() }
-        let editor = EditorViewModel()
-        editor.cockpitTab = .storyboard
-        editor.productionSelectedPhase = "storyboard"
-        let first = try Step(id: "verse1.01", function: .story, subject: "The singer leaves.", camera: "Wide")
-        let refreshed = try Step(id: "verse1.01", function: .story, subject: "The singer returns.", camera: "Close")
-        let firstSection = try Section(id: "verse1", steps: [first])
-        let refreshedSection = try Section(id: "verse1", steps: [refreshed])
-        editor.inspectStoryboardShot(first, section: firstSection)
-        editor.inspectorPanelVisible = false
-        editor.showsAgentActivity = true
-        editor.maximizedPanel = .project
-        editor.updateStoryboardSelection(refreshed, section: refreshedSection)
-        #expect(editor.storyboardSelection?.step.subject == "The singer returns.")
-        #expect(editor.showsAgentActivity)
-        #expect(!editor.inspectorPanelVisible)
-        #expect(editor.maximizedPanel == .project)
-        editor.inspectStoryboardShot(refreshed, section: refreshedSection)
-        #expect(!editor.showsAgentActivity)
-        #expect(editor.isInspectorPresented)
-        #expect(editor.storyboardSelection?.step.camera == "Close")
-    }
-
     @Test func briefChoicesUseReadableLabels() {
         let raw = ["live_action_realistic", "artist_only", "full_song", "with_overlap"]
         #expect(raw.map(BriefPresentation.choice) == ["Realistic live action", "Artist Only", "Full Song", "Before and after every shot"])

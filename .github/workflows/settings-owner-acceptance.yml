@@ -14,7 +14,7 @@ on:
       acceptance_scope:
         description: Native cases to verify or resume independently
         type: choice
-        options: [all, settings, settings100, settings125, settings150, packrecovery, packrecovery100, packrecovery125, packrecovery150]
+        options: [all, settings100, settings125, settings150]
         default: all
       release_binding:
         description: Explicit final-DMG binding supplied by the CI Batch preflight
@@ -114,27 +114,22 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os
-          cases = [dict(id="settings100", scale=1, family="settings"),
-                   dict(id="settings125", scale=1.25, family="settings"),
-                   dict(id="settings150", scale=1.5, family="settings"),
-                   dict(id="packrecovery100", scale=1, family="packrecovery"),
-                   dict(id="packrecovery125", scale=1.25, family="packrecovery"),
-                   dict(id="packrecovery150", scale=1.5, family="packrecovery")]
+          cases = [dict(id="settings100", scale=1),
+                   dict(id="settings125", scale=1.25),
+                   dict(id="settings150", scale=1.5)]
           # Minutes: the inner native limit plus teardown, setup and the restore. The restore fetches the 1.68 GB runtime and
           # the 1.94 GB bpy corresponding source; it took up to 1200 s on macrunner (Build 173), so its limit only catches a hang.
-          native_minutes = dict(settings=8, packrecovery=8)
-          restore_minutes, setup_minutes = 45, 8
+          native_minutes, restore_minutes, setup_minutes = 8, 45, 8
           for case in cases:
               case["baseline_profile"] = "stable-compatible"
               case["baseline_version"] = "0.5.8"
-              case["native_minutes"] = native_minutes[case["family"]]
+              case["native_minutes"] = native_minutes
               case["restore_minutes"] = restore_minutes
-              case["timeout_minutes"] = restore_minutes + setup_minutes + native_minutes[case["family"]]
+              case["timeout_minutes"] = restore_minutes + setup_minutes + native_minutes
           scope = os.environ["NGV_ACCEPTANCE_SCOPE"]
-          if scope not in {"all", "settings", "packrecovery", *(case["id"] for case in cases)}:
-              raise SystemExit("Unknown native Settings/Recovery acceptance scope")
-          selected = [case for case in cases if scope == "all" or case["id"] == scope
-                      or scope == case["family"]]
+          if scope not in {"all", *(case["id"] for case in cases)}:
+              raise SystemExit("Unknown native Settings acceptance scope")
+          selected = [case for case in cases if scope in {"all", case["id"]}]
           with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
               stream.write("matrix=" + json.dumps(dict(include=selected)) + "\n")
           PY
@@ -205,7 +200,6 @@ jobs:
           python3 scripts/release_acceptance_identity.py restore --identity "$RUNNER_TEMP/settings-release-input" \
             --identity-sha256 "$NGV_IDENTITY_SHA" --output "$RUNNER_TEMP/settings-runtime"
       - name: Restore the app producer’s file dialog XCTest
-        if: matrix.family == 'settings' || matrix.family == 'packrecovery'
         uses: ./.github/actions/file-dialog-products
         env:
           PACKAGING_PRODUCER_SOURCE: ${{ inputs.release_binding != '' && fromJSON(inputs.release_binding).packaging.producerSourceSHA || '' }}
@@ -228,7 +222,6 @@ jobs:
             --baseline-profile "$NGV_BASELINE_PROFILE" --baseline-version "$NGV_BASELINE_VERSION" \
             --output "$RUNNER_TEMP/settings-packs" --github-output "$GITHUB_OUTPUT"
       - name: Exercise Settings controls and exact pack update/removal
-        if: matrix.family == 'settings'
         timeout-minutes: ${{ matrix.native_minutes }}
         env:
           NGV_BASELINE_PACK: ${{ steps.packs.outputs.baseline }}
@@ -245,27 +238,6 @@ jobs:
             --executable "$RUNNER_TEMP/settings-runtime/NexGenVideo.app/Contents/MacOS/NexGenVideo" \
             --output "$RUNNER_TEMP/settings-evidence" --baseline-pack-zip "$NGV_BASELINE_PACK" \
             --target-pack-zip "$NGV_TARGET_PACK" --scale "$NGV_SCALE" \
-            --target-pack-root "$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" "${identity[@]}"
-      - name: Exercise genuine native upgrade and Recovery restart
-        if: matrix.family == 'packrecovery'
-        timeout-minutes: ${{ matrix.native_minutes }}
-        env:
-          NGV_SCALE: ${{ matrix.scale }}
-          NGV_BASELINE_PACK: ${{ steps.packs.outputs.baseline }}
-          NGV_TARGET_PACK: ${{ steps.packs.outputs.target }}
-          NGV_RECOVERY_SCENARIO: ${{ matrix.baseline_profile }}
-          NGV_RELEASE_BINDING: ${{ inputs.release_binding }}
-        run: |
-          identity=()
-          if [ -n "$NGV_RELEASE_BINDING" ]; then
-            test -f "$RUNNER_TEMP/settings-runtime/acceptance-input.json"
-            identity+=(--runtime-identity "$RUNNER_TEMP/settings-runtime/acceptance-input.json")
-          fi
-          python3 scripts/pack_recovery_owner_acceptance.py \
-            --executable "$RUNNER_TEMP/settings-runtime/NexGenVideo.app/Contents/MacOS/NexGenVideo" \
-            --output "$RUNNER_TEMP/settings-evidence" --baseline-pack-zip "$NGV_BASELINE_PACK" \
-            --target-pack-zip "$NGV_TARGET_PACK" --scale "$NGV_SCALE" \
-            --scenario "$NGV_RECOVERY_SCENARIO" --pack-pair "$RUNNER_TEMP/settings-packs/pack-pair.json" \
             --target-pack-root "$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" "${identity[@]}"
       - uses: actions/upload-artifact@v4
         if: always()

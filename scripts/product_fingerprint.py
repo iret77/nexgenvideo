@@ -26,11 +26,10 @@ BUNDLING_FILES = (
 BUNDLING_ENTRY_POINTS = ('scripts/bundle.sh', 'scripts/assemble_ngvpack.sh', 'scripts/stage_bpy_runtime.sh')
 DRIVER_PATTERN = 'Sources/NexGenVideo/App/*Acceptance*'
 # Acceptance drivers that product code reaches outside an acceptance environment switch: the switches
-# and probe hooks themselves, the pack-migration cancel record and the gate writer's diagnostics.
+# and probe hooks themselves and the gate writer's diagnostics.
 PRODUCT_DRIVERS = frozenset({
     'Sources/NexGenVideo/App/GenericNLEAcceptance.swift',
     'Sources/NexGenVideo/App/MusicvideoHostFlowAcceptance.swift',
-    'Sources/NexGenVideo/App/ProductionPackRecoveryAcceptance.swift',
     'Sources/NexGenVideo/App/ProductionPlanningDiagnosticAcceptance.swift',
     'Sources/NexGenVideo/App/SettingsOwnerAcceptance.swift',
     'Sources/NexGenVideo/App/SmartSearchOwnerAcceptance.swift',

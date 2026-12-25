@@ -1937,8 +1937,7 @@ final class ProductionVisualSourcesDriver {
         // The owner films run as sections, each with its own scenario "<case>.<section>".
         let section = ["corefilmreview.", "filmreview.", "performance."].contains { scenario?.hasPrefix($0) == true }
         guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "analysis", "appnle",
-               "frames", "genericnle", "hoststates", "performanceroles", "settings",
-               "packrecovery-start"].contains(scenario ?? "") || section else {
+               "frames", "genericnle", "hoststates", "performanceroles", "settings"].contains(scenario ?? "") || section else {
             throw GateBlocked("Unknown native dialog test case.")
         }
         let root = URL(fileURLWithPath: directory, isDirectory: true)

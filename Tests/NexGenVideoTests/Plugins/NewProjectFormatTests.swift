@@ -12,7 +12,7 @@ struct NewProjectFormatTests {
     ) -> PluginCatalog.Entry {
         PluginCatalog.Entry(
             id: id, displayName: "Catalog \(id)", tagline: "Workflow", version: version,
-            minAppVersion: minimum, engineContract: contract,
+            projectSchema: "\(id)/1.0.0", minAppVersion: minimum, engineContract: contract,
             url: URL(string: "https://example.com/\(id)-\(version).zip")!, sha256: "abc"
         )
     }
@@ -58,6 +58,7 @@ struct NewProjectFormatTests {
         defer { try? FileManager.default.removeItem(at: bundle) }
         let plist: [String: Any] = [
             PluginBundleInfo.Key.id: id, PluginBundleInfo.Key.version: "0.6.0",
+            PluginBundleInfo.Key.projectSchema: "\(id)/1.0.0",
             PluginBundleInfo.Key.minAppVersion: "1.8.0", PluginBundleInfo.Key.engineContract: EngineContract.current,
             PluginBundleInfo.Key.principalClass: "StalePackEntry"
         ]
