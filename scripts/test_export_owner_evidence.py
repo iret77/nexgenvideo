@@ -121,10 +121,6 @@ class FilmDeliveryEvidenceTests(unittest.TestCase):
                 self.assertFalse(film_delivery_evidence(self.root, self.delivery))
                 finished_path.write_text(finished)
         self.assertTrue(film_delivery_evidence(self.root, self.delivery))
-        with self.subTest('legacy review digest present'):
-            attempt_path.write_text(json.dumps({**json.loads(attempt), 'sequence_review_sha256': hashlib.sha256(review).hexdigest()}))
-            self.assertFalse(film_delivery_evidence(self.root, self.delivery))
-            attempt_path.write_text(attempt)
         with self.subTest('attempt timeline differs from finish evidence'):
             attempt_path.write_text(json.dumps({**json.loads(attempt), 'finished_timeline_sha256': 'a' * 64}))
             self.assertFalse(film_delivery_evidence(self.root, self.delivery))

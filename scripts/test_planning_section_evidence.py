@@ -30,21 +30,6 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
                 self.completed()]
 
     def rows(self, section):
-        if section == "legacylocation":
-            mappings = []
-            for location, count in [("main_street", 9), ("sheriff_office", 9), ("desert_cliff", 8)]:
-                settings = [f"{location}_angle_{number}" for number in range(1, count + 1)]
-                mappings.append({"location": location, "settings": settings,
-                    "recognizedText": "Storyboard settings " + " ".join(settings),
-                    "frame": {"x": 270, "y": 100, "width": 340, "height": 200}})
-            return [{"event": "legacy-location-mapping", "scale": 1.5,
-                "viewport": {"x": 0, "y": 0, "width": 960, "height": 640}, "writer": "write_bible",
-                "nativeApproval": "pipeline.overview.approve.bible", "renderedMappings": mappings,
-                "storyboardSHA256Before": "2" * 64, "storyboardSHA256After": "2" * 64,
-                "storyboardApprovalUnchanged": True, "bothSideColumnsOpen": True, "nextPhase": "shotlist",
-                "legacyPackGateExercised": False,
-                "screenshots": [self.image(f"scale-150-legacy-locations-{location}.png")
-                    for location in ("main_street", "sheriff_office", "desert_cliff")]}, self.completed()]
         if section == "documents":
             from test_artifact_document_evidence import fixture
             directory = "scale-150-artifact-document"
@@ -84,23 +69,6 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
 
     def test_the_registered_sections_are_the_judged_ones(self):
         self.assertEqual(REGISTERED["planning"], SECTIONS)
-
-    def test_legacy_location_requires_rendered_mapping_and_unchanged_approved_board(self):
-        change = self.change
-        self.assert_defects("legacylocation", {
-            "mapping receipt missing": lambda changed: changed.pop(0),
-            "mapping label not rendered": change("renderedMappings", []),
-            "last setting not rendered": lambda changed: changed[0]["renderedMappings"][2].__setitem__(
-                "recognizedText", "Storyboard settings desert_cliff_angle_1"),
-            "mapping did not retain all 26 settings": lambda changed: changed[0]["renderedMappings"][1]["settings"].pop(),
-            "approved bytes changed": change("storyboardSHA256After", "3" * 64),
-            "approval rewound": change("storyboardApprovalUnchanged", False),
-            "References did not advance": change("nextPhase", "bible"),
-            "minimum viewport not used": change("viewport", {"width": 1380, "height": 950}),
-            "side column hidden": change("bothSideColumnsOpen", False),
-            "unperformed old pack load claimed": change("legacyPackGateExercised", True),
-            "screenshot missing": lambda changed: changed[0]["screenshots"].pop(),
-        })
 
     def test_documents_require_the_validated_artifact_document(self):
         self.assert_defects("documents", {
@@ -151,7 +119,6 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
         for other in ("storyboard", "board", "documents"):
             with self.subTest(other=other):
                 self.assertFalse(validate_section("planning", other, script, self.root, 1.5)[0])
-        self.assertFalse(validate_section("planning", "script", self.rows("legacylocation"), self.root, 1.5)[0])
         failed = self.rows("script") + [{"event": "failed", "scale": 1.5, "reason": "broken on purpose"}]
         self.assertFalse(validate_section("planning", "script", failed, self.root, 1.5)[0])
         self.assertFalse(validate_section("planning", "unknown", script, self.root, 1.5)[0])

@@ -50,7 +50,7 @@ class SectionSelectionTests(unittest.TestCase):
         self.assertNotIn('corefilmreview-100', expected)
         self.assertNotIn('planning-100', expected)
         self.assertEqual([name for name in expected if name.startswith('planning.')],
-                         [f'planning.{name}-100' for name in ('legacylocation', 'documents', 'script', 'storyboard', 'board')])
+                         [f'planning.{name}-100' for name in ('documents', 'script', 'storyboard', 'board')])
         self.assertTrue({f'corefilmreview.{name}-100' for name in CORE} <= set(expected))
         self.assertEqual(gate.required_sections(acceptance), expected)
 

@@ -9,7 +9,7 @@ enum PhaseArtifactReadState: Sendable, Equatable {
         return nil
     }
 
-    static func read(phase: String, dataRoot: URL, workflow: HostWorkflowKey?, contract: ResolvedPhaseContract?) -> Self {
+    static func read(phase: String, dataRoot: URL) -> Self {
         do {
             let paths: [String]
             switch phase {
@@ -22,18 +22,16 @@ enum PhaseArtifactReadState: Sendable, Equatable {
             case "treatment":
                 paths = [PipelineLayout.treatmentCurrentFile] + (try TreatmentStore.checkedVersions(dataRoot: dataRoot)).suffix(1).map(PipelineLayout.treatmentVersionFile)
             case "script": paths = [ScriptV1.currentPath]
-            case "storyboard": paths = [workflow?.isProductionV2 == true ? StoryboardV2.currentPath : PipelineLayout.storyboardCurrentFile]
+            case "storyboard": paths = [StoryboardV2.currentPath]
             case "shot_planning": paths = [ShotPlanningDraftV1.currentPath]
             case "bible": paths = [PipelineLayout.bibleFile]
             case "shotlist":
-                paths = try versionPaths(directory: PipelineLayout.shotlistDir, suffix: workflow?.isProductionV2 == true ? ".v5.yaml" : ".yaml", dataRoot: dataRoot)
+                paths = try versionPaths(directory: PipelineLayout.shotlistDir, suffix: ".v5.yaml", dataRoot: dataRoot)
             case "sanity": paths = [PipelineLayout.sanityReportFile]
             case "frames": paths = [PipelineLayout.framesManifestFile]
             case "render_review": paths = [RenderReviewV1.currentPath]
             case "render": paths = [PipelineLayout.renderManifestFile(phase: "final")]
-            default:
-                guard let contract, let path = GenericPhaseExtensionWriter.artifactRelativePath(contract: contract, phase: phase) else { return .unknown }
-                paths = [path]
+            default: return .unknown
             }
             var found = false
             for path in paths {
@@ -48,13 +46,13 @@ enum PhaseArtifactReadState: Sendable, Equatable {
                 } else {
                     _ = try YAMLCoding.canonical(String(contentsOf: url, encoding: .utf8))
                 }
-                try checkDecoding(phase: phase, bytes: bytes, url: url, productionV2: workflow?.isProductionV2 == true)
+                try checkDecoding(phase: phase, bytes: bytes, url: url)
             }
             return found ? .readable : .missing
         } catch { return .unreadable(error.localizedDescription) }
     }
 
-    private static func checkDecoding(phase: String, bytes: Data, url: URL, productionV2: Bool) throws {
+    private static func checkDecoding(phase: String, bytes: Data, url: URL) throws {
         func decode<T: Decodable>(_ type: T.Type) throws {
             if url.pathExtension == "json" { _ = try JSONDecoder().decode(type, from: bytes) }
             else { _ = try YAMLCoding.decode(type, from: String(contentsOf: url, encoding: .utf8)) }
@@ -65,9 +63,9 @@ enum PhaseArtifactReadState: Sendable, Equatable {
             case "production_design": try decode(ProductionDesign.self)
             case "bible": try decode(Bible.self)
             case "script": try decode(ScriptV1.self)
-            case "storyboard" where productionV2: try decode(StoryboardV2.self)
+            case "storyboard": try decode(StoryboardV2.self)
             case "shot_planning": try decode(ShotPlanningDraftV1.self)
-            case "shotlist" where productionV2: try decode(ProductionPlanProjectionV1.self)
+            case "shotlist": try decode(ProductionPlanProjectionV1.self)
             case "render_review": try decode(RenderReviewV1.self)
             default: break
             }
