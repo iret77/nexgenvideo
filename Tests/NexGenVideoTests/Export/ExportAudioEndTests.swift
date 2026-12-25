@@ -110,6 +110,44 @@ struct ExportAudioEndTests {
         high.remove()
     }
 
+    struct SongRange: CustomTestStringConvertible, Sendable {
+        let rate: Int
+        /// Film frames a second; at 48 fps a 44.1 or 88.2 kHz song's frames fall between its samples.
+        let fps: Int
+        var testDescription: String { "\(rate) Hz at \(fps) fps" }
+    }
+
+    nonisolated static let ranges: [SongRange] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000].flatMap { rate in
+        [30, 48].map { SongRange(rate: rate, fps: $0) }
+    }
+
+    /// A song range prepared for the cut has the range's length and keeps its sound in place, whatever the song's rate.
+    @Test(arguments: ranges)
+    func aPreparedSongRangeKeepsItsLengthAndPlace(_ value: SongRange) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("audio-range-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let song = try Self.pulses(directory.appendingPathComponent("song.wav"), rate: value.rate, seconds: 4, at: 2, amplitudes: [0.5])
+        // The clock the cut uses: every film frame and every sample of the song on a whole tick. From frame 31 for 77 frames.
+        var (a, b) = (value.rate, value.fps)
+        while b != 0 { (a, b) = (b, a % b) }
+        let ticks = value.rate / a * value.fps
+        let start = CMTime(value: CMTimeValue(31 * ticks / value.fps), timescale: CMTimeScale(ticks))
+        let duration = CMTime(value: CMTimeValue(77 * ticks / value.fps), timescale: CMTimeScale(ticks))
+        let output = directory.appendingPathComponent("range.m4a")
+        let measured = try await PipelineProductionInputMedia.exportRange(source: song, range: CMTimeRange(start: start, duration: duration),
+            modality: .audio, to: output)
+        let sample = 1 / Double(min(value.rate, ExportAudioRates.maximumRate))
+        #expect(abs(measured.seconds - duration.seconds) <= sample)
+        let file = try AVAudioFile(forReading: output)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        let samples = try #require(buffer.floatChannelData?[0])
+        let peak = (0..<Int(buffer.frameLength)).max { abs(samples[$0]) < abs(samples[$1]) } ?? -1
+        let expected = (2 - start.seconds) * file.processingFormat.sampleRate
+        #expect(abs(Double(peak) - expected) <= 2, "the pulse is at sample \(peak) instead of \(expected)")
+    }
+
     struct Placement: CustomTestStringConvertible, Sendable {
         enum Kind: String, Sendable { case wav, stereoM4A, movStartingAtOneSecond, surround, trimmed, speed }
         let kind: Kind

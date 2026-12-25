@@ -117,6 +117,21 @@ enum ExportAudioRates {
         }
     }
 
+    /// The sound of `range` in a file of its own at `maximumRate` when `url` has one sound above that rate, otherwise false.
+    /// Apple's M4A export writes no higher rate and drops the last samples of a source it has to resample; from this copy it
+    /// keeps the range's exact length.
+    nonisolated static func writableCopy(of url: URL, range: CMTimeRange, into copy: URL) async throws -> Bool {
+        let tracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio)
+        guard tracks.count == 1, let format = try await tracks[0].load(.formatDescriptions).first,
+              let rate = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mSampleRate,
+              rate.isFinite, rate.rounded() == rate, rate > Double(maximumRate) else { return false }
+        let clock = CMTimeScale(rate)
+        let start = CMTimeConvertScale(range.start, timescale: clock, method: .roundHalfAwayFromZero).value
+        let count = CMTimeConvertScale(range.duration, timescale: clock, method: .roundHalfAwayFromZero).value
+        try await convert(url, from: start, to: start + count, rate: Int(rate), target: maximumRate, into: copy, isCancelled: { false })
+        return true
+    }
+
     private nonisolated static func checkCancellation(_ isCancelled: @Sendable () -> Bool) throws {
         if isCancelled() { throw CancellationError() }
         try Task.checkCancellation()
@@ -146,7 +161,8 @@ enum ExportAudioRates {
         let output = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(target), interleaved: false, channelLayout: layout)
         guard let converter = AVAudioConverter(from: input, to: output) else { throw failure("its sound cannot be converted") }
         let file = try AVAudioFile(forWriting: copy, settings: output.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-        let expected = (end - start) * Int64(target) / Int64(rate)
+        // The nearest whole sample, so the copy is never more than half a sample off its range.
+        let expected = ((end - start) * Int64(target) + Int64(rate) / 2) / Int64(rate)
         var written: Int64 = 0
         while written < expected {
             try checkCancellation(isCancelled)

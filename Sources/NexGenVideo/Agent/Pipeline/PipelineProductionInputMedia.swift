@@ -227,9 +227,19 @@ enum PipelineProductionInputMedia {
             try Task.checkCancellation()
             if CMTimeCompare(range.start, actual.start) >= 0 && CMTimeCompare(range.end, actual.end) <= 0 { containsRange = true }
         }
-        guard containsRange, let session = AVAssetExportSession(asset: asset, presetName: modality == .video
+        guard containsRange else { throw changed() }
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("ngv-input-rate-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: copies) }
+        let copy = copies.appendingPathComponent("range.caf")
+        var copied = false
+        if modality == .audio {
+            try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
+            copied = try await ExportAudioRates.writableCopy(of: source, range: range, into: copy)
+            try Task.checkCancellation()
+        }
+        guard let session = AVAssetExportSession(asset: copied ? AVURLAsset(url: copy) : asset, presetName: modality == .video
             ? AVAssetExportPresetHighestQuality : AVAssetExportPresetAppleM4A) else { throw changed() }
-        session.timeRange = range
+        if !copied { session.timeRange = range }
         let cancellation = ExportCancellation(session)
         try await withTaskCancellationHandler {
             try await session.export(to: staged, as: modality == .video ? .mov : .m4a)
@@ -237,9 +247,7 @@ enum PipelineProductionInputMedia {
         try Task.checkCancellation()
         let output = AVURLAsset(url: staged)
         let measured = try await output.load(.duration)
-        let tolerance = CMTime(value: 1, timescale: range.duration.timescale)
-        guard measured.isNumeric, measured.value > 0,
-              CMTimeCompare(CMTimeAbsoluteValue(CMTimeSubtract(measured, range.duration)), tolerance) <= 0,
+        guard measured.isNumeric, measured.value > 0, matches(measured, range.duration, modality: modality),
               !(try await output.loadTracks(withMediaType: type)).isEmpty else { throw changed() }
         if modality == .video { _ = try await AVAssetImageGenerator(asset: output).image(at: .zero) }
         return measured
@@ -267,8 +275,15 @@ enum PipelineProductionInputMedia {
         try selection.timebase.validate()
         let measured = CMTime(value: value.durationValue, timescale: value.durationTimescale)
         let expected = CMTime(value: selection.durationTicks, timescale: Int32(selection.timebase.ticksPerSecond))
-        guard CMTimeCompare(CMTimeAbsoluteValue(CMTimeSubtract(measured, expected)),
-            CMTime(value: 1, timescale: Int32(selection.timebase.ticksPerSecond))) <= 0 else { throw changed() }
+        guard matches(measured, expected, modality: selection.modality) else { throw changed() }
+    }
+
+    /// Within one tick of the range's clock, or one sample of the written sound where that is longer: a sound ends on a sample.
+    nonisolated private static func matches(_ measured: CMTime, _ expected: CMTime, modality: AssetPhysicalModalityV1) -> Bool {
+        var tolerance = CMTime(value: 1, timescale: expected.timescale)
+        // No M4A is written below 8 kHz, so no recorded clock can widen the check further.
+        if modality == .audio { tolerance = CMTimeMaximum(tolerance, CMTime(value: 1, timescale: max(8_000, measured.timescale))) }
+        return CMTimeCompare(CMTimeAbsoluteValue(CMTimeSubtract(measured, expected)), tolerance) <= 0
     }
 
     nonisolated private static func changed() -> GateBlocked { GateBlocked("The exact selected source range could not be prepared. Inspect the current source and its actual duration.") }
