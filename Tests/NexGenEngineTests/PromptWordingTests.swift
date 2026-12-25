@@ -22,7 +22,7 @@ struct PromptWordingTests {
         let url = try #require(Bundle.module.url(forResource: "verdicts", withExtension: "json",
                                                  subdirectory: "Fixtures/finished-prompt-check"))
         let cases = try JSONDecoder().decode(Verdicts.self, from: Data(contentsOf: url)).cases
-        #expect(cases.count == 116)
+        #expect(cases.count == 122)
         for value in cases {
             let checks = value.medium == "image" ? PromptLinter.WordingCheck.allCases : PromptLinter.WordingCheck.always
             let found = PromptLinter.lintWording(value.prompt, checks: checks)

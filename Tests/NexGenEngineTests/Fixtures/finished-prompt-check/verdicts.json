@@ -710,6 +710,46 @@
       "medium": "image",
       "prompt": "An empty rehearsal room with a piano beside the window, late sun, dust in the air.",
       "code": null
+    },
+    {
+      "id": "mirror-glass-described-later",
+      "medium": "image",
+      "prompt": "A tall hall mirror with a carved wooden frame, seen straight from the front. The mirror glass reflects only a plain, empty, softly lit wall.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "mirror-only-object",
+      "medium": "image",
+      "prompt": "The camera faces the mirror straight on. The mirror glass is clean and shows only a soft reflection of a pale wall. The mirror is the only object.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "canvas-described-as-picture",
+      "medium": "image",
+      "prompt": "One finished painting, a flat rectangular canvas, seen from the front. The painted picture shows a single fox looking out at the sea.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "picture-of-something-else",
+      "medium": "image",
+      "prompt": "The fox is shown from the front, soft light. A poster hangs on the brick wall.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "canvas-described-as-painting",
+      "medium": "image",
+      "prompt": "One rectangular canvas, seen from the front. The finished painting shows a single fox looking out at the sea.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "poster-beside-described-painting",
+      "medium": "image",
+      "prompt": "A poster hangs on the brick wall. The large painting shows a fox at the sea.",
+      "code": "UNSTATED_PICTURE"
     }
   ]
 }
