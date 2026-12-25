@@ -56,8 +56,8 @@ enum PipelineProductionCutHandles {
             let sourceIn = Int64((order.pre * Double(timebase.ticksPerSecond)).rounded())
             let covered = planned.durationTicks + Int64((min(CutHandles.handleSeconds, order.post) * Double(timebase.ticksPerSecond)).rounded(.down))
             if let given {
-                let offered = lengths.first { Int64($0) * timebase.ticksPerSecond == given }
-                guard let offered, input.sourceInTicks >= sourceIn, input.sourceInTicks <= given, given - input.sourceInTicks >= covered else {
+                guard let offered = lengths.first(where: { Int64($0) * timebase.ticksPerSecond == given }),
+                      input.sourceInTicks >= sourceIn, input.sourceInTicks <= given, given - input.sourceInTicks >= covered else {
                     refused.append("Shot \(id) needs a length the selected model offers, with the extra footage the Brief asks for: order \(order.seconds) s "
                         + "(nativeDurationTicks \(native)) and start the visible part at \(seconds(order.pre)) s (sourceInTicks \(sourceIn)). "
                         + "Without nativeDurationTicks and generation_requirement.duration the host sets both.")

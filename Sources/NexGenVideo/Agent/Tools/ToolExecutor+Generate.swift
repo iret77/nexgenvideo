@@ -1590,7 +1590,7 @@ extension ToolExecutor {
         }
 
         let model = modelIn
-        let planned = productionRouting?.selection.requirement.duration?.preferredSeconds.flatMap(Int.init(exactly:))
+        let planned = productionRouting?.selection.requirement.duration?.preferredSeconds.flatMap { Int(exactly: $0) }
         let duration = try Self.requestedVideoDuration(
             args, default: planned.map(VideoDuration.seconds) ?? offeringCapabilities.durationCapabilities.defaultValue
         )
