@@ -30,6 +30,11 @@ enum AppPaths {
         applicationSupport.appendingPathComponent("ApprovedGenerationExecutions", isDirectory: true)
     }
 
+    /// Addresses of delivered results that are not saved in their project yet.
+    static var pendingGenerationDownloads: URL {
+        applicationSupport.appendingPathComponent("PendingGenerationDownloads", isDirectory: true)
+    }
+
     static var executionHostIdentity: URL {
         applicationSupport.appendingPathComponent("execution-host.json", isDirectory: false)
     }
