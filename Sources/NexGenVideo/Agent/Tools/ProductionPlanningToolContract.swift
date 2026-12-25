@@ -85,6 +85,7 @@ enum ProductionPlanningToolContract {
                 ], required: ["id", "offsetTicks", "intent"])),
             ], required: ["primaryStepID", "additionalStepIDs", "startTicks", "durationTicks", "framing", "moments"]), minimum: 1),
             "continuity": continuity(target: "moment", shot: false),
+            "unusedEvents": array(object(["eventID": text, "reason": text], required: ["eventID", "reason"])),
         ], required: ["summary", "steps", "bindings", "timebase", "mode", "rangeStartTicks", "rangeDurationTicks", "shots"]),
     ], required: ["origin", "proposal"]) }
 

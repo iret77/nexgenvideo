@@ -88,6 +88,8 @@ struct SpendModelRequirement: Equatable, Sendable, Codable {
     let modelName: String
     let source: String
     let unavailableReason: String?
+    /// The user's own choice for the project or this once, not a brief route.
+    var isUserChoice = false
 
     func isModelChange(_ option: SpendOption) -> Bool {
         option.modelId != modelId
@@ -257,7 +259,7 @@ enum SpendSelectionPreferences {
         }
         let optionID = stored["option_id"] as? String
         let modelID = stored["model_id"] as? String
-        if let requirement = approval.modelRequirement {
+        if let requirement = approval.modelRequirement, !requirement.isUserChoice {
             guard requirement.unavailableReason == nil,
                   let preferred = approval.options.first(where: {
                       $0.modelId == requirement.modelId && $0.id == optionID
@@ -313,6 +315,8 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
     let modelRequirement: SpendModelRequirement?
     /// The use case whose project preferred model the user may set while approving.
     let modelTask: GenerationTask?
+    /// The user confirms this one request, also below the cost limit and under a phase approval.
+    let requiresConfirmation: Bool
     /// What the image must show, in the agent's one sentence.
     let expected: String?
 
@@ -327,7 +331,8 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
         preparationRevision: String? = nil,
         modelRequirement: SpendModelRequirement? = nil,
         modelTask: GenerationTask? = nil,
-        expected: String? = nil
+        expected: String? = nil,
+        requiresConfirmation: Bool = false
     ) {
         self.id = id
         self.recommendedOptionId = recommendedOptionId
@@ -338,6 +343,7 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
         self.preparationRevision = preparationRevision ?? (requiresGenerationPackage ? UUID().uuidString : nil)
         self.modelRequirement = modelRequirement
         self.modelTask = modelTask
+        self.requiresConfirmation = requiresConfirmation
         self.expected = expected
         var seen = Set<GenerationProvider>()
         self.providerScope = (providerScope ?? options.map(\.target.provider)).filter {
@@ -349,7 +355,8 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
         Self(id: id, recommendedOptionId: recommendedOptionId, options: options, actionLabel: actionLabel,
             providerScope: providerScope, selectionScope: selectionScope,
             requiresGenerationPackage: requiresGenerationPackage == true, preparationRevision: preparationRevision,
-            modelRequirement: modelRequirement, modelTask: modelTask, expected: expected)
+            modelRequirement: modelRequirement, modelTask: modelTask, expected: expected,
+            requiresConfirmation: requiresConfirmation)
     }
 
     func preferring(_ preferred: SpendOption) -> Self {
@@ -357,6 +364,7 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
             options: [preferred] + options.filter { $0.id != preferred.id }, actionLabel: actionLabel,
             providerScope: providerScope, selectionScope: selectionScope,
             requiresGenerationPackage: requiresGenerationPackage == true, preparationRevision: preparationRevision,
-            modelRequirement: modelRequirement, modelTask: modelTask, expected: expected)
+            modelRequirement: modelRequirement, modelTask: modelTask, expected: expected,
+            requiresConfirmation: requiresConfirmation)
     }
 }

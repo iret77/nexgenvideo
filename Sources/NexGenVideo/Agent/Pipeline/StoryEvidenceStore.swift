@@ -246,6 +246,30 @@ struct StoryContext: Sendable {
         }
     }
 
+    /// The Ledger objects whose locked decisions this obligation's reference image must state: the base element, then the shown state.
+    func ledgerSubjects(of obligation: ShotPlanningDraftV1.Obligation, dataRoot: URL) throws -> [LedgerDirectives.ShotRefs] {
+        guard Self.needsEvidence(obligation.kind),
+              let ledger = try? YAMLArtifactStore(dataRoot: dataRoot).load(Ledger.self, at: PipelineLayout.ledgerFile) else { return [] }
+        let prefixes: [String] = switch obligation.kind {
+        case .characterIdentity: ["character", "ensemble"]
+        case .locationAppearance: ["location"]
+        case .prop: ["prop"]
+        case .stateVariant, .look, .geometry, .sourceFootage: ["character", "ensemble", "location", "prop"]
+        }
+        let known = ledger.objects.keys.sorted().compactMap { key -> String? in
+            let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+            return parts.count == 2 && prefixes.contains(parts[0]) ? parts[1] : nil
+        }
+        let canon = try PipelineContinuityStore.canon(dataRoot: dataRoot)
+        var ids: [String] = []
+        for name in element(of: obligation).names.reversed().map(StoryNameMatcher.normalized) {
+            for id in known where StoryNameMatcher.normalized(id) == name || StoryNameMatcher.normalized(canon.name(of: id)) == name {
+                for shown in [canon.families.root(of: id), id] where !ids.contains(shown) { ids.append(shown) }
+            }
+        }
+        return ids.map { .init(id: nil, characterRefs: [$0], locationRef: $0, propRefs: [$0]) }
+    }
+
     /// The first source that names the subject: the shot's own texts, an approved Storyboard appearance, the user's
     /// confirmed reference, then the rest of the film.
     func source(for obligation: ShotPlanningDraftV1.Obligation, shotID: String) -> StoryEvidenceV1.Source? {

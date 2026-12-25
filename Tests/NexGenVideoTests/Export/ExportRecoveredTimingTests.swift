@@ -18,7 +18,7 @@ struct ExportRecoveredTimingTests {
             DeliveryAttemptV1(id: id, spec: DeliverySpecV1(id: "fractional-history", targetKind: .master,
                 container: "mp4", videoCodec: "h264", width: 1280, height: 720,
                 fpsNumerator: 30_000, fpsDenominator: 1_001, colorSpace: "sRGB", hdr: false,
-                audioLayout: "stereo", captionMode: "none", disclosureMode: "none", requirements: requirements),
+                audioLayout: "stereo", requirements: requirements),
                 finishedTimelineSHA256: timelineSHA, status: .failed, failures: ["Interrupted fixture export"],
                 createdAt: "2026-10-19T00:00:00Z", completedAt: "2026-10-19T00:00:01Z")
         }

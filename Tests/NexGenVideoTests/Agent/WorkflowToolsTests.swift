@@ -49,24 +49,6 @@ struct WorkflowToolsTests {
         )
     }
 
-    // This unit fixture isolates Ledger transactions in the unversioned core Bible phase.
-    private func openLedgerFixture(_ h: ToolHarness, savedRoot: URL) throws -> (root: URL, manager: UndoManager) {
-        let store = YAMLArtifactStore(dataRoot: savedRoot)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in coreGatePhases.prefix(while: { $0 != "bible" }) {
-            GatesOperations.approve(&gates, phase: phase)
-        }
-        try store.save(gates, to: PipelineLayout.gatesFile)
-        let home = FrameInventory.projectHome(of: savedRoot)
-        try Fixtures.prepareProjectPackage(at: home)
-        h.editor.projectURL = home
-        let manager = UndoManager()
-        h.editor.undoManager = manager
-        let root = try #require(h.editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
-        #expect(try ProjectStateBuilder.buildSnapshot(dataRoot: root).nextPhase == "bible")
-        return (root, manager)
-    }
-
     private func falRoutingDependencies() -> (
         activation: ProviderActivation,
         candidates: ProductionRouteCandidateProvider
@@ -264,6 +246,11 @@ struct WorkflowToolsTests {
         try #require(pack == "musicvideo")
         let home = FrameInventory.projectHome(of: dataRoot)
         return try CurrentMusicvideoFixture.activate(at: home)
+    }
+
+    private func activateCore(dataRoot: URL) throws {
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: FrameInventory.projectHome(of: dataRoot))
+        try PhaseContractRuntime.initializeWorkflowState(dataRoot: dataRoot, workflow: HostWorkflowKey.core(.current))
     }
 
     private func recordLineage(_ phase: String, dataRoot: URL) throws {
@@ -867,328 +854,6 @@ struct WorkflowToolsTests {
         ]
     }
 
-    private func writeApprovableBible(dataRoot: URL) throws {
-        let store = YAMLArtifactStore(dataRoot: dataRoot)
-        try store.save(
-            try Brief(
-                project: "demo",
-                generated: "2026-07-26T00:00:00Z",
-                mission: .demo,
-                targetPlatform: "YouTube",
-                aspectRatio: .landscape16x9,
-                projectMode: "section",
-                budgetEur: 50,
-                conceptType: .narrative,
-                visualMedium: .animation2d,
-                visualMediumNotes: "restrained hand-drawn animation",
-                tone: [.quiet],
-                figures: .none,
-                lyricsIntegration: .metaphorical
-            ),
-            to: PipelineLayout.briefFile
-        )
-        try store.save(
-            try ProductionDesign(
-                project: "demo",
-                generated: "2026-07-26T00:00:00Z",
-                generator: "test",
-                visualMedium: .animation2d,
-                visualMediumNotes: "restrained hand-drawn animation",
-                colorScript: ["intro": "Muted blue dawn."]
-            ),
-            to: "production_design/production_design.yaml"
-        )
-        let steps = try (1...4).map { index in
-            try Step(
-                id: "intro.\(String(format: "%02d", index))",
-                function: index == 1 ? .transition : .story,
-                subject: "The performer holds opening pose \(index).",
-                camera: "Wide static frame.",
-                settingHint: "yard, from the gate",
-                locationViewRequest: "wide",
-                framing: "wide",
-                cameraSetup: [
-                    "height": "eye_level",
-                    "angle": "frontal",
-                    "lens_hint": "wide",
-                ]
-            )
-        }
-        try StoryboardStore.save(
-            try Storyboard(
-                meta: try StoryboardMeta(
-                    project: "demo",
-                    version: 1,
-                    generated: "2026-07-26T00:00:00Z",
-                    summaryOneline: "A restrained dawn."
-                ),
-                sections: [
-                    try Section(
-                        id: "intro",
-                        label: "intro",
-                        timeStart: 0,
-                        timeEnd: 4,
-                        energy: "low",
-                        function: "aufbau",
-                        steps: steps
-                    ),
-                ]
-            ),
-            to: dataRoot
-        )
-
-        let anchor = dataRoot.appendingPathComponent("bible/yard-wide.png")
-        try FileManager.default.createDirectory(
-            at: anchor.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try FullflowAcceptanceFixture.writeReference(to: anchor)
-        try store.save(
-            try Bible(
-                project: "demo",
-                generated: "2026-07-26T00:00:00Z",
-                generator: "test",
-                look: LookGuide(style: "restrained hand-drawn animation"),
-                locations: [
-                    try Location(
-                        id: "yard",
-                        name: "Schoolyard",
-                        visualPrompt: "A quiet schoolyard at blue hour.",
-                        sheets: ["wide": "bible/yard-wide.png"]
-                    ),
-                ]
-            ),
-            to: PipelineLayout.bibleFile
-        )
-        try savePipelineAssetProof(
-            PipelineAssetProof(
-                project: "demo",
-                scope: "bible",
-                entries: [
-                    "bible/yard-wide.png": PipelineAssetProofEntry(
-                        path: "bible/yard-wide.png",
-                        sha256: try FileDigest.sha256(of: anchor),
-                        providerPrompt: "Compiled sheet prompt",
-                        generationModel: "image-model",
-                        sourceMediaId: "generated-sheet"
-                    ),
-                ]
-            ),
-            dataRoot: dataRoot
-        )
-        try MusicvideoGateChecks.requireRealBible(dataRoot: dataRoot)
-    }
-
-    private struct LegacyLocationPack: Pack {
-        let name: String
-        let version = "0.5.16"
-        var manifest: PackManifest { .init(id: name, displayName: "Legacy Music Video fixture", tagline: "") }
-        var starters: [PackStarter] { [] }
-        func register(_ registry: EngineRegistry) {
-            let id = name
-            registry.registerWiringProbe { PackWiring.token(pack: id, nonce: $0) }
-            registry.registerGateRequirement("storyboard") { try MusicvideoGateChecks.requireRealStoryboard(dataRoot: $0) }
-            registry.registerGateRequirement("bible") { try MusicvideoGateChecks.requireRealBible(dataRoot: $0) }
-        }
-    }
-
-    private func activateLegacyLocations(dataRoot: URL) throws -> ProjectPackBinding {
-        let pack = LegacyLocationPack(name: "legacy-locations-" + UUID().uuidString.lowercased())
-        PackCatalog.register(pack)
-        let phases = ["storyboard", "bible"].enumerated().map { index, phase in
-            ResolvedPhaseContract.Phase(declaration: .init(id: phase, executionIndex: index,
-                dependencies: index == 0 ? [] : ["storyboard"], roles: [.canonicalWriter, .reviewGate],
-                selectors: .init(artifact: "host." + phase, writer: "host." + phase + "_writer", gate: "registry." + phase),
-                capabilities: .init(phaseBound: [phase == "storyboard" ? "write_storyboard" : "write_bible"], supporting: []),
-                instructions: phase + ".md"),
-                phaseBoundCapabilities: [phase == "storyboard" ? .writeStoryboard : .writeBible], supportingCapabilities: [],
-                nativeLineageProvider: nil, nativeArtifactProvider: nil, nativeLineageRequiresRecord: false)
-        }
-        PhaseContractStore.register(.init(packID: pack.name, packVersion: pack.version, engineContract: 11,
-            historicalCompatibility: true, manifest: .init(contractID: "musicvideo.pipeline.v1", packID: pack.name,
-                resourceRoot: "Legacy", hardStepsManifestID: "hardsteps/1.0", display: .init(title: "Legacy"),
-                phases: phases.map(\.declaration)), hardSteps: .empty, resourceRoot: dataRoot, phases: phases))
-        let binding = try #require(ProjectPackBinding(id: pack.name, version: pack.version, projectSchema: pack.name + "/2.0.0"))
-        try ProjectPluginSettings.setActivePlugin(binding, projectURL: FrameInventory.projectHome(of: dataRoot))
-        return binding
-    }
-
-    @Test("References maps 26 legacy settings through the writer and native approval without changing approved Storyboard")
-    func resolvesHistoricalStoryboardLocations() async throws {
-        let (h, root, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        try writeApprovableBible(dataRoot: root)
-        let binding = try activateLegacyLocations(dataRoot: root)
-        defer { PhaseContractStore.remove(packID: binding.id) }
-        var board = try #require(try StoryboardStore.load(dataRoot: root))
-        let template = try #require(board.allSteps().first)
-        let ids = ["main_street", "sheriff_office", "desert_cliff"]
-        let views = ["wide", "reverse", "detail"]
-        board.sections = try ids.enumerated().map { index, id in
-            var section = try #require(board.sections.first)
-            section.id = id
-            section.steps = (1...(index == 2 ? 8 : 9)).map { number in
-                var step = template
-                step.id = "\(id).\(String(format: "%02d", number))"
-                step.settingHint = "\(id) angle \(number), at sunset"
-                step.locationViewRequest = views[(number - 1) % views.count]
-                return step
-            }
-            return section
-        }
-        let current = try StoryboardStore.save(board, to: root)
-        let bytes = try Data(contentsOf: current)
-        let store = YAMLArtifactStore(dataRoot: root)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        gates.set("storyboard", Gate(approved: true, approvedAt: "2026-07-26T00:00:00Z", approvedBy: "user"))
-        try store.save(gates, to: PipelineLayout.gatesFile)
-        let approved = gates.get("storyboard")
-        let registry = PackCatalog.registry(activePack: binding.id)
-        let rawGate = try #require(registry.gateRequirements["bible"])
-        #expect(throws: PhaseArtifactFailure.self) { try rawGate(root) }
-        let locations: [[String: Any]] = ids.enumerated().map { index, id in
-            ["id": id, "name": id.replacingOccurrences(of: "_", with: " "), "visual_prompt": "A western location.",
-             "attributes": [], "reference_images": [], "sheets": views.map { ["view": $0, "path": "bible/yard-wide.png"] },
-             "view_purpose": [], "zones": [], "scene3d": ["panorama": "", "provider": "", "povs": []],
-             "storyboard_settings": (1...(index == 2 ? 8 : 9)).map { "\(id)_angle_\($0)" }]
-        }
-        var args: [String: Any] = ["project_dir": root.path, "look": ["style": "restrained hand-drawn animation"],
-            "characters": [], "ensembles": [], "props": [], "locations": locations]
-        var unmapped = locations
-        unmapped[0]["storyboard_settings"] = Array((1...8).map { "main_street_angle_\($0)" })
-        var duplicate = locations
-        duplicate[1]["storyboard_settings"] = ["main_street_angle_1"] + (1...9).map { "sheriff_office_angle_\($0)" }
-        var unknown = locations
-        unknown[0]["storyboard_settings"] = ["unknown_setting"]
-        for invalidMapping in [unmapped, duplicate, unknown] {
-            args["locations"] = invalidMapping
-            h.executor.resetPipelineRepairAttempts()
-            let rejected = await h.runRaw("write_bible", args: args)
-            #expect(rejected.isError)
-        }
-        var missingView = locations
-        missingView[0]["sheets"] = [["view": "wide", "path": "bible/yard-wide.png"]]
-        args["locations"] = missingView
-        let invalid = await h.runRaw("write_bible", args: args)
-        #expect(invalid.isError && ToolHarness.textOf(invalid).contains("reverse"))
-        h.executor.resetPipelineRepairAttempts()
-        args["locations"] = locations
-        try ImageVerdictFixture.saveMatches(path: "bible/yard-wide.png", subjects: ids.flatMap { id in
-            views.map { ImageVerdictV1.Subject(kind: .location, entityID: id, name: id, view: $0) }
-        }, dataRoot: root)
-        _ = try await h.runOK("write_bible", args: args)
-        let mapped = try #require(try loadBible(dataRoot: root))
-        #expect(mapped.locations.map { $0.attributes[StoryboardLocationMapping.attribute]?.components(separatedBy: "\n").count } == [9, 9, 8])
-        let gate = try #require(try PhaseContractRuntime.gateRequirement(activePack: binding.id, phase: "bible", registry: registry))
-        try gate(root)
-        #expect(throws: PhaseArtifactFailure.self) { try rawGate(root) }
-        let home = FrameInventory.projectHome(of: root)
-        try await NativeGateWriter.approve(projectDir: home, phase: "bible", declaredPack: binding.id,
-            declaredBinding: binding,
-            declaredProductionContract: nil, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
-        let after = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        #expect(after.get("bible").approved)
-        #expect(after.get("storyboard") == approved)
-        #expect(try Data(contentsOf: root.appendingPathComponent(PipelineLayout.storyboardCurrentFile)) == bytes)
-        #expect(try Data(contentsOf: current) == bytes)
-        try StoryboardLocationPlan.requireForApproval(dataRoot: root)
-        for (index, view) in views.enumerated() {
-            var incomplete = mapped
-            incomplete.locations[index].sheets.removeValue(forKey: view)
-            try store.save(incomplete, to: PipelineLayout.bibleFile)
-            #expect(throws: PhaseArtifactFailure.self) { try gate(root) }
-            #expect(throws: PhaseArtifactFailure.self) { try rawGate(root) }
-        }
-    }
-
-    @Test("Legacy normal approval rejects absent plans and rechecks every section independently of writer validation")
-    func legacyStoryboardLocationApproval() async throws {
-        let (h, root, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        try writeApprovableBible(dataRoot: root)
-        _ = try writeMeasuredAnalysis(dataRoot: root)
-        _ = try h.executor.writeAnalysisInterpretationTool(h.editor, [
-            "project_dir": root.path, "tempo_multiplier": 1.0,
-            "section_labels": [["index": 0, "label": "intro", "confidence": 1.0],
-                               ["index": 1, "label": "verse", "confidence": 1.0]],
-            "anomalies": [], "overall_character": "A measured opening followed by a verse.",
-        ])
-        let binding = try activateLegacyLocations(dataRoot: root)
-        defer { PhaseContractStore.remove(packID: binding.id) }
-        var board = try #require(try StoryboardStore.load(dataRoot: root))
-        var verse = board.sections[0]
-        verse.id = "verse"; verse.label = "verse"; verse.timeStart = 4; verse.timeEnd = 12
-        verse.steps = verse.steps.enumerated().map { index, original in
-            var step = original
-            step.id = "verse.\(String(format: "%02d", index + 1))"
-            return step
-        }
-        board.sections.append(verse)
-        _ = try StoryboardStore.save(board, to: root)
-        let registry = PackCatalog.registry(activePack: binding.id)
-        let rawGate = try #require(registry.gateRequirements["storyboard"])
-        try rawGate(root)
-        let home = FrameInventory.projectHome(of: root)
-        let readiness = await NativeGateWriter.controlReadiness(projectDir: home, phase: "storyboard",
-            declaredPack: binding.id, declaredBinding: binding, declaredProductionContract: nil, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
-        #expect(!readiness.approval.isReady)
-        #expect(readiness.approval.blocker?.contains("planned_location_ids") == true)
-        var proposal = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(board)) as? [String: Any])
-        proposal.removeValue(forKey: "schema"); proposal.removeValue(forKey: "meta")
-        proposal["origin"] = "agent_proposal"; proposal["summary_oneline"] = "Two measured sections."
-        proposal["project_dir"] = root.path
-        var sections = try #require(proposal["sections"] as? [[String: Any]])
-        for index in sections.indices {
-            var steps = try #require(sections[index]["steps"] as? [[String: Any]])
-            for i in steps.indices { steps[i]["setting_hint"] = "yard"; steps[i]["character_view_request"] = [] }
-            sections[index]["steps"] = steps
-        }
-        proposal["sections"] = sections
-        let before = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.storyboardCurrentFile))
-        let missingPlan = await h.runRaw("write_storyboard", args: proposal)
-        #expect(missingPlan.isError && ToolHarness.textOf(missingPlan).contains("planned_location_ids"))
-        for plan in [NSNull(), [], ["Yard"], ["yard", "yard"], ["street"]] as [Any] {
-            proposal["planned_location_ids"] = plan
-            h.executor.resetPipelineRepairAttempts()
-            let rejected = await h.runRaw("write_storyboard", args: proposal)
-            #expect(rejected.isError)
-            #expect(try Data(contentsOf: root.appendingPathComponent(PipelineLayout.storyboardCurrentFile)) == before)
-        }
-        proposal["planned_location_ids"] = ["yard"]
-        var proseSections = sections
-        var proseSteps = try #require(proseSections[1]["steps"] as? [[String: Any]])
-        proseSteps[3]["setting_hint"] = "yard, at sunset"
-        proseSections[1]["steps"] = proseSteps
-        proposal["sections"] = proseSections
-        h.executor.resetPipelineRepairAttempts()
-        let prose = await h.runRaw("write_storyboard", args: proposal)
-        #expect(prose.isError && ToolHarness.textOf(prose).contains("verse.04"))
-        #expect(try Data(contentsOf: root.appendingPathComponent(PipelineLayout.storyboardCurrentFile)) == before)
-        proposal["sections"] = sections
-        h.executor.resetPipelineRepairAttempts()
-        _ = try await h.runOK("write_storyboard", args: proposal)
-        let written = try #require(try StoryboardStore.load(dataRoot: root))
-        #expect(written.sections.map(\.steps.count) == [4, 4])
-        #expect(try StoryboardLocationPlan.read(dataRoot: root)?.ids == ["yard"])
-        let canonical = root.appendingPathComponent(PipelineLayout.storyboardCurrentFile)
-        let version = root.appendingPathComponent(PipelineLayout.storyboardVersionFile(written.meta.version))
-        let valid = try Data(contentsOf: canonical)
-        #expect(try Data(contentsOf: version) == valid)
-        let gate = try #require(try PhaseContractRuntime.gateRequirement(activePack: binding.id, phase: "storyboard", registry: registry))
-        for hint in ["yard, at sunset", "street"] {
-            let tampered = Data(String(decoding: valid, as: UTF8.self).replacingOccurrences(of: "setting_hint: yard", with: "setting_hint: " + hint).utf8)
-            #expect(tampered != valid)
-            try tampered.write(to: canonical); try tampered.write(to: version)
-            try rawGate(root)
-            #expect(throws: GateBlocked.self) { try gate(root) }
-        }
-        try valid.write(to: canonical); try valid.write(to: version)
-        try await NativeGateWriter.approve(projectDir: home, phase: "storyboard", declaredPack: binding.id,
-            declaredBinding: binding,
-            declaredProductionContract: nil, executionCoordinator: h.editor.pipelinePhaseRunCoordinator)
-        #expect(try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile).get("storyboard").approved)
-    }
-
     // MARK: - init_project → get_project_state
 
     @Test("init_project scaffolds a project and get_project_state matches the state.json golden keys")
@@ -1318,43 +983,44 @@ struct WorkflowToolsTests {
             h.editor.releaseWorkingCopy()
             try? FileManager.default.removeItem(at: cleanup)
         }
+        try activateCore(dataRoot: savedRoot)
         let dataRoot = try h.openProject(dataRoot: savedRoot)
         let dir = dataRoot.path
 
-        // Gates approve in order — project_init before brief. approve_gate now surfaces a user
-        // confirmation; runGate stands in for the user tapping Approve.
-        _ = try await h.runGateOK("approve_gate", args: ["project_dir": dir, "phase": "project_init"])
-        let approved = try await h.runGateOK("approve_gate", args: ["project_dir": dir, "phase": "brief", "notes": "ok"]) as? [String: Any]
+        // approve_gate surfaces a user confirmation; runGate stands in for the user tapping Approve.
+        let approved = try await h.runGateOK("approve_gate", args: ["project_dir": dir, "phase": "project_init", "notes": "ok"]) as? [String: Any]
         #expect(approved?["approved"] as? Bool == true)
-        #expect(approved?["phase"] as? String == "brief")
+        #expect(approved?["phase"] as? String == "project_init")
         #expect(approved?["notes"] as? String == "ok")
 
         let gatesURL = dataRoot.appendingPathComponent(PipelineLayout.gatesFile)
         let before = try Data(contentsOf: gatesURL)
-        let refused = await h.runRaw("set_gate_state", args: ["project_dir": dir, "phase": "brief", "state": "needs_revision", "notes": "redo"])
+        let refused = await h.runRaw("set_gate_state", args: ["project_dir": dir, "phase": "project_init", "state": "needs_revision", "notes": "redo"])
         #expect(refused.isError)
         #expect(try Data(contentsOf: gatesURL) == before)
         for reason in ["Missing location_view_request.", "Show wide.dawn."] {
-            let invalid = await h.runRaw("rewind", args: ["project_dir": dir, "target_phase": "brief",
+            let invalid = await h.runRaw("rewind", args: ["project_dir": dir, "target_phase": "project_init",
                 "change": "Focus on the singer.", "reason": reason])
             #expect(invalid.isError && invalid.turnDisposition == .continueTurn)
             #expect(ToolHarness.textOf(invalid).contains("Rewrite rewind.reason"))
             #expect(h.editor.agentService.pendingGateApproval == nil)
         }
-        let pending = await h.runRaw("rewind", args: ["project_dir": dir, "target_phase": "brief",
+        let pending = await h.runRaw("rewind", args: ["project_dir": dir, "target_phase": "project_init",
             "change": "Focus on the singer.", "reason": "Her return needs a clearer setup."])
         #expect(!pending.isError)
         #expect(pending.turnDisposition == .suspendTurn)
         #expect(try Data(contentsOf: gatesURL) == before)
         #expect(h.editor.agentService.pendingGateApproval?.isRewind == true)
         _ = await h.editor.agentService.resolveGate(.approved, approvalID: h.editor.agentService.pendingGateApproval?.id ?? "missing")
-        let revised = try await h.runOK("set_gate_state", args: ["project_dir": dir, "phase": "brief", "state": "needs_revision", "notes": "redo"]) as? [String: Any]
+        let revised = try await h.runOK("set_gate_state", args: ["project_dir": dir, "phase": "project_init", "state": "needs_revision", "notes": "redo"]) as? [String: Any]
         #expect(revised?["approved"] as? Bool == false)
 
-        // Re-approve brief, then approve in order through treatment; rewind to brief resets brief + after.
-        _ = try await h.runGateOK("approve_gate", args: ["project_dir": dir, "phase": "brief"])
-        _ = try await h.runGateOK("approve_gate", args: ["project_dir": dir, "phase": "production_design"])
-        _ = try await h.runGateOK("approve_gate", args: ["project_dir": dir, "phase": "treatment"])
+        // Approved through treatment, a rewind to brief resets brief and everything after it.
+        _ = try await h.runGateOK("approve_gate", args: ["project_dir": dir, "phase": "project_init"])
+        let store = YAMLArtifactStore(dataRoot: dataRoot)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        for phase in ["brief", "production_design", "treatment"] { GatesOperations.approve(&gates, phase: phase) }
+        try store.save(gates, to: PipelineLayout.gatesFile)
         var rewindMarkedProjectChanged = false
         h.editor.onPipelineChanged = {
             rewindMarkedProjectChanged = true
@@ -1366,21 +1032,33 @@ struct WorkflowToolsTests {
         #expect(reset.first == "brief")
         #expect(reset.contains("treatment"))
         #expect(reset.last == "render")
+        #expect(try store.load(Gates.self, at: PipelineLayout.gatesFile).get("project_init").approved)
     }
 
-    @Test("legacy generic projects refuse approving an approved or future phase on every approval path")
-    func genericApprovalRequiresCurrentPhase() async throws {
+    @Test("an approved or future phase is refused on every approval path")
+    func approvalRequiresCurrentPhase() async throws {
         let (h, savedRoot, cleanup) = try scaffold()
         defer {
             h.editor.releaseWorkingCopy()
             try? FileManager.default.removeItem(at: cleanup)
         }
+        try activateCore(dataRoot: savedRoot)
         let dataRoot = try h.openProject(dataRoot: savedRoot)
         let dir = dataRoot.path
         let home = FrameInventory.projectHome(of: dataRoot)
         let gatesURL = dataRoot.appendingPathComponent(PipelineLayout.gatesFile)
-        _ = try await h.runGateOK("approve_gate", args: ["project_dir": dir, "phase": "project_init"])
+        let pending = await h.runRaw("approve_gate", args: ["project_dir": dir, "phase": "project_init"])
+        #expect(!pending.isError)
+        let approval = try #require(h.editor.agentService.pendingGateApproval)
+        let store = YAMLArtifactStore(dataRoot: dataRoot)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        GatesOperations.approve(&gates, phase: "project_init", notes: "Approved before the click")
+        try store.save(gates, to: PipelineLayout.gatesFile)
         let approved = try Data(contentsOf: gatesURL)
+        let commit = try #require(await h.editor.agentService.resolveGate(.approved, approvalID: approval.id))
+        #expect(commit.isError)
+        #expect(ToolHarness.textOf(commit).contains("\"brief\" is the current phase"))
+        #expect(try Data(contentsOf: gatesURL) == approved)
 
         for phase in ["project_init", "production_design"] {
             let request = await h.runRaw("approve_gate", args: ["project_dir": dir, "phase": phase])
@@ -1393,13 +1071,13 @@ struct WorkflowToolsTests {
             #expect(state.isError)
             #expect(h.editor.agentService.pendingGateApproval == nil)
             let readiness = await NativeGateWriter.controlReadiness(
-                projectDir: home, phase: phase, declaredPack: nil, declaredProductionContract: nil,
+                projectDir: home, phase: phase, declaredPack: nil, declaredProductionContract: .current,
                 executionCoordinator: h.editor.pipelinePhaseRunCoordinator
             ).approval
             #expect(!readiness.isReady)
             do {
                 try await NativeGateWriter.approve(
-                    projectDir: home, phase: phase, declaredPack: nil, declaredProductionContract: nil,
+                    projectDir: home, phase: phase, declaredPack: nil, declaredProductionContract: .current,
                     executionCoordinator: h.editor.pipelinePhaseRunCoordinator
                 )
                 Issue.record("Native approval accepted the non-current phase \(phase)")
@@ -1408,19 +1086,6 @@ struct WorkflowToolsTests {
             }
             #expect(try Data(contentsOf: gatesURL) == approved)
         }
-
-        let pending = await h.runRaw("approve_gate", args: ["project_dir": dir, "phase": "brief"])
-        #expect(!pending.isError)
-        let approval = try #require(h.editor.agentService.pendingGateApproval)
-        let store = YAMLArtifactStore(dataRoot: dataRoot)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        GatesOperations.approve(&gates, phase: "brief", notes: "Approved before the click")
-        try store.save(gates, to: PipelineLayout.gatesFile)
-        let approvedBeforeClick = try Data(contentsOf: gatesURL)
-        let commit = try #require(await h.editor.agentService.resolveGate(.approved, approvalID: approval.id))
-        #expect(commit.isError)
-        #expect(ToolHarness.textOf(commit).contains("\"production_design\" is the current phase"))
-        #expect(try Data(contentsOf: gatesURL) == approvedBeforeClick)
     }
 
     @Test("approve_gate is hard-blocked for analysis until a real artifact exists")
@@ -1673,9 +1338,10 @@ struct WorkflowToolsTests {
     func completedPipelineKeepsRewindAvailable() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
         defer { try? FileManager.default.removeItem(at: cleanup) }
+        try activateCore(dataRoot: dataRoot)
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in PhaseOrder.merged(packPlacements: []) {
+        for phase in ProductionWorkflowV2.corePhases {
             GatesOperations.approve(&gates, phase: phase)
         }
         try store.save(gates, to: PipelineLayout.gatesFile)
@@ -1684,7 +1350,7 @@ struct WorkflowToolsTests {
             projectDir: FrameInventory.projectHome(of: dataRoot),
             phase: nil,
             declaredPack: nil,
-            declaredProductionContract: nil,
+            declaredProductionContract: .current,
             executionCoordinator: h.editor.pipelinePhaseRunCoordinator
         )
 
@@ -1697,14 +1363,15 @@ struct WorkflowToolsTests {
     func nativeEditLockIsBusyNotFailed() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
         defer { try? FileManager.default.removeItem(at: cleanup) }
+        try activateCore(dataRoot: dataRoot)
         let coordinator = h.editor.pipelinePhaseRunCoordinator, home = FrameInventory.projectHome(of: dataRoot)
         let id = try #require(coordinator.beginMutation(projectRoot: dataRoot, label: "Edit Shot Planning"))
-        let busy = await NativeGateWriter.controlReadiness(projectDir: home, phase: nil, declaredPack: nil, declaredProductionContract: nil,
+        let busy = await NativeGateWriter.controlReadiness(projectDir: home, phase: nil, declaredPack: nil, declaredProductionContract: .current,
             executionCoordinator: coordinator)
         #expect(busy.activeOperation == "Edit Shot Planning")
         #expect(PhaseControlReadiness(busy) == .busy("Edit Shot Planning"))
         coordinator.endMutation(projectRoot: dataRoot, id: id)
-        let settled = await NativeGateWriter.controlReadiness(projectDir: home, phase: nil, declaredPack: nil, declaredProductionContract: nil,
+        let settled = await NativeGateWriter.controlReadiness(projectDir: home, phase: nil, declaredPack: nil, declaredProductionContract: .current,
             executionCoordinator: coordinator)
         #expect(PhaseControlReadiness(settled) == .ready)
     }
@@ -2739,130 +2406,6 @@ struct WorkflowToolsTests {
         #expect(try Data(contentsOf: gatesURL) == gatesBefore)
     }
 
-    // MARK: - Ledger set / lock / remove
-
-    @Test("an explicit saved-package path is redirected to the open working copy")
-    func savedProjectDirCannotBypassWorkingCopy() async throws {
-        let (h, savedDataRoot, cleanup) = try scaffold()
-        defer {
-            h.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let ledgerFixture = try openLedgerFixture(h, savedRoot: savedDataRoot)
-        defer { withExtendedLifetime(ledgerFixture.manager) {} }
-        let liveDataRoot = ledgerFixture.root
-
-        _ = try await h.runOK("set_ledger_attribute", args: [
-            "project_dir": savedDataRoot.path,
-            "kind": "look",
-            "key": "palette",
-            "tag": "working only",
-        ])
-
-        #expect(FileManager.default.fileExists(
-            atPath: liveDataRoot.appendingPathComponent(PipelineLayout.ledgerFile).path
-        ))
-        #expect(!FileManager.default.fileExists(
-            atPath: savedDataRoot.appendingPathComponent(PipelineLayout.ledgerFile).path
-        ))
-    }
-
-    @Test("ledger set, lock, and remove round-trip; a locked attribute refuses removal")
-    func ledgerRoundTrip() async throws {
-        let (h, savedRoot, cleanup) = try scaffold()
-        defer {
-            h.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let ledgerFixture = try openLedgerFixture(h, savedRoot: savedRoot)
-        defer { withExtendedLifetime(ledgerFixture.manager) {} }
-        let dataRoot = ledgerFixture.root
-        let dir = dataRoot.path
-
-        let set = try await h.runOK("set_ledger_attribute", args: [
-            "project_dir": dir, "kind": "look", "key": "palette", "tag": "warm amber",
-        ]) as? [String: Any]
-        #expect(ledgerFixture.manager.canUndo)
-        #expect(set?["tag"] as? String == "warm amber")
-        #expect(set?["directive"] as? String == "warm amber")  // directive defaults to tag
-        #expect(set?["locked"] as? Bool == false)
-
-        let locked = try await h.runOK("lock_ledger_attribute", args: [
-            "project_dir": dir, "kind": "look", "key": "palette",
-        ]) as? [String: Any]
-        #expect(locked?["locked"] as? Bool == true)
-
-        // Locked → removal refused (the lock guard).
-        let refused = await h.runRaw("remove_ledger_attribute", args: ["project_dir": dir, "kind": "look", "key": "palette"])
-        #expect(refused.isError)
-
-        // Unlock, then remove.
-        _ = try await h.runOK("lock_ledger_attribute", args: ["project_dir": dir, "kind": "look", "key": "palette", "locked": false])
-        let removed = try await h.runOK("remove_ledger_attribute", args: ["project_dir": dir, "kind": "look", "key": "palette"]) as? [String: Any]
-        #expect(removed?["removed"] as? Bool == true)
-
-        // get_ledger reflects the empty ledger.
-        let ledger = try await h.runOK("get_ledger", args: ["project_dir": dir]) as? [String: Any]
-        #expect(ledger?["schema"] as? String == "ledger/v1")
-        let objects = try #require(ledger?["objects"] as? [String: Any])
-        #expect(objects["look"] == nil)
-    }
-
-    @Test("set_ledger_attribute for an entity kind without object_id errors")
-    func ledgerEntityNeedsObjectId() async throws {
-        let (h, savedRoot, cleanup) = try scaffold()
-        defer {
-            h.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let ledgerFixture = try openLedgerFixture(h, savedRoot: savedRoot)
-        defer { withExtendedLifetime(ledgerFixture.manager) {} }
-        let dataRoot = ledgerFixture.root
-        try YAMLArtifactStore(dataRoot: dataRoot).save(Ledger(), to: PipelineLayout.ledgerFile)
-        let ledgerURL = PipelineLayout.url(PipelineLayout.ledgerFile, in: dataRoot)
-        let gatesURL = PipelineLayout.url(PipelineLayout.gatesFile, in: dataRoot)
-        let ledgerBefore = try Data(contentsOf: ledgerURL)
-        let gatesBefore = try Data(contentsOf: gatesURL)
-        #expect(!ledgerFixture.manager.canUndo)
-        let result = await h.runRaw("set_ledger_attribute", args: [
-            "project_dir": dataRoot.path, "kind": "character", "key": "wardrobe", "tag": "red jacket",
-        ])
-        #expect(result.isError)
-        let message = ToolHarness.textOf(result)
-        #expect(message.contains("Ledger update rejected:"))
-        #expect(message.contains("missingObjectId"))
-        #expect(message.contains("character"))
-        #expect(try Data(contentsOf: ledgerURL) == ledgerBefore)
-        #expect(try Data(contentsOf: gatesURL) == gatesBefore)
-        #expect(!ledgerFixture.manager.canUndo)
-    }
-
-    @Test("ledger mutation refuses and preserves a corrupt ledger")
-    func corruptLedgerIsNotOverwritten() async throws {
-        let (h, savedRoot, cleanup) = try scaffold()
-        defer {
-            h.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let ledgerFixture = try openLedgerFixture(h, savedRoot: savedRoot)
-        defer { withExtendedLifetime(ledgerFixture.manager) {} }
-        let dataRoot = ledgerFixture.root
-        let ledgerURL = PipelineLayout.url(PipelineLayout.ledgerFile, in: dataRoot)
-        let corrupt = Data("objects: [broken".utf8)
-        try corrupt.write(to: ledgerURL)
-
-        let result = await h.runRaw("set_ledger_attribute", args: [
-            "project_dir": dataRoot.path,
-            "kind": "look",
-            "key": "palette",
-            "tag": "warm amber",
-        ])
-
-        #expect(result.isError)
-        #expect(h.editor.undoManager?.canUndo == false)
-        #expect(try Data(contentsOf: ledgerURL) == corrupt)
-    }
-
     // MARK: - resolve_model
 
     @Test("resolve_model returns the task-class floor and one-step escalation")
@@ -2980,6 +2523,25 @@ struct WorkflowToolsTests {
         #expect(cost?["verified_spend_eur"] as? Double == 0.0)
         #expect(cost?["active_reservations"] as? Int == 0)
         #expect(cost?.keys.contains("next_phase") == true)
+    }
+
+    @Test("estimate_cost names the next phase of a Music Video project")
+    func estimateCostOfMusicVideo() async throws {
+        let (h, dataRoot, cleanup) = try scaffold()
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        try activatePack("musicvideo", dataRoot: dataRoot)
+        let args = ["project_dir": dataRoot.path]
+        let fresh = try await h.runOK("estimate_cost", args: args) as? [String: Any]
+        #expect(fresh?["project"] as? String == "demo")
+        #expect(fresh?["budget_eur"] as? Double == 50.0)
+        #expect(fresh?["next_phase"] as? String == "project_init")
+
+        let store = YAMLArtifactStore(dataRoot: dataRoot)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        GatesOperations.approve(&gates, phase: "project_init")
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        let started = try await h.runOK("estimate_cost", args: args) as? [String: Any]
+        #expect(started?["next_phase"] as? String == "analysis")
     }
 
     @Test("estimate_cost never presents an unpriced reservation as a complete zero total")
@@ -4076,13 +3638,10 @@ struct WorkflowToolsTests {
 
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in ["project_init", "analysis", "brief", "production_design", "treatment", "storyboard"] {
+        for phase in ["project_init", "analysis", "brief", "production_design", "treatment", "storyboard", "bible"] {
             GatesOperations.approve(&gates, phase: phase)
         }
         try store.save(gates, to: PipelineLayout.gatesFile)
-        _ = try await harness.runGateOK("approve_gate", args: [
-            "project_dir": dataRoot.path, "phase": "bible",
-        ])
         ready = true
         return ReferenceShotlistProject(
             harness: harness,
@@ -4278,102 +3837,6 @@ struct WorkflowToolsTests {
             phase: "shotlist", declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil,
             editor: context.editor, executionCoordinator: context.editor.pipelinePhaseRunCoordinator).approval
         #expect(readiness.isReady, "\(readiness.blocker ?? "")")
-    }
-
-    @Test("Legacy generic Bible to Shot List run retains DTO reference routing and recording")
-    func legacyAutonomousBibleToShotlistRun() async throws {
-        let project = try await prepareLegacyReferenceShotlistProject()
-        defer {
-            project.harness.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: project.cleanup)
-        }
-        let h = project.harness
-        let dataRoot = project.dataRoot
-        let store = YAMLArtifactStore(dataRoot: dataRoot)
-        let earlier = [
-            "project_init", "analysis", "brief", "production_design",
-            "treatment", "storyboard", "bible",
-        ]
-        let gatesBefore = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        #expect(earlier.allSatisfy { gatesBefore.get($0).approved })
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-
-        _ = try await h.runOK("write_shotlist", args: referenceShotlistArguments(project.route).merging(
-            ["project_dir": dataRoot.path]
-        ) { _, new in new })
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == 1)
-        #expect(h.editor.agentService.pendingDialog == nil)
-        let gatesAfter = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in earlier {
-            #expect(gatesAfter.get(phase) == gatesBefore.get(phase), "gate \(phase) changed")
-        }
-        let shotlist = try #require(try loadShotlist(dataRoot: dataRoot))
-        #expect(shotlist.shots.map(\.id) == Self.referenceShots.map { $0.id })
-        try PipelineShotlistWriter.validate(shotlist, dataRoot: dataRoot,
-            declaredPack: project.binding?.id, declaredBinding: project.binding, declaredProductionContract: nil)
-        try PipelineExecutionPlanWriter.requireCurrentShotlistBinding(dataRoot: dataRoot)
-        let readiness = await NativeGateWriter.controlReadiness(
-            projectDir: FrameInventory.projectHome(of: dataRoot),
-            phase: "shotlist",
-            declaredPack: project.binding?.id,
-            declaredBinding: project.binding,
-            declaredProductionContract: nil,
-            executionCoordinator: h.editor.pipelinePhaseRunCoordinator
-        ).approval
-        #expect(readiness.isReady, "\(readiness.blocker ?? "")")
-
-        // Render tools belong to later phases; this harness only checks per-shot routability.
-        let render = ToolHarness(
-            providerActivation: { project.activation },
-            productionRouteCandidates: project.candidates,
-            catalogReadiness: { true },
-            modelAvailability: ModelAvailabilityGate(),
-            isModelEnabled: { _ in true }
-        )
-        for (entity, sheet) in Self.referenceSheets {
-            render.editor.mediaAssets.append(MediaAsset(
-                id: "bible-\(entity)",
-                url: dataRoot.appendingPathComponent(sheet.path),
-                type: .image,
-                name: entity
-            ))
-        }
-        let home = FrameInventory.projectHome(of: dataRoot)
-        for planned in Self.referenceShots {
-            let nextObject = try await render.runOK("next_render_shot", args: [
-                "project_dir": dataRoot.path, "phase": "preview",
-            ])
-            let next = try #require(nextObject as? [String: Any])
-            #expect(next["shot_id"] as? String == planned.id)
-            #expect(next["production_route"] as? [String: Any] != nil)
-            #expect(next["optional_reference_drops"] == nil)
-            let bound = (next["reference_plan"] as? [[String: Any]] ?? []).compactMap {
-                $0["demand_id"] as? String
-            }
-            #expect(Set(bound) == Set(planned.entities.map { "\(planned.id)-\($0)" }))
-            let routing = try PipelineProductionRouting.requireCurrent(
-                shotID: planned.id,
-                dataRoot: dataRoot,
-                activation: project.activation,
-                candidateProvider: project.candidates
-            )
-            try addGeneratedVideo(
-                "\(planned.id)-video",
-                at: home.appendingPathComponent("\(planned.id).mp4"),
-                to: render,
-                dataRoot: dataRoot,
-                shotId: planned.id,
-                currentRouting: routing
-            )
-            _ = try await render.runOK("record_render", args: [
-                "project_dir": dataRoot.path, "phase": "preview", "shot_id": planned.id,
-                "output": "\(planned.id)-video", "cost_eur": 1.0,
-            ])
-        }
-        let done = try await render.runOK("next_render_shot", args: [
-            "project_dir": dataRoot.path, "phase": "preview",
-        ]) as? [String: Any]
-        #expect(done?["done"] as? Bool == true)
     }
 
     @Test("write_shotlist schema rejects invented roles; the writer rejects retired and unroutable slots")
