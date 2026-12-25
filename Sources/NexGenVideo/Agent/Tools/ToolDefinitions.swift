@@ -514,22 +514,9 @@ enum ToolDefinitions {
                     "videoSourceEndFrame": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame, "description": "Bound end frame of that span."],
                     "model": ["type": "string", "description": "Target model id from list_models — limits and dialect are model-specific."],
                     "shotId": ["type": "string", "description": "REQUIRED. The shotlist shot being rendered (e.g. 's003'), or \"none\" when this prompt belongs to no shot. A shot id projects the shot's structured camera + framing into the prompt from the spec and runs the compliance drift linter; \"none\" does neither."],
-                    "steering": [
-                        "type": "array",
-                        "maxItems": PromptSteeringAxisV1.allCases.count,
-                        "description": "Video prompts only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. A planned shot takes each steered value from its plan. A free compile (shotId \"none\") steers only the camera, with the camera line in `camera`; Veo writes a camera line in every prompt, so a free Veo compile inside a production needs this entry.",
-                        "items": [
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": [
-                                "axis": ["type": "string", "enum": PromptSteeringAxisV1.allCases.map(\.rawValue)],
-                                "reason": ["type": "string", "enum": PromptSteeringReasonV1.allCases.map(\.rawValue), "description": "canon: the canon says it in so many words; deliberate_look: the look needs exactly that control; failed_batch: a failed batch of this take showed the model doing that one thing against the canon."],
-                                "basis": ["type": "string", "description": "The canon line, the look decision or the failed batch the reason rests on."],
-                                "camera": ["type": "string", "description": "Free compiles only, axis camera: the one camera line (position, height as a relation, viewing direction, moving or holding still). Planned shots omit it."],
-                            ],
-                            "required": ["axis", "reason", "basis"],
-                        ],
-                    ],
+                    "steering": promptSteering(
+                        description: "Video prompts of shotId \"none\" only: the camera, stated only when listed here with a recorded reason and its camera line in `camera`. Veo writes a camera line in every prompt, so a free Veo compile inside a production needs this entry. Omit it for a planned shot: its prompt states the approved action, scene, blocking and end state plus the steering its Render Review was compiled with. To steer a planned shot differently, renew its Render Review with get_render_review_inputs.",
+                        cameraLine: true),
                     "rewriteOf": ["type": "string", "description": "Only after compile_prompt refused a prompt: the refusal id it returned, sent with the one rewrite. If the rewrite is still ambiguous, the host asks the user which reading is meant. There is no second rewrite."],
                     "techniqueCandidate": [
                         "type": "string",
@@ -1587,8 +1574,25 @@ enum ToolDefinitions {
             description: "Prepare the complete set of actual project-local Bible, Design, source-media and verified scene assets for native obligation assignment, replacing the previous preparation. An empty set is valid when no such assets are needed. The host hashes and validates the actual files, derives content identities and returns the exact graph/draft fingerprints. This does not confirm user choices or approve obligations. Future generated Frames and Takes are not planning assets.",
             inputSchema: ProductionPlanToolContract.prepareAssets),
         AgentTool(name: .getRenderReviewInputs,
-            description: "Prepare the complete current Render Review manifest and its native usage decision. The host performs page reviews and synthesis in separate bounded contexts and preserves every finding. This tool returns text only and suspends the conversation; do not submit a replacement model review in this turn.",
-            inputSchema: objectSchema(properties: ["project_dir": projectDirProperty], required: [])),
+            description: "Prepare the complete current Render Review manifest and its native usage decision. The host performs page reviews and synthesis in separate bounded contexts and preserves every finding. Pass steering for each planned video shot whose prompt must state a model-owned axis: the review compiles that prompt with it, shows its reason, and the user approves both. This tool returns text only and suspends the conversation; do not submit a replacement model review in this turn.",
+            inputSchema: objectSchema(properties: [
+                "project_dir": projectDirProperty,
+                "steering": [
+                    "type": "array",
+                    "description": "Only the shots whose steering you set or change; every other shot keeps the steering of the last review.",
+                    "items": [
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": [
+                            "shot_id": ["type": "string", "minLength": 1, "description": "The planned video shot."],
+                            "axes": promptSteering(
+                                description: "The complete steering of this shot, one entry per axis; an empty array removes it. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes and enter it only through an entry here. The value comes from the shot's plan.",
+                                cameraLine: false),
+                        ],
+                        "required": ["shot_id", "axes"],
+                    ],
+                ],
+            ], required: [])),
         AgentTool(
             name: .writeBible,
             description: "Write bible/bible.yaml and its versioned identity-variant contract through the engine models. Use this instead of authoring YAML or JSON. The host owns schema/project/generated/generator and variant revision; validates globally unique ids, exact generated or explicitly user-confirmed Canon provenance, synchronized Production Design style/lighting, and variant inheritance. Represent a real outfit/state variant as its own Bible entity plus identity_variants entry; unchanged attributes must equal the base and inherited_identity_paths must name the base Canon inherited by the variant. Declare every state of a recurring prop in entity_states: state_id is the exact Bible entity whose approved sheet shows it (the prop itself for its initial state, otherwise its variant), entity_id is the base prop, holder_entity_id a holder that belongs to the state. Omitted entity_states keep the saved ones. The previous artifacts are preserved in history.",
@@ -2180,6 +2184,24 @@ enum ToolDefinitions {
             "observation": ["type": "string", "minLength": 1, "maxLength": 1_000, "description": "What the picture shows: subject and state, view, each panel, and on which side every one-sided detail sits."],
             "mismatch": ["type": "string", "minLength": 1, "maxLength": ImageVerdictV1.maximumMismatchLength, "description": "Exactly when a check is a mismatch: one short plain line for the user in the interface language, naming what differs."],
         ], required: ["media", "observationReceipt", "kind", "checks", "observation"])
+    }
+
+    /// Steering entries; `cameraLine` admits the camera line of a compile without a planned shot.
+    private static func promptSteering(description: String, cameraLine: Bool) -> [String: Any] {
+        var properties: [String: Any] = [
+            "axis": ["type": "string", "enum": PromptSteeringAxisV1.allCases.map(\.rawValue)],
+            "reason": ["type": "string", "enum": PromptSteeringReasonV1.allCases.map(\.rawValue), "description": "canon: the canon says it in so many words; deliberate_look: the look needs exactly that control; failed_batch: a failed batch of this take showed the model doing that one thing against the canon."],
+            "basis": ["type": "string", "minLength": 1, "description": "The canon line, the look decision or the failed batch the reason rests on, as one short sentence."],
+        ]
+        if cameraLine {
+            properties["camera"] = ["type": "string", "description": "Axis camera only: the one camera line (position, height as a relation, viewing direction, moving or holding still)."]
+        }
+        return [
+            "type": "array",
+            "maxItems": PromptSteeringAxisV1.allCases.count,
+            "description": description,
+            "items": ["type": "object", "additionalProperties": false, "properties": properties, "required": ["axis", "reason", "basis"]],
+        ]
     }
 
     private static func objectSchema(

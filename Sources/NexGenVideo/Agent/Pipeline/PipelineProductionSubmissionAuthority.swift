@@ -93,11 +93,15 @@ enum PipelineProductionSubmissionAuthority {
     }
 
     nonisolated static func requireBinding(_ binding: RenderSubmissionBindingV1, _ dataRoot: URL) throws {
-        let reviewed = try PlanningWriterIO.read(RenderReviewV1.self, at: binding.review.path, dataRoot: dataRoot)
+        _ = try ProjectLocalFile.requireHash(binding.review.sha256, at: binding.review.path, dataRoot: dataRoot)
+        guard let current = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: dataRoot) else { throw changed() }
+        let reference = try PlanningWriterIO.reference(RenderReviewV1.versionPath(current.header.revision),
+            id: binding.review.id, role: binding.review.role, dataRoot: dataRoot)
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-        try binding.requireCurrentEvidence(review: reviewed, projection: projection, dataRoot: dataRoot,
+        // Renewing the review of one shot keeps the takes of every shot it approves unchanged.
+        try binding.reviewed(by: reference).requireCurrentEvidence(review: current, projection: projection, dataRoot: dataRoot,
             reviewVerifier: { try PipelineRenderReviewWriter.requireCurrent($0, $1) },
-            submissionVerifier: verifyReceipt)
+            submissionVerifier: { try verifyReceipt(binding, $1) })
     }
 
     nonisolated private static func verifyReceipt(_ binding: RenderSubmissionBindingV1, _ dataRoot: URL) throws {

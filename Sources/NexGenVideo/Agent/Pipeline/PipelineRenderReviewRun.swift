@@ -58,16 +58,16 @@ final class PipelineRenderReviewRun {
     }
 
     @discardableResult
-    func prepare(editor: EditorViewModel, reuse: Bool = true,
+    func prepare(editor: EditorViewModel, reuse: Bool = true, steering: RenderReviewSteering? = nil,
                  revalidate callerValidation: @escaping @MainActor @Sendable () throws -> Void) async throws -> Proposal {
         guard task == nil, preparationTask == nil else { throw GateBlocked("Wait for the current review to finish stopping.") }
-        let work = Task { [self, editor] in try await prepareInputs(editor: editor, reuse: reuse, revalidate: callerValidation) }
+        let work = Task { [self, editor] in try await prepareInputs(editor: editor, reuse: reuse, steering: steering, revalidate: callerValidation) }
         preparationTask = work
         defer { preparationTask = nil }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 
-    private func prepareInputs(editor: EditorViewModel, reuse: Bool,
+    private func prepareInputs(editor: EditorViewModel, reuse: Bool, steering: RenderReviewSteering?,
                                 revalidate callerValidation: @escaping @MainActor @Sendable () throws -> Void) async throws -> Proposal {
         guard task == nil, preparationID == nil else { throw GateBlocked("Wait for the current review to finish stopping.") }
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { throw GateBlocked("Open a production project first.") }
@@ -100,7 +100,7 @@ final class PipelineRenderReviewRun {
                 _ = try PipelinePlanningWriteAccess(dataRoot: root, declaration: binding.trustedDeclaration, phase: "render_review")
             }
             try validate()
-            let snapshot = try await PipelineRenderReviewWriter.capture(editor: editor, revalidate: validate)
+            let snapshot = try await capture(editor: editor, steering: steering, root: root, binding: binding, validate: validate)
             let preparation = Task.detached(priority: .userInitiated) {
                 try PipelineRenderReviewManifest.prepare(snapshot: snapshot, dataRoot: root)
             }
@@ -167,6 +167,22 @@ final class PipelineRenderReviewRun {
         } catch {
             state = error is CancellationError ? .interrupted : .failed
             errorMessage = error is CancellationError ? nil : error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Captures the review with renewed steering; steering the compiler refuses leaves the earlier one in place.
+    private func capture(editor: EditorViewModel, steering: RenderReviewSteering?, root: URL, binding: AgentReviewChildBinding,
+                         validate: @escaping @MainActor @Sendable () throws -> Void) async throws -> PipelineRenderReviewWriter.Snapshot {
+        guard let steering else { return try await PipelineRenderReviewWriter.capture(editor: editor, revalidate: validate) }
+        let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: binding.trustedDeclaration, phase: "render_review")
+        let earlier = try RenderReviewSteering.load(dataRoot: root)
+        try ProjectWorkingCopy.markDirty(key: binding.workingCopyKey)
+        try steering.write(access: access)
+        do {
+            return try await PipelineRenderReviewWriter.capture(editor: editor, revalidate: validate)
+        } catch {
+            try? earlier.write(access: access)
             throw error
         }
     }

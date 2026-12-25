@@ -64,6 +64,12 @@ struct RenderReviewPresentationTests {
         #expect(Presentation.shots(of: rows[0].finding, order: order) == "Shot 2, Shot 3")
     }
 
+    @Test func theCardNamesWhatIsSetOnPurposeWithItsReason() {
+        #expect(Presentation.steering([]) == nil)
+        #expect(Presentation.steering([.init(axis: .camera, reason: .deliberateLook, basis: "One fixed point.")])
+            == "Set on purpose: the camera line (deliberate look: One fixed point.)")
+    }
+
     @Test func inputsCarryTheirSubjectOrTheirRoleAndNeverRepeat() {
         let anchors = ["a.png", "b.png", "c.png"].map { reference($0, role: "core.reference-anchor") }
         let start = reference("start.png", role: "core.first-frame")

@@ -2969,8 +2969,7 @@ extension ToolExecutor {
         return .ok("Rendered the result card natively in AI activity. Keep your closing reply to one short sentence and don't repeat its facts.")
     }
 
-    /// Parses compile_prompt's `steering`: model-owned axes a video prompt states, each with its
-    /// recorded reason. Absent means nothing is steered.
+    /// Parses a `steering` list: model-owned axes a video prompt states, each with its recorded reason.
     static func promptSteering(_ value: Any?) throws -> [PromptSteeringV1] {
         guard let value else { return [] }
         guard let items = value as? [[String: Any]] else {
