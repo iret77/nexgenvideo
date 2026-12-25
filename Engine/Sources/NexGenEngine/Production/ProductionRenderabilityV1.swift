@@ -154,43 +154,35 @@ public enum ProductionFailureClassCatalogV1 {
     public static let subtleActingRiskID = "subtle_acting"
     public static let emptyVehicleOrRoomRiskID = "empty_vehicle_or_room"
 
-    /// The failure classes 3.6.0 adds. Empty for 3.1.1 projects.
-    public static func addedClasses(revision: ProductionKnowledgeRevisionV1) -> [ProductionFailureClassV1] {
-        guard ProductionReferencePlanningRevisionV1.applies(revision) else { return [] }
-        return [
-            .init(riskID: subtleActingRiskID,
-                  element: "Subtle acting that carries a beat: a reaction pause, a realisation, the moment a gag lands.",
-                  failure: "The body action renders, the pause and the change of thought do not; a text-only prompt cannot hold the beat.",
-                  mitigations: [
-                      "Give the beat its own take and cut on the reaction (physics/acting split).",
-                      "Act it for real and re-skin it (performance-capture path).",
-                      "Carry the realisation by a cut to the object's state and the character's still pose after it.",
-                  ]),
-            .init(riskID: emptyVehicleOrRoomRiskID,
-                  element: "An empty vehicle, empty seats or an empty room in a take.",
-                  failure: "The model fills the space with people nobody asked for.",
-                  mitigations: [
-                      "Attach the cast that belongs in the space.",
-                      "State the occupancy positively in the beat (\"exactly one person in the car, alone on the back seat\").",
-                      "Describe an intended empty vehicle by what fills it: the empty seats, the belt hanging loose.",
-                  ]),
-        ]
-    }
+    /// The failure classes beyond `RenderabilityRisk`.
+    public static let addedClasses: [ProductionFailureClassV1] = [
+        .init(riskID: subtleActingRiskID,
+              element: "Subtle acting that carries a beat: a reaction pause, a realisation, the moment a gag lands.",
+              failure: "The body action renders, the pause and the change of thought do not; a text-only prompt cannot hold the beat.",
+              mitigations: [
+                  "Give the beat its own take and cut on the reaction (physics/acting split).",
+                  "Act it for real and re-skin it (performance-capture path).",
+                  "Carry the realisation by a cut to the object's state and the character's still pose after it.",
+              ]),
+        .init(riskID: emptyVehicleOrRoomRiskID,
+              element: "An empty vehicle, empty seats or an empty room in a take.",
+              failure: "The model fills the space with people nobody asked for.",
+              mitigations: [
+                  "Attach the cast that belongs in the space.",
+                  "State the occupancy positively in the beat (\"exactly one person in the car, alone on the back seat\").",
+                  "Describe an intended empty vehicle by what fills it: the empty seats, the belt hanging loose.",
+              ]),
+    ]
 
-    /// Every risk ID a shot may declare under the revision.
-    public static func knownRiskIDs(revision: ProductionKnowledgeRevisionV1) -> [String] {
-        RenderabilityRisk.allCases.map(\.rawValue) + addedClasses(revision: revision).map(\.riskID)
-    }
+    /// Every risk ID a shot may declare.
+    public static let knownRiskIDs: [String] = RenderabilityRisk.allCases.map(\.rawValue) + addedClasses.map(\.riskID)
 
     /// The risks a generated or AI-enhanced shot declares in its production plan (`execution.risks`), as
-    /// the catalog IDs the renderability audit reads. 3.6.0: every declared risk must name a known class
+    /// the catalog IDs the renderability audit reads. Every declared risk must name a known class
     /// (`knownRiskIDs`); case, surrounding space and `-` versus `_` are normalized, so `Subtle-Acting` is
     /// stored as `subtle_acting`; an unknown risk blocks the plan, because the audit could not assess it.
-    /// 3.1.1 projects keep their declared strings unchanged and unchecked.
-    public static func declaredRiskIDs(_ risks: [String], shotID: String,
-                                       revision: ProductionKnowledgeRevisionV1) throws -> [String] {
-        guard ProductionReferencePlanningRevisionV1.applies(revision) else { return risks }
-        let known = knownRiskIDs(revision: revision)
+    public static func declaredRiskIDs(_ risks: [String], shotID: String) throws -> [String] {
+        let known = knownRiskIDs
         let byCanonical = Dictionary(known.map { (ProductionIdentifierNormalizerV1.canonical($0), $0) },
                                      uniquingKeysWith: { first, _ in first })
         let unknown = risks.filter { byCanonical[ProductionIdentifierNormalizerV1.canonical($0)] == nil }
@@ -249,28 +241,13 @@ public enum ProductionLightingFragmentV1 {
     }
 
     /// Shots whose compiled prompt does not contain the fragment verbatim (whitespace runs count as one space).
-    /// Empty for 3.1.1 projects.
     public static func shotsMissingVerbatimFragment(
         fragment: String,
-        promptsByShotID: [String: String],
-        revision: ProductionKnowledgeRevisionV1
+        promptsByShotID: [String: String]
     ) -> [String] {
-        guard ProductionReferencePlanningRevisionV1.applies(revision) else { return [] }
         let expected = collapsed(fragment)
         guard !expected.isEmpty else { return [] }
         return promptsByShotID.keys.sorted().filter { !collapsed(promptsByShotID[$0] ?? "").contains(expected) }
-    }
-
-    public static func requireVerbatimFragment(
-        fragment: String,
-        promptsByShotID: [String: String],
-        revision: ProductionKnowledgeRevisionV1
-    ) throws {
-        let missing = shotsMissingVerbatimFragment(fragment: fragment, promptsByShotID: promptsByShotID, revision: revision)
-        guard missing.isEmpty else {
-            throw GateBlocked("The film's lighting fragment is missing or rephrased in shot(s) \(missing.joined(separator: ", ")). "
-                + "Paste the bible's lighting fragment verbatim into every prompt; never rephrase it per shot.")
-        }
     }
 
     private static func words(_ value: String) -> String {
@@ -283,26 +260,22 @@ public enum ProductionLightingFragmentV1 {
     }
 }
 
-/// What the 3.6.0 renderability audit reads beyond the production plan.
+/// What the renderability audit reads beyond the production plan.
 public struct ProductionRenderabilityContextV1: Sendable, Equatable {
-    public let revision: ProductionKnowledgeRevisionV1
     /// The selected route's model identity per provider-video shot.
     public let modelIdentityByShotID: [String: String]
     public let lightingFragment: String?
 
-    public init(revision: ProductionKnowledgeRevisionV1, modelIdentityByShotID: [String: String] = [:],
-                lightingFragment: String? = nil) {
-        self.revision = revision
+    public init(modelIdentityByShotID: [String: String] = [:], lightingFragment: String? = nil) {
         self.modelIdentityByShotID = modelIdentityByShotID
         self.lightingFragment = lightingFragment
     }
 }
 
-/// Sanity findings that ai-film-production 3.6.0 adds to the production-plan audit. Empty for 3.1.1.
+/// Sanity findings the renderability doctrine adds to the production-plan audit.
 public enum ProductionRenderabilityAuditV1 {
     public static func findings(projection: ProductionPlanProjectionV1,
                                 context: ProductionRenderabilityContextV1) -> [Finding] {
-        guard ProductionReferencePlanningRevisionV1.applies(context.revision) else { return [] }
         var out: [Finding] = []
         for shot in projection.shots where shot.sourceMode != .imported {
             out += findings(shot: shot, modelIdentity: context.modelIdentityByShotID[shot.id])

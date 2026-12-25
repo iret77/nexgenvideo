@@ -4,25 +4,19 @@ import Testing
 
 @Suite("Production failure class declarations 3.6.0")
 struct ProductionFailureClassDeclarationTests {
-    @Test func generatedShotRisksBecomeCatalogIDsOn360() throws {
+    @Test func generatedShotRisksBecomeCatalogIDs() throws {
         let declared = try ProductionFailureClassCatalogV1.declaredRiskIDs(
-            ["Subtle-Acting", " empty-vehicle-or-room ", "long_take"], shotID: "shot-1", revision: .v3_6_0)
+            ["Subtle-Acting", " empty-vehicle-or-room ", "long_take"], shotID: "shot-1")
         #expect(declared == ["subtle_acting", "empty_vehicle_or_room", "long_take"])
     }
 
-    @Test func unknownOrRepeatedRisksBlockOn360() {
+    @Test func unknownOrRepeatedRisksBlock() {
         #expect(throws: GateBlocked.self) {
-            try ProductionFailureClassCatalogV1.declaredRiskIDs(["awkward pause"], shotID: "shot-1", revision: .v3_6_0)
+            try ProductionFailureClassCatalogV1.declaredRiskIDs(["awkward pause"], shotID: "shot-1")
         }
         #expect(throws: GateBlocked.self) {
-            try ProductionFailureClassCatalogV1.declaredRiskIDs(["subtle_acting", "Subtle-Acting"], shotID: "shot-1",
-                                                                revision: .v3_6_0)
+            try ProductionFailureClassCatalogV1.declaredRiskIDs(["subtle_acting", "Subtle-Acting"], shotID: "shot-1")
         }
-    }
-
-    @Test func legacyProjectsKeepTheirDeclaredRiskStrings() throws {
-        let declared = ["Subtle-Acting", "awkward pause", "subtle_acting"]
-        #expect(try ProductionFailureClassCatalogV1.declaredRiskIDs(declared, shotID: "shot-1", revision: .v3_1_1) == declared)
     }
 
     @Test func aGeneratedShotsDeclarationFiresTheAuditWhateverItsSpelling() {

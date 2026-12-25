@@ -3,7 +3,7 @@ import Foundation
 public enum ProductionPlanAuditV1 {
     public static func run(projection: ProductionPlanProjectionV1, timing: StoryboardTimingV1,
                            profileIDs: Set<ProductionProfileID>, routes: ProductionDisciplineSidecarV1,
-                           renderability: ProductionRenderabilityContextV1 = .init(revision: .v3_1_1),
+                           renderability: ProductionRenderabilityContextV1 = .init(),
                            facts: ProductionPlanFactsV1 = .init()) throws -> SanityReport {
         try ProductionPlanProjectionValidatorV1.validate(projection)
         _ = try PlanningValidation.end(start: timing.rangeStartTicks, duration: timing.rangeDurationTicks)
@@ -140,7 +140,6 @@ public enum ProductionPlanAuditV1 {
         var routes: [String: ProductionRouteDisciplineV1] = [:]
         var references = bundle.references
         references.append(try ProductionPlanFilesV1.reference(PipelineLayout.briefFile, dataRoot: dataRoot))
-        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
         let known = try ProductionPlanFactsV1.load(projection: projection, timing: bundle.timing, draft: bundle.draft, brief: brief, dataRoot: dataRoot)
         references += known.references
         var modelIdentities: [String: String] = [:]
@@ -160,7 +159,7 @@ public enum ProductionPlanAuditV1 {
         }
         return Inputs(timing: bundle.timing, profiles: profiles, routes: .init(routesByShotID: routes),
                       references: try ProductionPlanFilesV1.unique(references),
-                      renderability: .init(revision: revision, modelIdentityByShotID: modelIdentities,
+                      renderability: .init(modelIdentityByShotID: modelIdentities,
                                            lightingFragment: known.facts.bible.flatMap(ProductionLightingFragmentV1.fragment)),
                       facts: known.facts)
     }
