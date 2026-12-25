@@ -94,6 +94,8 @@ enum PromptComposer {
         let videoSubject: String?
         let videoDirectives: [String]
         let imageDirectives: [String]
+        /// The approved rescue of a risky V2 shot, stated only when steered.
+        let rescueCut: String?
         let spec: ComplianceLinter.ShotSpec
         let ledgerReferences: LedgerDirectives.ShotRefs
         /// The deterministic cut-handle timing for this shot (#213), empty when it carries no handle.
@@ -103,10 +105,11 @@ enum PromptComposer {
         let legacyShot: Shot?
 
         /// The plan directives this shot's video prompt states under `projection`. V2 plans
-        /// carry locks and cues through the video context.
+        /// carry locks and cues through the video context, the rescue cut here.
         func videoDirectives(projection: VideoPromptProjectionV1) -> [String] {
             guard let legacyShot, let plan = legacyShot.productionPlan else {
-                return videoDirectives
+                let rescue = projection.projects(.rescueCut) ? rescueCut : nil
+                return videoDirectives + [rescue].compactMap { $0 }.map(ShotProductionPlan.rescueCutDirective)
             }
             return plan.providerDirectives(projection: projection) + legacyShot.productionBlockingDirectives
         }
@@ -124,6 +127,7 @@ enum PromptComposer {
             composition = shot.framing?.compositionProse ?? ""
             videoSubject = productionPlan?.primaryAction
             videoDirectives = shot.productionBlockingDirectives
+            rescueCut = nil
             imageDirectives = (productionPlan?.stillProviderDirectives ?? [])
                 + shot.productionBlockingDirectives
             ledgerReferences = LedgerDirectives.ShotRefs(
@@ -161,6 +165,7 @@ enum PromptComposer {
             composition = boundary.map { $0.visibleZones.joined(separator: ", ") } ?? intent.camera.framing.composition
             videoSubject = execution.primaryAction
             videoDirectives = intent.camera.blocking + visualDirectives
+            rescueCut = execution.rescue
             imageDirectives = intent.camera.blocking + visualDirectives + (boundary?.promptConstraints ?? [])
             var characters: [String] = []
             var locations: [String] = []

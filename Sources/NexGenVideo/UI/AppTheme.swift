@@ -425,8 +425,6 @@ enum AppTheme {
         static let productionStyleReviewMaxHeight: CGFloat = 240
         static let reviewThumbnailWidth: CGFloat = 160
         static let reviewRedoPopoverWidth: CGFloat = 300
-        static let reviewSourceLabelWidth: CGFloat = 110
-        static let reviewRemixPopoverWidth: CGFloat = 340
         static let inspectorPopoverWidth: CGFloat = 340
         static let inspectorLabelWidth: CGFloat = 104
         static let inspectorInlineMinWidth: CGFloat = 220

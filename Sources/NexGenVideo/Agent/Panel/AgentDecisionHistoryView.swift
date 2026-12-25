@@ -108,16 +108,8 @@ struct AgentDecisionHistoryView: View {
     }
 
     private func fact(_ answer: DecisionHistoryProjection.Answer) -> AgentResultSummary.Fact {
-        // Recorded answers can be option ids and keys, so they are worded here.
-        .init(kind: .note, label: DecisionHistoryProjection.words(answer.label),
-            value: DecisionHistoryProjection.words(answer.value), state: .info,
-            note: answer.scope == "oneOff" ? String(localized: "For this generation only")
-                : answer.reason.map(DecisionHistoryProjection.words))
-    }
-
-    /// The tooltips keep the answer as recorded, so paths and identifiers stay readable there.
-    nonisolated static func recordedValue(_ answer: DecisionHistoryProjection.Answer) -> String {
-        (answer.recordedValues ?? answer.values).joined(separator: ", ")
+        .init(kind: .note, label: answer.label, value: answer.value, state: .info,
+            note: answer.scope == "oneOff" ? String(localized: "For this generation only") : answer.reason)
     }
 
     private func factColumns(_ answers: [DecisionHistoryProjection.Answer]) -> AgentResultFactColumns {
@@ -128,10 +120,7 @@ struct AgentDecisionHistoryView: View {
                                          columns: AgentResultFactColumns) -> some View {
         if !answer.values.isEmpty || answer.userText != nil {
             AgentResultFactRow(fact: fact(answer), columns: columns, stacked: columns.stacks(width: width),
-                probe: "agent.decision.answer.\(answer.id)", recordedLabel: answer.label, recordedValue: Self.recordedValue(answer))
-            if let detail = answer.recordedDetail, detail != answer.value {
-                DisclosureSection("Recorded answer") { Text(detail).textSelection(.enabled) }
-            }
+                probe: "agent.decision.answer.\(answer.id)")
             if let text = answer.userText, !text.isEmpty {
                 DisclosureSection("“\(String(text.prefix(100)))”", probe: "agent.decision.words.\(answer.id)") {
                     Text(text).textSelection(.enabled)
@@ -155,8 +144,8 @@ struct AgentDecisionHistoryView: View {
         if !answer.materials.isEmpty {
             DisclosureSection("Materials · \(answer.materials.count) items") {
                 ForEach(Array(answer.materials.enumerated()), id: \.offset) { _, item in
-                    Text([item.detail ?? item.title, item.outcome.rawValue, item.attachmentNames.joined(separator: ", ")]
-                        .filter { !$0.isEmpty }.joined(separator: " · ")).textSelection(.enabled)
+                    Text(DecisionHistoryProjection.line(item)).textSelection(.enabled)
+                        .help(item.attachmentNames.joined(separator: ", "))
                 }
             }
         }

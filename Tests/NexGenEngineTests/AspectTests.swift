@@ -35,4 +35,16 @@ struct AspectTests {
             try Aspect.resolveBriefAspect(aspectRatio: nil, aspectRatioOther: nil)
         }
     }
+
+    @Test("A shot orders the Brief's format in the model's spelling and no other")
+    func orderFollowsTheBrief() {
+        #expect(Aspect.order(nil, brief: "9:16", offered: ["auto", "16:9", "9:16"]) == .ratio("9:16"))
+        #expect(Aspect.order("16:9", brief: "16:9", offered: ["720:1280", "1280:720"]) == .ratio("1280:720"))
+        #expect(Aspect.order("1:1", brief: "16:9", offered: ["1:1", "16:9"])
+            == .refused("The shot orders 1:1; the Brief asks for 16:9."))
+        #expect(Aspect.order(nil, brief: "4:5", offered: ["auto", "16:9", "1:1"])
+            == .refused("The Brief asks for 4:5; the chosen model makes 16:9, 1:1."))
+        #expect(Aspect.order(nil, brief: "16:9", offered: []) == .ratio(nil))
+        #expect(Aspect.order("1:1", brief: "16:9", offered: []) == .refused("The shot orders 1:1; the Brief asks for 16:9."))
+    }
 }

@@ -1,6 +1,7 @@
 import Foundation
 import NexGenEngine
 
+/// Every text except the user's own words is worded by `DecisionText`, so the views show the answers as they are.
 struct DecisionHistoryProjection {
     struct Answer: Identifiable {
         let id: String
@@ -8,11 +9,8 @@ struct DecisionHistoryProjection {
         let label: String
         var values: [String]
         var userText: String?
-        /// The answer as recorded, before it is worded for the row; the tooltip keeps it.
-        var recordedValues: [String]? = nil
         let scope: String?
         var reason: String? = nil
-        var recordedDetail: String? = nil
         var history: [String] = []
         var userNotes: [String] = []
         var materials: [AgentWorkflowRecord] = []
@@ -49,14 +47,13 @@ struct DecisionHistoryProjection {
                     }
                 } else if legacy {
                     let values = choice.selections.map { selection in
-                        selection.label + ": " + selection.values.map(Self.rowWords).joined(separator: ", ")
+                        selection.visibleLabel + ": " + selection.visibleValues.joined(separator: ", ")
                     }
                     append(Answer(id: message.id.uuidString, phase: nil,
-                        label: choice.dialogTitle ?? String(localized: "Answer"), values: values,
+                        label: Self.title(choice), values: values,
                         userText: Self.distinct([presentation?.typedText].compactMap { $0 } + choice.selections.compactMap(\.userText))
                             .joined(separator: "\n"),
-                        recordedValues: choice.selections.map { $0.label + ": " + $0.values.joined(separator: ", ") }, scope: nil,
-                        recordedDetail: choice.selections.map { $0.label + ": " + $0.values.joined(separator: ", ") }.joined(separator: "\n"),
+                        scope: nil,
                         materials: choice.attachmentNames.isEmpty ? [] : [.init(title: String(localized: "Attachments"),
                             symbol: "paperclip", detail: nil, attachmentNames: choice.attachmentNames, outcome: .attached)]), replace: false)
                 } else {
@@ -71,11 +68,11 @@ struct DecisionHistoryProjection {
                             continue
                         }
                         let task = selection.subject.flatMap(GenerationTask.init(rawValue:))
-                        let label = task.map { String(localized: "Model · \($0.sectionTitle)") } ?? selection.label
+                        let label = task.map { String(localized: "Model · \($0.sectionTitle)") } ?? selection.visibleLabel
                         append(Answer(id: oneOff || selection.questionKey == nil || selection.userText != nil ? message.id.uuidString + "-\(index)" : key,
                             phase: choice.phase, label: oneOff ? String(localized: "\(label) for this generation") : label,
-                            values: selection.values.map(Self.rowWords),
-                            userText: selection.userText, recordedValues: selection.values, scope: choice.scope,
+                            values: selection.visibleValues,
+                            userText: selection.userText, scope: choice.scope,
                             canEdit: !oneOff && selection.userText == nil && selection.questionKey != nil,
                             editsProjectModel: selection.subject.flatMap(GenerationTask.init(rawValue:)) != nil),
                             replace: !oneOff && selection.userText == nil && selection.questionKey != nil)
@@ -87,7 +84,7 @@ struct DecisionHistoryProjection {
                     }
                     if choice.selections.isEmpty, choice.confirmed {
                         append(Answer(id: message.id.uuidString, phase: choice.phase,
-                            label: choice.dialogTitle ?? String(localized: "Answer"),
+                            label: Self.title(choice),
                             values: [String(localized: "Confirmed")], scope: choice.scope), replace: false)
                     }
                 }
@@ -107,7 +104,7 @@ struct DecisionHistoryProjection {
                 let value: String = switch state.state {
                 case .approved: String(localized: "Approved") + Self.versionSuffix(state.artifactPath)
                 case .declined: state.resetPhases == nil ? (state.note.map { String(localized: "Changes requested: \($0)") } ?? String(localized: "Later")) : String(localized: "Kept approved")
-                case .rewound: state.note.map { String(localized: "Reopened: \($0)") } ?? String(localized: "Reopened")
+                case .rewound: state.note.map { String(localized: "Reopened: \(DecisionText.visible($0))") } ?? String(localized: "Reopened")
                 default: ""
                 }
                 append(Answer(id: state.id.uuidString, phase: state.phase, label: String(localized: "Decision"),
@@ -117,7 +114,7 @@ struct DecisionHistoryProjection {
         for decision in techniques {
             let label = decision.status == .assumed ? String(localized: "Automatic prompt choice") : String(localized: "Confirmed prompt choice")
             append(Answer(id: "technique-\(decision.sequence)", phase: decision.phase, label: label,
-                          values: [decision.technique.title], scope: nil, reason: decision.reason), replace: false)
+                          values: [decision.technique.title], scope: nil, reason: DecisionText.visible(decision.reason)), replace: false)
         }
         self.answers = answers
     }
@@ -127,21 +124,15 @@ struct DecisionHistoryProjection {
         return texts.filter { !$0.isEmpty && seen.insert($0.trimmingCharacters(in: .whitespacesAndNewlines)).inserted }
     }
 
-    static func rowWords(_ value: String) -> String {
-        value.components(separatedBy: " · ").map { part in
-            if part.range(of: #"\.(png|jpg|jpeg|webp|mp3|wav|mov|mp4|md|json|yaml)$"#, options: .regularExpression) != nil {
-                return String(localized: "Attached material")
-            }
-            return words(part)
-        }.joined(separator: " · ")
+    private static func title(_ choice: AgentChoiceRecord) -> String {
+        choice.dialogTitle.map(DecisionText.visible) ?? String(localized: "Answer")
     }
 
-    static func words(_ value: String) -> String {
-        if !value.contains(" "), value.contains("/"),
-           value.hasPrefix("/") || value.range(of: #"\.(md|json|yaml|png|jpg|jpeg|webp|mp3|wav|mov|mp4)$"#, options: .regularExpression) != nil {
-            return URL(fileURLWithPath: value).deletingPathExtension().lastPathComponent
-        }
-        return value.replacingOccurrences(of: "_", with: " ")
+    /// "Lyrics · Attached · 2 files"
+    static func line(_ material: AgentWorkflowRecord) -> String {
+        [material.detail ?? DecisionText.visible(material.title), material.outcome.label,
+         material.attachmentNames.isEmpty ? "" : DecisionText.files(material.attachmentNames)]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     static func versionSuffix(_ path: String?) -> String {

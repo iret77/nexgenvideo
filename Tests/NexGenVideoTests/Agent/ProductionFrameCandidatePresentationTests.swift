@@ -42,7 +42,7 @@ struct ProductionFrameCandidatePresentationTests {
                 note: "Warmer light")
             #expect(turn.command.contains("door-internal") && turn.command.contains(Self.hash))
             let record = try #require(turn.presentation.choiceRecord)
-            #expect(record.selections.map(\.label) == ["Action", "Shot", "Frame role", "Candidates"])
+            #expect(record.selections.map(\.label) == ["Action", "Shot", "Frame", "Candidates"])
             #expect(record.selections[1].values == ["4"])
             #expect(record.selections[3].values == numbers.sorted().map(String.init))
             #expect(turn.presentation.typedText == "Warmer light")

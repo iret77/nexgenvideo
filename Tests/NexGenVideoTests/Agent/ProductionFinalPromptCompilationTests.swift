@@ -30,7 +30,7 @@ struct ProductionFinalPromptCompilationTests {
         let inputs = try await Task.detached { try PipelineProductionPlanWriter.nativeInputs(dataRoot: root) }.value
         let second = inputs.projection.timebase.ticksPerSecond
         #expect(inputs.projection.timings.allSatisfy { $0.durationTicks == 4 * second })
-        func proposed(seconds: Int64?) throws -> [PipelineProductionPlanWriter.ShotProposal] { try inputs.proposal.shots.map { input -> PipelineProductionPlanWriter.ShotProposal in
+        func proposed(seconds: Int64?, aspectRatio: String? = nil) throws -> [PipelineProductionPlanWriter.ShotProposal] { try inputs.proposal.shots.map { input -> PipelineProductionPlanWriter.ShotProposal in
             let old = input.execution
             let reference = try #require(input.referenceDemands.first)
             let demand = ReferenceDemandV1(id: reference.id, assetID: reference.assetID, modality: .image,
@@ -41,7 +41,7 @@ struct ProductionFinalPromptCompilationTests {
                 camera: old.camera, renderability: .green, acceptance: old.acceptance,
                 generationRequirement: .init(modalityID: "video", modeIDs: [mode], visibleEntityCount: 0,
                     referenceDemandIDs: [demand.id], duration: seconds.map { RequestedDurationV1(preferredSeconds: Double($0)) },
-                    resolution: "720p", aspectRatio: "16:9"))
+                    resolution: "720p", aspectRatio: aspectRatio))
             return .init(execution: shot, nativeDurationTicks: seconds.map { $0 * second }, sourceInTicks: 0, sourceInputRange: nil,
                 coreInputs: .init(), referenceDemands: [demand], selectedModelID: modelID,
                 selectedOffering: candidate.candidate.capabilities.offering)
@@ -56,6 +56,11 @@ struct ProductionFinalPromptCompilationTests {
         #expect(ToolHarness.textOf(withoutExtraFootage).contains("order 6 s (nativeDurationTicks \(6 * second))"))
         #expect(try ProductionPlanningLineageV2.projection(dataRoot: root).header.revision == inputs.projection.header.revision)
 
+        let square = await executor.execute(name: "write_shotlist", args: try arguments(proposed(seconds: nil, aspectRatio: "1:1")))
+        #expect(square.isError)
+        #expect(ToolHarness.textOf(square).contains("The shot orders 1:1; the Brief asks for 16:9."))
+        #expect(try ProductionPlanningLineageV2.projection(dataRoot: root).header.revision == inputs.projection.header.revision)
+
         let shots = try proposed(seconds: nil)
         let written = try await ProductionPlanningAcceptanceFixture.run("write_shotlist", args: arguments(shots), in: context)
         #expect(written.contains("ordered_lengths"))
@@ -65,6 +70,7 @@ struct ProductionFinalPromptCompilationTests {
             #expect(timing.nativeDurationTicks == 6 * second)
             #expect(timing.sourceInTicks == second)
             #expect(shot.generationRequirement?.duration?.preferredSeconds == 6)
+            #expect(shot.generationRequirement?.aspectRatio == "16:9")
             #expect(try PipelineProductionCutHandles.current(shotID: shot.id, projection: projection, dataRoot: root)
                 == PipelineProductionCutHandles.Planned(pre: 1, post: 1))
         }
@@ -77,7 +83,16 @@ struct ProductionFinalPromptCompilationTests {
         try await withPromptCompilerTimeLimit {
             let context = ProductionPlanningAcceptanceFixture.Context(document: document,
                 packageURL: home, dataRoot: root, executor: executor, presentation: .editorSession)
+            let later = try #require(shots.last).execution
+            let steering = [PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "The room is seen from one fixed point.")]
+            let planned = try ProductionPlanningLineageV2.projection(dataRoot: root).shots
+            let lease = try #require(editor.pipelinePhaseRunCoordinator.beginMutation(projectRoot: root, label: "Steering"))
+            try RenderReviewSteering().renewed([later.id: steering], shots: planned)
+                .write(access: PipelinePlanningWriteAccess(dataRoot: root, declaration: .init(packName: editor.declaredPluginName,
+                    binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract), phase: "render_review"))
+            editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease)
             let inspected = try await ProductionPlanningAcceptanceFixture.captureReview(in: context)
+            #expect(inspected.shots.map(\.steering) == planned.map { $0.id == later.id ? steering : [] })
             #expect(context.document.windowControllers.isEmpty)
             #expect(Set(inspected.references.map(\.id)).count == inspected.references.count)
             for shot in shots {
@@ -129,10 +144,17 @@ struct ProductionFinalPromptCompilationTests {
             }
 
             // render.md lets the agent order a later shot first, through compile_prompt.
-            let later = try #require(shots.last).execution
             #expect(later.id != first.execution.id)
             let laterReference = try #require(inspected.shots.first { $0.shotID == later.id }?.review.compiledPrompt)
             let reviewedLater = try ProductionCompiledPromptStore.load(laterReference, dataRoot: root)
+            #expect(reviewedLater.steering == steering)
+            for refused in [[["axis": "camera", "reason": "canon", "basis": "Another line."]],
+                            [["axis": "rescue_cut", "reason": "failed_batch", "basis": "The last batch failed."]]] {
+                let result = await executor.execute(name: "compile_prompt",
+                    args: ["intent": later.primaryAction, "shotId": later.id, "model": modelID, "steering": refused])
+                #expect(result.isError)
+                #expect(ToolHarness.textOf(result).contains("Renew the Render Review of this shot: call get_render_review_inputs"))
+            }
             let direct = await executor.execute(name: "compile_prompt",
                 args: ["intent": later.primaryAction, "shotId": later.id, "model": modelID])
             try #require(!direct.isError, Comment(rawValue: ToolHarness.textOf(direct)))

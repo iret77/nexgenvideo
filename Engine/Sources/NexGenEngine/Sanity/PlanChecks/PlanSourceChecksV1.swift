@@ -154,11 +154,8 @@ enum PlanSourceChecksV1 {
         return shots.flatMap { shot -> [Finding] in
             guard let route = shot.route, let requirement = shot.execution.generationRequirement else { return [] }
             var out: [Finding] = []
-            let ratios = route.aspectRatios ?? [], offered = ratios.compactMap(Aspect.freeformValue)
-            if let aspect, let wanted = Aspect.freeformValue(aspect), !offered.isEmpty, offered.count == ratios.count,
-               !offered.contains(where: { abs($0 - wanted) <= 0.05 }) {
-                out.append(Finding(.ratioNotSupported, shotId: shot.id, message:
-                    "The Brief asks for \(aspect); the chosen model makes \(ratios.joined(separator: ", "))."))
+            if let aspect, case .refused(let reason) = Aspect.order(requirement.aspectRatio, brief: aspect, offered: route.aspectRatios ?? []) {
+                out.append(Finding(.ratioNotSupported, shotId: shot.id, message: reason))
             }
             if let minimum = route.minimumDurationSeconds, shot.takeSeconds < minimum {
                 out.append(Finding(.shotUnderModelMinimum, shotId: shot.id, message: String(

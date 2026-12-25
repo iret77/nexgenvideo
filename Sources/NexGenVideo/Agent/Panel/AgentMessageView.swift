@@ -128,7 +128,8 @@ private struct AgentHostStateView: View {
         guard [.rewound, .declined].contains(state.record.state),
               let note = state.record.note?.trimmingCharacters(in: .whitespacesAndNewlines),
               !note.isEmpty else { return nil }
-        return note
+        // The reason for reopening a phase is the agent's; requested changes are the user's own words.
+        return state.record.resetPhases == nil ? note : DecisionText.visible(note)
     }
 
     private var resetPhaseList: String {
@@ -360,7 +361,15 @@ struct AgentReceiptView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
+        .help(attachmentNames.joined(separator: ", "))
         .accessibilityLabel(summary)
+    }
+
+    private var attachmentNames: [String] {
+        switch receipt.content {
+        case .choice(let record): record.attachmentNames
+        case .workflow(let record): record.attachmentNames
+        }
     }
 
     private var summary: String {
@@ -368,11 +377,10 @@ struct AgentReceiptView: View {
         case .choice(let record):
             return record.summary
         case .workflow(let record):
-            let details = [record.detail] + record.attachmentNames.map { Optional($0) }
-            let suffix = details.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            return suffix.isEmpty
-                ? "\(record.title) — \(outcomeLabel(record.outcome))"
-                : "\(record.title) — \(outcomeLabel(record.outcome)) · \(suffix)"
+            let files = record.attachmentNames.isEmpty ? nil : DecisionText.files(record.attachmentNames)
+            let suffix = [record.detail, files].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            let title = "\(DecisionText.visible(record.title)) — \(record.outcome.label)"
+            return suffix.isEmpty ? title : title + " · " + suffix
         }
     }
 
@@ -401,17 +409,6 @@ struct AgentReceiptView: View {
             case .needsAction: AppTheme.Status.warningColor
             default: AppTheme.Status.successColor
             }
-        }
-    }
-
-    private func outcomeLabel(_ outcome: AgentWorkflowRecord.Outcome) -> String {
-        switch outcome {
-        case .attached: "Attached"
-        case .provided: "Provided"
-        case .skipped: "Skipped"
-        case .completed: "Done"
-        case .failed: "Failed"
-        case .needsAction: "Needs action"
         }
     }
 }
@@ -563,17 +560,6 @@ struct AgentMessageView: View {
 private struct WorkflowRecordView: View {
     let record: AgentWorkflowRecord
 
-    private var outcomeLabel: String {
-        switch record.outcome {
-        case .attached: "Attached"
-        case .provided: "Provided"
-        case .skipped: "Skipped"
-        case .completed: "Done"
-        case .failed: "Failed"
-        case .needsAction: "Needs action"
-        }
-    }
-
     private var outcomeSymbol: String {
         switch record.outcome {
         case .failed: "exclamationmark.triangle.fill"
@@ -599,14 +585,14 @@ private struct WorkflowRecordView: View {
                 .frame(width: AppTheme.IconSize.md, height: AppTheme.IconSize.md)
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
-                    Text(record.title)
+                    Text(DecisionText.visible(record.title))
                         .interfaceFont(
                             size: AppTheme.Typography.ui,
                             weight: AppTheme.FontWeight.semibold
                         )
                         .foregroundStyle(AppTheme.Text.primaryColor)
                     Spacer(minLength: AppTheme.Spacing.sm)
-                    Label(outcomeLabel, systemImage: outcomeSymbol)
+                    Label(record.outcome.label, systemImage: outcomeSymbol)
                         .interfaceFont(
                             size: AppTheme.Typography.ui,
                             weight: AppTheme.FontWeight.medium
@@ -627,12 +613,10 @@ private struct WorkflowRecordView: View {
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                 }
                 if !record.attachmentNames.isEmpty {
-                    Text(record.attachmentNames.joined(separator: ", "))
+                    Text(DecisionText.files(record.attachmentNames))
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .foregroundStyle(AppTheme.Text.tertiaryColor)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
+                        .help(record.attachmentNames.joined(separator: ", "))
                 }
             }
         }
@@ -651,10 +635,9 @@ private struct WorkflowRecordView: View {
         )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
-            "\(record.title), \(outcomeLabel), "
-                + ([record.phase.map { PhaseDisplay.label($0) }, record.detail]
-                    .compactMap { $0 } + record.attachmentNames)
-                    .joined(separator: ", ")
+            [DecisionText.visible(record.title), record.outcome.label, record.phase.map(PhaseDisplay.label), record.detail,
+             record.attachmentNames.isEmpty ? nil : DecisionText.files(record.attachmentNames)]
+                .compactMap { $0 }.joined(separator: ", ")
         )
     }
 }

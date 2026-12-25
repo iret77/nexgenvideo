@@ -165,8 +165,8 @@ enum PipelineProductionFrameCandidates {
                             iteration: CanonicalArtifactReferenceV1, note: String) -> AgentControlTurn {
         AgentControlTurn(command:
             "Generate one new \(role) frame for shot \(shotID) using the host-recorded frame iteration \(iteration.path), SHA256 \(iteration.sha256). Compile the exact canonical boundary intent with frameRole=\(role). Preserve every required canonical and candidate reference in the host frame plan. Prepare its generation package for approval and record the completed image; do not replace the current candidate selection. " + GenerationRetake.instruction,
-            selections: [.init(label: "Action", values: [kind.rawValue]), .init(label: "Shot", values: [String(shotNumber)]),
-                .init(label: "Frame role", values: [role]), .init(label: "Candidates", values: candidateNumbers.sorted().map(String.init))],
+            selections: [.init(label: "Action", values: [kind.rawValue.capitalized]), .shot(shotNumber),
+                .init(label: "Frame", values: [role.capitalized]), .numbered("Candidates", candidateNumbers)],
             typedText: note)
     }
 
