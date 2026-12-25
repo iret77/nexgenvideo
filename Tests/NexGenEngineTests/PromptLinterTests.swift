@@ -44,11 +44,19 @@ struct PromptLinterTests {
 
     // MARK: - lint_prompt (test_prompt.py)
 
-    @Test("lint_prompt flags a short prompt as blocking")
-    func lintFlagsShortPrompt() {
-        let findings = PromptLinter.lintPrompt("tiny")
-        #expect(PromptLinter.hasBlocking(findings))
-        #expect(findings.contains { $0.code == "PROMPT_TOO_SHORT" })
+    @Test("a short prompt passes, a prompt without a subject is blocked whatever its length")
+    func lintBlocksAMissingSubjectNotAShortPrompt() {
+        for prompt in ["a red fox", "Fox.", "ACTION: a lighthouse at dawn."] {
+            #expect(!PromptLinter.hasBlocking(PromptLinter.lintPrompt(prompt)), "\(prompt)")
+        }
+        #expect(!PromptLinter.hasBlocking(PromptLinter.lintPrompt("ACTION: a fox.", subject: "a fox")))
+        #expect(PromptLinter.lintPrompt("  \n").map(\.code) == ["PROMPT_WITHOUT_SUBJECT"])
+        let framed = "Subject:\n\n\nUse case:\nvideo keyframe (end-position anchor frame)"
+        for subject in ["", "a stunning, cinematic masterpiece", "very fast", "Please make it beautiful.", "..."] {
+            let blocking = PromptLinter.lintPrompt(framed, subject: subject).filter { $0.severity == .error }
+            #expect(blocking.map(\.code) == ["PROMPT_WITHOUT_SUBJECT"], "\(subject)")
+            #expect(blocking.first?.message.contains("Describe who or what is seen") == true)
+        }
     }
 
     @Test("lint_prompt is clean on a well-formed prompt")

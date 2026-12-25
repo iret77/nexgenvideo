@@ -7,6 +7,7 @@ struct DecisionHistoryProjection {
         let id: String
         let phase: String?
         let label: String
+        /// Empty when the answer is only the user's own words.
         var values: [String]
         var userText: String?
         let scope: String?
@@ -47,7 +48,8 @@ struct DecisionHistoryProjection {
                     }
                 } else if legacy {
                     let values = choice.selections.map { selection in
-                        selection.visibleLabel + ": " + selection.visibleValues.joined(separator: ", ")
+                        ([selection.visibleLabel] + (selection.values.isEmpty ? [] : [selection.visibleValues.joined(separator: ", ")]))
+                            .joined(separator: ": ")
                     }
                     append(Answer(id: message.id.uuidString, phase: nil,
                         label: Self.title(choice), values: values,

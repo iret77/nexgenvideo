@@ -74,32 +74,36 @@ public enum PromptLinter {
         Rx.compile(#"output\s+one\s+image"#),
     ]
 
-    /// Python `str.strip()` (whitespace) length.
-    private static func strippedCount(_ s: String) -> Int {
-        s.trimmingCharacters(in: .whitespacesAndNewlines).count
+    /// What the builder's praise removal can leave of a text that names nothing: "a stunning" leaves "a", "very fast" leaves "very".
+    private static let emptyWords: Set<String> = ["a", "an", "the", "and", "or", "very", "super"]
+
+    /// Whether something to show is left of `subject` once the builders have cleaned it. Its length does not matter.
+    private static func namesSomething(_ subject: String) -> Bool {
+        SlopStripper.strip(subject).lowercased().split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: .punctuationCharacters) }
+            .contains { !$0.isEmpty && !emptyWords.contains($0) }
     }
 
-    /// Port of `lint_prompt`.
+    /// Port of `lint_prompt`. `subject` is what the prompt was built to show; without it the whole prompt is read.
     public static func lintPrompt(
         _ providerPrompt: String,
+        subject: String? = nil,
         multiRefHints: [String]? = nil,
-        referencePaths: [String]? = nil,
-        minLength: Int = 40
+        referencePaths: [String]? = nil
     ) -> [LintFinding] {
         var out: [LintFinding] = []
         let p = providerPrompt
         let pLow = p.lowercased()
 
-        // 1. Empty / too short.
-        let strippedLen = strippedCount(p)
-        if strippedLen < minLength {
+        // 1. No subject. A short prompt is a correct one (production knowledge 3.6.0).
+        if !namesSomething(subject ?? p) {
             out.append(LintFinding(
-                severity: .error, code: "PROMPT_TOO_SHORT",
-                message: "Final prompt is \(strippedLen) chars (< \(minLength)). "
-                    + "Builder hat vermutlich keinen Subject bekommen oder Slop-"
-                    + "Strip hat alles weggeloescht."
+                severity: .error, code: "PROMPT_WITHOUT_SUBJECT",
+                message: "The prompt names nothing to show. Praise such as \"cinematic\" and sentences with \"please\" "
+                    + "are removed before the model reads it. Describe who or what is seen and what happens, "
+                    + "for example \"a red kite above a beach\"."
             ))
-            if strippedLen == 0 { return out }
+            if p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return out }
         }
 
         // 2. Double Style tag.

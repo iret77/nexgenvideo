@@ -343,7 +343,7 @@ enum PromptComposer {
                ).first {
                 throw ComposeError.lintBlocked(code: "PRODUCTION_PLAN_CAMERA_CONFLICT", message: violation)
             }
-            notes.append(contentsOf: try lint(composed, lockedDirectives: directives.locked))
+            notes.append(contentsOf: try lint(composed, subject: payload.subject, lockedDirectives: directives.locked))
         case .image:
             // A still states no knowledge revision, but a project with a missing or unknown pin compiles nothing.
             _ = try knowledgeRevision(projectDir: projectDir)
@@ -380,7 +380,7 @@ enum PromptComposer {
                 throw ComposeError.lintBlocked(code: "STILL_PROMPT_CAMERA_MOTION", message: violation)
             }
             notes.append(contentsOf: PromptDialectRegistry.imageDialectNotes(modelID: modelId))
-            notes.append(contentsOf: try lint(composed, lockedDirectives: directives.locked))
+            notes.append(contentsOf: try lint(composed, subject: payload.subject, lockedDirectives: directives.locked))
         case .audio, .music:
             sourceIRSHA256 = nil
             // The ledger has no audio-typed directives, so audio keeps the caller's compiled intent.
@@ -591,8 +591,8 @@ enum PromptComposer {
     /// Run the engine linter over a composed video/image prompt. Returns warning/info notes; a lint
     /// ERROR throws so the controller blocks before the render. Locked-directive survival is checked
     /// with the compliance linter (a lock is a promise — its absence is an ERROR).
-    private static func lint(_ prompt: String, lockedDirectives: [String]) throws -> [String] {
-        var findings = PromptLinter.lintPrompt(prompt)
+    private static func lint(_ prompt: String, subject: String, lockedDirectives: [String]) throws -> [String] {
+        var findings = PromptLinter.lintPrompt(prompt, subject: subject)
         // Compliance: every locked directive must have survived into the final prompt.
         for f in ComplianceLinter.lintLockedDirectives(prompt, lockedDirectives: lockedDirectives) {
             findings.append(PromptLinter.LintFinding(

@@ -50,12 +50,28 @@ struct TakeTilePresentationTests {
     @Test func theRangeSelectedForTheFilmIsReadFromItsRecordedReview() throws {
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
-        let chosen = take(id: "chosen", shot: "a", at: "2026-01-01T10:00:00Z")
         func write(_ bytes: Data, to path: String) throws {
             let url = home.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try bytes.write(to: url)
         }
+        var input = GenerationInput(prompt: "A quiet courtyard.", model: "fixture-model", duration: 4, aspectRatio: "16:9")
+        input.promptShotId = "a"
+        input.promptShotFingerprint = String(repeating: "a", count: 64)
+        let output = RenderPublishedArtifactV1(path: "renders/a.mp4", sha256: String(repeating: "b", count: 64))
+        var manifest = RenderManifest(project: "fixture", phase: "final")
+        record(&manifest, shotId: "a", output: output.path, costEur: 1, phase: "final")
+        let proof = RenderShotProvenanceProofV1(project: "fixture", phase: "final", shotID: "a", renderEntry: try #require(manifest.entries["a"]),
+            renderProofEntry: .init(shotId: "a", output: output.path, outputSha256: output.sha256,
+                providerPrompt: input.prompt, generationModel: input.model),
+            routingProofEntry: nil, frames: nil, lastFrame: nil, outputs: [output])
+        let proofBytes = try JSONEncoder().encode(proof)
+        let provenance = RenderPublishedArtifactV1(path: "renders/proof.json", sha256: FileDigest.sha256(of: proofBytes))
+        try write(proofBytes, to: provenance.path)
+        let recorded = try PipelineRenderTakeStore.prepare(completed: .init(eventID: "event", generationInput: input), provenance: provenance,
+            shotProof: proof, manifest: manifest, shotID: "a", dataRoot: home)
+        for file in recorded.files { try write(file.data, to: file.path) }
+        let chosen = try PipelineRenderTakeStore.take(id: #require(recorded.takeID), dataRoot: home)
         for start in [24, 48] {
             let range = ReviewedTakeRange.Range(startFrame: start, endFrame: start + 24, fps: 24)
             let review = ReviewedTakeRange(schema: "reviewed-take-range/v1", takeID: chosen.id, source: chosen.output, range: range,

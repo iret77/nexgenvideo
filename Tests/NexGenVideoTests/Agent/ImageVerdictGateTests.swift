@@ -204,12 +204,14 @@ struct ImageVerdictGateTests {
     @Test func everyImageALocationAndTheLookBindIsAsked() async throws {
         try await project { root in
             let zone = try await media("zone", generated: true, root), anchor = try await media("anchor", generated: true, root)
-            var bound = try bible()
-            bound.locations = [try Location(id: "harbor", name: "Harbor", visualPrompt: "A quiet harbor.",
-                zones: [Zone(id: "pier", description: "The pier.", status: .safe, bibleAssets: [zone])])]
-            bound.look.lightingAnchor = anchor
+            let own = try await media("own", generated: false, root)
+            let harbor = try Location(id: "harbor", name: "Harbor", visualPrompt: "A quiet harbor.", referenceImages: [own],
+                zones: [Zone(id: "pier", description: "The pier.", status: .safe, bibleAssets: [zone])])
+            let bound = try Bible(project: "fixture", generated: "2026-12-25", generator: "test",
+                look: LookGuide(lightingAnchor: anchor), locations: [harbor])
             let open = try #require(refusal(bound, root))
             #expect(open.contains(zone + " (media zone, location harbor)") && open.contains(anchor + " (media anchor, look)"))
+            #expect(!open.contains(own))
         }
     }
 
