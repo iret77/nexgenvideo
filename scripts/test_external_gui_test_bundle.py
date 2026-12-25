@@ -1,8 +1,6 @@
-import ast
 import base64
 import copy
 from contextlib import nullcontext
-from functools import cache
 import hashlib
 import io
 import json
@@ -24,10 +22,6 @@ import acceptance as journey
 import test_bundle as bundle
 sys.path.pop(0)
 
-ORIGINAL_TRANSPORT_SOURCE = '1f564b21b138d0c397302efe0c72348ebc354acf'
-QUALIFIED_CONSUMER_SOURCE = '22c81c1d13e2d99c9320adb457a17b8cabb2b4cf'
-REBUILT_SUPERVISOR_SOURCE = '2ec306baaa4aaa65aa98f9ebe0063341ad2f4ffc'
-
 
 class ExternalTestBundleTests(unittest.TestCase):
     def setUp(self):
@@ -45,8 +39,9 @@ class ExternalTestBundleTests(unittest.TestCase):
                     'head_sha': self.sha, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success',
                     'labels': ['self-hosted', 'macrunner']}
 
-    def source_identity_fixture(self, changed=(), ancestor=True, dirty=False):
+    def source_identity_fixture(self, changed=(), ancestor=True, dirty=False, uncommitted=False):
         revision = 'c' * 40
+        self.enterContext(patch.dict(os.environ, GITHUB_SHA=revision))
         payloads = {}
         for name in journey.TEST_INPUTS:
             path = self.root / name
@@ -60,6 +55,7 @@ class ExternalTestBundleTests(unittest.TestCase):
 
         def output(arguments, **kwargs):
             if arguments[-1] == 'HEAD': return revision.encode()
+            if 'status' in arguments: return b' M Package.swift' if uncommitted else b''
             if 'merge-base' in arguments:
                 if not ancestor: raise subprocess.CalledProcessError(1, arguments)
                 return b''
@@ -84,130 +80,19 @@ class ExternalTestBundleTests(unittest.TestCase):
         self.assertEqual(actual, revision)
         self.assertEqual(fingerprints, {name: hashlib.sha256(value).hexdigest() for name, value in payloads.items()})
 
-    def test_cohort_diagnostic_paths_remain_outside_compiled_client_inputs(self):
-        prior = ['scripts/previous.py']
-        additions = ['scripts/compiled_app_engine_preparation.py',
-                     'scripts/fixtures/native-app-failure-1120.json', 'scripts/fixtures/native-app-failure-1135.json',
-                     'scripts/hang_diagnostic_acceptance.py', 'scripts/scene_pointer_delivery.py',
-                     'scripts/scene_pointer_observer.swift', 'scripts/signed_component_carrier.py']
-        additions = sorted(additions + ['scripts/fixtures/signed-component-carrier-1170.json', 'scripts/native_camera_focus_check.py',
-                                        'scripts/core_startup_owner_evidence.py', 'scripts/native_new_musicvideo_evidence.py'])
-        additions = sorted(additions + ['.github/actions/setup-macos-source/action.yml', '.github/actions/file-dialog-products/action.yml', 'scripts/file-dialog-ui/Tests/FileDialogTests.swift', 'scripts/file-dialog-ui/project.yml', 'scripts/file_dialog_presign.py', 'scripts/file_dialog_products.py', 'scripts/file_dialog_ui.py', 'scripts/private_audio_ui.py', 'scripts/workspace_native_case.py'])
-        changes = dict.fromkeys(additions, 'A')
-        for status in ('A', 'M'):
-            self.assertEqual(bundle._cohort_ci_additions(prior, prior + additions, dict.fromkeys(additions, status), set(), {}), additions)
-        for name in additions:
-            with self.subTest(compiled=name), self.assertRaises(ValueError):
-                bundle._cohort_ci_additions(prior, prior + additions, changes, set(), {name: 'a' * 64})
-        for name in ['scripts/other_diagnostic.py', 'scripts/other_observer.swift', 'scripts/fixtures/native-app-failure-1121.json', 'Sources/NexGenVideo/App/AppDelegate.swift']:
-            with self.subTest(unreviewed=name), self.assertRaises(ValueError):
-                bundle._cohort_ci_additions(prior, prior + [name], {name: 'A'}, set(), {})
-        with self.assertRaises(ValueError):
-            bundle._cohort_ci_additions(prior, additions, changes, set(), {})
-        for status in ('D', 'R100'):
-            with self.subTest(status=status), self.assertRaises(ValueError):
-                bundle._cohort_ci_additions(prior, prior + additions, dict.fromkeys(additions, status), set(), {})
-
-    def test_storyboard_evidence_closure_cannot_change_compiled_client_inputs(self):
-        prior = ['scripts/previous.py']
-        additions = ['scripts/fixtures/native-app-failure-1087.json', 'scripts/native_app_failure_diagnostic.py',
-                     'scripts/native_app_window_sampler.swift', 'scripts/test_workspace_native_ci.py',
-                     'scripts/workspace_native_evidence.py']
-        changes = dict.fromkeys(additions, 'M')
-        self.assertEqual(bundle._cohort_ci_additions(prior, prior + additions, changes, set(), {}), additions)
-        for name in (item for item in additions if not Path(item).name.startswith('test_')):
-            with self.subTest(compiled=name), self.assertRaises(ValueError):
-                bundle._cohort_ci_additions(prior, prior + additions, changes, set(), {name: 'a' * 64})
-        for name in ('scripts/workspace_other_evidence.py', 'scripts/native_other_diagnostic.py',
-                     'scripts/fixtures/native-app-foreign.json', 'Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift'):
-            with self.subTest(path=name), self.assertRaises(ValueError):
-                bundle._cohort_ci_additions(prior, prior + [name], {name: 'M'}, set(), {})
-        for invalid in ({}, dict.fromkeys(additions, 'D'), dict.fromkeys(additions, 'R100')):
-            with self.subTest(changes=invalid), self.assertRaises(ValueError):
-                bundle._cohort_ci_additions(prior, prior + additions, invalid, set(), {})
-        with self.assertRaises(ValueError):
-            bundle._cohort_ci_additions(prior, additions, changes, set(), {})
-
-    def test_pointer_guard_diagnostic_additions_cannot_replace_gui_client_inputs(self):
-        prior = ['scripts/previous.py']
-        additions = ['scripts/fixtures/native-app-failure-1099.json', 'scripts/native_pointer_guard_diagnostic.py',
-                     'scripts/native_pointer_guard_selftest.swift', 'scripts/native_pointer_guard_snapshot.m']
-        changes = dict.fromkeys(additions, 'A')
-        self.assertEqual(bundle._cohort_ci_additions(prior, prior + additions, changes, set(), {}), additions)
-        for name in additions:
-            with self.subTest(compiled=name), self.assertRaises(ValueError):
-                bundle._cohort_ci_additions(prior, prior + additions, changes, set(), {name: 'a' * 64})
-        for name in ('scripts/other_guard.m', 'scripts/native_pointer_foreign.py', 'scripts/fixtures/native-app-failure-9999.json'):
-            with self.subTest(foreign=name), self.assertRaises(ValueError):
-                bundle._cohort_ci_additions(prior, prior + [name], {name: 'A'}, set(), {})
-
-    def test_gui_source_guard_accepts_only_the_exact_component_evidence_repair(self):
-        packaging = journey.retained_packaging
-        record = {'producerSourceSHA': 'b' * 40, 'runID': 70}
-        gap = dict(packaging.COMPONENT_CAPTURE_GAP, recordSHA256=hashlib.sha256(packaging.encoded(record)).hexdigest())
-        for variant in ('exact', 'unrelated-proof', 'native-change', 'custom-scope', 'broken-proof'):
-            paths = ['scripts/retained_packaging.py']
-            if variant == 'native-change': paths += ['Sources/NexGenVideo/App/AppDelegate.swift']
-            revision, _, output = self.source_identity_fixture(paths)
-            parent = record | ({'runID': 71} if variant == 'unrelated-proof' else {})
-            options = {'allowed_paths': set()} if variant == 'custom-scope' else {}
-            with self.subTest(variant=variant), patch.object(journey, 'output', side_effect=output), \
-                    patch.object(packaging, 'COMPONENT_CAPTURE_GAP', gap), \
-                    patch.object(packaging, 'consumer_record', return_value=parent) as proof:
-                if variant == 'broken-proof': proof.side_effect = ValueError('Invalid canonical proof')
-                if variant in {'exact', 'custom-scope'}:
-                    self.assertEqual(journey.test_source_identity(self.sha, input_root=self.root,
-                                     packaging={'canonical': 'selectors'}, **options)[0], revision)
-                else:
-                    with self.assertRaises(ValueError):
-                        journey.test_source_identity(self.sha, input_root=self.root, packaging={'canonical': 'selectors'}, **options)
-
-    def test_exact_fresh_checkout_still_requires_clean_owned_source_and_handles_repackaging(self):
-        import app_cohort_v2 as cohort
-        revision, _, output = self.source_identity_fixture()
-        for variant in ('clean', 'dirty', 'foreign', 'packaging'):
-            def git_output(arguments, **kwargs):
-                if 'status' in arguments:
-                    return b' M Package.swift' if variant == 'dirty' else b''
-                return output(arguments, **kwargs)
-            with self.subTest(variant=variant), patch.object(journey, 'output', side_effect=git_output), \
-                    patch.dict(os.environ, GITHUB_SHA=self.sha if variant == 'foreign' else revision), \
-                    patch.object(cohort, 'has_manifest', return_value=True), \
-                    patch.object(cohort, 'objects', return_value={'Sources': revision}), \
-                    patch.object(cohort, 'manifest', return_value={'nativeSourceObjects': {'Sources': self.sha}}), \
-                    patch.object(cohort, 'consumer_paths', side_effect=ValueError('retained source changed')) as retained:
-                if variant == 'clean':
-                    self.assertEqual(journey.test_source_identity(revision, input_root=self.root)[0], revision)
-                elif variant == 'packaging':
-                    with patch.object(journey.retained_packaging, 'consumer_record', return_value={'producerSourceSHA': revision}), \
-                            patch.object(journey.retained_packaging, 'component_consumer_repair_paths', return_value=set()), \
-                            self.assertRaisesRegex(ValueError, 'retained source changed'):
-                        journey.test_source_identity(self.sha, input_root=self.root, packaging={'id': 1})
-                    retained.assert_called_once_with(self.sha, revision)
-                else:
-                    with self.assertRaisesRegex(ValueError, 'Dirty or foreign'):
-                        journey.test_source_identity(revision, input_root=self.root)
-        tooling = ['scripts/release_checkpoint.py', 'scripts/external-gui/acceptance.py']
-        for variant, changed, error in (('descendant', tooling, None), ('dirty', tooling, 'Dirty or foreign'),
-                                        ('product', tooling + ['Sources/NexGenVideo/App/AppDelegate.swift'], 'Product inputs changed'),
-                                        ('lockfile', ['Package.resolved'], 'Product inputs changed')):
-            revision, _, output = self.source_identity_fixture(changed)
-            def descendant_output(arguments, **kwargs):
-                if 'status' in arguments:
-                    return b' M Package.swift' if variant == 'dirty' else b''
-                return output(arguments, **kwargs)
-            with self.subTest(harness=variant), patch.object(journey, 'output', side_effect=descendant_output), \
-                    patch.dict(os.environ, GITHUB_SHA=revision), \
-                    patch.object(cohort, 'has_manifest', return_value=True), \
-                    patch.object(cohort, 'objects', return_value={'Sources': self.sha}), \
-                    patch.object(cohort, 'manifest', return_value={'nativeSourceObjects': {'Sources': 'b' * 40}}), \
-                    patch.object(cohort, 'consumer_paths', side_effect=ValueError('retained source changed')) as retained:
-                if error is None:
-                    self.assertEqual(journey.test_source_identity(self.sha, input_root=self.root)[0], revision)
-                else:
-                    with self.assertRaisesRegex(ValueError, error):
-                        journey.test_source_identity(self.sha, input_root=self.root)
-                retained.assert_not_called()
+    def test_every_runtime_harness_must_be_the_clean_dispatched_commit(self):
+        for source in ('product', 'harness'):
+            for variant in ('clean', 'uncommitted', 'foreign'):
+                revision, _, output = self.source_identity_fixture(
+                    ['scripts/release_checkpoint.py'], uncommitted=variant == 'uncommitted')
+                selected = self.sha if source == 'product' else revision
+                with self.subTest(source=source, variant=variant), patch.object(journey, 'output', side_effect=output), \
+                        patch.dict(os.environ, GITHUB_SHA='d' * 40 if variant == 'foreign' else revision):
+                    if variant == 'clean':
+                        self.assertEqual(journey.test_source_identity(selected, input_root=self.root)[0], revision)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'Dirty or foreign'):
+                            journey.test_source_identity(selected, input_root=self.root)
 
     def test_retained_product_rejects_product_changes_and_unrelated_history(self):
         for path in ('Sources/NexGenVideo/App/NexGenVideoApp.swift', 'Package.resolved', 'scripts/bundle.sh',
@@ -306,7 +191,7 @@ class ExternalTestBundleTests(unittest.TestCase):
         self.assertIn('--dmg-sha256 "$EXPECTED_DMG_SHA256" --source-sha "$PRODUCT_SOURCE"', workflow)
         self.assertNotIn('bundle.sh', workflow)
         registered = (journey.REPOSITORY / '.github/workflows/diagnostic-acceptance.yml').read_text()
-        entry = registered.split('  signed-journey:\n', 1)[1].split('\n  ci-bpy-resource-diagnostic:', 1)[0]
+        entry = registered.split('  signed-journey:\n', 1)[1].split('\n  signed-transport:', 1)[0]
         for binding in ('needs: source', "if: inputs.candidate_kind == 'signed-journey'",
                         'uses: ./.github/workflows/external-gui-acceptance.yml', 'artifact_mode: dmg',
                         'runtime_run_id: ${{ inputs.run_id }}', 'product_source_sha: ${{ inputs.source_sha }}',
@@ -667,221 +552,14 @@ class ExternalTestBundleTests(unittest.TestCase):
             with self.subTest(runner=runner), self.assertRaisesRegex(ValueError, 'runner home differs'):
                 self.external_home_result(home, runner)
 
-    def legacy_home_oracle_source(self, text):
-        module = ast.parse(text)
-        target, = [node for node in module.body if isinstance(node, ast.FunctionDef)
-                   and node.name == 'run_external_test']
-        check, = [node for node in ast.walk(target) if isinstance(node, ast.Expr)
-                  and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
-                  and node.value.func.id == 'require' and len(node.value.args) == 2
-                  and isinstance(node.value.args[1], ast.Constant)
-                  and node.value.args[1].value == 'The actual XCTest runner home differs from its invocation']
-        check.value = ast.parse("require(runner == {'HOME': str(home), 'CFFIXED_USER_HOME': str(home), 'foundationHome': str(home)}, "
-                                "'The actual XCTest runner home differs from its invocation')").body[0].value
-        return ast.unparse(module).encode()
-
-    def test_compiled_client_reuses_exact_home_oracle_correction(self):
-        fixture = self.compiled_client_fixture(legacy_home_oracle=True)
-        with patch.object(journey, 'output', side_effect=fixture.git_output):
-            proof = bundle._compiled_compatibility(self.sha, fixture.original_files, fixture.current,
-                                                   fixture.files, fixture.original, fixture.comparison)
-        self.assertEqual(proof['producerSourceSHA'], self.sha)
-        name = 'scripts/external-gui/acceptance.py'
-        self.assertNotEqual(proof['producerFiles'][name], proof['consumerFiles'][name])
-
-    def test_home_oracle_compatibility_rejects_weaker_identity_checks(self):
-        current = self.qualified_consumer_source('scripts/external-gui/acceptance.py').decode()
-        for before, after in (('Path(value).samefile(home)', 'True'),
-                              ('Path(value).is_absolute()', 'True'),
-                              ('Path(value).is_dir()', 'True'),
-                              ('home.is_dir()', 'True'),
-                              ('def run_external_test(', '@unexpected\ndef run_external_test(')):
-            changed = current.replace(before, after)
-            self.assertNotEqual(current, changed)
-            with self.subTest(change=before), self.assertRaises(ValueError):
-                bundle._home_oracle_import_view(changed)
-
-    def test_home_oracle_compatibility_preserves_other_build_reachable_code(self):
-        current = self.qualified_consumer_source('scripts/external-gui/acceptance.py').decode()
-        original = self.legacy_home_oracle_source(current)
-        expected = bundle._home_oracle_import_view(original)
-        self.assertEqual(bundle._home_oracle_import_view(current), expected)
-        for changed in (current + '\nimport unexpected\n',
-                        current.replace('timeout=720', 'timeout=721'),
-                        current.replace('return digest.hexdigest()', "return 'changed digest'")):
-            self.assertNotEqual(current, changed)
-            with self.subTest(change=changed[-80:]):
-                self.assertNotEqual(bundle._home_oracle_import_view(changed), expected)
-
-    @staticmethod
-    @cache
-    def source_at(source, path):
-        return subprocess.check_output(['git', '-C', str(Path(__file__).resolve().parents[1]), 'show',
-            source + ':' + path], stdin=subprocess.DEVNULL, timeout=30)
-
-    def original_runtime_transport_source(self, path):
-        return self.source_at(ORIGINAL_TRANSPORT_SOURCE, path)
-
-    def qualified_consumer_source(self, path):
-        return self.source_at(QUALIFIED_CONSUMER_SOURCE, path)
-
-    def component_transport_view(self, raw, path, *, current=False):
-        if path == 'scripts/app_release_v2.py':
-            raw = bundle._current_core_import_view(raw, path, current=current)
-        return bundle._component_transport_import_view(raw, path)
-
-    def test_compiled_client_preserves_products_across_exact_component_and_checkout_transport_changes(self):
-        fixture = self.compiled_client_fixture(legacy_home_oracle=True, legacy_component_transport=True)
-        with patch.object(journey, 'output', side_effect=fixture.git_output):
-            proof = bundle._compiled_compatibility(self.sha, fixture.original_files, fixture.current,
-                                                   fixture.files, fixture.original, fixture.comparison)
-        self.assertEqual(proof['runtimeTransportInputs'], {name: journey.sha256(journey.REPOSITORY / name)
-            for name in ('scripts/signed_component_carrier.py', 'scripts/fixtures/signed-component-carrier-1170.json')})
-        for name in ('scripts/external-gui/project.yml', 'scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift'):
-            self.assertEqual(proof['producerFiles'][name], proof['consumerFiles'][name])
-        self.assertEqual(len(proof['producerFiles']), len(proof['consumerFiles']))
-        for name in proof['runtimeTransportInputs']:
-            def changed_output(arguments, **options):
-                if arguments[-1] == fixture.current + ':' + name: return b'uncommitted carrier source'
-                return fixture.git_output(arguments, **options)
-            with self.subTest(runtime_source=name), patch.object(journey, 'output', side_effect=changed_output), \
-                    self.assertRaisesRegex(ValueError, 'Runtime carrier source differs from its committed bytes'):
-                bundle._compiled_compatibility(self.sha, fixture.original_files, fixture.current,
-                                               fixture.files, fixture.original, fixture.comparison)
-
-    def test_component_transport_compatibility_rejects_unreviewed_guards_and_import_changes(self):
-        path = 'scripts/app_release_v2.py'
-        current = self.qualified_consumer_source(path).decode()
-        expected = self.component_transport_view(self.original_runtime_transport_source(path), path)
-        self.assertEqual(self.component_transport_view(current, path, current=True), expected)
-        partial = ast.parse(current)
-        original = ast.parse(self.original_runtime_transport_source(path))
-        legacy_handoff = next(node for node in original.body if isinstance(node, ast.FunctionDef) and node.name == 'source_handoff')
-        partial.body = [legacy_handoff if isinstance(node, ast.FunctionDef) and node.name == 'source_handoff' else node
-                        for node in partial.body]
-        for changed in (ast.unparse(partial),
-                        current.replace('signed_component_carrier.verify_components(baseline, value)', 'pass'),
-                        current.replace("signed_component_carrier.verify_record(value.get('signedBaseCarrier'), candidate)", 'pass'),
-                        current.replace('def original_signed_input(root, value):', '@execute\ndef original_signed_input(root, value):'),
-                        current.replace('value, manifest):', 'value, manifest=execute()):'),
-                        current + '\nimport unreviewed_module\n', current + '\nexecute_at_import()\n'):
-            self.assertNotEqual(changed, current)
-            with self.subTest(change=changed[-100:]):
-                try:
-                    actual = self.component_transport_view(changed, path, current=True)
-                except ValueError:
-                    continue
-                self.assertNotEqual(actual, expected)
-
-    def test_checkout_transport_compatibility_preserves_all_other_build_reachable_code(self):
-        path = 'scripts/native_app_target_build.py'
-        current = self.qualified_consumer_source(path).decode()
-        expected = self.component_transport_view(self.original_runtime_transport_source(path), path)
-        self.assertEqual(self.component_transport_view(current, path), expected)
-        for changed in (self.source_at(REBUILT_SUPERVISOR_SOURCE, path).decode(),
-                        current.replace("'--depth=1', ", ''),
-                        current.replace("len(pins) == 18", 'True'),
-                        current.replace("revision + '^{commit}'", "'HEAD^{commit}'"),
-                        current.replace('def restore_checkouts(', '@execute\ndef restore_checkouts('),
-                        current.replace('workspace):', 'workspace=execute()):'),
-                        current + '\nimport unreviewed_module\n',
-                        current.replace("return 'https://github.com'", "return 'http://github.com'")):
-            self.assertNotEqual(changed, current)
-            with self.subTest(change=changed[-100:]):
-                try:
-                    actual = self.component_transport_view(changed, path)
-                except ValueError:
-                    continue
-                self.assertNotEqual(actual, expected)
-
-    def test_checkout_transport_compatibility_rejects_partial_or_weakened_source_recovery(self):
-        path = 'scripts/native_app_target_build.py'
-        current = self.qualified_consumer_source(path).decode()
-        expected = self.component_transport_view(self.original_runtime_transport_source(path), path)
-        self.assertEqual(self.component_transport_view(current, path), expected)
-        original = ast.parse(self.original_runtime_transport_source(path))
-        legacy_logged = next(node for node in original.body if isinstance(node, ast.FunctionDef) and node.name == 'logged')
-        partial = ast.parse(current)
-        partial.body = [legacy_logged if isinstance(node, ast.FunctionDef) and node.name == 'logged' else node
-                        for node in partial.body]
-        missing = ast.parse(current)
-        missing.body = [node for node in missing.body if not isinstance(node, ast.FunctionDef)
-                        or node.name != 'stop_logged_process']
-        variants = [ast.unparse(partial), ast.unparse(missing)]
-        for before, after in [("signal.SIGKILL", 'signal.SIGTERM'),
-                              ("GIT_TERMINAL_PROMPT='0'", "GIT_TERMINAL_PROMPT='1'"),
-                              ('https://github.com/notahotel/onnxruntime-swift-package-manager.git',
-                               'https://github.com/unreviewed/onnxruntime-swift-package-manager.git'),
-                              ('59178cede37305e8725fd09d5907d872a55004f1', '0' * 40),
-                              ("failure.get('ownedProcessGroupAbsent') is True", 'True'),
-                              ('source_git_environment(environment)', 'dict(environment)'),
-                              ('def fetch_pinned_source(', '@execute\ndef fetch_pinned_source(')]:
-            changed = current.replace(before, after)
-            self.assertNotEqual(changed, current)
-            variants.append(changed)
-        for changed in variants:
-            with self.subTest(change=changed[-100:]), self.assertRaises(ValueError):
-                self.component_transport_view(changed, path)
-
-    def compiled_client_fixture(self, *, legacy_home_oracle=False, legacy_component_transport=False, historical=True):
+    def compiled_client_fixture(self):
+        """A client built by an ancestor whose test and build inputs equal the current ones."""
         current = 'd' * 40
-        runtime_paths = ('scripts/signed_component_carrier.py', 'scripts/fixtures/signed-component-carrier-1170.json')
-        workflow = '.github/workflows/external-gui-acceptance.yml'
-        action = '.github/actions/setup-xcode-27/action.yml'
-        helper = 'scripts/external-gui/test_bundle.py'
+        workflow, action = '.github/workflows/external-gui-acceptance.yml', '.github/actions/setup-xcode-27/action.yml'
         inputs = {'scripts/external-gui/' + name for name in journey.TEST_INPUTS} | set(journey.SHARED_INPUTS)
-        names = inputs | {workflow, action, *runtime_paths}
-        if historical:
-            consumer = {name: self.qualified_consumer_source(name) for name in sorted(names - {helper})}
-            consumer[helper] = Path(bundle.__file__).read_bytes()
-            repository = self.root / 'qualified-consumer'
-            for name, raw in consumer.items():
-                target = repository / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(raw)
-            self.enterContext(patch.object(journey, 'REPOSITORY', repository))
-            self.enterContext(patch.object(journey, 'ROOT', repository / 'scripts/external-gui'))
-        else:
-            consumer = {name: (journey.REPOSITORY / name).read_bytes() for name in sorted(names)}
-        payloads = {name: consumer[name] for name in sorted(inputs)}
-        files = {name: hashlib.sha256(raw).hexdigest() for name, raw in payloads.items()}
-        original = dict(payloads)
-        transport_helpers = ('scripts/app_release_v2.py', 'scripts/compiled_app_release.py',
-                             'scripts/native_app_target_build.py')
-        if legacy_component_transport:
-            for name in transport_helpers:
-                original[name] = self.original_runtime_transport_source(name)
-        journey_helper = 'scripts/external-gui/acceptance.py'
-        if legacy_home_oracle:
-            original[journey_helper] = self.legacy_home_oracle_source(original[journey_helper])
-        added = {'_safe_function', '_reviewed_function_digest', '_builder_view', '_workflow_build_view', '_guard_import_view',
-                 '_source_snapshot', '_compiled_compatibility', 'validate_client_selectors', 'validate_client_source',
-                 '_packaging_import_view', '_metadata_api_import_view', '_cohort_ci_additions', '_home_oracle_import_view', '_component_transport_import_view'}
-        lines = original[helper].decode().splitlines(keepends=True)
-        excluded = set()
-        for node in ast.parse(original[helper]).body:
-            if isinstance(node, ast.FunctionDef) and node.name in added:
-                excluded.update(range(node.lineno - 1, node.end_lineno))
-        original[helper] = ''.join(line for index, line in enumerate(lines) if index not in excluded).encode()
-        original[helper] = original[helper].replace(b"    resolver.add_argument('--artifact-sha256')\n", b'')
-        guard = 'scripts/verify_diagnostic_candidate.py'
-        lines = original[guard].decode().splitlines(keepends=True)
-        excluded = set()
-        for node in ast.parse(original[guard]).body:
-            if isinstance(node, ast.FunctionDef) and node.name == 'verify_scene_history_hierarchy':
-                excluded.update(range(node.lineno - 1, node.end_lineno))
-        original[guard] = ''.join(line for index, line in enumerate(lines) if index not in excluded).encode()
-        cohort = 'scripts/fixtures/app-cohort.json'
-        original_cohort = json.loads(original[cohort])
-        original_cohort['ciPaths'].remove('.github/workflows/bpy-runtime-acceptance.yml')
-        if legacy_component_transport:
-            original_cohort['ciPaths'] = [name for name in original_cohort['ciPaths'] if name not in runtime_paths]
-        original[cohort] = (json.dumps(original_cohort, indent=2, sort_keys=True) + '\n').encode()
-        current_workflow = consumer[workflow]
-        original[action] = consumer[action]
-        original[workflow] = re.sub(rb'(?m)^      test_bundle_artifact_(?:id|sha256):\n(?:        [^\n]+\n)+',
-                                    b'', current_workflow)
-        original_files = {name: hashlib.sha256(original[name]).hexdigest() for name in files}
+        consumer = {name: (journey.REPOSITORY / name).read_bytes() for name in sorted(inputs | {workflow, action})}
+        original = dict(consumer)
+        files = {name: hashlib.sha256(consumer[name]).hexdigest() for name in sorted(inputs)}
         xctestrun = plistlib.dumps({'Test': {'TestHostPath': '__TESTROOT__/Runner.app',
             'TestBundlePath': '__TESTHOST__/Contents/PlugIns/Test.xctest'}})
         entries = [('Runner.app/Contents/PlugIns/Test.xctest/binary', 'file', b'original native client'),
@@ -893,7 +571,7 @@ class ExternalTestBundleTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
         receipt = {'schema': 'nexgenvideo/external-tests-input/1', 'sourceSHA': self.sha,
-            'testFiles': original_files, 'architecture': 'arm64', 'deploymentTarget': '26.0',
+            'testFiles': files, 'architecture': 'arm64', 'deploymentTarget': '26.0',
             'xcode': 'Xcode 27.2\nBuild version 27B52', 'runID': 12, 'attempt': 1,
             'archiveSHA256': journey.sha256(archive), 'productsSHA256': bundle.products_sha256(products),
             'xctestrun': 'Tests.xctestrun'}
@@ -904,39 +582,24 @@ class ExternalTestBundleTests(unittest.TestCase):
             handle.writestr('tests-input.json', raw_receipt)
         artifact = self.artifact | {'digest': 'sha256:' + journey.sha256(transfer)}
         comparison = {'base_commit': {'sha': self.sha}, 'merge_base_commit': {'sha': self.sha},
-            'status': 'ahead', 'total_commits': 1, 'commits': [{'sha': current}],
-            'files': [{'filename': helper, 'status': 'modified'}, {'filename': guard, 'status': 'modified'},
-                      {'filename': cohort, 'status': 'modified'},
-                      {'filename': '.github/workflows/bpy-runtime-acceptance.yml', 'status': 'modified'},
-                      {'filename': workflow, 'status': 'modified'},
-                      {'filename': 'Sources/NexGenVideo/App/NativeButtonAccessibility.swift', 'status': 'added'}]}
-        if legacy_home_oracle:
-            comparison['files'].append({'filename': journey_helper, 'status': 'modified'})
-        if legacy_component_transport:
-            comparison['files'].extend({'filename': name, 'status': 'modified'} for name in transport_helpers)
-            comparison['files'].extend({'filename': name, 'status': 'added'} for name in runtime_paths)
-        history = copy.deepcopy(comparison)
+            'status': 'ahead', 'total_commits': 2, 'commits': [{'sha': 'c' * 40}, {'sha': current}],
+            'files': [{'filename': 'Sources/NexGenVideo/App/Added.swift', 'status': 'added'},
+                      {'filename': 'Sources/NexGenVideo/App/Changed.swift', 'status': 'modified'},
+                      {'filename': 'Sources/NexGenVideo/App/Removed.swift', 'status': 'removed'}]}
+        history = {'head': current, 'merge_base': self.sha, 'commits': [current, 'c' * 40],
+                   'files': [('A', 'Sources/NexGenVideo/App/Added.swift'), ('M', 'Sources/NexGenVideo/App/Changed.swift'),
+                             ('D', 'Sources/NexGenVideo/App/Removed.swift')]}
 
         def git_output(arguments, **kwargs):
             if arguments == ['xcodebuild', '-version']: return receipt['xcode'].encode()
-            if arguments[-2:] == ['rev-parse', 'HEAD']: return current.encode()
-            if 'rev-parse' in arguments and arguments[-1].endswith('^{tree}'):
-                declarations = [json.loads(original[cohort]), json.loads(consumer[cohort])]
-                matches = [item['appTreeSHA'] for item in declarations if item['appSourceSHA'] == arguments[-1].removesuffix('^{tree}')]
-                self.assertEqual(len(matches), 1)
-                return matches[0].encode()
-            if 'merge-base' in arguments: return history['merge_base_commit']['sha'].encode()
-            if 'rev-list' in arguments: return '\n'.join(item['sha'] for item in history['commits']).encode()
-            if 'diff' in arguments:
-                statuses = {'added': 'A', 'modified': 'M', 'removed': 'D', 'renamed': 'R100'}
-                return ''.join(statuses[item['status']] + '\0' + item['filename'] + '\0'
-                               for item in history['files']).encode()
+            if arguments[-2:] == ['rev-parse', 'HEAD']: return history['head'].encode()
+            if 'merge-base' in arguments: return history['merge_base'].encode()
+            if 'rev-list' in arguments: return '\n'.join(history['commits']).encode()
+            if 'diff' in arguments: return ''.join(status + '\0' + name + '\0' for status, name in history['files']).encode()
             if 'show' in arguments:
                 commit, name = arguments[-1].split(':', 1)
-                if commit == current:
-                    return consumer[name]
-                self.assertEqual(commit, self.sha)
-                return original[name]
+                self.assertIn(commit, (current, self.sha))
+                return (consumer if commit == current else original)[name]
             self.fail('Unexpected compiled-client command: ' + str(arguments))
 
         def api(route):
@@ -953,10 +616,10 @@ class ExternalTestBundleTests(unittest.TestCase):
             self.assertEqual(item, artifact)
             destination.write_bytes(transfer.read_bytes())
 
-        return SimpleNamespace(current=current, files=files, original=original, original_files=original_files,
-            current_workflow=current_workflow, receipt=receipt, raw_receipt=raw_receipt, artifact=artifact,
-            comparison=comparison, history=history, git_output=git_output, api=api, download=download,
-            destination=self.root / 'resolved', archive=archive, transfer=transfer)
+        return SimpleNamespace(current=current, files=files, original=original, consumer=consumer, workflow=workflow,
+            action=action, receipt=receipt, raw_receipt=raw_receipt, artifact=artifact, comparison=comparison,
+            history=history, git_output=git_output, api=api, download=download,
+            destination=self.root / 'resolved', archive=archive)
 
     def resolve_compiled_fixture(self, fixture, *, artifact_id=34, digest=None):
         if digest is None: digest = fixture.artifact['digest'].removeprefix('sha256:')
@@ -971,149 +634,18 @@ class ExternalTestBundleTests(unittest.TestCase):
                                            destination=str(fixture.destination)))
 
     def assert_compiled_guard_rejects(self, fixture, reason):
-        files = {name: hashlib.sha256(fixture.original[name]).hexdigest() for name in fixture.files}
         with patch.object(journey, 'output', side_effect=fixture.git_output), self.assertRaisesRegex(ValueError, reason):
-            bundle._compiled_compatibility(self.sha, files, fixture.current, fixture.files,
-                                            fixture.original, fixture.comparison)
-
-    def test_real_gui968_receipt_accepts_complete_current_verifier_closure(self):
-        receipt = {'architecture': 'arm64',
-         'archiveSHA256': '6ca373fd9df6bc478d15dfa5be6588cc1a05edd0fdf2b86e517fdaf1361f4663',
-         'attempt': 1,
-         'deploymentTarget': '26.0',
-         'productsSHA256': '25a48374f86f2fcb070cdd4cea71c53cafb40b7d61ec1ba63fa08bd2e62b6540',
-         'runID': 42997728675,
-         'schema': 'nexgenvideo/external-tests-input/1',
-         'sourceSHA': 'a5e000031bcdedcf6df8053e1fc7356a6329e399',
-         'testFiles': {'scripts/app_cohort_v2.py': 'd7d45f3ea2e83f2f57c51925db68d613d0b41b3b883662629bc12336947a0e6e',
-                       'scripts/app_host_zombie_diagnostic.py': '44836e759a5cbb246debd67888e2ca4c09516da401be8f8d866d63ad1d6072c5',
-                       'scripts/app_release_v2.py': '7f8036d85363cdccd7d2c851df8ceb319878083126d7e62abc8511a0747024c5',
-                       'scripts/compiled_app_release.py': '3c62229573b4a9bad3960d67c6b9edf2bd1aeab02f2b6bfcb507444879f0dfa2',
-                       'scripts/compiled_component_reuse.py': '1310cfc9835de4dde40806c4d2fa38500fdc70116357b6d50b6484df2049a32a',
-                       'scripts/compiled_core_reuse.py': '77111b3998be66d1b7944607a8da2667dfe6f44ff136adf5fa089527528a01e6',
-                       'scripts/compiled_xctest_reuse.py': '3615f1f6946f54f6a5a937d2a8b21c7e63c2bc09571b17fea4983c998c44c429',
-                       'scripts/consume_bpy_distributable_source.py': '1da85daacb99a196a0badbdbbb7c85ea2708beebf4b926a3a637485f0a383619',
-                       'scripts/export_color_diagnostic.swift': 'b169fb1f8593348a9237896cf3e77a76eb674291206e2d65ecb91e3ab199f1a5',
-                       'scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift': '91ca32e8cc2b2938917e715fe790c290711f4d60d5144b9c8b927b4f93eaea1a',
-                       'scripts/external-gui/acceptance.py': '9b04413c4c238d59868121d57d963159c27951df2bbee3abd4811f3c7b760a42',
-                       'scripts/external-gui/project.yml': '2844e486bf846aa8a1d90b303fb381811393ed056b71ae06a9cf8def8af61993',
-                       'scripts/external-gui/test_bundle.py': '4d1baa2c7c6fd50af19bb81ccfabd583c45d27b8037b6ca71c8fc7db66c6d1f4',
-                       'scripts/external-gui/transport.py': 'b0b4d8718343f63a110c7d11ed0f822a21f010255eb90e1249dcbf6dde1753ec',
-                       'scripts/fixtures/app-cohort-native-inventory.json': '1fdbbeb8cc06ffb6f78b34d77384c3db364cc322c1cf08e0046268f3cb9dfd86',
-                       'scripts/fixtures/app-cohort.json': '2537b36eda679ca02c538590d5ce8029af2e4415047d808b5ee0d62b55fffe30',
-                       'scripts/fixtures/compiled-app-native-inventory.json': '6956a5c338508810a22d7ee4c5ec04adc3f45172c99e329db16f8516c31ed718',
-                       'scripts/fixtures/compiled-core-reuse-886.json': 'e8d290a0be18ce7a4fe3527439cfa537f30b951ec197df974844e119c921fe5a',
-                       'scripts/fixtures/native-test-entry-point.json': 'bf0ba13f904c7486e202bfe74f600c19d3952f488de4dc20568bfa1747239f8d',
-                       'scripts/native_app_build_plan.py': '4e89c8a78b21641a5158a78910fdac7ca0c268329b13db528e1abc4bba9d4085',
-                       'scripts/native_app_target_build.py': '92841ec6f76ee02cbf64c9b0be526756b478ed349255fee764a726d95fb7ea78',
-                       'scripts/native_app_target_recipe.py': '6a15a75e99d40ec2363f157d0a04a9a0ae01dab902338c6b9e3b18e6cc16c7ac',
-                       'scripts/native_current_cohort.py': '5677bd5e91c46e9beffb079173038fa04752efad6df6d2bb7f16bc7ec84f9532',
-                       'scripts/native_xctest_host.m': 'ab9cf2bb2af7bbc3f2acaa475b0691c6402aa8dedf49cca6b37ce6d17fcdbe32',
-                       'scripts/native_xctest_host.py': 'ee1e326569ab4a32fdf4b26fa75f5a6f0f597f5af3c7ae70eea4acda7efcda5b',
-                       'scripts/notary_continuation.py': '2a29d1fbfc924379c41642e1f7631ff71a8801fbf1dddb9575db6a50fac6cc8b',
-                       'scripts/release_acceptance_identity.py': 'fae86f57919724997330bd6290f41d605ad72fa1a8243d0324a70d3684da8dbb',
-                       'scripts/release_checkpoint.py': '1dfbebcc878e52cce86ff0a7f27c7e659be3a3dac9cea639cf377a39d2d93131',
-                       'scripts/release_engine_resume.py': '9a8f414e1500b691530eebdb6b43efdb13183bae47cf0b81240bf321e9ada868',
-                       'scripts/release_native_proof.py': '8d3760e821819baa8df62f1a6c4767be652e8207cffed4c3842a883a1894cf89',
-                       'scripts/release_test_repair.py': 'dea4fc68ec90deb21c40fe91b720cd62ec1a5efd6054ff235aceabe2d4aa8465',
-                       'scripts/retained_app_test_products.py': '1dee490749badfbdc3e4539dd7eee8ad52e2f1f2a8e08bc646c935b9ec9e1326',
-                       'scripts/retained_packaging.py': 'd50289efd7eb8ad044afc03b9e54a2dcb6ea3dbc8fb5aaecb657c5cfc3b2fc8c',
-                       'scripts/run_macos_tests.py': '50266510da3cc8f81509291a7b1b7065b5cc908732157069d6cc1e0401afe69e',
-                       'scripts/verified_pr_source_checks.py': '380ab90d18f9ba8c8f4b338051017515c5ffcbf141375b189a94147978cb7f61',
-                       'scripts/verify_diagnostic_candidate.py': '56fe0390e9548296f2cadfb6acf3a3ce52b4fc987f5e0903c95108d9e6df0f7d',
-                       'scripts/verify_swift_test_output.py': '8e7106ff980ea72829bc42c36e790e0418071297142d1314c65d631ecfa5382a'},
-         'xcode': 'Xcode 27.2\nBuild version 27B52',
-         'xctestrun': 'NexGenVideoExternalGUI_macosx27.2-arm64.xctestrun'}
-        producer = receipt['sourceSHA']
-        git = ['git', '-C', str(journey.REPOSITORY)]
-        def output(*args):
-            return subprocess.check_output([*git, *args], stdin=subprocess.DEVNULL, timeout=30)
-        current = output('rev-parse', 'HEAD').decode().strip()
-        originals = {name: output('show', producer + ':' + name) for name in receipt['testFiles']}
-        for name in ('.github/workflows/external-gui-acceptance.yml', '.github/actions/setup-xcode-27/action.yml'):
-            originals[name] = output('show', producer + ':' + name)
-        self.assertEqual({name: hashlib.sha256(originals[name]).hexdigest() for name in receipt['testFiles']},
-                         receipt['testFiles'])
-        commits = output('rev-list', '--reverse', producer + '..' + current).decode().splitlines()
-        changes = output('diff', '--no-renames', '--name-status', '-z', producer, current).decode().split('\0')
-        statuses = {'A': 'added', 'M': 'modified', 'D': 'removed'}
-        comparison = {'base_commit': {'sha': producer},
-            'merge_base_commit': {'sha': output('merge-base', producer, current).decode().strip()},
-            'status': 'ahead', 'commits': [{'sha': commit} for commit in commits], 'total_commits': len(commits),
-            'files': [{'filename': name, 'status': statuses[status]}
-                      for status, name in zip(changes[:-1:2], changes[1:-1:2])]}
-        with patch.dict(os.environ, {'GITHUB_SHA': current}):
-            _, files = journey.test_source_identity(current)
-            self.assertIn('scripts/isolated_test_home.py', files)
-            client = 'scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift'
-            self.assertNotEqual(files[client], receipt['testFiles'][client])
-            with self.assertRaisesRegex(ValueError, 'Compiled UI test source, project or reachable shared helper changed'):
-                bundle._compiled_compatibility(producer, receipt['testFiles'], current, files,
-                                               originals, comparison)
-        self.assertEqual(len(receipt['testFiles']), 37)
-
-        archive = self.archive([('original-client', 'file', b'opaque retained client test fixture')])
-        input_receipt = receipt | {'archiveSHA256': journey.sha256(archive)}
-        raw_receipt = (json.dumps(input_receipt, indent=2) + '\n').encode()
-        transfer = self.root / 'historical-transfer.zip'
-        with zipfile.ZipFile(transfer, 'w') as handle:
-            handle.write(archive, 'tests.tar.gz')
-            handle.writestr('tests-input.json', raw_receipt)
-        run = self.run | {'id': receipt['runID'], 'head_sha': producer}
-        artifact = self.artifact | {'digest': 'sha256:' + journey.sha256(transfer),
-            'workflow_run': {'id': receipt['runID'], 'head_sha': producer}}
-        job = self.job | {'run_id': receipt['runID'], 'head_sha': producer}
-        requested = []
-
-        def api(route):
-            if route == '/actions/runs/' + str(receipt['runID']): return run
-            if route == '/actions/artifacts/34': return artifact
-            if route == '/compare/' + producer + '...' + current: return comparison
-            if route.startswith('/contents/'):
-                name, ref = route.removeprefix('/contents/').split('?ref=')
-                self.assertEqual(ref, producer)
-                self.assertIn(name, originals, 'Historical source does not contain this current verifier')
-                requested.append(name)
-                return {'type': 'file', 'encoding': 'base64',
-                        'content': base64.b64encode(originals[name]).decode()}
-            self.fail('Unexpected historical-client API route: ' + route)
-
-        destination = self.root / 'historical-resolved'
-        with patch.dict(os.environ, {'GITHUB_SHA': producer, 'GITHUB_RUN_ID': '78',
-                                    'GITHUB_OUTPUT': str(self.root / 'output')}), \
-                patch.object(journey, 'test_source_identity', return_value=(producer, receipt['testFiles'])), \
-                patch.object(bundle, 'api', side_effect=api), \
-                patch.object(bundle, 'items', return_value=[job]), \
-                patch.object(bundle, 'download', side_effect=lambda item, path: path.write_bytes(transfer.read_bytes())):
-            bundle.resolve(SimpleNamespace(run_id=receipt['runID'], artifact_id=34,
-                artifact_sha256=artifact['digest'].removeprefix('sha256:'), destination=str(destination)))
-        self.assertEqual(requested, [])
-        self.assertEqual((destination / 'tests-input.json').read_bytes(), raw_receipt)
-        self.assertEqual((destination / 'tests.tar.gz').read_bytes(), archive.read_bytes())
-        self.assertNotIn('compiledCompatibility', journey.read_json(destination / 'tests-producer.json'))
-        self.assertEqual(bundle.verify_input(destination, producer, receipt['testFiles']), input_receipt)
-        self.assertEqual(receipt['testFiles'], {name: hashlib.sha256(originals[name]).hexdigest()
-                                               for name in receipt['testFiles']})
-        requests = []
-        with patch.dict(os.environ, {'GITHUB_SHA': current, 'GITHUB_RUN_ID': '78'}), \
-                patch.object(journey, 'test_source_identity', return_value=(current, files)), \
-                patch.object(bundle, 'api', side_effect=lambda route: requests.append(route) or api(route)), \
-                patch.object(bundle, 'download', side_effect=lambda item, path: path.write_bytes(transfer.read_bytes())), \
-                self.assertRaisesRegex(ValueError, 'Invalid original UI test source map'):
-            bundle.resolve(SimpleNamespace(run_id=receipt['runID'], artifact_id=34,
-                artifact_sha256=artifact['digest'].removeprefix('sha256:'), destination=str(self.root / 'current-rejected')))
-        self.assertFalse(any(route.startswith('/contents/') for route in requests))
-        with self.assertRaises(ValueError):
-            bundle.verify_input(destination, current, files)
+            bundle._compiled_compatibility(self.sha, fixture.files, fixture.current, fixture.files,
+                                           fixture.original, fixture.comparison)
 
     def test_resolve_rejects_invalid_historical_receipt_before_source_requests(self):
         fixture = self.compiled_client_fixture()
         invalid = [fixture.receipt | {key: value} for key, value in (
             ('sourceSHA', 'f' * 40), ('runID', 13), ('attempt', 0), ('archiveSHA256', 'invalid'),
             ('testFiles', None), ('testFiles', {}), ('testFiles', []),
-            ('testFiles', fixture.original_files | {'../outside': 'a' * 64}),
-            ('testFiles', fixture.original_files | {'scripts/external-gui/test_bundle.py': 'invalid'}),
-            ('testFiles', {name: value for name, value in fixture.original_files.items()
+            ('testFiles', fixture.files | {'../outside': 'a' * 64}),
+            ('testFiles', fixture.files | {'scripts/external-gui/test_bundle.py': 'invalid'}),
+            ('testFiles', {name: value for name, value in fixture.files.items()
                            if name != 'scripts/external-gui/project.yml'}))]
         for index, receipt in enumerate(invalid):
             requests = []
@@ -1127,7 +659,7 @@ class ExternalTestBundleTests(unittest.TestCase):
             self.assertFalse(any(route.startswith('/contents/') for route in requests))
 
     def test_current_client_resolver_preserves_every_current_source_fingerprint_and_product(self):
-        fixture = self.compiled_client_fixture(historical=False)
+        fixture = self.compiled_client_fixture()
         self.assertEqual(set(fixture.files), {'scripts/external-gui/' + name for name in journey.TEST_INPUTS}
                          | set(journey.SHARED_INPUTS))
         self.assertEqual(fixture.files['scripts/isolated_test_home.py'],
@@ -1165,148 +697,6 @@ class ExternalTestBundleTests(unittest.TestCase):
             bundle.verify_input(fixture.destination, fixture.current,
                                 fixture.files | {'scripts/isolated_test_home.py': '0' * 64})
 
-    def test_current_core_projection_preserves_build_reachable_code_and_imports(self):
-        for name in ('scripts/app_cohort_v2.py', 'scripts/app_release_v2.py', 'scripts/compiled_app_release.py',
-                     'scripts/release_checkpoint.py', 'scripts/retained_packaging.py'):
-            current = self.qualified_consumer_source(name).decode()
-            baseline = bundle._current_core_import_view(current, name)
-            for altered in (current + '\nimport compiled_current_core_reuse\n',
-                            current + '\nexecute_at_import()\n',
-                            current + '\ndef __getattr__(name):\n    return execute()\n'):
-                with self.subTest(path=name, change=altered[-70:]):
-                    self.assertNotEqual(bundle._current_core_import_view(altered, name), baseline)
-        path = 'scripts/app_cohort_v2.py'
-        current = self.qualified_consumer_source(path).decode()
-        altered = current.replace('def manifest(source=None):',
-                                  'def manifest(source=None):\n    import compiled_current_core_reuse')
-        self.assertNotEqual(current, altered)
-        self.assertNotEqual(bundle._current_core_import_view(current, path),
-                            bundle._current_core_import_view(altered, path))
-
-    def test_current_core_projection_rejects_executable_declarations_and_changed_v6_guard(self):
-        path = 'scripts/compiled_app_release.py'
-        current = self.qualified_consumer_source(path).decode()
-        for altered in (current.replace('def run_tests(root):', '@execute()\ndef run_tests(root):'),
-                        current.replace('def run_tests(root):', 'def run_tests(root=execute()):'),
-                        current.replace('def run_tests(root):', 'def run_tests(root: execute()):')):
-            with self.subTest(change=altered[-50:]), self.assertRaises(ValueError):
-                bundle._current_core_import_view(altered, path)
-        altered = current.replace("type(receipt.get('attempt')) is int and receipt['attempt'] == 1", 'True')
-        self.assertNotEqual(current, altered)
-        with self.assertRaises(ValueError):
-            bundle._current_core_import_view(altered, path, current=True)
-
-    def test_current_core_projection_rejects_missing_and_moved_native_guards(self):
-        path = 'scripts/compiled_app_release.py'
-        current = self.qualified_consumer_source(path).decode()
-        for mode in ('missing', 'moved'):
-            module = ast.parse(current)
-            function = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == 'run_tests')
-            index = next(index for index, node in enumerate(function.body)
-                         if isinstance(node, ast.If) and isinstance(node.test, ast.Name) and node.test.id == 'dynamic')
-            guard = function.body.pop(index)
-            if mode == 'moved':
-                function.body.insert(0, guard)
-            with self.subTest(mode=mode), self.assertRaises(ValueError):
-                bundle._current_core_import_view(ast.unparse(module), path, current=True)
-
-    def test_pointer_destination_transition_cannot_hide_changed_guards_or_import_execution(self):
-        path = 'scripts/compiled_app_release.py'
-        current = self.qualified_consumer_source(path).decode()
-        for old, new in [("os.environ.get('KIND') == 'native-scene-pointer-delivery'", 'True'),
-                ("re.fullmatch(r'[1-9][0-9]*', run_id)", 'True'),
-                ("temporary / ('scene-pointer-workspace-' + run_id)", "workspace / 'unrelated'"),
-                ('directory.resolve() == expected[job].resolve()', 'True'),
-                ('not directory.is_symlink()', 'True'),
-                ('def retained_runtime_destination(directory):', '@execute()\ndef retained_runtime_destination(directory):'),
-                ('def retained_runtime_destination(directory):', 'def retained_runtime_destination(directory=execute()):')]:
-            changed = current.replace(old, new)
-            self.assertNotEqual(changed, current)
-            with self.subTest(change=old), self.assertRaises(ValueError):
-                bundle._current_core_import_view(changed, path, current=True)
-
-    def test_pack_carrier_transition_rejects_changed_guards_and_partial_declarations(self):
-        path = 'scripts/compiled_app_release.py'
-        current = self.qualified_consumer_source(path).decode()
-        legacy = self.original_runtime_transport_source(path).decode()
-        for source in (legacy, current):
-            bundle._current_core_import_view(source, path, current=True)
-        mutations = [
-            (legacy, legacy.replace("producer.get('id') == origin['runID']", 'True')),
-            (current, current.replace('signed_component_carrier.provenance(value, product, {',
-                                      'signed_component_carrier.provenance(value, None, {')),
-            (current, current.replace("origin['packTreeSHA256'] == PACK_TREE", 'True')),
-            (current, current.replace("parent.get('packCarrier') == provenance['carrier']", 'True')),
-            (current, current.replace("runtime.get('packCarrier') == provenance['carrier']", 'True')),
-            (current, current.replace('def signed_pack_product():', 'def signed_pack_product(default=execute()):')),
-        ]
-        module = ast.parse(current)
-        module.body = [node for node in module.body if not isinstance(node, ast.FunctionDef)
-                       or node.name != 'signed_pack_product']
-        mutations.append((current, ast.unparse(module)))
-        for index, (source, changed) in enumerate(mutations):
-            self.assertNotEqual(changed, source)
-            with self.subTest(mutation=index), self.assertRaises(ValueError):
-                bundle._current_core_import_view(changed, path, current=True)
-
-    def test_compiled_client_rejects_unknown_added_or_removed_verifier(self):
-        fixture = self.compiled_client_fixture()
-        for files in ({**fixture.files, 'scripts/unknown_verifier.py': 'e' * 64},
-                      {name: value for name, value in fixture.files.items() if name != 'scripts/release_checkpoint.py'}):
-            with patch.object(journey, 'output', side_effect=fixture.git_output), self.assertRaises(ValueError):
-                bundle._compiled_compatibility(self.sha, fixture.original_files, fixture.current,
-                                               files, fixture.original, fixture.comparison)
-
-    def test_compiled_client_rejects_changed_current_native_origin(self):
-        fixture = self.compiled_client_fixture()
-        files = dict(fixture.files)
-        files['scripts/fixtures/compiled-current-core-reuse-1047.json'] = 'e' * 64
-        with patch.object(journey, 'output', side_effect=fixture.git_output), self.assertRaisesRegex(
-                ValueError, 'changed the qualified native origin'):
-            bundle._compiled_compatibility(self.sha, fixture.original_files, fixture.current,
-                                           files, fixture.original, fixture.comparison)
-
-    def test_gui_native_regressions_reject_stale_duplicate_missing_and_substituted_ids(self):
-        inventory = json.loads((journey.REPOSITORY / 'scripts/fixtures/app-cohort-native-inventory.json').read_bytes())
-        bundle._current_native_regression_ids(inventory)
-        key = 'originalEightAppFailureIDsRequiredToEndWithoutIssues'
-        for mode in ('stale', 'duplicate', 'missing', 'substituted', 'skipped'):
-            altered = copy.deepcopy(inventory)
-            if mode == 'stale':
-                altered[key][0] = re.sub(r':\d+:6$', ':1:6', altered[key][0])
-            elif mode == 'duplicate':
-                altered[key][-1] = altered[key][0]
-            elif mode == 'missing':
-                altered[key].pop()
-            elif mode == 'substituted':
-                altered[key][0] = next(identity for identity in altered['modules']['app']['exactEndedFunctionIDs']
-                                       if identity not in altered[key])
-            else:
-                altered['modules']['app']['exactEndedFunctionIDs'].remove(altered[key][0])
-                altered['modules']['app']['exactSkippedFunctionIDs'].append(altered[key][0])
-            with self.subTest(mode=mode), self.assertRaises(ValueError):
-                bundle._current_native_regression_ids(altered)
-
-    def test_metadata_retry_compatibility_preserves_exact_request_and_guards(self):
-        current = self.qualified_consumer_source('scripts/retained_app_test_products.py').decode()
-        module = ast.parse(current)
-        api_source = ast.get_source_segment(current, next(node for node in module.body
-                                            if isinstance(node, ast.FunctionDef) and node.name == 'api'))
-        legacy = ast.parse('def api(path):\n    with urllib.request.build_opener(NoRedirect()).open(github_request(path), timeout=40) as response:\n        require(response.status == 200, "GitHub metadata request did not succeed")\n        data = response.read(16 * 1024 * 1024 + 1)\n        require(len(data) <= 16 * 1024 * 1024, "GitHub metadata exceeds its bound")\n        return json.loads(data)').body[0]
-        module.body = [legacy if isinstance(node, ast.FunctionDef) and node.name == 'api' else node
-                       for node in module.body if not (isinstance(node, ast.Import) and node.names[0].name == 'time')]
-        original = ast.unparse(module)
-        self.assertEqual(bundle._metadata_api_import_view(original), bundle._metadata_api_import_view(current))
-        for before, after in [('range(3)', 'range(4)'), ('{502, 503, 504}', '{401, 502, 503, 504}'),
-                              ('timeout=40', 'timeout=400'), ('response.status == 200', 'True'),
-                              ('return json.loads(data)', 'return {}'), ('import time', 'import time as clock')]:
-            with self.subTest(change=after), self.assertRaises(ValueError):
-                changed = current.replace(before, after, 1) if before == 'import time' else current.replace(
-                    api_source, api_source.replace(before, after, 1), 1)
-                bundle._metadata_api_import_view(changed)
-        changed_guard = current.replace('return None', 'return request', 1)
-        self.assertNotEqual(bundle._metadata_api_import_view(original), bundle._metadata_api_import_view(changed_guard))
-
     def test_compiled_client_reuse_preserves_original_receipt_products_and_producer(self):
         fixture = self.compiled_client_fixture()
         self.resolve_compiled_fixture(fixture)
@@ -1315,12 +705,8 @@ class ExternalTestBundleTests(unittest.TestCase):
         proof = producer['compiledCompatibility']
         self.assertEqual(proof['producerSourceSHA'], self.sha)
         self.assertEqual(proof['consumerSourceSHA'], fixture.current)
-        self.assertEqual(proof['producerFiles'], fixture.original_files)
+        self.assertEqual(proof['producerFiles'], fixture.files)
         self.assertEqual(proof['consumerFiles'], fixture.files)
-        cohort = 'scripts/fixtures/app-cohort.json'
-        self.assertEqual(proof['cohortMetadata'], {'producerSHA256': fixture.original_files[cohort],
-            'consumerSHA256': fixture.files[cohort],
-            'addedCIPaths': ['.github/workflows/bpy-runtime-acceptance.yml']})
         self.assertEqual(producer['run'], self.run)
         self.assertEqual(producer['job'], self.job)
         with patch.object(journey, 'output', side_effect=fixture.git_output):
@@ -1362,427 +748,29 @@ class ExternalTestBundleTests(unittest.TestCase):
             self.assertFalse(fixture.destination.exists())
             self.assertFalse((self.root / 'external-tests-transfer.zip').exists())
 
-    def test_compiled_client_reuse_rejects_changed_swift_project_and_shared_inputs(self):
+    def test_compiled_client_reuse_rejects_any_changed_test_or_shared_input(self):
         fixture = self.compiled_client_fixture()
-        for name in fixture.original_files:
-            if name in {'scripts/external-gui/test_bundle.py', 'scripts/external-gui/transport.py',
-                        'scripts/release_engine_resume.py', 'scripts/verify_diagnostic_candidate.py',
-                        'scripts/fixtures/app-cohort.json'}: continue
-            original = fixture.original[name]
-            fixture.original[name] += (b'\nCHANGED_IMPORT_CONTEXT = 1\n'
-                                       if name == 'scripts/compiled_app_release.py' else b'\nchanged compilation input')
-            with self.subTest(input=name):
-                reason = ('native inventory changes outside an App-only transition'
-                          if name == 'scripts/fixtures/app-cohort-native-inventory.json'
-                          else 'Engine acquisition helper changes' if name == 'scripts/compiled_app_release.py'
-                          else 'Receipt verifier is not valid Python' if name in {'scripts/app_cohort_v2.py', 'scripts/app_release_v2.py', 'scripts/release_checkpoint.py'}
-                          else 'Packaging verifier is not valid Python' if name == 'scripts/retained_packaging.py'
-                          else 'Metadata transport is not valid Python' if name == 'scripts/retained_app_test_products.py'
-                          else 'External runner HOME verifier is not valid Python' if name == 'scripts/external-gui/acceptance.py'
-                          else 'Runtime transport source is not valid Python' if name == 'scripts/native_app_target_build.py'
-                          else 'Compiled UI test source, project or reachable shared helper changed')
-                self.assert_compiled_guard_rejects(fixture, reason)
-            fixture.original[name] = original
-        name = 'scripts/fixtures/app-cohort.json'
-        original = fixture.original[name]
-        for key, changed in [('build', '999'), ('nativeSourceObjects', {'Sources': 'e' * 40}),
-                             ('compilerSHA256', 'e' * 64), ('roleSourceObjects', {})]:
-            value = json.loads(original)
-            value[key] = changed
-            fixture.original[name] = json.dumps(value).encode()
-            with self.subTest(cohort_field=key):
-                self.assert_compiled_guard_rejects(fixture, 'UI test cohort changes native or compiler identity')
-        for paths, reason in [
-                (['duplicate', 'duplicate'], 'CI paths are not canonical'),
-                (['../outside'], 'non-CI paths or removes'),
-                (None, 'CI paths are not canonical')]:
-            value = json.loads(original)
-            value['ciPaths'] = paths
-            fixture.original[name] = json.dumps(value).encode()
-            with self.subTest(ci_paths=paths): self.assert_compiled_guard_rejects(fixture, reason)
-        for removed in ['scripts/fixtures/app-cohort-native-inventory.json', '.github/workflows/release.yml']:
-            value = json.loads(original)
-            value['ciPaths'].remove(removed)
-            fixture.original[name] = json.dumps(value).encode()
-            with self.subTest(undeclared_or_non_ci_addition=removed):
-                self.assert_compiled_guard_rejects(fixture, 'non-CI paths or removes')
-        fixture.original[name] = original
+        for name in fixture.files:
+            changed = fixture.files | {name: 'f' * 64}
+            with self.subTest(name=name), patch.object(journey, 'output', side_effect=fixture.git_output):
+                with self.assertRaisesRegex(ValueError, 'inputs changed'):
+                    bundle._compiled_compatibility(self.sha, fixture.files, fixture.current, changed,
+                                                   fixture.original, fixture.comparison)
+                original = fixture.original | {name: b'other bytes'}
+                with self.assertRaisesRegex(ValueError, 'actual Git objects'):
+                    bundle._compiled_compatibility(self.sha, fixture.files, fixture.current, fixture.files,
+                                                   original, fixture.comparison)
 
-    def test_compiled_client_reuse_rejects_changed_builder_imports_constants_and_cli(self):
+    def test_compiled_client_reuse_rejects_changed_xcode_action_and_build_job(self):
         fixture = self.compiled_client_fixture()
-        helper = 'scripts/external-gui/test_bundle.py'
-        original = fixture.original[helper]
-        for changed in [original.replace(b"'ARCHS=arm64'", b"'ARCHS=x86_64'"), b'import altered_build_tool\n' + original,
-                        original.replace(b"ARTIFACT = 'external-gui-tests'", b"ARTIFACT = 'different-tests'"),
-                        original.replace(b"builder.add_argument('--destination', required=True)",
-                                         b"builder.add_argument('--destination', required=False)")]:
-            self.assertNotEqual(changed, original)
-            fixture.original[helper] = changed
-            self.assert_compiled_guard_rejects(fixture, 'UI test build closure, imports or constants changed')
-        fixture.original[helper] = original
-
-    def test_compiled_client_reuse_rejects_consumer_import_side_effects(self):
-        fixture = self.compiled_client_fixture()
-        helper = 'scripts/external-gui/test_bundle.py'
-        original = fixture.original[helper]
-        for declaration in [b'@change_module\ndef resolve(args):', b'def resolve(args=change_module()):',
-                            b'def resolve(args: change_module()):', b'def resolve(args) -> change_module():']:
-            fixture.original[helper] = original.replace(b'def resolve(args):', declaration)
-            self.assertNotEqual(fixture.original[helper], original)
-            self.assert_compiled_guard_rejects(fixture, 'Compatibility (declaration|default|annotation)')
-        fixture.original[helper] = original
-        current = Path(bundle.__file__).read_text()
-        declaration = 'def _cohort_ci_additions(prior, current, changes, known_helpers, client_inputs):'
-        for changed in ('@change_module\n' + declaration,
-                        declaration.replace('client_inputs):', 'client_inputs=change_module()):')):
-            with self.subTest(declaration=changed), self.assertRaisesRegex(ValueError, 'Compatibility (declaration|default)'):
-                bundle._builder_view(current.replace(declaration, changed))
-
-    def test_shared_builder_import_allows_only_unused_lazy_function_additions(self):
-        original = 'import os as platform\nVALUE = 1\ndef build():\n    return VALUE\n'
-        allowed = original + 'def extra_role(*args, **kwargs):\n    from unexecuted_role import run\n    return run(*args, **kwargs)\n'
-        self.assertEqual(bundle._guard_import_view(original, allowed), bundle._guard_import_view(original, original))
-        for changed in [original.replace('VALUE = 1', 'VALUE = 2'), original + 'import unexpected\n',
-                        original + 'VALUE = 3\n', original + 'extra_role()\n',
-                        original + 'def platform():\n    pass\n', original + 'def build():\n    pass\n',
-                        original + '@execute\ndef extra_role():\n    pass\n',
-                        original + 'def extra_role(value=execute()):\n    pass\n',
-                        original + 'def extra_role(value: execute()):\n    pass\n',
-                        original + 'def __getattr__(name):\n    raise RuntimeError("import side effect")\n',
-                        original + 'def __dir__():\n    return []\n']:
-            with self.subTest(changed=changed), self.assertRaises(ValueError):
-                bundle._guard_import_view(original, changed)
-
-    def test_packaging_client_compatibility_preserves_all_reachable_guards(self):
-        current = self.qualified_consumer_source('scripts/retained_packaging.py').decode()
-        module = ast.parse(current)
-        module.body = [node for node in module.body if not isinstance(node, ast.FunctionDef)
-                       or node.name != 'original_cohort_pack_checks']
-        for node in module.body:
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            if node.name in {'mode_inputs', 'event_values', 'collect_original_binding'}:
-                node.body = [ast.Raise(exc=ast.Call(func=ast.Name(id='RuntimeError', ctx=ast.Load()),
-                    args=[ast.Constant(value='original producer')], keywords=[]), cause=None)]
-            if node.name == 'validate_binding':
-                node.body = [statement for statement in node.body if not (
-                    isinstance(statement, ast.Assign) and isinstance(statement.value, ast.Call)
-                    and isinstance(statement.value.func, ast.Name) and statement.value.func.id == 'original_cohort_pack_checks')]
-        original = ast.unparse(module)
-        self.assertEqual(bundle._packaging_import_view(original), bundle._packaging_import_view(current))
-        fixture = self.compiled_client_fixture()
-        name = 'scripts/retained_packaging.py'
-        fixture.original[name] = original.encode()
-        fixture.original_files[name] = hashlib.sha256(fixture.original[name]).hexdigest()
-        change = {'filename': name, 'status': 'modified'}
-        fixture.comparison['files'].append(change); fixture.history['files'].append(dict(change))
-        with patch.object(journey, 'output', side_effect=fixture.git_output):
-            proof = bundle._compiled_compatibility(self.sha, fixture.original_files, fixture.current,
-                                                   fixture.files, fixture.original, fixture.comparison)
-        self.assertTrue(proof['packagingRuntimeHelper']['newRuntimeQualificationRequired'])
-        self.assertNotEqual(proof['producerFiles'][name], proof['consumerFiles'][name])
-        for changed in [current.replace('"Previous notary evidence changed"', '"Changed guard"'),
-                        current.replace('previous["journals"] == record.get("previousNotary", {}).get("journals")', 'True'),
-                        current.replace('record.get("attempt") == 1', 'True'),
-                        current.replace('MAX_CHAIN = 8', 'MAX_CHAIN = 9'), current + '\nimport unexpected\n',
-                        current.replace('def original_cohort_pack_checks(mode,', 'def original_cohort_pack_checks(mode: execute(),'),
-                        current.replace('def mode_inputs(values):', 'def mode_inputs(values=execute()):'),
-                        current.replace('def validate_binding(record, files,', 'def validate_binding(record, files=None,')]:
-            self.assertNotEqual(changed, current)
-            with self.subTest(changed=changed[-100:]):
-                try:
-                    observed = bundle._packaging_import_view(changed)
-                except ValueError:
-                    continue
-                self.assertNotEqual(bundle._packaging_import_view(original), observed)
-
-    def test_compiled_client_reuse_rejects_changed_local_xcode_action(self):
-        fixture = self.compiled_client_fixture()
-        fixture.original['.github/actions/setup-xcode-27/action.yml'] += b'\n    - run: changed_compiler_setup\n'
-        self.assert_compiled_guard_rejects(fixture, 'UI test Xcode setup action changed')
-
-    def test_compiled_client_reuses_with_different_unexecuted_engine_qualification_bytes(self):
-        fixture = self.compiled_client_fixture()
-        name = 'scripts/release_engine_resume.py'
-        fixture.original[name] += b'\ndef old_native_qualification():\n    return "original"\n'
-        fixture.original_files[name] = hashlib.sha256(fixture.original[name]).hexdigest()
-        change = {'filename': name, 'status': 'modified'}
-        fixture.comparison['files'].append(change)
-        fixture.history['files'].append(dict(change))
-        with patch.object(journey, 'output', side_effect=fixture.git_output):
-            proof = bundle._compiled_compatibility(self.sha, fixture.original_files, fixture.current,
-                                                   fixture.files, fixture.original, fixture.comparison)
-        self.assertNotEqual(proof['producerFiles'][name], proof['consumerFiles'][name])
-        self.assertEqual(proof['originalSources'][name].encode(), fixture.original[name])
-        fixture = self.compiled_client_fixture()
-        helper = 'scripts/compiled_app_release.py'
-        import ast
-        module = ast.parse(fixture.original[helper])
-        module.body = [node for node in module.body if not isinstance(node, ast.FunctionDef)
-                       or node.name not in {'engine_carrier_origin', 'retained_engine_carrier'}]
-        for node in module.body:
-            if isinstance(node, ast.FunctionDef) and node.name == 'retained_engine_evidence':
-                node.body = [ast.Raise(exc=ast.Call(func=ast.Name(id='RuntimeError', ctx=ast.Load()),
-                    args=[ast.Constant(value='historical direct origin is expired')], keywords=[]), cause=None)]
-        fixture.original[helper] = (ast.unparse(module) + '\n').encode()
-        fixture.original_files[helper] = hashlib.sha256(fixture.original[helper]).hexdigest()
-        change = {'filename': helper, 'status': 'modified'}
-        fixture.comparison['files'].append(change)
-        fixture.history['files'].append(dict(change))
-        with patch.object(journey, 'output', side_effect=fixture.git_output):
-            proof = bundle._compiled_compatibility(self.sha, fixture.original_files, fixture.current,
-                                                   fixture.files, fixture.original, fixture.comparison)
-        self.assertNotEqual(proof['producerFiles'][helper], proof['consumerFiles'][helper])
-        self.assertTrue(proof['engineCarrierRuntimeHelper']['newRuntimeQualificationRequired'])
-        baseline = fixture.original[helper]
-        for suffix in (b'\nimport unexpected_runtime_import\n', b'\nBUILD_CONTEXT = 999\n',
-                       b'\ndef unexpected_callable():\n    return 1\n'):
-            fixture.original[helper] = baseline + suffix
-            fixture.original_files[helper] = hashlib.sha256(fixture.original[helper]).hexdigest()
-            self.assert_compiled_guard_rejects(fixture, 'Engine acquisition helper changes')
-        fixture.original[helper] = baseline
-        fixture.original_files[helper] = hashlib.sha256(baseline).hexdigest()
-        fixture = self.compiled_client_fixture()
-        cohort = 'scripts/fixtures/app-cohort.json'
-        current = json.loads((journey.REPOSITORY / cohort).read_bytes())
-        prior = json.loads(fixture.original[cohort])
-        prior.update(build=str(int(current['build']) - 1), appSourceSHA='c' * 40, appTreeSHA='9' * 40)
-        prior['nativeSourceObjects']['Sources'] = '8' * 40
-        prior['nativeSourceObjects']['Tests'] = '5' * 40
-        reader = 'Sources/NexGenVideo/App/NativeButtonAccessibility.swift'
-        for role in ('production', 'testable', 'tests'):
-            self.assertIn(reader, prior['roleSourceObjects'][role])
-            prior['roleSourceObjects'][role][reader] = '7' * 40
-        prior['roleSourceObjects']['tests']['Tests/NexGenVideoTests'] = '6' * 40
-        inventory_path = 'scripts/fixtures/app-cohort-native-inventory.json'
-        inventory = json.loads(fixture.original[inventory_path])
-        inventory.update(appSourceSHA=prior['appSourceSHA'], nativeSourceObjects=prior['nativeSourceObjects'])
-        additions = {'actualLegacyScrollersKeepTheEnabledUndoDiscoverable',
-                     'zeroAreaButtonsWithAbsentEnabledNeverBecomeTargetsOrHideDuplicates',
-                     'absentEnabledRequiresProvenZeroAreaAndReadableIdentity',
-                     'unnamedButtonsRequireKnownNamesAndCannotHideNamedTargets'}
-        ended = inventory['modules']['app']['exactEndedFunctionIDs']
-        inventory['modules']['app']['exactEndedFunctionIDs'] = [item for item in ended
-            if not any('/' + name + '()/' in item for name in additions)]
-        self.assertEqual(len(ended) - len(inventory['modules']['app']['exactEndedFunctionIDs']), 4)
-        inventory['expectedActualExecutions'] -= 4
-        fixture.original[inventory_path] = (json.dumps(inventory, indent=2, sort_keys=True) + '\n').encode()
-        prior['criteria']['sha256'] = hashlib.sha256(fixture.original[inventory_path]).hexdigest()
-        fixture.original[cohort] = (json.dumps(prior, indent=2, sort_keys=True) + '\n').encode()
-        fixture.original_files = {name: hashlib.sha256(fixture.original[name]).hexdigest() for name in fixture.files}
-        fixture.receipt['testFiles'] = fixture.original_files
-        fixture.raw_receipt = (json.dumps(fixture.receipt, indent=2) + '\n').encode()
-        with zipfile.ZipFile(fixture.transfer, 'w') as handle:
-            handle.write(fixture.archive, 'tests.tar.gz')
-            handle.writestr('tests-input.json', fixture.raw_receipt)
-        fixture.artifact['digest'] = 'sha256:' + journey.sha256(fixture.transfer)
-        for comparison in (fixture.comparison, fixture.history):
-            comparison['files'] = [item for item in comparison['files']
-                                   if item['filename'] != '.github/workflows/external-gui-acceptance.yml']
-            for item in comparison['files']:
-                if item['filename'] == reader:item['status'] = 'modified'
-            comparison['files'].extend([{'filename': 'Tests/NexGenVideoTests/UI/NativeButtonInteractionTests.swift', 'status': 'modified'},
-                                        {'filename': inventory_path, 'status': 'modified'}])
-        fixture.original['.github/workflows/external-gui-acceptance.yml'] = fixture.current_workflow
-        fixture.comparison['commits'].insert(0, {'sha': current['appSourceSHA']})
-        fixture.comparison['total_commits'] = 2
-        fixture.history['commits'] = copy.deepcopy(fixture.comparison['commits'])
-        fixture.history['total_commits'] = 2
-        def objects(source, paths):
-            declaration = prior if source == prior['appSourceSHA'] else current
-            self.assertIn(source, (prior['appSourceSHA'], current['appSourceSHA']))
-            candidates = [declaration['nativeSourceObjects'], declaration['componentSourceObjects'], *declaration['roleSourceObjects'].values()]
-            matches = [value for value in candidates if set(value) == set(paths)]
-            self.assertTrue(matches)
-            return dict(matches[0])
-        import app_cohort_v2
-        with patch.object(app_cohort_v2, 'objects', side_effect=objects):
-            self.resolve_compiled_fixture(fixture)
-            with patch.object(journey, 'output', side_effect=fixture.git_output):
-                xctestrun, receipt = bundle.consume(fixture.destination, self.root / 'app-transition-products',
-                    fixture.current, fixture.files)
-        self.assertEqual((fixture.destination / 'tests-input.json').read_bytes(), fixture.raw_receipt)
-        self.assertEqual(bundle.products_sha256(xctestrun.parent), fixture.receipt['productsSHA256'])
-        self.assertEqual(receipt, fixture.receipt)
-        transition = journey.read_json(fixture.destination / 'tests-producer.json')['compiledCompatibility']['cohortMetadata']['appTransition']
-        self.assertEqual(transition['producerBuild'], prior['build'])
-        self.assertEqual(transition['consumerAppSourceSHA'], current['appSourceSHA'])
-        self.assertEqual(transition['changedNativeRoots'], ['Sources', 'Tests'])
-        self.assertEqual(transition['changedRolePaths']['production'], [reader])
-        self.assertEqual(transition['changedRolePaths']['tests'], [reader, 'Tests/NexGenVideoTests'])
-        self.assertEqual(transition['consumerCriteriaSHA256'], current['criteria']['sha256'])
-        self.assertTrue(transition['newRuntimeProductProvenanceRequired'])
-        self.assertEqual(len(transition['additionalNativeAppTests']), 4)
-        for target in (prior['nativeSourceObjects'], prior['componentSourceObjects'], prior['roleSourceObjects']['tests']):
-            def changed_objects(source, paths):
-                result = objects(source, paths)
-                if source == prior['appSourceSHA'] and set(paths) == set(target):result[next(iter(result))] = '0' * 40
-                return result
-            with self.subTest(objectKeys=sorted(target)), patch.object(app_cohort_v2, 'objects', side_effect=changed_objects):
-                self.assert_compiled_guard_rejects(fixture, 'actual native Git objects')
-        fixture.original[cohort] = json.dumps({**prior,
-            'compilerSHA256': '0' * 64}).encode()
-        self.assert_compiled_guard_rejects(fixture, 'outside an App-only transition')
-
-    def test_compiled_client_native_additions_preserve_every_existing_criterion(self):
-        names = ['actualLegacyScrollersKeepTheEnabledUndoDiscoverable',
-                 'zeroAreaButtonsWithAbsentEnabledNeverBecomeTargetsOrHideDuplicates',
-                 'absentEnabledRequiresProvenZeroAreaAndReadableIdentity',
-                 'unnamedButtonsRequireKnownNamesAndCannotHideNamedTargets']
-        additions = ['NexGenVideoTests.NativeButtonInteractionTests/' + name
-                     + '()/NativeButtonInteractionTests.swift:SOURCE-LINE:6' for name in names]
-        before = {'expectedActualExecutions': 2, 'modules': {'app': {'exactEndedFunctionIDs': ['original'],
-                  'exactSkippedFunctionIDs': ['skipped'], 'issuesExpected': 0},
-                  'engine': {'exactEndedFunctionIDs': ['engine']}}, 'xctest': ['host']}
-        after = copy.deepcopy(before)
-        after['expectedActualExecutions'] += 4
-        after['modules']['app']['exactEndedFunctionIDs'] += additions
-        self.assertEqual(bundle._native_inventory_additions(before, before), [])
-        self.assertEqual(bundle._native_inventory_additions(before, after), sorted(additions))
-        mutations = [lambda x: x.update(expectedActualExecutions=4),
-                     lambda x: x['modules']['app']['exactEndedFunctionIDs'].append('unknown'),
-                     lambda x: x['modules']['app']['exactEndedFunctionIDs'].append(additions[0]),
-                     lambda x: x['modules']['app']['exactEndedFunctionIDs'].remove('original'),
-                     lambda x: x['modules']['app']['exactSkippedFunctionIDs'].clear(),
-                     lambda x: x['modules']['app'].update(issuesExpected=1),
-                     lambda x: x['modules']['engine']['exactEndedFunctionIDs'].clear(),
-                     lambda x: x['xctest'].clear()]
-        for mutate in mutations:
-            changed = copy.deepcopy(after)
-            mutate(changed)
-            with self.assertRaises(ValueError):bundle._native_inventory_additions(before, changed)
-        with self.assertRaises(ValueError):bundle._native_inventory_additions(after, before)
-
-    def test_native_pointer_inventory_transition_keeps_exact_family_and_prior_coverage(self):
-        names = ['actualCompactButtonsUseOneTaggedSystemClickEach',
-                 'unselectedAndDisabledTargetsKeepDifferentMeaning',
-                 'coveredForeignAndInvalidTargetsNeverPostDown',
-                 'gestureSurfacesAndSmallCardMarkersRemainUsable',
-                 'actualNativeControlAndMenuTrackingKeepTheirCallbacks',
-                 'changedAccessibilityHitCannotBorrowTheOriginalGeometry',
-                 'aLostUpGetsOnlyOneReleaseCleanup',
-                 'ownedDownIsReleasedWhenTheTaskIsCancelled',
-                 'concurrentButtonPreparationCannotMoveTheOwnedPointer']
-        pointers = ['NexGenVideoTests.NativePointerInteractionTests/' + name
-                    + '()/NativeButtonInteractionTests.swift:SOURCE-LINE:6' for name in names]
-        window_hit = ['NexGenVideoTests.NativePointerInteractionTests/mouseIgnoringWindowAllowsOneClickAndInputCatchingWindowRefusesIt()'
-                      + '/NativeButtonInteractionTests.swift:SOURCE-LINE:6']
-        viewport = ['NexGenVideoTests.NativePointerInteractionTests/viewportWidthPreservesFieldAndNativeWheelAcrossScrollerStyles()'
-                    + '/NativeButtonInteractionTests.swift:SOURCE-LINE:6']
-        canonical = ['NexGenVideoTests.NativePointerInteractionTests/' + name
-                     + '()/NativeButtonInteractionTests.swift:SOURCE-LINE:6' for name in (
-                         'canonicalNativeAccessibilityHitKeepsSystemInputAndRealFieldFocus',
-                         'canonicalNativeAccessibilityFailuresNeverPostDown',
-                         'canonicalNativeAccessibilityIdentityAndGeometryAreRevalidatedBeforeDown')]
-        previous = ['NexGenVideoTests.NativeButtonInteractionTests/' + name
-                    + '()/NativeButtonInteractionTests.swift:SOURCE-LINE:6' for name in (
-                        'actualLegacyScrollersKeepTheEnabledUndoDiscoverable',
-                        'zeroAreaButtonsWithAbsentEnabledNeverBecomeTargetsOrHideDuplicates',
-                        'absentEnabledRequiresProvenZeroAreaAndReadableIdentity',
-                        'unnamedButtonsRequireKnownNamesAndCannotHideNamedTargets')]
-        before = {'expectedActualExecutions': 2, 'modules': {'app': {'exactEndedFunctionIDs': ['original'],
-                  'exactSkippedFunctionIDs': ['skipped'], 'issuesExpected': 0,
-                  'expectedCaseCountsByFunction': {'original': 3}},
-                  'engine': {'exactEndedFunctionIDs': ['engine']}}, 'xctest': ['host']}
-        only_window = copy.deepcopy(before)
-        only_window['expectedActualExecutions'] += 1
-        only_window['modules']['app']['exactEndedFunctionIDs'] += window_hit
-        self.assertEqual(bundle._native_inventory_additions(before, only_window), window_hit)
-        families = [pointers, previous + pointers, pointers + window_hit, previous + pointers + window_hit]
-        families += [viewport, window_hit + viewport, previous + viewport,
-                     previous + window_hit + viewport] + [family + viewport for family in families]
-        for additions in families + [canonical, previous + canonical] + [family + canonical for family in families]:
-            after = copy.deepcopy(before)
-            after['expectedActualExecutions'] += len(additions)
-            after['modules']['app']['exactEndedFunctionIDs'] += additions
-            self.assertEqual(bundle._native_inventory_additions(before, after), sorted(additions))
-            mutations = [lambda x: x.update(expectedActualExecutions=2),
-                         lambda x: x['modules']['app']['exactEndedFunctionIDs'].append('unknown'),
-                         lambda x: x['modules']['app']['exactEndedFunctionIDs'].append(additions[0]),
-                         lambda x: x['modules']['app']['exactEndedFunctionIDs'].remove('original'),
-                         lambda x: x['modules']['app']['exactSkippedFunctionIDs'].clear(),
-                         lambda x: x['modules']['app']['expectedCaseCountsByFunction'].update(original=1),
-                         lambda x: x['modules']['engine']['exactEndedFunctionIDs'].clear(),
-                         lambda x: x['xctest'].clear()]
-            for mutate in mutations:
-                changed = copy.deepcopy(after)
-                mutate(changed)
-                with self.subTest(additions=len(additions), mutate=mutate), self.assertRaises(ValueError):
-                    bundle._native_inventory_additions(before, changed)
-            if set(pointers) <= set(additions):
-                missing = copy.deepcopy(after)
-                missing['modules']['app']['exactEndedFunctionIDs'].remove(pointers[-1])
-                missing['expectedActualExecutions'] -= 1
-                with self.assertRaisesRegex(ValueError, 'unknown or removed native tests'):
-                    bundle._native_inventory_additions(before, missing)
-            if set(canonical) <= set(additions):
-                for removed in (canonical[:1], canonical[:2]):
-                    partial = copy.deepcopy(after)
-                    partial['modules']['app']['exactEndedFunctionIDs'] = [identity for identity in
-                        partial['modules']['app']['exactEndedFunctionIDs'] if identity not in removed]
-                    partial['expectedActualExecutions'] -= len(removed)
-                    with self.assertRaisesRegex(ValueError, 'unknown or removed native tests'):
-                        bundle._native_inventory_additions(before, partial)
-            wrong_file = copy.deepcopy(after)
-            index = wrong_file['modules']['app']['exactEndedFunctionIDs'].index(additions[0])
-            wrong_file['modules']['app']['exactEndedFunctionIDs'][index] = additions[0].replace('NativeButtonInteractionTests.swift', 'Other.swift')
-            with self.assertRaisesRegex(ValueError, 'unknown or removed native tests'):
-                bundle._native_inventory_additions(before, wrong_file)
-            with self.assertRaises(ValueError):bundle._native_inventory_additions(after, before)
-        current = copy.deepcopy(before)
-        current['modules']['app']['exactEndedFunctionIDs'] += pointers + window_hit
-        current['expectedActualExecutions'] += len(pointers + window_hit)
-        with_viewport = copy.deepcopy(current)
-        with_viewport['modules']['app']['exactEndedFunctionIDs'] += viewport
-        with_viewport['expectedActualExecutions'] += 1
-        self.assertEqual(bundle._native_inventory_additions(current, with_viewport), viewport)
-        with_canonical = copy.deepcopy(with_viewport)
-        with_canonical['modules']['app']['exactEndedFunctionIDs'] += canonical
-        with_canonical['expectedActualExecutions'] += len(canonical)
-        self.assertEqual(bundle._native_inventory_additions(with_viewport, with_canonical), sorted(canonical))
-
-    def test_cleanup_admission_inventory_transition_preserves_parameter_and_prior_coverage(self):
-        additions = [
-            'NexGenVideoTests.BpyCleanupAdmissionTests/ownClosingSlotWaitsForItsActualCompletionAndAllocatesOnce()/BpyHostMonitorTests.swift:220:6',
-            'NexGenVideoTests.BpyCleanupAdmissionTests/anotherDocumentsActiveSlotDoesNotBecomeAnOwnedCleanupWait()/BpyHostMonitorTests.swift:234:6',
-            'NexGenVideoTests.BpyCleanupAdmissionTests/cleanupMustSucceedAndActuallyReleaseItsSlot(success:)/BpyHostMonitorTests.swift:243:6',
-            'NexGenVideoTests.BpyCleanupAdmissionTests/changedDocumentIdentityAfterCleanupPreventsLateAllocation()/BpyHostMonitorTests.swift:255:6',
-            'NexGenVideoTests.BpyCleanupAdmissionTests/concurrentPresentationsJoinCleanupThenShareOneSession()/BpyHostMonitorTests.swift:266:6',
-            'NexGenVideoTests.BpyCleanupAdmissionTests/cancellationUnregistersOnlyItsWaiterWithoutCompletingCleanup()/BpyHostMonitorTests.swift:278:6',
-            'NexGenVideoTests.BpyCleanupAdmissionTests/cancellationBeforeAdmissionDoesNotAllocateOrRegister()/BpyHostMonitorTests.swift:293:6',
-            'NexGenVideoTests.BpyCleanupAdmissionTests/timeoutLeavesCleanupAndSlotOwnedAndIgnoresLateCompletion()/BpyHostMonitorTests.swift:305:6',
-            'NexGenVideoTests.BpyCleanupAdmissionTests/cleanupCompletedBeforeWaitRegistrationIsNotLost()/BpyHostMonitorTests.swift:317:6',
-            'NexGenVideoTests.BpyCleanupAdmissionTests/presentationCloseAndShutdownCancelWaitersWithoutReleasingSlots()/BpyHostMonitorTests.swift:325:6',
-            'NexGenVideoTests.ProjectSessionResetTests/locationAdmissionGenerationReplacement()/ProjectSessionResetTests.swift:328:6',
-        ]
-        parameter = next(identity for identity in additions if '(success:)' in identity)
-        before = {'expectedActualExecutions': 2, 'modules': {'app': {'exactEndedFunctionIDs': ['original'],
-                  'exactSkippedFunctionIDs': ['skipped'], 'issuesExpected': 0,
-                  'expectedCaseCountsByFunction': {'original': 3}},
-                  'engine': {'exactEndedFunctionIDs': ['engine']}}, 'xctest': ['host']}
-        for selected in (additions, additions + ['NexGenVideoTests.BpyCleanupAdmissionTests/cleanupOwnerSurvivesRegistryReplacementUntilAdmissionSettles()/BpyHostMonitorTests.swift:341:6']):
-            after = copy.deepcopy(before)
-            after['expectedActualExecutions'] += len(selected)
-            after['modules']['app']['exactEndedFunctionIDs'] += selected
-            after['modules']['app']['expectedCaseCountsByFunction'][parameter] = 2
-            self.assertEqual(bundle._native_inventory_additions(before, after), sorted(selected))
-            mutations = [lambda x: x.update(expectedActualExecutions=12),
-                         lambda x: x['modules']['app']['exactEndedFunctionIDs'].append('unknown'),
-                         lambda x: x['modules']['app']['exactEndedFunctionIDs'].append(additions[0]),
-                         lambda x: x['modules']['app']['exactEndedFunctionIDs'].remove(additions[0]),
-                         lambda x: x['modules']['app']['exactEndedFunctionIDs'].remove('original'),
-                         lambda x: x['modules']['app']['exactSkippedFunctionIDs'].clear(),
-                         lambda x: x['modules']['app']['expectedCaseCountsByFunction'].pop(parameter),
-                         lambda x: x['modules']['app']['expectedCaseCountsByFunction'].update({parameter: 1}),
-                         lambda x: x['modules']['app']['expectedCaseCountsByFunction'].update({'original': 2}),
-                         lambda x: x['modules']['app'].update(issuesExpected=1),
-                         lambda x: x['modules']['engine']['exactEndedFunctionIDs'].clear(),
-                         lambda x: x['xctest'].clear()]
-            for mutate in mutations:
-                changed = copy.deepcopy(after)
-                mutate(changed)
-                with self.assertRaises(ValueError): bundle._native_inventory_additions(before, changed)
-            with self.assertRaises(ValueError): bundle._native_inventory_additions(after, before)
+        for name, before, after, reason in (
+                (fixture.action, b'runs:', b'runs: # changed', 'Xcode setup action'),
+                (fixture.workflow, b'runs-on: macrunner', b'runs-on: other-runner', 'build workflow')):
+            unchanged = fixture.original[name]
+            fixture.original[name] = unchanged.replace(before, after)
+            self.assertNotEqual(fixture.original[name], unchanged)
+            with self.subTest(name=name): self.assert_compiled_guard_rejects(fixture, reason)
+            fixture.original[name] = unchanged
 
     def test_compiled_client_workflow_keeps_global_defaults_and_actual_build_job(self):
         workflow = (journey.REPOSITORY / '.github/workflows/external-gui-acceptance.yml').read_text()
@@ -1799,18 +787,34 @@ class ExternalTestBundleTests(unittest.TestCase):
         self.assertNotEqual(changed, workflow)
         with self.assertRaises(ValueError): bundle._workflow_build_view(changed)
 
+    def test_compiled_client_reuse_rejects_a_producer_outside_the_current_ancestry(self):
+        fixture = self.compiled_client_fixture()
+        original = copy.deepcopy(fixture.comparison)
+        for key, value in [('status', 'diverged'), ('base_commit', {'sha': 'f' * 40}), ('merge_base_commit', {'sha': 'f' * 40})]:
+            fixture.comparison[key] = value
+            with self.subTest(key=key): self.assert_compiled_guard_rejects(fixture, 'ancestor')
+            fixture.comparison = copy.deepcopy(original)
+        for key in ('head', 'merge_base'):
+            value = fixture.history[key]; fixture.history[key] = 'f' * 40
+            with self.subTest(git=key): self.assert_compiled_guard_rejects(fixture, 'ancestry')
+            fixture.history[key] = value
+
     def test_compiled_client_reuse_rejects_incomplete_or_renamed_source_graph(self):
         fixture = self.compiled_client_fixture()
         original = copy.deepcopy(fixture.comparison)
-        for key, value in [('total_commits', 2), ('status', 'diverged'), ('files', []),
-                           ('merge_base_commit', {'sha': 'f' * 40}), ('commits', [{'sha': 'f' * 40}])]:
+        other = {'sha': 'f' * 40}
+        for key, value in [('total_commits', 3), ('commits', []), ('commits', [other, other]),
+                           ('commits', [other, {'sha': fixture.current}]), ('files', []), ('files', original['files'][:2]),
+                           ('files', [{**item, 'status': 'added'} for item in original['files']]),
+                           ('files', [{**item, 'previous_filename': 'renamed'} for item in original['files']])]:
             fixture.comparison[key] = value
-            with self.subTest(key=key): self.assert_compiled_guard_rejects(fixture, 'ancestor|graph|comparison')
+            with self.subTest(key=key, value=value): self.assert_compiled_guard_rejects(fixture, 'ancestor|graph|comparison')
             fixture.comparison = copy.deepcopy(original)
-        fixture.comparison['files'][0]['previous_filename'] = 'renamed-client.py'
-        self.assert_compiled_guard_rejects(fixture, 'comparison')
-        fixture.comparison = copy.deepcopy(original)
-        fixture.history['files'][0]['status'] = 'renamed'
+        for key in ('total_commits', 'commits', 'files'):
+            fixture.comparison.pop(key)
+            with self.subTest(missing=key): self.assert_compiled_guard_rejects(fixture, 'ancestor|comparison')
+            fixture.comparison = copy.deepcopy(original)
+        fixture.history['files'][0] = ('R100', fixture.history['files'][0][1])
         self.assert_compiled_guard_rejects(fixture, 'status inventory')
 
     def test_compiled_client_posthoc_rejects_altered_proof_and_consumer_wrong_xcode(self):
@@ -1822,7 +826,7 @@ class ExternalTestBundleTests(unittest.TestCase):
             changed = copy.deepcopy(producer)
             if mutation == 'missing': changed.pop('compiledCompatibility')
             elif mutation == 'consumer': changed['compiledCompatibility']['consumerSourceSHA'] = 'f' * 40
-            elif mutation == 'recipe': changed['compiledCompatibility']['buildRecipeSHA256'] = 'f' * 64
+            elif mutation == 'recipe': changed['compiledCompatibility']['buildWorkflowSHA256'] = 'f' * 64
             else: changed['compiledCompatibility']['originalSources']['scripts/external-gui/project.yml'] += '\nchanged'
             journey.write_json(path, changed)
             with self.subTest(mutation=mutation), patch.object(journey, 'output', side_effect=fixture.git_output), \
@@ -1935,10 +939,9 @@ class ExternalTestBundleTests(unittest.TestCase):
                     ({'VERIFIED_PR_RUN': ''}, False), ({'EXPECTED_CATALOG_SHA256': ''}, False),
                     ({'EXPECTED_PACK_SHA256': ''}, False), ({'FIXTURE_ARTIFACT': '78'}, False),
                     ({'SCENARIO': 'journey'}, False)]
-        variants += [({'SCENARIO': 'normal-fresh-local-musicvideo', 'EXPECTED_PACK_SHA256': journey.LOCAL_PACK_ZIP_SHA}, True),
-                     ({'SCENARIO': 'normal-fresh-local-musicvideo'}, True),
+        variants += [({'SCENARIO': 'normal-fresh-local-musicvideo'}, True),
                      ({'SCENARIO': 'normal-fresh-local-musicvideo', 'RETAINED_SOURCE': 'f' * 40}, False),
-                     ({'SCENARIO': 'normal-fresh-local-musicvideo', 'EXPECTED_PACK_SHA256': journey.LOCAL_PACK_ZIP_SHA, 'ARTIFACT_MODE': 'app'}, False)]
+                     ({'SCENARIO': 'normal-fresh-local-musicvideo', 'ARTIFACT_MODE': 'app'}, False)]
         for changes, accepted in variants:
             with self.subTest(changes=changes):
                 result = subprocess.run([sys.executable, '-c', code], stdin=subprocess.DEVNULL, capture_output=True,
@@ -1982,7 +985,7 @@ class ExternalTestBundleTests(unittest.TestCase):
         with patch.dict(os.environ, RUNNER_TEMP=str(self.root), GITHUB_SHA=source):
             for item, selected, valid in ((mounted, pack, True), (mounted, '9' * 64, False),
                                          (dict(mounted, packTreeSHA256='9' * 64), pack, False),
-                                         (None, pack, False), (None, journey.LOCAL_PACK_ZIP_SHA, True)):
+                                         (None, pack, False)):
                 with self.subTest(item=item, selected=selected), patch.object(journey, 'read_json',
                         return_value=dict(before, mountedInternalImage=item)):
                     if valid:
@@ -2000,9 +1003,7 @@ class ExternalTestBundleTests(unittest.TestCase):
                     (dict(before, harnessSourceSHA=harness, changedPaths=['Package.resolved']), mounted, pack, False),
                     (dict(before, harnessSourceSHA=harness, changedPaths=None), mounted, pack, False),
                     (dict(before, harnessSourceSHA=harness, changedPaths=tooling), dict(mounted, sourceSHA=harness), pack, False),
-                    (dict(before, harnessSourceSHA=source, changedPaths=tooling), mounted, pack, False),
-                    (dict(before, harnessSourceSHA=harness, changedPaths=['scripts/cohort_consumer.py']), None,
-                     journey.LOCAL_PACK_ZIP_SHA, True)):
+                    (dict(before, harnessSourceSHA=source, changedPaths=tooling), mounted, pack, False)):
                 with self.subTest(receipt=receipt, item=item), patch.object(journey, 'read_json',
                         return_value=dict(receipt, mountedInternalImage=item)):
                     if valid:
@@ -2011,64 +1012,49 @@ class ExternalTestBundleTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             journey.qualified_local_pack(source, dmg, selected)
 
-    def test_local_dmg_case_keeps_the_old_catalog_case_distinct_and_binds_original_pack_lineage(self):
+    def test_local_dmg_case_keeps_the_old_catalog_case_distinct_and_binds_the_mounted_pack(self):
         raw = json.dumps({'schema': 'plugins/v2', 'plugins': [{'id': 'musicvideo', 'version': '0.5.8'}]}).encode()
-        digest = hashlib.sha256(raw).hexdigest()
-        self.assertEqual(journey.local_catalog(raw, digest, journey.LOCAL_PACK_ZIP_SHA)['plugins'][0]['version'], '0.5.8')
-        with self.assertRaises(ValueError): journey.fresh_catalog(raw, digest, journey.LOCAL_PACK_ZIP_SHA)
-        for value, expected, pack in [(raw, '0' * 64, journey.LOCAL_PACK_ZIP_SHA), (raw, digest, 'f' * 64),
-                (raw.replace(b'0.5.8', b'0.7.4'), hashlib.sha256(raw.replace(b'0.5.8', b'0.7.4')).hexdigest(), journey.LOCAL_PACK_ZIP_SHA)]:
-            with self.subTest(value=value), self.assertRaises(ValueError): journey.local_catalog(value, expected, pack)
+        newer = raw.replace(b'0.5.8', b'0.7.4')
+        digest, pack = hashlib.sha256(raw).hexdigest(), '2' * 64
+        mounted = {'packArchiveSHA256': pack}
+        self.assertEqual(journey.local_catalog(raw, digest, pack, mounted=mounted)['plugins'][0]['version'], '0.5.8')
+        with self.assertRaises(ValueError): journey.fresh_catalog(raw, digest, pack)
+        for value, expected, selected in [(raw, '0' * 64, pack), (raw, digest, 'f' * 64),
+                (newer, hashlib.sha256(newer).hexdigest(), pack)]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                journey.local_catalog(value, expected, selected, mounted=mounted)
 
-    def test_local_pack_proofs_require_honest_current_reuse_records_and_their_durable_bytes(self):
-        from compiled_app_release import original_pack_proof
-        identity = {'runID': '555', 'runAttempt': '1', 'app': {'treeSHA256': 'a' * 64},
-            'externalPack': {'guideSHA256': 'b' * 64}}
-        expected_binding = {'sourceSHA': 'e' * 40, 'dmgSHA256': 'd' * 64, 'appTreeSHA256': 'a' * 64, 'guideSHA256': 'b' * 64}
-        expected_producer = {'sourceSHA': 'e' * 40, 'runID': 777, 'artifactID': 888,
-            'artifactSHA256': 'f' * 64, 'producerJobID': 999, 'intakeBinding': expected_binding,
-            'packCarrier': {'schema': 'signed-base-pack-carrier/v1', 'productSourceSHA': 'e' * 40,
-                'signedBase': {'payloadArtifactID': 13, 'proofArtifactID': 12}}}
-        for case in ('valid', 'fresh-claim', 'old-source', 'old-run', 'wrong-origin', 'wrong-dmg', 'wrong-producer',
-                'producer-run', 'producer-artifact', 'producer-digest', 'producer-job', 'intake-app', 'intake-guide',
-                'current-run', 'current-attempt', 'carrier-product', 'carrier-payload', 'durable'):
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                (root / 'pack-reuse').mkdir()
-                for context, name in [('local-dmg', 'pack-source-signature.log'), ('local-installed', 'pack-signature.log')]:
-                    proof = {'schema': 'retained-pack-copy-reuse/v1', 'state': 'REUSED', 'context': context,
-                        'original': original_pack_proof(), 'currentSourceSHA': 'c' * 40, 'currentRunID': 555,
-                        'currentAttempt': 1, 'currentJob': 'acceptance', 'packTreeSHA256': journey.LOCAL_PACK_TREE,
-                        'rootMode': 0o755, 'currentDMGSHA256': 'd' * 64,
-                        'runtimeProducer': copy.deepcopy(expected_producer),
-                        'currentNativeCodesignOrStaplerPerformed': False, 'currentPackNotarizationPerformed': False,
-                        'freshTrustStoreOrRevocationClaimed': False, 'newAppPackLoadQualified': False}
-                    if case == 'fresh-claim': proof['currentNativeCodesignOrStaplerPerformed'] = True
-                    elif case == 'old-source': proof['currentSourceSHA'] = 'b' * 40
-                    elif case == 'old-run': proof['currentRunID'] = 554
-                    elif case == 'wrong-origin': proof['original']['runID'] += 1
-                    elif case == 'wrong-dmg': proof['currentDMGSHA256'] = '0' * 64
-                    elif case == 'wrong-producer': proof['runtimeProducer']['sourceSHA'] = '0' * 40
-                    elif case == 'producer-run': proof['runtimeProducer']['runID'] = 778
-                    elif case == 'producer-artifact': proof['runtimeProducer']['artifactID'] = 889
-                    elif case == 'producer-digest': proof['runtimeProducer']['artifactSHA256'] = '0' * 64
-                    elif case == 'producer-job': proof['runtimeProducer']['producerJobID'] = 998
-                    elif case == 'intake-app': proof['runtimeProducer']['intakeBinding']['appTreeSHA256'] = '0' * 64
-                    elif case == 'intake-guide': proof['runtimeProducer']['intakeBinding']['guideSHA256'] = '0' * 64
-                    elif case == 'carrier-product': proof['runtimeProducer']['packCarrier']['productSourceSHA'] = '0' * 40
-                    elif case == 'carrier-payload': proof['runtimeProducer']['packCarrier']['signedBase']['payloadArtifactID'] = 14
-                    journey.write_json(root / name, proof)
-                    journey.write_json(root / 'pack-reuse' / (context + '.json'), proof if case != 'durable' else {})
-                identity['externalPack']['verificationReuseSHA256'] = journey.sha256(root / 'pack-source-signature.log')
-                env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'iret77/nexgenvideo', 'GITHUB_JOB': 'acceptance',
-                    'GITHUB_RUN_ATTEMPT': '2' if case == 'current-attempt' else '1',
-                    'GITHUB_RUN_ID': '556' if case == 'current-run' else '555', 'GITHUB_SHA': 'c' * 40}
-                with patch.dict(os.environ, env), patch('compiled_app_release.local_pack_runtime_origin', return_value=expected_producer) as producer:
+    def test_local_pack_proofs_bind_the_mounted_image_run_and_native_log(self):
+        mounted = {'packArchiveSHA256': '2' * 64, 'mountedPackTreeSHA256': '3' * 64}
+        environment = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'iret77/nexgenvideo', 'GITHUB_JOB': 'acceptance',
+                       'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_RUN_ID': '555', 'GITHUB_SHA': 'c' * 40}
+        for case in ('valid', 'dmgSHA256', 'packTreeSHA256', 'runID', 'sourceSHA', 'log', 'durable', 'current-run', 'current-attempt'):
+            for name in ('pack-source-signature.log', 'pack-signature.log'):
+                context = 'local-dmg' if name.startswith('pack-source') else 'local-installed'
+                for each, file in (('local-dmg', 'pack-source-signature.log'), ('local-installed', 'pack-signature.log')):
+                    log = self.root / (each + '-native.log'); log.write_text('native ' + each)
+                    journey.write_json(self.root / file, {'schema': 'verified-internal-pack/v1', 'context': each,
+                        'sourceSHA': 'e' * 40, 'dmgSHA256': 'd' * 64, 'packArchiveSHA256': '2' * 64,
+                        'packTreeSHA256': '3' * 64, 'runID': '555', 'nativeLogSHA256': journey.sha256(log)})
+                if case in ('dmgSHA256', 'packTreeSHA256', 'runID', 'sourceSHA'):
+                    journey.write_json(self.root / name, journey.read_json(self.root / name) | {case: '0'})
+                elif case == 'log':
+                    (self.root / (context + '-native.log')).write_text('replaced')
+                identity = {'runID': '555', 'runAttempt': '1', 'app': {'treeSHA256': 'a' * 64}, 'externalPack': {
+                    'guideSHA256': 'b' * 64, 'verificationReuseSHA256': '0' * 64 if case == 'durable'
+                    else journey.sha256(self.root / 'pack-source-signature.log')}}
+                changed = ({'GITHUB_RUN_ID': '556'} if case == 'current-run'
+                           else {'GITHUB_RUN_ATTEMPT': '2'} if case == 'current-attempt' else {})
+                with self.subTest(case=case, name=name), patch.dict(os.environ, environment | changed), \
+                        patch.object(journey, 'command'), patch.object(journey, 'check_local_pack') as check:
+                    validate = lambda: journey.validate_local_pack_reuse(self.root, identity, 'c' * 40, 'e' * 40, 'd' * 64,
+                                                                         mounted=mounted)
                     if case == 'valid':
-                        journey.validate_local_pack_reuse(root, identity, 'c' * 40, 'e' * 40, 'd' * 64)
-                        producer.assert_called_once_with(expected_binding, expected_dmg_sha256='d' * 64)
+                        validate()
+                        self.assertEqual([call.args[1] for call in check.call_args_list],
+                                         ['local-dmg-validation', 'local-installed-validation'])
                     else:
-                        with self.assertRaises(ValueError): journey.validate_local_pack_reuse(root, identity, 'c' * 40, 'e' * 40, 'd' * 64)
+                        with self.assertRaises(ValueError): validate()
 
     def test_local_dmg_stage_proof_requires_real_file_installer_and_exact_saved_pin(self):
         screenshot, accessibility = self.root / 'screen.png', self.root / 'screen.ax'

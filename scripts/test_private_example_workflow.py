@@ -83,10 +83,9 @@ class PrivateExampleWorkflowTests(unittest.TestCase):
         self.assertIn('run: python3 scripts/private_analysis_verification.py isolation', source_gate)
         import yaml
         jobs = yaml.safe_load(text)['jobs']
-        supplement = '${{ runner.temp }}/retained-packaging-supplements/'
-        allowed = {'source-gate': {supplement},
+        allowed = {'source-gate': set(),
                    'build-runtime-harness': {'${{ runner.temp }}/runtime-harness.tar.gz'},
-                   'analyze': {'${{ runner.temp }}/analysis-runtime/runtime-environment.json', supplement,
+                   'analyze': {'${{ runner.temp }}/analysis-runtime/runtime-environment.json',
                        '${{ runner.temp }}/private-analysis-pointer.json'},
                    'verify-report': {'${{ runner.temp }}/private-analysis-verification.json'}}
         for name, paths in allowed.items():
@@ -94,16 +93,11 @@ class PrivateExampleWorkflowTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(len(uploads), len(paths))
                 self.assertEqual({step['with']['path'] for step in uploads}, paths)
-                for step in uploads:
-                    if step['with']['path'] == supplement:
-                        self.assertEqual(step['if'], 'always()')
-                        self.assertTrue(step['with']['name'].startswith('retained-origin-private-example-analysis-'))
-                        self.assertEqual(step['uses'], 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02')
         upload = analyze.split("      - name: Retain actual runtime identity", 1)[1].split("      - name:", 1)[0]
         self.assertIn("uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02", upload)
         self.assertEqual([line.strip() for line in upload.splitlines() if line.strip().startswith("path:")],
                          ["path: ${{ runner.temp }}/analysis-runtime/runtime-environment.json"])
-        self.assertEqual(text.count("uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"), 6)
+        self.assertEqual(text.count("uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"), 4)
         self.assertLess(analyze.index("RUNTIME_PRODUCT_VERSION="), analyze.index("actions/download-artifact@"))
         self.assertLess(analyze.index("RUNTIME_PRODUCT_VERSION="), analyze.index("oras pull"))
         self.assertIn("path: ${{ runner.temp }}/runtime-harness.tar.gz", build)

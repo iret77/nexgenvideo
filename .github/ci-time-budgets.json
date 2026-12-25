@@ -50,8 +50,6 @@
       "budgetMinutes": 45,
       "jobs": [
         "release-gate",
-        "bpy-source",
-        "release-build",
         "release-tests",
         "release",
         "candidate-seal"

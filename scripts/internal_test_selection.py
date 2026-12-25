@@ -99,10 +99,10 @@ def baseline(producer):
                        'Build the exact release test configuration', 'Stage release test runtime inputs', TEST_STEP,
                        'Verify release tests did not mutate tracked source', 'Retain the Release test result for the candidate seal'))
     sealer = job_named(jobs, 'candidate-seal', run_id, head, SEAL_LABELS)
-    files, seal_origin = acquire(run, sealer, 'release-candidate-seal', ({'release-candidate-seal.json'},))
+    files, seal_origin = acquire(run, sealer, 'release-candidate-seal', {'release-candidate-seal.json'})
     seal = verify_record(files['release-candidate-seal.json'], head, run_id)
     tests = seal['tests']
-    files, origin = acquire(run, tester, TESTS_RESULT, ({'suite.json'},))
+    files, origin = acquire(run, tester, TESTS_RESULT, {'suite.json'})
     suite = files['suite.json']
     require(seal_origin == dict(producer['seal'], jobID=sealer['id'])
             and origin == dict(producer['result'], jobID=tester['id'])
