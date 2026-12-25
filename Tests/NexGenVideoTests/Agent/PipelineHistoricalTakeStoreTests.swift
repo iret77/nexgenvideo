@@ -67,6 +67,40 @@ struct PipelineHistoricalTakeStoreTests {
         #expect(throws: (any Error).self) { try PipelineHistoricalTakeStore.load(home: fixture.home) }
     }
 
+    @Test func theRangeSelectedForTheFilmIsReadFromItsRecordedReview() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.home) }
+        let root = try #require(DataRootResolver.dataRoot(of: fixture.home))
+        let take = try PipelineRenderTakeStore.take(id: fixture.takeID, dataRoot: root)
+        func select(_ range: ReviewedTakeRange.Range) throws {
+            let review = ReviewedTakeRange(schema: "reviewed-take-range/v1", takeID: take.id, source: take.output, range: range,
+                sourceDurationValue: 4, sourceDurationTimescale: 1, reviewer: "native-user",
+                findings: TakeReview.Pass.allCases.map {
+                    .init(pass: $0, verdict: .conforms, observation: "Checked in the fixture.", startSeconds: 0, endSeconds: 0.5)
+                }, reviewedAt: "2026-01-01T10:00:00Z")
+            let bytes = try JSONEncoder().encode(review)
+            let id = FileDigest.sha256(of: bytes)
+            try write(bytes, to: root.appendingPathComponent(ReviewedTakeRange.path(id: id)))
+            let reference = CanonicalArtifactReferenceV1(id: id, role: "fixture", path: ReviewedTakeRange.path(id: id), sha256: id)
+            let selection = PipelineProductionRenderWriter.Selection(schema: "production-take-selection/v1", projectKey: "fixture",
+                shotID: take.shotID, takeID: take.id, record: reference, review: reference,
+                durationValue: 4, durationTimescale: 1, lastFrame: nil, nativeRange: reference)
+            try write(PlanningWriterIO.json(selection), to: root.appendingPathComponent(PipelineProductionRenderWriter.selectionPath(take.shotID)))
+        }
+        for start in [24, 48] {
+            let range = ReviewedTakeRange.Range(startFrame: start, endFrame: start + 24, fps: 24)
+            try select(range)
+            #expect(try TakeTilePresentation.selectedRange(of: take, dataRoot: root) == range)
+            let still = TakeTilePresentation.still(of: take.output, range: range, home: fixture.home)
+            #expect(still.start.seconds == Double(start) / 24)
+        }
+    }
+
+    private func write(_ bytes: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bytes.write(to: url)
+    }
+
     private struct Fixture {
         let home: URL
         let takeID: String
