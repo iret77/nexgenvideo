@@ -432,6 +432,13 @@ final class ProductionVisualSourcesDriver {
         return direction * Int32(magnitude.rounded(.down))
     }
 
+    // Below, or further right in the same row of a grid.
+    static func reads(_ first: NSRect, before second: NSRect, flipped: Bool) -> Bool {
+        let shared = min(first.maxY, second.maxY) - max(first.minY, second.minY)
+        if shared > min(first.height, second.height) / 2 { return first.minX < second.minX }
+        return flipped ? first.minY < second.minY : first.maxY > second.maxY
+    }
+
     // Lazy rows need a wheel approach from a visible neighbour before reveal can measure the target.
     func realizeLazyControl(_ id: String, order: [String], in target: NSWindow, verifyOrder: Bool = false) async throws {
         guard let index = order.firstIndex(of: id), Set(order).count == order.count else {
@@ -469,8 +476,7 @@ final class ProductionVisualSourcesDriver {
                 }
                 if verifyOrder {
                     let flipped = first.scroll.contentView.isFlipped
-                    let downward = visible.map { flipped ? $0.frame.minY : -$0.frame.maxY }
-                    guard zip(downward, downward.dropFirst()).allSatisfy({ $0.0 < $0.1 }) else {
+                    guard zip(visible, visible.dropFirst()).allSatisfy({ Self.reads($0.0.frame, before: $0.1.frame, flipped: flipped) }) else {
                         try record("native list order differs", fields: ["id": id, "visible": visible.map { order[$0.position] },
                             "frames": visible.map { rect($0.frame) }, "flipped": flipped])
                         throw GateBlocked("The native list shows its rows in a different order than expected: " + id)

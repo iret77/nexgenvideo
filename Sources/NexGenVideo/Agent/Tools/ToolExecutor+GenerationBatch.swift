@@ -54,6 +54,16 @@ extension ToolExecutor {
         }
     }
 
+    static func batchItemTitle(_ raw: Any?) throws -> String? {
+        guard let raw else { return nil }
+        let title = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard (1...GenerationBatch.Item.titleMaxLength).contains(title.count),
+              title.rangeOfCharacter(from: .newlines) == nil else {
+            throw ToolError("A batch item title needs one line of 1–32 characters.")
+        }
+        return title
+    }
+
     func prepareGenerationBatch(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
         guard let rawID = args["requestID"] as? String, let nonce = UUID(uuidString: rawID),
               let entries = args["items"] as? [[String: Any]], !entries.isEmpty, entries.count <= 50,
@@ -131,8 +141,12 @@ extension ToolExecutor {
                         throw ToolError("The batch item did not produce exactly one prepared request.")
                     }
                     try scope.requireCurrent(editor: editor)
-                    items.append(.init(id: itemID, purpose: purpose, package: prepared.package,
-                        sheetSubject: story.flatMap { GenerationSheetSubject($0) }))
+                    let item = GenerationBatch.Item(id: itemID, purpose: purpose, package: prepared.package,
+                        sheetSubject: story.flatMap { GenerationSheetSubject($0) }, title: try Self.batchItemTitle(entry["title"]))
+                    guard !item.needsTitle else {
+                        throw ToolError("Give this request a title of 1–32 characters that names its result: \(purpose)")
+                    }
+                    items.append(item)
                     if let story { storyRecords[itemID] = story }
                     recoveries[itemID] = prepared.recovery
                 }
