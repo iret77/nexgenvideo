@@ -133,14 +133,6 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
               stream.write("matrix=" + json.dumps(dict(include=selected)) + "\n")
           PY
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-settings-owner-acceptance-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90
 
   acceptance:
     needs: cases
@@ -201,10 +193,6 @@ jobs:
             --identity-sha256 "$NGV_IDENTITY_SHA" --output "$RUNNER_TEMP/settings-runtime"
       - name: Restore the app producer’s file dialog XCTest
         uses: ./.github/actions/file-dialog-products
-        env:
-          PACKAGING_PRODUCER_SOURCE: ${{ inputs.release_binding != '' && fromJSON(inputs.release_binding).packaging.producerSourceSHA || '' }}
-          PACKAGING_PROVENANCE_ARTIFACT_ID: ${{ inputs.release_binding != '' && fromJSON(inputs.release_binding).packaging.artifactID || '' }}
-          PACKAGING_PROVENANCE_ARTIFACT_SHA256: ${{ inputs.release_binding != '' && fromJSON(inputs.release_binding).packaging.artifactSHA256 || '' }}
         with:
           mode: restore
           app-source: ${{ inputs.release_binding != '' && fromJSON(inputs.release_binding).sourceSHA || github.sha }}
@@ -250,11 +238,3 @@ jobs:
             ${{ runner.temp }}/settings-runtime/acceptance-input.json
           if-no-files-found: warn
           retention-days: 14
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-settings-owner-acceptance-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90

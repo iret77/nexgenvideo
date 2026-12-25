@@ -233,10 +233,7 @@ def api(path):
         return json.load(response)
 
 
-def require_artifact(run, artifact, source_sha, run_id, name, *, packaging=None):
-    if packaging is not None:
-        from retained_packaging import consumer_source
-        source_sha = consumer_source(source_sha, packaging)
+def require_artifact(run, artifact, source_sha, run_id, name):
     if (run.get('id') != run_id or run.get('repository', {}).get('full_name') != REPOSITORY
         or run.get('head_sha') != source_sha or run.get('event') not in {'workflow_dispatch', 'workflow_call'}
         or run.get('path') not in {'.github/workflows/ci-batch.yml', '.github/workflows/ci.yml',
@@ -250,9 +247,7 @@ def require_artifact(run, artifact, source_sha, run_id, name, *, packaging=None)
         raise ValueError('Native runtime artifact has a different source, repository or producer')
 
 
-def validate_inputs(artifact, run_id, product_source, source_run, unit_filter, *, packaging=None):
-    if packaging is not None and not product_source:
-        raise ValueError('Packaging selectors require complete retained desktop inputs')
+def validate_inputs(artifact, run_id, product_source, source_run, unit_filter):
     if source_run and not re.fullmatch(r'[1-9][0-9]*', source_run):
         raise ValueError('A positive verified PR source run is required')
     if (artifact or run_id) and unit_filter:
@@ -293,12 +288,7 @@ def source_composition(directory, expected_sha, source_run):
 
 
 def execution_source(identity):
-    if identity.get('schema') in {'nexgenvideo/native-input/2', 'nexgenvideo/native-input/3'}:
-        if identity['schema'] == 'nexgenvideo/native-input/3':
-            from retained_packaging import consumer_record
-            consumer_record(identity.get('packaging'), identity['sourceSHA'], identity['runtimeRunID'])
-        elif 'packaging' in identity:
-            raise ValueError('Packaging provenance requires its explicit identity schema')
+    if identity.get('schema') == 'nexgenvideo/native-input/2':
         harness = identity.get('harnessSourceSHA', '')
         proof = identity.get('retainedRelease', {})
         source = identity.get('sourceComposition', {}).get('composition', {})
@@ -313,7 +303,7 @@ def execution_source(identity):
                 or source.get('sourceSHA') != harness):
             raise ValueError('Retained runtime product and harness identities are incomplete')
         return harness
-    if 'harnessSourceSHA' in identity or 'retainedRelease' in identity or 'packaging' in identity:
+    if 'harnessSourceSHA' in identity or 'retainedRelease' in identity:
         raise ValueError('Retained runtime requires its explicit identity schema')
     return identity['sourceSHA']
 
@@ -332,7 +322,7 @@ def require_receipts_artifact(artifact, source_sha, run_id):
 
 
 def resolve(run_id, name, artifact_id, destination, *, product_source='', proof_directory=None,
-            proof_sha='', source_run=0, source_artifact=0, packaging=None, receipts_artifact_id=0):
+            proof_sha='', source_run=0, source_artifact=0, receipts_artifact_id=0):
     harness = os.environ['GITHUB_SHA']
     source_sha = product_source or harness
     if not re.fullmatch(r'[0-9a-f]{40}', source_sha):
@@ -360,12 +350,7 @@ def resolve(run_id, name, artifact_id, destination, *, product_source='', proof_
         if len(artifacts) != 1:
             raise ValueError('An exact, unexpired runtime artifact is required')
         artifact = artifacts[0]
-    from retained_packaging import consumer_binding, consumer_source
-    if packaging is not None and not product_source:
-        raise ValueError('Packaging runtime requires explicit product and current source proof')
-    packaging_binding = consumer_binding(run_id, source_sha, packaging, archive_root=destination.parent / 'packaging-provenance')
-    producer_source = consumer_source(source_sha, packaging_binding)
-    require_artifact(run, artifact, source_sha, run_id, name, packaging=packaging_binding)
+    require_artifact(run, artifact, source_sha, run_id, name)
     identity = {'schema': 'nexgenvideo/native-input/1', 'sourceSHA': source_sha, 'runtimeRunID': run_id,
                 'runtimeArtifactID': artifact['id'], 'runtimeArtifactDigest': artifact['digest'],
                 'runtimeArtifactName': name, 'validatorSHA256': fingerprint()}
@@ -373,7 +358,7 @@ def resolve(run_id, name, artifact_id, destination, *, product_source='', proof_
         identity['sourceComposition'] = composition
     if receipts_artifact_id:
         # Only an app built in this run hands over its receipts; the lanes bind the large bytes to them.
-        if product_source or packaging_binding is not None or name != 'workspace-ui-app':
+        if product_source or name != 'workspace-ui-app':
             raise ValueError('Runtime receipts are only valid for an app built in this run')
         receipts = api('/actions/artifacts/' + str(receipts_artifact_id))
         require_receipts_artifact(receipts, source_sha, run_id)
@@ -382,13 +367,12 @@ def resolve(run_id, name, artifact_id, destination, *, product_source='', proof_
         from verify_diagnostic_candidate import verify_signed_desktop
         if name != 'workspace-ui-app':
             raise ValueError('Retained desktop requires the release workspace runtime')
-        subprocess.run(['git', 'merge-base', '--is-ancestor', producer_source, 'HEAD'], check=True, timeout=30)
+        subprocess.run(['git', 'merge-base', '--is-ancestor', source_sha, 'HEAD'], check=True, timeout=30)
         subprocess.run(['git', 'diff', '--exit-code', 'HEAD', '--'], check=True, stdout=subprocess.DEVNULL, timeout=30)
-        changed = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z', producer_source, 'HEAD'], timeout=30).decode()
+        changed = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z', source_sha, 'HEAD'], timeout=30).decode()
         jobs = api(f'/actions/runs/{run_id}/attempts/{run["run_attempt"]}/jobs?per_page=100')
         mounted = verify_signed_desktop(run, jobs, artifact, run_id, source_sha, artifact['id'],
-                              artifact['digest'].removeprefix('sha256:'), list(filter(None, changed.split('\0'))),
-                              **({'packaging': packaging} if packaging is not None else {}))
+                              artifact['digest'].removeprefix('sha256:'), list(filter(None, changed.split('\0'))))
         if mounted is not None:
             identity['mountedInternalImage'] = mounted
         producer = next(job for job in jobs['jobs'] if job['name'] == 'release')
@@ -397,8 +381,6 @@ def resolve(run_id, name, artifact_id, destination, *, product_source='', proof_
                 'producerRunID': run_id, 'producerAttempt': run['run_attempt'], 'producerJobID': producer['id'],
                 'runtimeArtifactID': artifact['id'], 'runtimeArtifactDigest': artifact['digest'],
                 'changedHarnessPaths': sorted(filter(None, changed.split('\0')))})
-    if packaging_binding is not None:
-        identity.update(schema='nexgenvideo/native-input/3', packaging=packaging_binding)
     atomic_json(destination, identity)
     outputs({'artifact_id': str(artifact['id']), 'runtime_run_id': str(run_id)})
 
@@ -534,12 +516,6 @@ def download_runtime(identity_file, directory):
 
 def runtime_receipt(directory, identity, archive=True):
     receipt = json.loads((directory / 'workspace-ui-input.json').read_text())
-    if identity.get('packaging') is not None:
-        from retained_packaging import validate_runtime_receipt
-        validate_runtime_receipt(receipt, identity['sourceSHA'], identity['packaging'])
-        if not archive or receipt['archiveSHA256'] != sha(directory / 'workspace-ui.tar.gz'):
-            raise ValueError('Packaging runtime archive bytes changed')
-        return receipt
     if (not isinstance(receipt, dict)
         or set(receipt) != {'schema', 'sourceSHA', 'archiveSHA256', 'appTreeSHA256'}
         or receipt['schema'] != 'nexgenvideo/workspace-ui-input/1'
@@ -554,7 +530,7 @@ def runtime_receipt(directory, identity, archive=True):
 def in_run_source(directory, identity, identity_file):
     """Carry over the build job's full validation of the pinned source pair in this run."""
     from consume_bpy_distributable_source import LOCK_PATH, public_asset, qualified_handoff
-    if identity.get('schema') != 'nexgenvideo/native-input/1' or 'packaging' in identity or 'retainedRelease' in identity:
+    if identity.get('schema') != 'nexgenvideo/native-input/1' or 'retainedRelease' in identity:
         raise ValueError('Only an app built in this run carries its source validation over')
     raw = (directory / 'bpy-source-receipt.json').read_bytes()
     public = public_asset(json.loads(LOCK_PATH.read_text()))
@@ -581,18 +557,9 @@ def prepare(directory, identity_file):
     if folded:
         qualified = in_run_source(directory, identity, identity_file)
     else:
-        from consume_bpy_distributable_source import consume
-        from compiled_app_release import consume_packaging_source
-        reused = consume_packaging_source(directory / 'qualified-source', identity['sourceSHA'],
-            directory / 'bpy-source-receipt.json', identity.get('packaging'), context='workspace-source-preflight',
-            evidence=identity_file.parent / 'bpy-source-consumer-reused.json')
-        qualified = reused['receipt'] if reused is not None else consume(
-            directory / 'qualified-source', identity['sourceSHA'], directory / 'bpy-source-receipt.json')
-        if reused is not None:
-            identity['sourceReuse'] = reused['reuse']
-            identity['sourceReuseSHA256'] = reused['evidenceSHA256']
-        elif (directory / 'qualified-source/bpy-source-consumer-reused.json').exists():
-            from consume_bpy_distributable_source import verify_reuse
+        from consume_bpy_distributable_source import consume, verify_reuse
+        qualified = consume(directory / 'qualified-source', identity['sourceSHA'], directory / 'bpy-source-receipt.json')
+        if (directory / 'qualified-source/bpy-source-consumer-reused.json').exists():
             path = identity_file.parent / 'bpy-source-consumer-reused.json'
             identity['sourceReuse'] = verify_reuse(directory / 'qualified-source', identity['sourceSHA'], path)
             identity['sourceReuseSHA256'] = sha(path)
@@ -960,7 +927,7 @@ def summarize(artifacts, output, plan_file, identity_file, expected_identity_sha
         raise ValueError('The expected qualification identity changed')
     plan = json.loads(plan_file.read_text()); identity = json.loads(identity_file.read_text())
     harness = execution_source(identity)
-    if identity.get('schema') in {'nexgenvideo/native-input/2', 'nexgenvideo/native-input/3'} and (
+    if identity.get('schema') == 'nexgenvideo/native-input/2' and (
             harness != os.environ['GITHUB_SHA'] or identity.get('validatorSHA256') != fingerprint()):
         raise ValueError('Qualification source or validator input changed')
     if sha(plan_file) != identity.get('planSHA256'):
@@ -1111,7 +1078,6 @@ def wait_source(status, log, process, limit=SOURCE_LIMIT_SECONDS * 2):
 
 
 def main():
-    from retained_packaging import consumer_arguments, argument_selectors
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     plan = sub.add_parser('plan'); plan.add_argument('--scope', default='all'); plan.add_argument('--case', default='')
@@ -1123,9 +1089,7 @@ def main():
     resolver.add_argument('--product-source', default=''); resolver.add_argument('--source-proof', type=Path)
     resolver.add_argument('--source-proof-sha', default=''); resolver.add_argument('--source-run', type=int, default=0)
     resolver.add_argument('--source-artifact', type=int, default=0)
-    consumer_arguments(resolver)
     validate = sub.add_parser('validate-inputs')
-    consumer_arguments(validate)
     for name in ('artifact', 'run-id', 'product-source', 'source-run', 'unit-filter'):
         validate.add_argument('--' + name, default='')
     bpy = sub.add_parser('resolve-bpy-followup'); bpy.add_argument('--run-id', type=int, required=True)
@@ -1149,12 +1113,10 @@ def main():
     if args.command == 'plan':
         value = native_plan(args.scope, args.case, args.scale); atomic_json(args.output, value)
         outputs({'lanes': lane_matrix(value), 'native': bool(value['lanes'])})
-    elif args.command == 'validate-inputs': validate_inputs(args.artifact, args.run_id, args.product_source, args.source_run, args.unit_filter,
-                                                         packaging=argument_selectors(args))
+    elif args.command == 'validate-inputs': validate_inputs(args.artifact, args.run_id, args.product_source, args.source_run, args.unit_filter)
     elif args.command == 'resolve': resolve(args.run_id, args.artifact, args.artifact_id, args.identity,
         product_source=args.product_source, proof_directory=args.source_proof, proof_sha=args.source_proof_sha,
-        source_run=args.source_run, source_artifact=args.source_artifact, packaging=argument_selectors(args),
-        receipts_artifact_id=args.receipts_artifact_id)
+        source_run=args.source_run, source_artifact=args.source_artifact, receipts_artifact_id=args.receipts_artifact_id)
     elif args.command == 'resolve-bpy-followup': resolve_bpy_followup(args.run_id, args.identity)
     elif args.command == 'prepare': prepare(args.directory, args.identity)
     elif args.command == 'verify-runtime': verify_runtime(args.directory, args.identity, args.identity_sha)

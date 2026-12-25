@@ -16,7 +16,7 @@ BUNDLING_FILES = (
     'Package.swift', 'Package.resolved',
     'scripts/bundle.sh', 'scripts/assemble_ngvpack.sh', 'scripts/bundle_bpy_boundary_probe.sh',
     'scripts/bundle_bpy_runtime.sh', 'scripts/bpy_bundle_layout.py', 'scripts/compile_metal_resources.sh',
-    'scripts/compiled_app_release.py', 'scripts/compiled_component_reuse.py', 'scripts/dmg-settings.py',
+    'scripts/dmg-settings.py',
     'scripts/Install NexGenVideo.txt', 'scripts/NexGenVideo.entitlements', 'scripts/notarize.sh',
     'scripts/plan_dmg_capacity.py', 'scripts/sign_app.sh', 'scripts/stage_app_resources.sh',
     'scripts/stage_bpy_runtime.sh', 'scripts/stage_runtime_dependencies.sh', 'scripts/validate_pipeline_contract.py',
