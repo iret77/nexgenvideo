@@ -2,6 +2,7 @@ import NexGenEngine
 import SwiftUI
 
 struct HistoricalTakeView: View {
+    var maxTileHeight: CGFloat = .infinity
     @Environment(EditorViewModel.self) private var editor
     @State private var takes: [PipelineHistoricalTakeStore.Item] = []
     @State private var loadedHome: URL?
@@ -23,30 +24,22 @@ struct HistoricalTakeView: View {
             }
             if unavailableCount > 0 {
                 Text("Unavailable takes: \(unavailableCount). Their video files could not be verified. Restore the original files to view them.")
-                    .foregroundStyle(AppTheme.Status.warningColor)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
                 Button("Reload history") { Task { await load() } }.buttonStyle(InlineActionButtonStyle()).disabled(loading)
             }
             if loadedHome == editor.workingRoot, let home = loadedHome {
                 if let selected = takes.first(where: { $0.id == selectedID }) {
-                    ProductionInputPreview(reference: selected.media, dataRoot: home, title: selected.shotLabel)
+                    ProductionInputPreview(reference: selected.media, dataRoot: home, title: "\(selected.shotLabel) · \(selected.title)")
                     if let name = selected.shotName { Text(name).textSelection(.enabled) }
                     PromptTextBlock(text: selected.take.generationInput.prompt, subject: selected.id)
-                    Text("\(selected.take.generationInput.model) · \(selected.take.recordedAt)")
+                    Text("\(ModelRegistry.displayName(for: selected.take.generationInput.model)) · \(TakeTilePresentation.date(selected.take.recordedAt))")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                 }
-                ForEach(takes) { item in
-                    Button { selectedID = item.id } label: {
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                            Text(item.shotLabel).fontWeight(AppTheme.FontWeight.medium)
-                            if let name = item.shotName { Text(name).lineLimit(2) }
-                            Text("\(item.take.generationInput.model) · \(item.take.recordedAt)")
-                            Text(item.previouslySelected ? "Selected in the previous workflow" : "Previous workflow take")
-                                .foregroundStyle(AppTheme.Text.secondaryColor)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(AppTheme.Spacing.md)
-                        .background(selectedID == item.id ? AppTheme.Accent.primary.opacity(AppTheme.Opacity.faint) : AppTheme.Background.raisedColor,
-                            in: RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-                    }.buttonStyle(.plain)
+                ForEach(PipelineHistoricalTakeStore.groups(takes)) { group in
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+                        FilmTileHeading(title: group.title)
+                        FilmTileGrid { ForEach(group.items) { item in tile(item, group: group.title, home: home) } }
+                    }
                 }
                 if takes.isEmpty && !loading && failure == nil && unavailableCount == 0 {
                     Text("No takes were archived by a workflow update.").foregroundStyle(AppTheme.Text.secondaryColor)
@@ -56,6 +49,17 @@ struct HistoricalTakeView: View {
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
         .onDisappear { generation = UUID() }
         .reviewAcceptanceProbe("take.migration-history")
+    }
+
+    private func tile(_ item: PipelineHistoricalTakeStore.Item, group: String, home: URL) -> some View {
+        VideoStillTile(title: "\(item.shotLabel) · \(item.title)",
+            still: TakeTilePresentation.still(of: .init(path: item.media.path, sha256: item.media.sha256), range: item.range, home: home),
+            length: item.range.map { .seconds($0.durationSeconds) } ?? .wholeVideo,
+            selected: selectedID == item.id,
+            details: [item.previouslySelected ? String(localized: "Selected in the previous workflow") : String(localized: "Previous workflow take"),
+                      ModelRegistry.displayName(for: item.take.generationInput.model), TakeTilePresentation.date(item.take.recordedAt)],
+            context: group, maxHeight: maxTileHeight, probe: "take.history.still.\(item.id)", action: { selectedID = item.id })
+            .reviewAcceptanceProbe("take.history.select.\(item.id)", text: item.title)
     }
 
     private func load() async {

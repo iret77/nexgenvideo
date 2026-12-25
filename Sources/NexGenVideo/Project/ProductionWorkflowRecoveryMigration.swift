@@ -434,27 +434,6 @@ enum ProductionWorkflowRecoveryMigration {
               settings["id"] as? String == projectID else { throw MigrationError.invalidArchive }
     }
 
-    nonisolated static func authorizesCoreRecovery(projectURL: URL, recoveryURL: URL) -> Bool {
-        guard ProjectIdentity.existingKey(for: projectURL) == ProjectIdentity.existingKey(for: recoveryURL),
-              ProjectIdentity.existingKey(for: projectURL) != nil,
-              ProjectPluginSettings.bindingResolution(projectURL: projectURL) == .absent,
-              ProjectPluginSettings.bindingResolution(projectURL: recoveryURL) == .absent,
-              ProjectPluginSettings.productionContractResolution(projectURL: projectURL) == .absent,
-              ProjectPluginSettings.productionContractResolution(projectURL: recoveryURL) == .bound(.current) else { return false }
-        do {
-            let root = try dataRoot(recoveryURL)
-            let namespace = try JSONDecoder().decode(OutputNamespace.self,
-                from: Data(contentsOf: ProjectLocalFile.resolve(OutputNamespace.relativePath, dataRoot: root)))
-            guard namespace.sourceFingerprint.count == 64, namespace.sourceFingerprint.allSatisfy(\.isHexDigit) else { return false }
-            let history = try JSONDecoder().decode(History.self, from: Data(contentsOf: ProjectLocalFile.resolve(
-                "migration-history/" + namespace.sourceFingerprint + "/manifest.v1.json", dataRoot: root)))
-            guard history.intent.source == .core && history.intent.target == .core else { return false }
-            try requireSavedSource(history.intent, projectURL: projectURL)
-            try requireCommittedHistory(history.intent, staging: recoveryURL)
-            return true
-        } catch { return false }
-    }
-
     private struct PreviewIdentity: Codable, Sendable {
         let namespaceID: String
         let projectName: String

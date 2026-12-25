@@ -497,6 +497,7 @@ final class EditorViewModel {
             activeWorkingCopyKey = preopenedWorkingCopy.key
             activeWorkingCopyGeneration = preopenedWorkingCopy.result.generation
             recoveredUnsavedWork = preopenedWorkingCopy.result.recoveredUnsaved
+            adoptRecoveredProductionStart()
             rebindProjectMediaURLs()
             refreshProductionPipelineMarker()
             verifyPackWiring()
@@ -540,10 +541,23 @@ final class EditorViewModel {
         activeWorkingCopyKey = key
         activeWorkingCopyGeneration = result.generation
         recoveredUnsavedWork = result.recoveredUnsaved
+        adoptRecoveredProductionStart()
         rebindProjectMediaURLs()
         refreshProductionPipelineMarker()
         verifyPackWiring()
         Task { [weak self] in await self?.refreshEngineState() }
+    }
+
+    /// A production started after the last save is declared only by the Recovery copy, which its open verified.
+    private func adoptRecoveredProductionStart() {
+        guard recoveredUnsavedWork, declaredProductionContract == nil,
+              ProjectPluginSettings.bindingResolution(projectURL: workingCopyHome) == .absent else { return }
+        activePluginName = nil
+        declaredPluginName = nil
+        declaredPluginBinding = nil
+        if case .bound(let contract) = ProjectPluginSettings.productionContractResolution(projectURL: workingCopyHome) {
+            declaredProductionContract = contract
+        }
     }
 
     /// True when the project DECLARES a pack that the runtime can't actually see in this session — the
@@ -815,7 +829,7 @@ final class EditorViewModel {
     /// (phases/bible/shotlist) are format-specific and switching would strand them. Generic counts as
     /// a started workflow once its pipeline exists on disk. Gates on the durable marker, not async
     /// state, so no load window can reopen it.
-    var canChangeFormat: Bool { !hasProductionPipeline && !productionStarting }
+    var canChangeFormat: Bool { !hasProductionPipeline && !productionStarting && declaredProductionContract == nil }
 
     /// Enforced at the MODEL so every surface (title-bar chip, project cockpit) honors the lock — not
     /// just the ones that remembered to check. A no-op once production has started.
@@ -877,15 +891,13 @@ final class EditorViewModel {
               let url = projectURL, let key = openWorkingCopyKey, let generation = openWorkingCopyGeneration,
               !productionStarting, productionStartupTask == nil, !hasProductionPipeline,
               !agentService.isStreaming, !agentService.isComposerBlocked else { return }
-        if declaredPluginName == nil, declaredProductionContract == nil {
-            guard AppState.shared.activeProject?.editorViewModel === self else { return }
-            AppState.shared.enrollActiveProjectInProduction(expectedEditor: self)
-            return
-        }
         let home = ProjectWorkingCopy.home(key)
         let root = home.appendingPathComponent(DataRootResolver.pipelineDirname)
         let declaration = ProjectPackGate.MutationDeclaration(packName: declaredPluginName,
             binding: declaredPluginBinding, productionContract: declaredProductionContract)
+        // Without a format pack, the app's own production contract is declared together with the new pipeline.
+        let productionContract = declaration.packName == nil ? HostProductionContractBinding.current : nil
+        let declaresContract = productionContract != declaration.productionContract
         let projectID = projectId
         let coordinator = pipelinePhaseRunCoordinator
         guard workingRoot == home,
@@ -911,6 +923,7 @@ final class EditorViewModel {
         let task = Task { @MainActor [weak self] in
             var holdsLease = true
             var committed = false
+            var contractDeclared = false
             defer { if holdsLease { coordinator.endMutation(projectRoot: root, id: lease) } }
             guard let self else { return }
             defer {
@@ -943,15 +956,22 @@ final class EditorViewModel {
                     let transaction = try ProjectWorkingCopy.preparePipelineTransaction(at: root) { staging in
                         try Task.checkCancellation()
                         let stagingHome = FrameInventory.projectHome(of: staging)
+                        if declaresContract {
+                            try ProjectPluginSettings.setProductionContract(productionContract, projectURL: stagingHome)
+                        }
                         do {
                             let created = try ProjectScaffold.initProject(home: stagingHome, name: name,
-                                mode: declaration.productionContract == .current ? .generic : .beat, extraDirs: extraDirs)
+                                mode: productionContract == .current ? .generic : .beat, extraDirs: extraDirs)
                             // A new pipeline pins the current production knowledge; an existing one keeps its pin.
                             try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: created)
-                        } catch ProjectScaffold.ScaffoldError.alreadyAProject {}
+                        } catch ProjectScaffold.ScaffoldError.alreadyAProject {
+                            guard DataRootResolver.dataRoot(of: stagingHome) != nil else {
+                                throw GateBlocked("This project already has production files, but its project file can't be read. Nothing was changed.")
+                            }
+                        }
                         try Task.checkCancellation()
                         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: staging,
-                            expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract) else {
+                            expectedPack: declaration.binding, expectedProductionContract: productionContract) else {
                             throw GateBlocked("The new production workflow could not be read.")
                         }
                         if workflow.isProductionV2 {
@@ -970,9 +990,15 @@ final class EditorViewModel {
                     _ = try prepared.0.commit { _ in
                         try requireCurrent()
                         try prepared.1.requireCanonicalRootsUnchanged()
+                        if declaresContract {
+                            try ProjectPluginSettings.setProductionContract(productionContract, projectURL: home)
+                            contractDeclared = true
+                        }
                     }
                     committed = true
+                    self.declaredProductionContract = productionContract
                 } catch {
+                    if contractDeclared { try? ProjectPluginSettings.setProductionContract(nil, projectURL: home) }
                     await Task.detached(priority: .utility) { prepared.0.discard() }.value
                     throw error
                 }
@@ -1453,29 +1479,6 @@ final class EditorViewModel {
         workflowHandoffPending = false
     }
 
-    func reloadProductionWorkflowDeclaration(ownedMutation: UUID? = nil) throws {
-        guard declaredPluginName == nil, declaredPluginBinding == nil, declaredProductionContract == nil,
-              let home = workingRoot, let root = DataRootResolver.dataRoot(of: home) else {
-            throw GateBlocked("The project changed before its production upgrade could be activated. Reopen it.")
-        }
-        let ownsMutation = ownedMutation.map { pipelinePhaseRunCoordinator.holdsMutation(projectRoot: root, id: $0) } ?? false
-        guard pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil || ownsMutation else {
-            throw GateBlocked("The project changed before its production upgrade could be activated. Reopen it.")
-        }
-        let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: home)
-        guard declaration.packName == nil, declaration.binding == nil, declaration.productionContract == .current else {
-            throw GateBlocked("The upgraded project has an unexpected production workflow. Reopen it.")
-        }
-        _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: nil, declaredBinding: nil,
-            declaredProductionContract: declaration.productionContract)
-        declaredProductionContract = declaration.productionContract
-        pipelineAgentHarness.reset()
-        resetNativePlanningHistory()
-        workflowHandoffPending = true
-        onPipelineChanged?()
-        setWorkspaceFocus(.production)
-    }
-
     /// Refresh every engine-read snapshot (pipeline state, Bible, shotlist) in one pass.
     func refreshEngineState() async {
         guard ProcessInfo.processInfo.environment["NGV_DIAGNOSTIC_REPLAY"] == nil else { return }
@@ -1604,7 +1607,7 @@ final class EditorViewModel {
             workflowHandoffPending = false
             return
         }
-        guard workflowHandoffPending else { return }
+        guard workflowHandoffPending, hasProductionPipeline else { return }
         let kickoff = reconciliation.agentPrompt
             ?? "The production pipeline is initialized. Continue from the next unapproved phase."
         if agentService.send(text: kickoff, mentions: [], hidden: true,

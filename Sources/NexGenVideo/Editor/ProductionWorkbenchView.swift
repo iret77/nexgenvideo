@@ -14,20 +14,6 @@ struct ProductionWorkspaceSidebar: View {
             if showsSources {
                 MediaTab(workspace: .production)
             } else {
-                if editor.hasProductionPipeline, editor.declaredPluginName == nil, editor.declaredProductionContract == nil {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                        Text("Legacy production workflow").fontWeight(AppTheme.FontWeight.semibold)
-                        Text("Review the update to add Script, visual Storyboard and pre-render review to this project.")
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                        Button("Review workflow update…") {
-                            AppState.shared.enrollActiveProjectInProduction(expectedEditor: editor)
-                        }.buttonStyle(InlineActionButtonStyle())
-                            .reviewAcceptanceProbe("production.core.enroll")
-                    }
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .padding(AppTheme.Spacing.md)
-                    AppDivider()
-                }
                 PipelinePanelView(presentation: .sidebar)
             }
         }
