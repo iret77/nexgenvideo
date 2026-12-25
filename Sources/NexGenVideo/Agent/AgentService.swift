@@ -3213,9 +3213,6 @@ final class AgentService {
         if let root = approval.dataRoot, let path = approval.artifactFingerprint?.path {
             scoped.versionedArtifactPath = PhaseArtifactVersion.versionedPath(path, dataRoot: root)
         }
-        if let root = approval.dataRoot, approval.phase == "storyboard", !approval.isRewind {
-            scoped.unusedEventsLine = try StoryboardUnusedEventsV1.approvalLine(dataRoot: root)
-        }
         scoped.priorApproval = GateApproval.priorApproval(
             phase: approval.phase,
             in: sessions.flatMap { $0.approvalEvidence ?? [] }

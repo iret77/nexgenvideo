@@ -10,7 +10,7 @@ extension ToolExecutor {
     private static let scalarIdKeys: Set<String> = [
         "clipId", "sourceClipId", "referenceClipId", "targetClipId",
         "mediaRef", "startFrameMediaRef", "endFrameMediaRef",
-        "sourceVideoMediaRef", "videoSourceMediaRef", "subtitleMediaRef",
+        "sourceVideoMediaRef", "videoSourceMediaRef", "subtitleMediaRef", "maskMediaRef",
         "folderId", "parentFolderId",
         "markerId",
         "media",

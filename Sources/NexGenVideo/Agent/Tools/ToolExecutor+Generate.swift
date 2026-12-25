@@ -945,14 +945,8 @@ extension ToolExecutor {
             let current = currentIsCompatible ? [SpendModelCandidate(
                 modelId: currentModelId, modelName: currentModelName
             )] : []
-            let replaced = replacedModelChoice.flatMap { choice in
-                choice.modelId.map { SpendModelCandidate(modelId: $0, modelName: choice.modelName) }
-            }
-            let others = alternatives()
             return SpendOptionBuilder.options(
-                candidates: current + others + [replaced].compactMap { $0 }.filter { choice in
-                    !others.contains { $0.modelId == choice.modelId }
-                },
+                candidates: current + alternatives(),
                 isModelAvailable: {
                     ModelRegistry.exists(id: $0) && ModelPreferences.shared.isEnabled($0)
                 },
@@ -1695,6 +1689,10 @@ extension ToolExecutor {
             editor: editor
         )
 
+        // A lone frame is always sent as the first one.
+        guard productionRouting != nil || args.string("endFrameMediaRef") == nil || args.string("startFrameMediaRef") != nil else {
+            throw ToolError("A last frame needs a first frame. Pass startFrameMediaRef with endFrameMediaRef, or leave both out.")
+        }
         var frameSlots: [MediaAsset] = []
         if let startRef = args.string("startFrameMediaRef") {
             frameSlots.append(try asset(startRef, editor: editor, label: "Start frame"))
@@ -3191,9 +3189,9 @@ extension ToolExecutor {
         let durationSeconds = args.int("duration") ?? spanSeconds.map { max(1, Int($0.rounded())) }
         let characterVoice = try Self.characterVoice(args, model: model,
             dataRoot: editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
-        let voice = model.voices != nil ? (args.string("voice") ?? characterVoice?.voice ?? model.defaultVoice) : nil
-        let lyrics = model.supportsLyrics ? args.string("lyrics") : nil
-        let styleInstructions = model.supportsStyleInstructions ? args.string("styleInstructions") : nil
+        let voice = args.string("voice") ?? (model.voices == nil ? nil : characterVoice?.voice ?? model.defaultVoice)
+        let lyrics = args.string("lyrics")
+        let styleInstructions = args.string("styleInstructions")
         let voiceStability: Double?
         if let characterVoice { voiceStability = characterVoice.stability }
         else { voiceStability = try Self.voiceStability(args, model: model) }
@@ -3332,7 +3330,7 @@ extension ToolExecutor {
             )
         }
         let model = selection.model
-        let frameSource = frameUpscaleSource(asset, editor: editor)
+        let frameSource = PipelineProductionFrameUpscale.source(asset, editor: editor)
 
         // Cost-Guard (M7): approval before this paid upscale. Upscalers are type-specific, so no swap.
         return try await withSpendApproval(
@@ -3356,14 +3354,6 @@ extension ToolExecutor {
                     })
             }
         )
-    }
-
-    /// Set in Frames for a proven candidate; any other image is upscaled as a free request.
-    private func frameUpscaleSource(_ asset: MediaAsset, editor: EditorViewModel) -> FrameUpscaleSourceV1? {
-        guard asset.type == .image, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let declaration = try? mutationPackDeclaration(editor, dataRoot: root),
-              (try? PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "frames")) != nil else { return nil }
-        return try? PipelineProductionFrameUpscale.source(assetID: asset.id, dataRoot: root)
     }
 
     private func trimmedSource(

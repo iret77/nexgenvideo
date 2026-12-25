@@ -107,6 +107,9 @@ struct StoryboardBundlePublicationTests {
         #expect(refused.isError)
         #expect(ToolHarness.textOf(refused).contains("No Storyboard step uses these Script events: event-dust."))
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(StoryboardTimingV1.currentPath).path))
+        let twice = await context.executor.execute(name: "write_storyboard_bundle", args: try arguments(["One reason.", "Another reason."]
+            .map { StoryboardUnusedEventsV1.Entry(eventID: "event-dust", reason: $0) }, origin: "agentProposal"))
+        #expect(twice.isError && ToolHarness.textOf(twice).contains("names an event twice"))
 
         try await Fixture.run("write_storyboard_bundle", args: arguments([.init(eventID: "event-dust",
             reason: "The circle already carries the scene.")], origin: "agentProposal"), in: context)

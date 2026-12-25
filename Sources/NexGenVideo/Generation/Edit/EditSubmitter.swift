@@ -48,7 +48,8 @@ enum EditSubmitter {
             }
             let request = try upscaleRequest(asset: asset, model: model, targetResolution: targetResolution,
                 trimmedSource: trimmedSource, origin: origin, target: selectedTarget,
-                placement: replacementTarget.map { .replaceClip(id: $0.clipID, resetTrim: $0.resetTrim) })
+                placement: replacementTarget.map { .replaceClip(id: $0.clipID, resetTrim: $0.resetTrim) },
+                frameSource: PipelineProductionFrameUpscale.source(asset, editor: editor))
             let generation = try await GenerationController.prepare(request, editor: editor, preflight: {
                 do {
                     try replacementTarget?.requireCurrent(editor: editor)

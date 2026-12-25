@@ -194,7 +194,7 @@ enum PromptCompiler {
         var steering: [PromptSteeringV1] = []
         var techniqueCandidate: ProductionTechniqueV1? = nil
         var referencePlan: FrameReferencePlanV1? = nil
-        var subjects: LedgerDirectives.ShotRefs? = nil
+        var subjects: [LedgerDirectives.ShotRefs] = []
     }
 
     /// Settings → Providers "Raw prompts (pro)". Off by default — the gate is the default path.
@@ -243,7 +243,7 @@ enum PromptCompiler {
         steering: [PromptSteeringV1] = [],
         techniqueCandidate: ProductionTechniqueV1? = nil,
         referencePlan: FrameReferencePlanV1? = nil,
-        subjects: LedgerDirectives.ShotRefs? = nil,
+        subjects: [LedgerDirectives.ShotRefs] = [],
         requestInputs: CompileRequestInputsV1? = nil
     ) async throws -> CompiledPrompt {
         try Task.checkCancellation()

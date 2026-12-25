@@ -126,10 +126,10 @@ struct ProductionFrameSpendTests {
             "output": frameID], in: context)
 
         // Its upscale is bound to the recorded candidate; a library image is not one.
-        #expect(try PipelineProductionFrameUpscale.source(assetID: reference.id, dataRoot: root) == nil)
-        let source = try #require(try PipelineProductionFrameUpscale.source(assetID: frameID, dataRoot: root))
-        #expect(source.shotID == shotID && source.role == role)
+        #expect(PipelineProductionFrameUpscale.source(reference, editor: editor) == nil)
         let asset = try #require(editor.mediaAssets.first { $0.id == frameID })
+        let source = try #require(PipelineProductionFrameUpscale.source(asset, editor: editor))
+        #expect(source.shotID == shotID && source.role == role)
         let entry = try #require(FalModelRegistry.entries.first { $0.id == Self.upscaler })
         guard case .upscale(let caps) = entry.uiCapabilities else { Issue.record("Expected an upscaler"); return }
         let target = ResolvedGenerationTarget(modelId: Self.upscaler, provider: .fal, endpoint: Self.upscaler, binding: nil)

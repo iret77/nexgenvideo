@@ -136,7 +136,8 @@ struct GateApprovalCard: View {
         if let summary = approval.reopenSummary { return (summary, AppTheme.Text.secondaryColor) }
         if isBlocked { return ("Finish the running phase before approving.", AppTheme.Status.warningColor) }
         if !control.isReady { return (reviewStatusText, AppTheme.Text.secondaryColor) }
-        if let comparison = priorComparisonText { return (comparison, AppTheme.Text.primaryColor) }
+        let facts = [approvalNote, priorComparisonText].compactMap { $0 }
+        if !facts.isEmpty { return (facts.joined(separator: "\n"), AppTheme.Text.primaryColor) }
         return ("Approving makes it the basis for \(nextPhaseLabel).", AppTheme.Text.secondaryColor)
     }
 
@@ -207,7 +208,7 @@ struct GateApprovalCard: View {
                 Text("Approve the current \(approval.phaseLabel) as the basis for the next production step. This does not authorize generation costs.")
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .fixedSize(horizontal: false, vertical: true)
-                if let line = approval.unusedEventsLine {
+                if let line = approvalNote {
                     Text(line)
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .fixedSize(horizontal: false, vertical: true)
@@ -275,6 +276,12 @@ struct GateApprovalCard: View {
                     .foregroundStyle(AppTheme.Status.warningColor)
             }
         }
+    }
+
+    /// Read from the shared check, which every approval of this phase shows.
+    private var approvalNote: String? {
+        let shared = editor.phaseApprovalReadiness
+        return !approval.isRewind && shared.phase == approval.phase ? shared.approval.note : nil
     }
 
     private var priorComparisonText: String? {

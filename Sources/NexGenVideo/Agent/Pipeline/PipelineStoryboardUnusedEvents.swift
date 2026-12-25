@@ -33,7 +33,7 @@ struct StoryboardUnusedEventsV1: Codable, Sendable, Equatable {
         return value
     }
 
-    /// The line the Storyboard approval shows.
+    /// The line every Storyboard approval shows.
     static func approvalLine(dataRoot: URL) throws -> String? {
         guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(StoryboardTimingV1.currentPath).path) else { return nil }
         let timing = try PlanningWriterIO.read(StoryboardTimingV1.self, at: StoryboardTimingV1.currentPath, dataRoot: dataRoot)
@@ -52,6 +52,9 @@ struct StoryboardUnusedEventsV1: Codable, Sendable, Equatable {
         var reasons: [String: String] = [:]
         if let previous = try previousTiming.flatMap({ try read($0, dataRoot: dataRoot) }), previous.script == scriptReference {
             for entry in previous.events { reasons[entry.eventID] = entry.reason }
+        }
+        guard Set((supplied ?? []).map(\.eventID)).count == supplied?.count ?? 0 else {
+            throw GateBlocked("unusedEvents names an event twice. Give each one reason.")
         }
         for entry in supplied ?? [] {
             guard unused.contains(entry.eventID) else {

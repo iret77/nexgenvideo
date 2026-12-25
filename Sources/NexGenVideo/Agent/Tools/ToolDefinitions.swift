@@ -980,7 +980,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .generateVideo,
-            description: "Generates an AI video and returns only after the provider result is imported and usable in add_clips, or returns the provider failure. Costs real money and is not undoable. PROMPT GATE: prompt, compileToken, and shotId must be passed unchanged from compile_prompt. A shot-bound token cannot be reused for another shot or project. Raw prompts work only for shotId=none when the user enabled the pro setting. In Frames and Render a video without a shot is a free test: the user confirms each one, and it stays a library item.",
+            description: "Generates an AI video and returns only after the provider result is imported and usable in add_clips, or returns the provider failure. Costs real money and is not undoable. PROMPT GATE: prompt, compileToken, and shotId must be passed unchanged from compile_prompt. A shot-bound token cannot be reused for another shot or project. Raw prompts work only for shotId=none when the user enabled the pro setting. In Render a video without a shot is a free test: the user confirms each one, and it stays a library item.",
             inputSchema: objectSchema(
                 properties: [
                     "compileToken": ["type": "string", "description": "Token from compile_prompt proving 'prompt' is the compiled prompt. Required unless rawPrompt=true."],
@@ -999,7 +999,7 @@ enum ToolDefinitions {
                     "aspectRatio": ["type": "string", "description": "Aspect ratio (e.g. '16:9', '9:16', '1:1')"],
                     "resolution": ["type": "string", "description": "Resolution (e.g. '720p', '1080p', '4k')"],
                     "startFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the first frame (image-to-video)"],
-                    "endFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the last frame (supported by some models)"],
+                    "endFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the last frame, together with startFrameMediaRef (supported by some models)"],
                     "sourceVideoMediaRef": ["type": "string", "description": "Media asset ID of a source video. For an AI-enhanced pipeline shot this must be the exact source_video_media_ref returned by next_render_shot; the host rejects substitutions before generation."],
                     "sourceClipId": ["type": "string", "description": "Optional. Clip id (from get_timeline) referencing sourceVideoMediaRef. When set and the clip is trimmed, only the clip's visible range is sent to the model, not the full source — matches the UI's 'Use trimmed portion only'."],
                     "referenceImageMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of image references. See the selected runnable offering in list_models for its exact maxReferenceImages and input mode."],
@@ -1049,7 +1049,7 @@ enum ToolDefinitions {
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt; use the literal 'none' for audio that belongs to no pipeline shot."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
                     "model": ["type": "string", "description": "Model ID. Use list_models with type='audio' to see options and their 'inputs'. The use case is speech with voice, music with lyrics or instrumental, otherwise that of the model the prompt was compiled for. Defaults to the user's This Time Only choice for it in this chat, else the project's preferred model, then the first model of that setup (name the model you picked by fit from list_models); without a use case to the first audio model, so name the model."],
-                    "voice": ["type": "string", "description": "TTS only. Voice preset name. list_models shows voicesSample (first 3) + voiceCount; any voice supported by the model is accepted. Defaults to the model's defaultVoice. Ignored by music models."],
+                    "voice": ["type": "string", "description": "TTS only. Voice preset name. list_models shows voicesSample (first 3) + voiceCount; any voice supported by the model is accepted. Defaults to the model's defaultVoice. A model without voices refuses it."],
                     "lyrics": ["type": "string", "description": "MiniMax Music only. Lyrics with optional [Verse]/[Chorus] section tags. If omitted and instrumental=false, MiniMax auto-writes lyrics from the prompt."],
                     "styleInstructions": ["type": "string", "description": "Gemini TTS only. Optional delivery instructions (e.g. 'warm and slow', 'British accent')."],
                     "voiceStability": ["type": "number", "description": "ElevenLabs TTS only, on the ElevenLabs API. A performance control, not a quality setting: lower values give a more expressive, varied delivery, higher values keep it closer to a fixed baseline. The value is the director's: set it in the direction of the performance the director wants for this character or line (voice profile, script note, or one question), name it in your crew choices and reuse it for that voice across scenes. Omit it to keep the voice's stored settings."],

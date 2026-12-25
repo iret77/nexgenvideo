@@ -71,7 +71,7 @@ struct FrameAuditToolTests {
         args["observation_receipt"] = try inspected(path, h, dataRoot)
         _ = try writeFrame("frameB", dataRoot: dataRoot)
         #expect(await h.runRaw("save_frame_audit", args: args).isError)
-        #expect(try readFrameAudit(dataRoot: dataRoot, shotId: "s001", role: "start") == nil)
+        #expect(try loadFrameAudit(dataRoot: dataRoot, shotId: "s001") == nil)
         args["observation_receipt"] = try inspected(path, h, dataRoot)
         let saved = try await h.runOK("save_frame_audit", args: args) as? [String: Any]
         #expect(saved?["verdict"] as? String == "APPROVE")

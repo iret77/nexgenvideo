@@ -101,7 +101,7 @@ struct StoryboardSketchRequestTests {
     @Test func theLockedDecisionsOfTheShownSubjectsAndNoOthersAreStated() async throws {
         func lock(_ text: String) -> [String: Attribute] { ["decision": Attribute(tag: text, locked: true)] }
         let project = try PromptComposerShotTests.project(shots: [try PromptComposerShotTests.shot(height: .eyeLevel, framing: .wide)],
-            ledger: Ledger(objects: ["character:cleo": lock("Cleo keeps her red hat on"), "location:saloon": lock("green saloon lamps"),
+            ledger: Ledger(objects: ["character:cleo": lock("Cleo keeps her red hat on"), "character:cleo_base": lock("Cleo has a torn ear"), "location:saloon": lock("green saloon lamps"),
                 "prop:letter": lock("the letter stays sealed"), "character:rex": lock("Rex wears a tin star"),
                 "location:main_street": lock("the street clock reads noon")]))
         let editor = EditorViewModel(); editor.projectURL = project
@@ -111,9 +111,11 @@ struct StoryboardSketchRequestTests {
                 .init(kind: .character, entityID: "cleo"), .init(kind: .location, entityID: "saloon"),
                 .init(kind: .prop, entityID: "letter", holderEntityID: "cleo", holding: .held),
             ])]).first)
+        let families = ContinuityFamiliesV1(variants: [.init(baseEntityID: "cleo_base", variantEntityID: "cleo", changedAttributes: [:],
+            inheritedIdentityPaths: [])])
         let text = try await PromptCompiler.compile(intent: "Cleo waits at the bar", modelId: "openai/gpt-image-2", modality: .image,
-            editor: editor, subjects: Context.ledgerSubjects(value)).text
-        for shown in ["Cleo keeps her red hat on", "green saloon lamps", "the letter stays sealed"] { #expect(text.contains(shown)) }
+            editor: editor, subjects: Context.ledgerSubjects(value, families: families)).text
+        for shown in ["Cleo keeps her red hat on", "Cleo has a torn ear", "green saloon lamps", "the letter stays sealed"] { #expect(text.contains(shown)) }
         for absent in ["Rex wears a tin star", "the street clock reads noon"] { #expect(!text.contains(absent)) }
     }
 

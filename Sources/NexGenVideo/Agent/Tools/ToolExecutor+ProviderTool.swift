@@ -25,7 +25,8 @@ extension ToolExecutor {
             let runnable = ProviderOperation.runnable(tools, provider: provider)
             offered.formUnion(runnable.map(\.name))
 
-            guard let match = runnable.first(where: { $0.name == tool }) else {
+            guard let match = runnable.first(where: { $0.name == tool }),
+                  let inputSchema = tools.first(where: { $0.name == match.name })?.inputSchema else {
                 await client.disconnect(); continue
             }
             let arguments: [String: Value]
@@ -91,11 +92,10 @@ extension ToolExecutor {
                                 "Couldn't revalidate \(provider.displayName): \(error.localizedDescription)"
                             )
                         }
-                        guard let current = ProviderOperation.runnable(currentTools, provider: provider)
-                            .first(where: { $0.name == match.name }) else {
+                        guard currentTools.contains(where: { $0.name == match.name && $0.inputSchema == inputSchema }) else {
                             await approvedClient.disconnect()
                             throw ToolError(
-                                "\(provider.displayName) no longer offers \(match.name) with the checked inputs. Nothing was sent."
+                                "\(provider.displayName) no longer offers \(match.name) with the approved inputs. Nothing was sent."
                             )
                         }
                         ActiveSpendTransactions.begin(authorization.transactionId)
@@ -109,8 +109,9 @@ extension ToolExecutor {
                         let ledgerRequestID = UUID().uuidString
                         do {
                             let texts = try await approvedClient.callTool(
-                                name: current.name,
-                                arguments: arguments
+                                name: match.name,
+                                arguments: arguments,
+                                inputSchema: inputSchema
                             )
                             await approvedClient.disconnect()
                             let outcome = Self.providerToolOutcome(payloads: texts, tools: currentTools)
@@ -124,7 +125,7 @@ extension ToolExecutor {
                             )
                             guard outcome.ended else {
                                 return .ok(
-                                    "\(current.name) on \(provider.displayName) accepted the request"
+                                    "\(match.name) on \(provider.displayName) accepted the request"
                                         + (outcome.jobID.map { " as job \($0)" } ?? "")
                                         + " and has not finished. Nothing was imported; its spend stays open until the provider confirms the end."
                                 )
@@ -138,11 +139,11 @@ extension ToolExecutor {
                                 .trimmingCharacters(in: .whitespacesAndNewlines)
                             if body.isEmpty {
                                 return .ok(
-                                    "\(current.name) ran on \(provider.displayName) with no text output."
+                                    "\(match.name) ran on \(provider.displayName) with no text output."
                                 )
                             }
                             return .ok(
-                                "\(current.name) (\(provider.displayName)):\n\(body)\n\nIf this returned media URLs, import them with import_media before using them on the timeline."
+                                "\(match.name) (\(provider.displayName)):\n\(body)\n\nIf this returned media URLs, import them with import_media before using them on the timeline."
                             )
                         } catch {
                             await approvedClient.disconnect()
@@ -161,7 +162,7 @@ extension ToolExecutor {
                                 )
                             }
                             return .error(
-                                "\(current.name) on \(provider.displayName) failed after submission: \(error.localizedDescription)"
+                                "\(match.name) on \(provider.displayName) failed after submission: \(error.localizedDescription)"
                             )
                         }
                     }

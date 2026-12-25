@@ -16,6 +16,16 @@ enum PipelineProductionFrameUpscale {
 
     private static let schema = "production-frame-upscale-receipt/v1"
 
+    /// Set in Frames for a proven candidate; any other image is upscaled as a free request.
+    @MainActor
+    static func source(_ asset: MediaAsset, editor: EditorViewModel) -> FrameUpscaleSourceV1? {
+        guard asset.type == .image, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              (try? PipelinePlanningWriteAccess(dataRoot: root, declaration: .init(packName: editor.declaredPluginName,
+                binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract), phase: "frames")) != nil
+        else { return nil }
+        return try? source(assetID: asset.id, dataRoot: root)
+    }
+
     /// Nil when the image is no proven candidate of the current plan.
     static func source(assetID: String, dataRoot: URL) throws -> FrameUpscaleSourceV1? {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)

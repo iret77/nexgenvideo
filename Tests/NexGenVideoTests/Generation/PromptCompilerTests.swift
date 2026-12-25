@@ -67,16 +67,18 @@ struct PromptCompilerTests {
             "model": model, "shotId": "none", "lyrics": lyrics, "styleInstructions": "breathy, close"]) as? [String: Any])
         let token = try #require(compiled["compileToken"] as? String), prompt = try #require(compiled["compiledPrompt"] as? String)
         #expect(!prompt.contains("Lanterns over the harbour"))
-        func isRefusedAsChanged(_ lyrics: String?, _ style: String) async -> Bool {
+        func refusal(_ lyrics: String?, _ style: String) async -> String {
             var args: [String: Any] = ["prompt": prompt, "compileToken": token, "model": model, "shotId": "none",
                                        "styleInstructions": style]
             args["lyrics"] = lyrics
-            return ToolHarness.textOf(await tools.runRaw("generate_audio", args: args)).contains("differ from the ones its prompt was compiled with")
+            return ToolHarness.textOf(await tools.runRaw("generate_audio", args: args))
         }
-        #expect(await isRefusedAsChanged(lyrics.replacingOccurrences(of: "harbour", with: "harbor"), "breathy, close"))
-        #expect(await isRefusedAsChanged(nil, "breathy, close"))
-        #expect(await isRefusedAsChanged(lyrics, "shouted"))
-        #expect(!(await isRefusedAsChanged(lyrics, "breathy, close")))
+        let changed = "differ from the ones its prompt was compiled with"
+        #expect(await refusal(lyrics.replacingOccurrences(of: "harbour", with: "harbor"), "breathy, close").contains(changed))
+        #expect(await refusal(nil, "breathy, close").contains(changed))
+        #expect(await refusal(lyrics, "shouted").contains(changed))
+        // The compiled values pass the binding; this model takes no lyrics, so they are refused instead of dropped.
+        #expect(await refusal(lyrics, "breathy, close").contains("does not accept lyrics"))
     }
 
     @Test func rememberedIntentCanBeRecompiledForAUserSelectedModel() async throws {

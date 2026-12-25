@@ -141,6 +141,11 @@ actor MCPProviderClient {
     /// (result URLs / payload the host then imports onto the timeline). Arguments are already
     /// gate-compiled by the caller.
     func callTool(name: String, arguments: [String: Value]) async throws -> [String] {
+        try await callTool(name: name, arguments: arguments, inputSchema: nil)
+    }
+
+    /// With `inputSchema`, a tool whose schema differs by the time of the request is not called.
+    func callTool(name: String, arguments: [String: Value], inputSchema: Value?) async throws -> [String] {
         switch try await resolvedProtocolMode() {
         case .legacy:
             let client = try await connectedLegacyClient()
@@ -153,7 +158,8 @@ actor MCPProviderClient {
             return try await callModernTool(
                 name: name,
                 arguments: arguments,
-                onDispatched: nil
+                onDispatched: nil,
+                inputSchema: inputSchema
             )
         }
     }
@@ -619,17 +625,21 @@ actor MCPProviderClient {
         name: String,
         arguments: [String: Value],
         onDispatched: (@MainActor @Sendable () -> Void)?,
-        preserveText: Bool = false
+        preserveText: Bool = false,
+        inputSchema: Value? = nil
     ) async throws -> [String] {
         try await refreshModernToolsIfExpired()
         var didRefresh = false
         var shouldNotifyDispatch = true
         while true {
-            guard modernTools.contains(where: { $0.name == name }),
+            guard let tool = modernTools.first(where: { $0.name == name }),
                   let bindings = modernHeaderBindings[name] else {
                 throw ClientError.toolFailed(
                     "The provider MCP did not advertise tool \(name)."
                 )
+            }
+            guard inputSchema == nil || tool.inputSchema == inputSchema else {
+                throw ClientError.toolFailed("The provider changed the inputs of \(name). Request it again.")
             }
             let wireArguments = arguments.mapValues {
                 MCP20260728.WireValue.fromMCP($0)
