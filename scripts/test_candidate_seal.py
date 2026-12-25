@@ -89,7 +89,7 @@ class Producer:
 
 
 def archived(records):
-    """Serve records as artifact archives through the real download and ZIP check."""
+    """Serve records as artifact archives; only the ZIP check is real, metadata, digest and download are stubbed."""
     records = iter(records)
 
     def acquire(run, job, name, members):
