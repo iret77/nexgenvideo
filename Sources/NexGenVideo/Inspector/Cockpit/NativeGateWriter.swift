@@ -783,7 +783,6 @@ enum NativeGateWriter {
                 declaredProductionContract: declaredProductionContract
             )
             var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-            let before = gates
             try body(&gates)
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectDir,
@@ -791,7 +790,6 @@ enum NativeGateWriter {
                 declaredBinding: declaredBinding,
                 declaredProductionContract: declaredProductionContract
             )
-            try BibleImageVerdictGate.keepApproved(before: before, after: gates, dataRoot: root)
             try store.save(gates, to: PipelineLayout.gatesFile)
         } catch let error as WriteError {
             throw error

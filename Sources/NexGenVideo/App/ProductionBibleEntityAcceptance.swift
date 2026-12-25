@@ -41,10 +41,10 @@ enum ProductionBibleEntityAcceptance {
                     visualPrompt: "Controlled location-sheet navigation fixture.", referenceImages: sheets.keys.sorted().compactMap { sheets[$0] }, sheets: sheets))
             }
         }
-        try await ImageVerdictFixture.recordMatches([
-            (sheet.id, .init(kind: .character, entityID: performerID, name: "Reference performer", view: "front")),
-            (sheet.id, .init(kind: .ensemble, entityID: ensembleID, name: "Reference ensemble", view: "group_wide")),
-            (sheet.id, .init(kind: .prop, entityID: propID, name: "Reference prop", view: "front"))], in: context)
+        try ImageVerdictFixture.saveMatches(path: sheet.path, subjects: [
+            .init(kind: .character, entityID: performerID, name: "Reference performer", view: "front"),
+            .init(kind: .ensemble, entityID: ensembleID, name: "Reference ensemble", view: "group_wide"),
+            .init(kind: .prop, entityID: propID, name: "Reference prop", view: "front")], dataRoot: root)
         try await ProductionPlanningAcceptanceFixture.run("write_bible", args: ProductionBibleToolFixture.arguments(candidate), in: context)
         let stored = try await Task.detached {
             let value = try decodedBible(Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.bibleFile, dataRoot: root)))

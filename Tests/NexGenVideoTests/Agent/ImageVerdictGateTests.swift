@@ -61,10 +61,6 @@ struct ImageVerdictGateTests {
         try PlanningWriterIO.json(draft).write(to: url)
     }
 
-    private func approveBible(_ approved: Bool, _ root: URL) throws {
-        try YAMLArtifactStore(dataRoot: root).save(Gates(project: "fixture", gates: ["bible": Gate(approved: approved)]), to: PipelineLayout.gatesFile)
-    }
-
     @Test func aSheetAndAReferenceImageBothNeedTheirOwnMatch() throws {
         try project { root in
             let bound = try bible(sheets: ["front": sheet], references: [reference])
@@ -133,6 +129,18 @@ struct ImageVerdictGateTests {
         }
     }
 
+    @Test func aChangedRequestNeedsANewLook() throws {
+        try project { root in
+            let bound = try bible(sheets: ["front": sheet])
+            let origin = ImageVerdictV1.Origin(packageID: "package", batchID: "batch", itemID: "item")
+            try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front, origin: origin), root)
+            try StoryEvidenceStore.save(StoryImageRequestV1(expected: "A plain shape."), id: "item", dataRoot: root)
+            try check(bound, root)
+            try StoryEvidenceStore.save(StoryImageRequestV1(expected: "A round shape."), id: "item", dataRoot: root)
+            #expect(refusal(bound, root)?.contains("was checked against an earlier request or obligation") == true)
+        }
+    }
+
     @Test func aVerdictWithoutObligationEndsWhenOneNamesTheEntity() throws {
         try project { root in
             try plan([], root)
@@ -152,61 +160,6 @@ struct ImageVerdictGateTests {
             #expect(refusal(bound, root)?.contains("changed after it was staged") == true)
             try stage([sheet, reference], root)
             #expect(refusal(bound, root)?.contains("has no recorded visual check") == true)
-        }
-    }
-
-    @Test func anchorsApprovedBeforeVerdictsStayValidAfterTheirApprovalEnds() throws {
-        try project { root in
-            let approved = try bible(sheets: ["front": sheet])
-            try YAMLArtifactStore(dataRoot: root).save(approved, to: PipelineLayout.bibleFile)
-            try approveBible(false, root)
-            #expect(refusal(approved, root) != nil)
-            try approveBible(true, root)
-            try check(approved, root)
-            let before = try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile)
-            try BibleImageVerdictGate.keepApproved(before: before, after: Gates(project: "fixture"), dataRoot: root)
-            try approveBible(false, root)
-            try check(approved, root)
-            #expect(refusal(try bible(sheets: ["front": sheet], references: [reference]), root)?.contains("media-" + reference) == true)
-            #expect(refusal(try bible(sheets: ["back": sheet]), root) != nil)
-        }
-    }
-
-    @Test func aDamagedSheetDoesNotEndTheApprovalOfTheOthers() throws {
-        try project { root in
-            try YAMLArtifactStore(dataRoot: root).save(bible(sheets: ["front": sheet, "back": reference]), to: PipelineLayout.bibleFile)
-            try approveBible(true, root)
-            try FileManager.default.removeItem(at: root.appendingPathComponent(reference))
-            try BibleImageVerdictGate.keepApproved(dataRoot: root)
-            try approveBible(false, root)
-            try check(try bible(sheets: ["front": sheet]), root)
-        }
-    }
-
-    @Test func anImageReplacedBehindAnApprovalIsNotKept() throws {
-        try project { root in
-            let approved = try bible(references: [reference])
-            try YAMLArtifactStore(dataRoot: root).save(approved, to: PipelineLayout.bibleFile)
-            try approveBible(true, root)
-            let other = try Data(contentsOf: root.appendingPathComponent(sheet))
-            try other.write(to: root.appendingPathComponent(reference))
-            try BibleImageVerdictGate.keepApproved(dataRoot: root)
-            try approveBible(false, root)
-            #expect(refusal(approved, root)?.contains("has no recorded visual check") == true)
-        }
-    }
-
-    @Test func anApprovedAnchorWithAVerdictIsNotKeptWithoutOne() throws {
-        try project { root in
-            let approved = try bible(sheets: ["front": sheet])
-            try plan([scar], root)
-            try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front, serving: (shotID: "s001", obligation: scar)), root)
-            try YAMLArtifactStore(dataRoot: root).save(approved, to: PipelineLayout.bibleFile)
-            try approveBible(true, root)
-            try BibleImageVerdictGate.keepApproved(dataRoot: root)
-            try approveBible(false, root)
-            try plan([.init(id: scar.id, kind: scar.kind, subject: scar.subject, requirement: "No scar.", required: true)], root)
-            #expect(refusal(approved, root) != nil)
         }
     }
 

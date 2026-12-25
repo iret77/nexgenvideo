@@ -116,8 +116,6 @@ struct GenerationRetakeTests {
         var made = input()
         made.promptShotId = nil; made.generationPackageID = "package-one"
         try project.save(request("lamp", name: "Brass lamp", view: "Front"), as: "package-one")
-        #expect(try ImageVerdictRequest.stored(.init(packageID: "package-one", batchID: nil, itemID: nil), dataRoot: project.root)
-            == .init(expected: "A lamp.", referenceShotID: "s001", obligationID: "lamp"))
         let history = try project.history([project.run("lamp", minute: 1, input: made)])
         #expect(try refusal(target(request("lamp", name: "Lamp of brass", view: "front")), made, nil, history) != nil)
         #expect(try refusal(target(request("other-shot", name: "brass  lamp", view: "front")), made, nil, history) != nil)

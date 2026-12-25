@@ -136,7 +136,7 @@ struct StoryImageRequestCheck: Sendable {
             questions: questions)
     }
 
-    private static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {
+    static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {
         FileDigest.sha256(of: try PlanningWriterIO.json(obligation))
     }
 

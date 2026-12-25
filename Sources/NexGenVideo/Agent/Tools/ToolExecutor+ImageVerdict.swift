@@ -8,36 +8,31 @@ struct ImageVerdictBasis {
         let momentID: String
         let intentSHA256: String
     }
-    let request: ImageVerdictRequest
-    let origin: ImageVerdictRequest.Origin?
+    let request: StoryImageRequestV1
+    let origin: ImageVerdictV1.Origin?
     /// Set for a Storyboard sketch.
     let moment: Moment?
 
-    /// Without a stored request, a sketch is judged against its moment and any other image against the purpose it was approved for.
+    /// Agent requests are stored; an image the user generated is judged against the user's own prompt.
     @MainActor
     static func current(of asset: MediaAsset, editor: EditorViewModel, dataRoot: URL) throws -> Self {
-        var purpose = asset.generationInput?.intent ?? asset.name
         var batch: (id: String, itemID: String)?
         for snapshot in editor.generationBatchCoordinator.snapshots {
             guard let execution = snapshot.journal.executions.first(where: { $0.outputAssetIDs.contains(asset.id) }),
                   let item = snapshot.batch.payload.items.first(where: { $0.id == execution.itemID }) else { continue }
-            purpose = item.purpose
             batch = (snapshot.batch.id, item.id)
         }
         let origin = asset.generationInput?.generationPackageID.map {
-            ImageVerdictRequest.Origin(packageID: $0, batchID: batch?.id, itemID: batch?.itemID)
+            ImageVerdictV1.Origin(packageID: $0, batchID: batch?.id, itemID: batch?.itemID)
         }
         var moment: Moment?
         if let compilation = asset.generationInput?.storyboardCompileReceipt {
             let selection = try PipelineStoryboardSketchGeneration.selection(path: compilation, editor: editor)
-            let board = try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false)
-            purpose = board.timing.shots.flatMap(\.moments).first { $0.id == selection.momentID }?.intent ?? purpose
             moment = Moment(shotID: selection.shotID, momentID: selection.momentID, intentSHA256: selection.intentSHA256)
         }
-        if let origin, let request = try ImageVerdictRequest.stored(origin, dataRoot: dataRoot) {
-            return .init(request: request, origin: origin, moment: moment)
-        }
-        return .init(request: .init(expected: purpose, referenceShotID: moment?.shotID, obligationID: nil), origin: origin, moment: moment)
+        let stored = try origin?.request(dataRoot: dataRoot)
+        let request = stored ?? StoryImageRequestV1(expected: asset.generationInput?.intent ?? asset.name)
+        return .init(request: request, origin: origin, moment: moment)
     }
 }
 
@@ -158,7 +153,7 @@ extension ToolExecutor {
             guard obligation.kind != .stateVariant || checks[ImageVerdictV1.Check.state.rawValue] != .notApplicable else {
                 throw ToolError("Obligation \(obligationID) asks for a state; judge it.")
             }
-            digest = try ImageVerdictReview.digest(obligation)
+            digest = try StoryImageRequestCheck.digest(obligation)
         } else {
             guard shotID == nil, obligationID == nil, serving.isEmpty || kind == .look else {
                 throw ToolError("Name the approved obligation this image serves with referenceShotID and obligationID." + Self.choices(serving))

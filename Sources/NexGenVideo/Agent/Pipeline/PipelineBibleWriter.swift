@@ -23,12 +23,11 @@ enum PipelineBibleWriter {
             return (archive, try Data(contentsOf: original))
         }
         let lineage = BibleReferenceLineageV1.isEnabled(dataRoot: dataRoot) ? [] : [BibleReferenceLineageV1.path]
-        try ArtifactTransaction.perform(paths: (current + archives.map(\.path) + lineage + [ImageVerdictDocument.path]).map { dataRoot.appendingPathComponent($0) }, dataRoot: dataRoot) {
+        try ArtifactTransaction.perform(paths: (current + archives.map(\.path) + lineage).map { dataRoot.appendingPathComponent($0) }, dataRoot: dataRoot) {
             for archive in archives {
                 _ = try ProjectLocalFile.ensureDirectory((archive.path as NSString).deletingLastPathComponent, dataRoot: dataRoot)
                 try archive.bytes.write(to: dataRoot.appendingPathComponent(archive.path), options: .atomic)
             }
-            try BibleImageVerdictGate.keepApproved(dataRoot: dataRoot)
             try YAMLArtifactStore(dataRoot: dataRoot).save(bible, to: PipelineLayout.bibleFile)
             for path in lineage { try BibleReferenceLineageV1.bytes.write(to: dataRoot.appendingPathComponent(path), options: .atomic) }
             try BibleIdentityVariantStoreV1.save(variants, bible: bible, dataRoot: dataRoot)
