@@ -109,6 +109,8 @@ enum ProductionPerformanceAlignmentAcceptance {
             player.rate == 0 && CMTimeCompare(player.currentTime(), CMTimeSubtract(expected.duration.cmTime,
                 CMTime(value: 1, timescale: expected.duration.timescale))) >= 0
         }
+        // The checkbox reports its tick; the field below it is locked and unlocked with it.
+        try await driver.wait("phrase observation unlocked", seconds: 30) { driver.state("performance.alignment.observation", in: sheet) == true }
         try await driver.click("performance.alignment.observe", in: sheet, enabled: false)
         try await driver.wait("explicit watched and listened confirmation") { driver.state("performance.alignment.observe", in: sheet) == true }
         guard driver.state("performance.alignment.confirm", in: sheet) == false else { throw failed("An alignment with no actual observation is confirmable.") }
@@ -237,9 +239,11 @@ enum ProductionPerformanceAlignmentAcceptance {
         let root = context.dataRoot, window = driver.window
         try await driver.click("take.open", in: window)
         let sheet = try await driver.sheet("take.picker")
+        // A reopened sheet first reads the take it still has selected and locks the picker meanwhile.
+        try await driver.wait("take picker unlocked", seconds: 30) { driver.state("take.picker", in: sheet) == true }
         try await driver.picker("take.picker", title: try await ProductionV2TakeAcceptance.pickerTitle(takeID: takeID, context: context), expected: takeID, in: sheet)
-        try await driver.wait("previously reviewed actual take loaded") { driver.state("take.use", in: sheet) == true }
-        if whole { try await driver.click("take.use", in: sheet) }
+        try await driver.wait("previously reviewed actual take loaded", seconds: 30) { driver.state("take.use", in: sheet) == true }
+        if whole { try await press("take.use", in: sheet, driver: driver) }
         else {
             try await ProductionNativeDisclosureAcceptance.toggle("take.range.open", content: "take.range.start", expanded: true, driver: driver, in: sheet)
             // A saved range is listed below the review draft in its own closed section, once the saved list has loaded.
