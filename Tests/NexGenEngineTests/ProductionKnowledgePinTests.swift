@@ -13,42 +13,37 @@ struct ProductionKnowledgePinTests {
         return url
     }
 
-    @Test("a project without a pin runs on the legacy 3.1.1 catalog")
-    func unpinnedProjectIsLegacy() throws {
+    @Test("a project without a pin is refused, never served with another version")
+    func unpinnedProjectIsRefused() throws {
         let dataRoot = try temporaryDataRoot()
+        let missing = ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)
 
         #expect(try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot) == nil)
-        #expect(try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) == .v3_1_1)
-        #expect(!ProductionKnowledgeRevisionV1.v3_1_1.appliesEconomyDoctrine)
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(dataRoot: dataRoot)
-        let legacy = try EngineProductionKnowledgeResourcesV1.loadCatalog()
-        #expect(catalog.libraries.map(\.id.rawValue) == legacy.libraries.map(\.id.rawValue))
-        #expect(catalog.libraries.map(\.version.rawValue) == legacy.libraries.map(\.version.rawValue))
+        #expect(throws: missing) { try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
+        #expect(throws: missing) { try EngineProductionKnowledgeResourcesV1.loadCatalog(dataRoot: dataRoot) }
+        #expect(throws: missing) { try EngineProductionKnowledgeResourcesV1.loadArchive(dataRoot: dataRoot) }
         #expect(!FileManager.default.fileExists(
             atPath: ProductionKnowledgePinStoreV1.url(dataRoot: dataRoot).path
         ))
     }
 
-    @Test("a new project pins 3.6.0 and an existing pin is never overwritten")
+    @Test("a new project pins 3.6.0 and an existing pin is never rewritten")
     func pinNewProject() throws {
         let fresh = try temporaryDataRoot()
         let pin = try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: fresh)
         #expect(pin.revision == .v3_6_0)
         #expect(pin.sourceCommit == "46a02f2038df1944ff58ff435fb406010f76b3e8")
         #expect(try ProductionKnowledgePinStoreV1.revision(dataRoot: fresh) == .v3_6_0)
-        #expect(ProductionKnowledgeRevisionV1.v3_6_0.appliesEconomyDoctrine)
-        let stored = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: ProductionKnowledgePinStoreV1.url(dataRoot: fresh))
-        ) as? [String: Any]
-        #expect(stored?["schema"] as? String == "production-knowledge-pin/v1")
-        #expect(stored?["revision"] as? String == "3.6.0")
+        let url = ProductionKnowledgePinStoreV1.url(dataRoot: fresh)
+        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        #expect(object["schema"] as? String == "production-knowledge-pin/v1")
+        #expect(object["revision"] as? String == "3.6.0")
 
-        let older = try temporaryDataRoot()
-        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: older, revision: .v3_1_1)
-        let before = try Data(contentsOf: ProductionKnowledgePinStoreV1.url(dataRoot: older))
-        let kept = try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: older)
-        #expect(kept.revision == .v3_1_1)
-        #expect(try Data(contentsOf: ProductionKnowledgePinStoreV1.url(dataRoot: older)) == before)
+        let otherBytes = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        try #require(try otherBytes != Data(contentsOf: url))
+        try otherBytes.write(to: url)
+        #expect(try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: fresh) == pin)
+        #expect(try Data(contentsOf: url) == otherBytes)
     }
 
     @Test("an unknown revision or a pin that disagrees with the bundled knowledge is rejected")
@@ -71,16 +66,16 @@ struct ProductionKnowledgePinTests {
         }
     }
 
-    @Test("the 3.6.0 catalog replaces every source library and keeps profiles and NGV libraries")
+    @Test("the 3.6.0 catalog adds every source library to the profiles and NGV libraries")
     func revisionCatalog() throws {
-        let legacy = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let base = try EngineProductionKnowledgeResourcesV1.loadBaseCatalog()
         let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_6_0)
         let prefix = EngineProductionKnowledgeResourcesV1.sourceLibraryPrefix
 
-        #expect(catalog.profiles.map(\.id.rawValue) == legacy.profiles.map(\.id.rawValue))
+        #expect(catalog.profiles.map(\.id.rawValue) == base.profiles.map(\.id.rawValue))
         #expect(
             catalog.libraries.filter { !$0.id.rawValue.hasPrefix(prefix) }.map(\.id.rawValue)
-                == legacy.libraries.filter { !$0.id.rawValue.hasPrefix(prefix) }.map(\.id.rawValue)
+                == base.libraries.map(\.id.rawValue)
         )
         let source = catalog.libraries.filter { $0.id.rawValue.hasPrefix(prefix) }
         #expect(source.count == 21)
@@ -92,7 +87,7 @@ struct ProductionKnowledgePinTests {
         #expect(catalog.library(id: "film-production-blueprints")?.entries.count == 42)
         #expect(catalog.library(id: "film-production-agent-models") != nil)
         #expect(catalog.library(id: "film-production-readme") == nil)
-        #expect(legacy.library(id: "film-production-agent-models") == nil)
+        #expect(!base.libraries.contains { $0.id.rawValue.hasPrefix(prefix) })
     }
 
     @Test("every registered consumer validates against the 3.6.0 catalog")

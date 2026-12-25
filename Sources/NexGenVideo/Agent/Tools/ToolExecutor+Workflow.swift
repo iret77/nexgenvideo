@@ -1464,12 +1464,8 @@ extension ToolExecutor {
         }
         try PipelineRenderReviewWriter.requireCurrent(review, root)
         let approved = try ProductionCompiledPromptStore.load(ref, dataRoot: root)
-        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-        guard let timing = projection.timing(for: shot.id) else { throw ToolError("The final shot has no canonical timing.") }
         let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: approved.modelID,
-            modality: .video, aspectRatio: shot.generationRequirement?.aspectRatio ?? "",
-            durationSeconds: projection.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks),
-            editor: editor, shotId: shot.id,
+            modality: .video, editor: editor, shotId: shot.id,
             shot: PipelineProductionPromptCompiler.shotProjection(shotID: shot.id, dataRoot: root),
             modelCatalog: editor.generationBatchCoordinator.modelCatalog)
         guard compiled.text == approved.text, compiled.binding == approved.binding else {
@@ -1786,9 +1782,9 @@ extension ToolExecutor {
                 observed: observed,
                 note: note)
         }
-        // From knowledge 3.6.0 a failed recipe Verify check is flagged off-recipe for the director
+        // A failed recipe Verify check is flagged off-recipe for the director
         // (keep as a logged deviation or ask for a new render); it never drives the automatic re-render.
-        if style != nil, try ProductionKnowledgePinStoreV1.revision(dataRoot: root) != .legacy {
+        if style != nil {
             let offRecipe = styleCriteria.map(\.auditKey).filter { checks[$0]?.status == .blocking }.sorted()
             guard offRecipe.isEmpty else {
                 throw ToolError("A failed recipe Verify check is flagged off-recipe for the director, never an automatic re-render. Record "
@@ -1860,9 +1856,7 @@ extension ToolExecutor {
                 for criterion in style.criteria where criterion.scope == .frame && criterion.evidenceKind == .image {
                     expected[criterion.auditKey] = criterion.expected
                 }
-                if try ProductionKnowledgePinStoreV1.revision(dataRoot: root) != .legacy {
-                    body["style_deviation_policy"] = "A failed style.* recipe check is off-recipe: record it as minor with the observed deviation, never blocking. The director keeps it as a logged deviation or asks for a new render."
-                }
+                body["style_deviation_policy"] = "A failed style.* recipe check is off-recipe: record it as minor with the observed deviation, never blocking. The director keeps it as a logged deviation or asks for a new render."
             }
             body["current_expected"] = expected
             body["current_expected_available"] = true

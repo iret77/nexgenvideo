@@ -70,10 +70,8 @@ struct TimelineStyleReviewView: View {
             .reviewAcceptanceProbe("style.begin", state: !busy)
             .disabled(busy)
             if let snapshot, snapshot.home == editor.workingRoot {
-                if snapshot.logsDeviations {
-                    Text("A failed check is off-recipe. You decide: keep it as a deliberate deviation (logged with your reason) or replace the media.")
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                }
+                Text("A failed check is off-recipe. You decide: keep it as a deliberate deviation (logged with your reason) or replace the media.")
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
                 ForEach(snapshot.style.criteria, id: \.auditKey) { criterion in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                         Text(criterion.expected).fontWeight(AppTheme.FontWeight.semibold)

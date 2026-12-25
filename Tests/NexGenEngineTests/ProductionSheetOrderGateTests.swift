@@ -6,17 +6,16 @@ import Testing
 struct ProductionSheetOrderGateTests {
     private let framing = StoryboardTimingV1.FramingIntent(scale: "medium", composition: "center", cameraView: "front")
 
-    @Test func aOneShotMultiViewSheetIsRefusedOn360() throws {
+    @Test func aOneShotMultiViewSheetIsRefused() throws {
         let bible = try fixtureBible(annaSheets: ["front": "bible/anna-front.png", "side": "bible/anna-side.png"])
         let draft = shotPlanning([("shot-1", ["Anna at the window"]), ("shot-2", ["The empty yard"])])
         let appearances = ProductionSheetOrderGateV1.appearances(bible: bible,
             subjectsByShot: ProductionSheetOrderGateV1.subjects(in: draft))
         #expect(appearances["anna"] == ["shot-1"])
-        #expect(ProductionSheetOrderGateV1.violations(bible: bible, previous: nil, appearances: appearances, revision: .v3_6_0)
+        #expect(ProductionSheetOrderGateV1.violations(bible: bible, previous: nil, appearances: appearances)
             == [ProductionSheetOrderViolationV1(entityID: "anna", views: ["front", "side"], shotIDs: ["shot-1"])])
         #expect(throws: GateBlocked.self) {
-            try ProductionSheetOrderGateV1.requireRecurringSheets(bible: bible, previous: nil, appearances: appearances,
-                                                                  revision: .v3_6_0)
+            try ProductionSheetOrderGateV1.requireRecurringSheets(bible: bible, previous: nil, appearances: appearances)
         }
     }
 
@@ -26,29 +25,17 @@ struct ProductionSheetOrderGateTests {
         let appearances = ProductionSheetOrderGateV1.appearances(bible: bible,
             subjectsByShot: ProductionSheetOrderGateV1.subjects(in: draft))
         #expect(appearances["anna"] == ["shot-1", "shot-2"])
-        try ProductionSheetOrderGateV1.requireRecurringSheets(bible: bible, previous: nil, appearances: appearances,
-                                                              revision: .v3_6_0)
-    }
-
-    @Test func legacyProjectOrdersSheetsForEveryElement() throws {
-        let bible = try fixtureBible(annaSheets: ["front": "bible/anna-front.png", "side": "bible/anna-side.png"])
-        #expect(ProductionSheetOrderGateV1.violations(bible: bible, previous: nil, appearances: ["anna": []],
-                                                      revision: .v3_1_1).isEmpty)
-        try ProductionSheetOrderGateV1.requireRecurringSheets(bible: bible, previous: nil, appearances: ["anna": []],
-                                                              revision: .v3_1_1)
+        try ProductionSheetOrderGateV1.requireRecurringSheets(bible: bible, previous: nil, appearances: appearances)
     }
 
     @Test func singleViewsAndUnchangedSheetsStayOpen() throws {
         let single = try fixtureBible(annaSheets: ["front": "bible/anna-front.png"])
-        #expect(ProductionSheetOrderGateV1.violations(bible: single, previous: nil, appearances: ["anna": []],
-                                                      revision: .v3_6_0).isEmpty)
+        #expect(ProductionSheetOrderGateV1.violations(bible: single, previous: nil, appearances: ["anna": []]).isEmpty)
         let sheet = try fixtureBible(annaSheets: ["front": "bible/anna-front.png", "side": "bible/anna-side.png"])
-        #expect(ProductionSheetOrderGateV1.violations(bible: sheet, previous: sheet, appearances: ["anna": []],
-                                                      revision: .v3_6_0).isEmpty)
+        #expect(ProductionSheetOrderGateV1.violations(bible: sheet, previous: sheet, appearances: ["anna": []]).isEmpty)
         let grown = try fixtureBible(annaSheets: ["front": "bible/anna-front.png", "side": "bible/anna-side.png",
                                                   "back": "bible/anna-back.png"])
-        #expect(ProductionSheetOrderGateV1.violations(bible: grown, previous: sheet, appearances: ["anna": []],
-                                                      revision: .v3_6_0).map(\.entityID) == ["anna"])
+        #expect(ProductionSheetOrderGateV1.violations(bible: grown, previous: sheet, appearances: ["anna": []]).map(\.entityID) == ["anna"])
     }
 
     @Test func subjectsNameElementsByWholeWordRuns() throws {
@@ -76,8 +63,7 @@ struct ProductionSheetOrderGateTests {
         let shared = ProductionSheetOrderGateV1.appearances(bible: bible,
             subjectsByShot: ProductionSheetOrderGateV1.subjects(in: draft), variants: [variant])
         #expect(shared["shape_blue"] == ["shot-1", "shot-2"])
-        try ProductionSheetOrderGateV1.requireRecurringSheets(bible: bible, previous: nil, appearances: shared,
-                                                              revision: .v3_6_0)
+        try ProductionSheetOrderGateV1.requireRecurringSheets(bible: bible, previous: nil, appearances: shared)
     }
 
     private func fixtureBible(annaSheets: [String: String]) throws -> Bible {

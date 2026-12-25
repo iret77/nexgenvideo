@@ -9,7 +9,7 @@ struct ProductionKnowledgeLoadingMapTests {
     private let genreEntry = "genre-baselines-c1ea9b0b61cc", musicFilm = "genre-baselines-2e86fb41eb39"
 
     private func archive() throws -> ProductionKnowledgeArchiveV1 {
-        try #require(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0))
+        try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
     }
 
     private func brief(tone: [ToneTag] = [], toneOther: String? = nil, styles: [String] = []) throws -> Brief {
@@ -83,12 +83,10 @@ struct ProductionKnowledgeLoadingMapTests {
         #expect(!prompt.contains("(\(modelProfiles), sha256 "))
     }
 
-    @Test("phase rules exist only for 3.6.0 and cover the phases no other runtime text covers")
-    func phaseRulesAreRevisionScoped() throws {
+    @Test("phase rules cover the phases no other runtime text covers")
+    func phaseRulesCoverTheirPhases() throws {
         let phases = ["init", "brief", "production_design", "storyboard", "bible", "shotlist", "frames", "render"]
         for phase in phases {
-            #expect(ProductionKnowledgePhaseRulesV1.rules(revision: .v3_1_1, knowledgePhase: phase).isEmpty)
-            #expect(ProductionKnowledgePhaseRulesV1.prompt(revision: .v3_1_1, knowledgePhase: phase) == nil)
             #expect(!ProductionKnowledgePhaseRulesV1.rules(revision: .v3_6_0, knowledgePhase: phase).isEmpty, "\(phase)")
         }
         let render = try #require(ProductionKnowledgePhaseRulesV1.prompt(revision: .v3_6_0, knowledgePhase: "render"))

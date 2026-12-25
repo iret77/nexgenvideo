@@ -445,14 +445,8 @@ struct FixtureFictionPackTests {
         PackCatalog.register(FixtureFictionPack())
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        func project(_ name: String, pinned: Bool) throws -> URL {
-            let dataRoot = try ProjectScaffold.initProject(home: root.appendingPathComponent(name), name: name,
-                extraDirs: ["extensions", "import"])
-            if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot) }
-            return dataRoot
-        }
-        let current = try project("current", pinned: true)
-        let legacy = try project("legacy", pinned: false)
+        let current = try ProjectScaffold.initProject(home: root.appendingPathComponent("current"), name: "current",
+            extraDirs: ["extensions", "import"])
         func context(_ dataRoot: URL, _ phase: String) throws -> String {
             try PipelineProductionKnowledgeContext.append(to: "", dataRoot: dataRoot, phase: phase,
                 packName: "fixture-fiction", videoModel: nil)
@@ -467,9 +461,6 @@ struct FixtureFictionPackTests {
             #expect(!start.contains("(genre-baselines-c1ea9b0b61cc, sha256 "), "\(phase)")
             #expect(!start.contains("Follow this selected core production knowledge"), "\(phase)")
         }
-        let legacyStart = try context(legacy, "project_init")
-        #expect(legacyStart.contains("Follow this selected core production knowledge"))
-        #expect(!legacyStart.contains("New-project loading map"))
 
         for (phase, rule) in [("scene_plan", "there is no fixed shot-length range"),
                               ("production_design", "Reuse one lighting fragment across the film"),
@@ -480,8 +471,10 @@ struct FixtureFictionPackTests {
             let pinned = try context(current, phase)
             #expect(pinned.contains("# Production knowledge 3.6.0 rules for this phase"), "\(phase)")
             #expect(pinned.contains(rule), "\(phase)")
-            let unpinned = try context(legacy, phase)
-            #expect(!unpinned.contains("Production knowledge 3.6.0"), "\(phase)")
+        }
+        try FileManager.default.removeItem(at: current.appendingPathComponent(ProductionKnowledgePinV1.filename))
+        for phase in ["project_init", "render"] {
+            #expect(throws: (any Error).self, "\(phase)") { try context(current, phase) }
         }
     }
 

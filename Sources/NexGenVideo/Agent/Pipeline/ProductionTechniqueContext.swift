@@ -4,9 +4,8 @@ import NexGenEngine
 /// The internal recommendation and the session constant read on resume.
 enum ProductionTechniqueContext {
     static func prompt(dataRoot: URL, phase: String) throws -> String? {
+        guard !["project_init", "analysis"].contains(phase) else { return nil }
         let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
-        guard ProductionTechniqueStateV1.offersMenu(revision),
-              !["project_init", "analysis"].contains(phase) else { return nil }
         guard let state = try ProductionTechniqueStoreV1.load(dataRoot: dataRoot), let current = state.current else {
             if ["brief", "production_design"].contains(phase) {
                 return "Prompting technique is internal. Wait for approved Brief and Production Design. Never ask the user to choose or test one."
@@ -18,7 +17,7 @@ enum ProductionTechniqueContext {
         }
         let technique = current.technique
         let standing = current.status == .assumed ? "ASSUMED by the app" : "confirmed by the director"
-        let reading = try reads(technique, dataRoot: dataRoot, revision: state.knowledgeRevision)
+        let reading = try reads(technique, dataRoot: dataRoot)
         return """
         # Prompting technique (session constant, production bible B1)
         Technique \(technique.rawValue), \(technique.title): \(standing). Knowledge \(state.knowledgeRevision.rawValue), decision \(current.sequence).
@@ -28,11 +27,8 @@ enum ProductionTechniqueContext {
     }
 
     /// The technique's exact reads from the pinned retrieval archive; technique C reads one medium row.
-    private static func reads(_ technique: ProductionTechniqueV1, dataRoot: URL,
-                              revision: ProductionKnowledgeRevisionV1) throws -> String {
-        guard let archive = try EngineProductionKnowledgeResourcesV1.loadArchive(dataRoot: dataRoot) else {
-            throw ProductionKnowledgeErrorV1.missingResource("archives/\(revision.rawValue)")
-        }
+    private static func reads(_ technique: ProductionTechniqueV1, dataRoot: URL) throws -> String {
+        let archive = try EngineProductionKnowledgeResourcesV1.loadArchive(dataRoot: dataRoot)
         let call = "get_production_knowledge operation=read_plan plan=technique technique=\(technique.rawValue)"
         if archive.technique(technique.rawValue)?.mediumSelection != nil {
             return "Read it with \(call) and the mediumID of the one medium row the look uses (find it with search); never a second medium."

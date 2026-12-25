@@ -89,7 +89,7 @@ struct MusicvideoPackTests {
         let registration = try #require(
             reg.engine.productionKnowledgeConsumers.first
         )
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let assembler = ProductionKnowledgeContextAssemblerV1(
             catalog: catalog,
             predicates: try ProductionMachinePredicateRegistryV1.standard()

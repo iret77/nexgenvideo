@@ -8,7 +8,7 @@ import Testing
 @Suite("Production knowledge 3.6.0 cold fixtures")
 struct ProductionKnowledgeColdTestTests {
     private func archive() throws -> ProductionKnowledgeArchiveV1 {
-        try #require(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0))
+        try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
     }
 
     private func suite() throws -> ProductionKnowledgeColdTestV1.Suite {

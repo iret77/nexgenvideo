@@ -32,7 +32,6 @@ struct GenerationRenderSlateTests {
     ) async throws -> (GenerationPackageV1.Payload, BackendGenerationParams) {
         let editor = EditorViewModel()
         let (_, imagePackage) = try await GenerationPackageFixture.prepare(editor: editor)
-        #expect(imagePackage.payload.renderSlate == nil)
         var bindingJSON = try #require(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(imagePackage.payload.binding)) as? [String: Any]
         )
@@ -74,16 +73,15 @@ struct GenerationRenderSlateTests {
         return (payload, params)
     }
 
-    @Test func legacyPackagesCarryNoSlateAndKeepTheirBytes() async throws {
+    @Test func anImagePackageWithoutAProductionCarriesItsStillSlate() async throws {
         let editor = EditorViewModel()
         let (_, package) = try await GenerationPackageFixture.prepare(editor: editor)
-        #expect(try GenerationPackageV1.knowledgeRevision(home: nil) == .v3_1_1)
-        #expect(package.payload.renderSlate == nil)
-        let json = try #require(
-            JSONSerialization.jsonObject(with: GenerationPackageV1.canonicalData(package)) as? [String: Any]
-        )
-        let payload = try #require(json["payload"] as? [String: Any])
-        #expect(payload["renderSlate"] == nil)
+        let slate = try #require(package.payload.renderSlate)
+        #expect(slate.medium == .still)
+        #expect(slate.renderID == nil)
+        #expect(slate.lint == nil)
+        let bytes = try GenerationPackageV1.canonicalData(package)
+        #expect(try JSONDecoder().decode(GenerationPackageV1.self, from: bytes) == package)
     }
 
     @Test func aSlatedPackageRecountsItsLintRowFromTheStoredPrompt() async throws {
@@ -190,6 +188,27 @@ struct GenerationRenderSlateTests {
         #expect(escalated.lint?.fails == [])
         #expect(escalated.lint?.row.contains(
             "negations 1/1 (music-bleed escalation: the music exclusion stated 2×, counted once)") == true)
+    }
+
+    @Test func aProjectWithoutItsKnowledgePinGetsNoPackageAndRunsNoReviewedOne() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("pin-package-\(UUID().uuidString).ngv")
+        defer {
+            if let key = ProjectIdentity.existingKey(for: home) { ProjectWorkingCopy.discard(key: key) }
+            try? FileManager.default.removeItem(at: home)
+        }
+        try Fixtures.prepareProjectPackage(at: home)
+        _ = try ProjectScaffold.initProject(home: home, name: "pin-package")
+        let editor = EditorViewModel()
+        editor.projectURL = home
+        let (generation, package) = try await GenerationPackageFixture.prepare(editor: editor)
+        let root = try #require(DataRootResolver.dataRoot(of: try #require(editor.workingRoot)))
+        try FileManager.default.removeItem(at: root.appendingPathComponent(ProductionKnowledgePinV1.filename))
+        let missing = ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)
+        await #expect(throws: missing) { try await package.requireCurrentContext(editor: editor) }
+        await #expect(throws: missing) {
+            _ = try await GenerationController.prepareReviewPackage(generation, editor: editor,
+                quoteLoader: { _, _ in GenerationPackageFixture.money() })
+        }
     }
 
     /// SKILL rule 14: a planned shot's prompt written while the treatment is unapproved opens its
