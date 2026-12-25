@@ -86,21 +86,25 @@ enum ProjectWorkingCopy {
     }
 
     /// A production without a format pack that was started after the last save exists only in the Recovery copy.
-    /// The saved project may still name a format pack that was removed before the start.
+    /// The saved project may still name a format pack that was removed before the start. The copy is marked as
+    /// changed before the contract is declared, so an interrupted start may leave neither contract nor pipeline.
     static func holdsUnsavedProductionStart(_ existing: URL, packageURL: URL, key: String) -> Bool {
+        let declared = ProjectPluginSettings.productionContractResolution(projectURL: existing)
         guard ProjectIdentity.existingKey(for: packageURL) == key, ProjectIdentity.existingKey(for: existing) == key,
               ProjectPluginSettings.bindingResolution(projectURL: existing) == .absent,
               ProjectPluginSettings.productionContractResolution(projectURL: packageURL) == .absent,
-              ProjectPluginSettings.productionContractResolution(projectURL: existing) == .bound(.current),
+              declared == .absent || declared == .bound(.current),
               DataRootResolver.dataRoot(of: packageURL) == nil else { return false }
         do {
             guard let dataRoot = DataRootResolver.dataRoot(of: existing) else {
-                // The contract is declared just before its pipeline appears; a crash in between leaves an empty folder.
+                // The pipeline appears last; a crash before that leaves at most an empty folder.
                 let pipeline = existing.appendingPathComponent(pipelineDir, isDirectory: true)
                 return try !FileManager.default.fileExists(atPath: pipeline.path)
                     || FileManager.default.contentsOfDirectory(at: pipeline, includingPropertiesForKeys: nil,
                                                                options: .skipsHiddenFiles).isEmpty
             }
+            guard declared == .bound(.current) else { return false }
+            _ = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile)
             try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: dataRoot, workflow: .core(.current))
             return try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot) != nil
         } catch { return false }

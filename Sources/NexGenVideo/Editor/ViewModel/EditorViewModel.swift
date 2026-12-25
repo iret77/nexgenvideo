@@ -526,11 +526,13 @@ final class EditorViewModel {
     /// A production started after the last save is declared only by the Recovery copy, which its open verified.
     private func adoptRecoveredProductionStart() {
         guard recoveredUnsavedWork, declaredProductionContract == nil,
-              case .bound(let contract) = ProjectPluginSettings.productionContractResolution(projectURL: workingCopyHome) else { return }
+              ProjectPluginSettings.bindingResolution(projectURL: workingCopyHome) == .absent else { return }
         activePluginName = nil
         declaredPluginName = nil
         declaredPluginBinding = nil
-        declaredProductionContract = contract
+        if case .bound(let contract) = ProjectPluginSettings.productionContractResolution(projectURL: workingCopyHome) {
+            declaredProductionContract = contract
+        }
     }
 
     /// True when the project DECLARES a pack that the runtime can't actually see in this session — the
@@ -937,7 +939,11 @@ final class EditorViewModel {
                                 mode: productionContract == .current ? .generic : .beat, extraDirs: extraDirs)
                             // A new pipeline pins the current production knowledge; an existing one keeps its pin.
                             try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: created)
-                        } catch ProjectScaffold.ScaffoldError.alreadyAProject {}
+                        } catch ProjectScaffold.ScaffoldError.alreadyAProject {
+                            guard DataRootResolver.dataRoot(of: stagingHome) != nil else {
+                                throw GateBlocked("This project already has production files, but its project file can't be read. Nothing was changed.")
+                            }
+                        }
                         try Task.checkCancellation()
                         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: staging,
                             expectedPack: declaration.binding, expectedProductionContract: productionContract) else {

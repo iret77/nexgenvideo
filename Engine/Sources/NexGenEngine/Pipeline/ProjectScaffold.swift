@@ -37,7 +37,7 @@ public enum ProjectScaffold {
 
     /// Create a fresh project below `home` and return its data root
     /// (`home/pipeline`). `extraDirs` are the active pack's subdirs. Fails if
-    /// `home` already holds a project. Port of `layout.py::init_project`.
+    /// `home` already holds a project or its files. Port of `layout.py::init_project`.
     @discardableResult
     public static func initProject(
         home: URL, name: String, mode: Mode = .beat, budgetEur: Double = 50.0,
@@ -45,11 +45,15 @@ public enum ProjectScaffold {
     ) throws -> URL {
         let home = home.standardizedFileURL
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        if DataRootResolver.dataRoot(of: home) != nil {
+        let dataRoot = home.appendingPathComponent(DataRootResolver.pipelineDirname)
+        // An unreadable project.yaml is still a project; its files are never overwritten.
+        let holdsProjectFiles = [PipelineLayout.projectFile, PipelineLayout.gatesFile].contains {
+            FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path)
+        }
+        if holdsProjectFiles || DataRootResolver.dataRoot(of: home) != nil {
             throw ScaffoldError.alreadyAProject(home)
         }
 
-        let dataRoot = home.appendingPathComponent(DataRootResolver.pipelineDirname)
         try makeDirs(dataRoot, PipelineLayout.coreSubdirs + extraDirs)
 
         let store = YAMLArtifactStore(dataRoot: dataRoot)

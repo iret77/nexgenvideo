@@ -263,6 +263,51 @@ struct ProductionWorkflowInitializationTests {
         #expect(editor.declaredProductionContract == .current)
     }
 
+    @Test @MainActor func crashBeforeTheContractAfterRemovingTheSavedFormatPackIsRecovered() throws {
+        let home = try plainPackage()
+        let key = try ProjectIdentity.key(for: home)
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: home) }
+        try CurrentMusicvideoFixture.load()
+        try ProjectPluginSettings.setActivePlugin(CurrentMusicvideoFixture.binding, projectURL: home)
+        let crashed = startupEditor()
+        crashed.projectURL = home
+        crashed.setActivePlugin(nil)
+        try ProjectWorkingCopy.markDirty(key: key)
+
+        let editor = startupEditor()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy() }
+        #expect(editor.recoveredUnsavedWork && editor.canChangeFormat)
+        #expect(editor.declaredPluginName == nil && editor.declaredPluginBinding == nil)
+    }
+
+    @Test @MainActor func startNeverOverwritesProductionFilesWhoseProjectFileIsDamaged() async throws {
+        let home = try plainPackage()
+        let key = try ProjectIdentity.key(for: home)
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: home) }
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: home)
+        let editor = startupEditor()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy() }
+        editor.startProduction()
+        await editor.waitForProductionStartup()
+        let working = try #require(editor.workingRoot)
+        let gates = working.appendingPathComponent("pipeline/" + PipelineLayout.gatesFile)
+        let project = working.appendingPathComponent("pipeline/" + PipelineLayout.projectFile)
+        try Data("retained gates".utf8).write(to: gates)
+        try Data("damaged".utf8).write(to: project)
+
+        let reopened = startupEditor()
+        reopened.projectURL = home
+        defer { reopened.releaseWorkingCopy() }
+        #expect(reopened.recoveredUnsavedWork && !reopened.hasProductionPipeline)
+        reopened.startProduction()
+        await reopened.waitForProductionStartup()
+        #expect(reopened.mediaPanelToast != nil && !reopened.hasProductionPipeline)
+        #expect(try Data(contentsOf: gates) == Data("retained gates".utf8))
+        #expect(try Data(contentsOf: project) == Data("damaged".utf8))
+    }
+
     @Test @MainActor func recoveredProductionWithoutAReadableProjectFileIsRefused() async throws {
         let home = try plainPackage()
         let key = try ProjectIdentity.key(for: home)
