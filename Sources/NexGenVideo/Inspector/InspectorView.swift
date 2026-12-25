@@ -394,25 +394,30 @@ struct InspectorView: View {
 
     private func applyEntityEdit(_ entity: any BiblePanelEntity) {
         var changes: [String] = []
-        func diff(_ field: String, new: String, old: String, clearable: Bool) {
+        var shown: [AgentChoiceRecord.Selection] = []
+        func diff(_ field: String, label: String, new: String, old: String, clearable: Bool) {
             let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed != old.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             if trimmed.isEmpty {
                 // An emptied field is an explicit decision, not a no-op (names must stay non-empty).
-                if clearable { changes.append("clear \(field)") }
+                if clearable {
+                    changes.append("clear \(field)")
+                    shown.append(.init(label: label, values: [String(localized: "Cleared")]))
+                }
             } else {
                 changes.append("\(field) → \u{201C}\(trimmed)\u{201D}")
+                shown.append(.init(label: label, values: [trimmed]))
             }
         }
-        diff("name", new: entityEditName, old: entity.name, clearable: false)
-        diff("visual_prompt", new: entityEditPrompt, old: entity.visualPrompt, clearable: true)
+        diff("name", label: "Name", new: entityEditName, old: entity.name, clearable: false)
+        diff("visual_prompt", label: "Visual prompt", new: entityEditPrompt, old: entity.visualPrompt, clearable: true)
         guard !changes.isEmpty else { entityEditTarget = nil; return }
         let kind = entityKind(of: entity).rawValue
         let accepted = editor.agentService.send(controlTurn: AgentControlTurn(
             command: "Update the Bible \(kind) \u{201C}\(entity.id)\u{201D}: "
                 + changes.joined(separator: "; ")
                 + ". Apply it through the bible tooling (keep schema + sheets consistent) and confirm the diff.",
-            selections: [.init(label: "Object", values: [entity.name]), .init(label: "Changes", values: changes)]
+            selections: [.init(label: kind.capitalized, values: [entity.name])] + shown
         ))
         if accepted { entityEditTarget = nil }
         editor.agentPanelVisible = true

@@ -282,6 +282,8 @@ struct GenerationRetakeTests {
             return nil
         }.joined()
         #expect(text.contains("media frame") && text.contains(GenerationRetake.instruction))
+        // The user reads shot and frame, not the media or shot ID; this project has no Shot List to number the shot from.
+        #expect(sent.userPresentation?.choiceRecord?.summary == "Action: Regenerate · Shot: No longer in the Shot List · Frame: Start")
         #expect(editor.pendingPanelSeed == nil && editor.mediaAssets.count == 2 && editor.generationLog.spendEvents.isEmpty)
         // While the agent works, a second click is refused with a reason instead of being dropped.
         #expect(throws: ToolError.self) { try editor.startProductionRerun(asset: assets[1]) }
