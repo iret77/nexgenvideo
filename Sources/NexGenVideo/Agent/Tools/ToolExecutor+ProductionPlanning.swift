@@ -49,11 +49,24 @@ extension ToolExecutor {
         return try PipelineContinuityStore.plannedDeficits(scope, board: board, dataRoot: access.dataRoot).map(\.detail)
     }
 
+    /// Parses get_render_review_inputs' `steering`: the shots whose steering is renewed, each with its whole list.
+    static func reviewSteering(_ value: Any?) throws -> [String: [PromptSteeringV1]] {
+        guard let value else { return [:] }
+        guard let items = value as? [[String: Any]] else { throw ToolError("steering must be an array of {shot_id, axes} objects.") }
+        return try Dictionary(items.map { (try $0.requireString("shot_id"), try promptSteering($0["axes"])) }) { _, _ in
+            throw ToolError("steering: name each shot once.")
+        }
+    }
+
     func renderReviewInputsTool(_ editor: EditorViewModel, _ args: [String: Any],
                                 origin: ToolCallOrigin, toolUseID: String?) async throws -> ToolResult {
         guard let toolUseID else { throw ToolError("The review input request has no originating model tool identity.") }
         let evidence = try await editor.agentService.reviewModelEvidence(origin: origin, toolUseID: toolUseID, expectedTool: .getRenderReviewInputs, arguments: args)
-        let proposal = try await editor.renderReviewRun.prepare(editor: editor) {
+        let changes = try Self.reviewSteering(args["steering"])
+        let root = try resolveDataRoot(args, editor: editor)
+        let steering = try changes.isEmpty ? nil : RenderReviewSteering.load(dataRoot: root)
+            .renewed(changes, shots: ProductionPlanningLineageV2.projection(dataRoot: root).shots)
+        let proposal = try await editor.renderReviewRun.prepare(editor: editor, steering: steering) {
             try Task.checkCancellation()
             try editor.agentService.requireCurrentReviewEvidence(evidence)
         }

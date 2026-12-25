@@ -1109,10 +1109,12 @@ extension ShotProductionPlan {
         if projection.projects(.rescueCut), renderability != .green,
            let rescueCut = rescueCut?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rescueCut.isEmpty {
-            directives.append("Approved rescue-cut fallback: \(rescueCut)")
+            directives.append(Self.rescueCutDirective(rescueCut))
         }
         return directives
     }
+
+    public static func rescueCutDirective(_ rescueCut: String) -> String { "Approved rescue-cut fallback: \(rescueCut)" }
 }
 
 extension Shot {
