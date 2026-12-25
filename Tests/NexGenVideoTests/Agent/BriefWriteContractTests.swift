@@ -381,20 +381,36 @@ struct BriefWriteContractTests {
         #expect(ToolHarness.textOf(raw).contains("visual_medium_notes"))
     }
 
-    @Test("the engine's generic mode is no cut mode — project_mode is constrained, not free text")
-    func unknownProjectModeRejected() async throws {
+    @Test("a production without a format pack takes the generic mode, but no free text")
+    func coreProjectMode() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
         defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
-        args["project_mode"] = "generic"
+        args["project_mode"] = "sektion"
+        let typo = await h.runRaw("write_brief", args: args)
+        #expect(typo.isError)
+        #expect(ToolHarness.textOf(typo).contains("project_mode"))
 
-        let raw = await h.runRaw("write_brief", args: args)
-        #expect(raw.isError)
-        #expect(ToolHarness.textOf(raw).contains("project_mode"))
-        // …and a plain typo dies the same way.
-        var typo = validArgs(dataRoot: dataRoot)
-        typo["project_mode"] = "sektion"
-        #expect(await h.runRaw("write_brief", args: typo).isError)
+        args["project_mode"] = "generic"
+        _ = try await h.runOK("write_brief", args: args)
+        #expect(try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile).projectMode == "generic")
+    }
+
+    @Test("a music video needs a cut mode: the generic mode is refused and nothing is written")
+    func musicVideoRefusesGenericMode() async throws {
+        let context = try await CurrentMusicvideoFixture.makeScript(stopBeforeBrief: true)
+        defer {
+            context.document.close()
+            context.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: context.packageURL)
+        }
+        var args = validArgs(dataRoot: context.dataRoot)
+        args["project_mode"] = "generic"
+        let refused = await context.executor.execute(name: "write_brief", args: args)
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("project_mode"), "\(ToolHarness.textOf(refused))")
+        let brief = context.dataRoot.appendingPathComponent(PipelineLayout.briefFile)
+        #expect(!FileManager.default.fileExists(atPath: brief.path))
     }
 
     @Test("a server-owned field supplied by the agent is rejected as an unknown key")
