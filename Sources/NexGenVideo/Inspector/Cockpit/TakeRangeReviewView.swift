@@ -15,12 +15,17 @@ struct TakeRangeReviewView: View {
     @State private var observation = ""
     @State private var verdict = TakeReview.Verdict.conforms
     @State private var reviewID: String?
-    @State private var savedRanges: [ReviewedTakeRange.Stored] = []
-    @State private var productionWorkflow = false
-    @State private var selectedRangeID: String?
+    // One value: the rows of the closed saved section read most of it only once they are shown, and a part nobody read before would keep its first value there.
+    @State private var saved = Saved()
     @State private var includeAudio = false
     @State private var busy = false
     @State private var message: String?
+
+    private struct Saved {
+        var ranges: [ReviewedTakeRange.Stored] = []
+        var productionWorkflow = false
+        var selectedRangeID: String?
+    }
 
     private var range: ReviewedTakeRange.Range {
         .init(startFrame: firstFrame, endFrame: endFrame, fps: editor.timeline.fps)
@@ -93,12 +98,12 @@ struct TakeRangeReviewView: View {
                     }.buttonStyle(InlineActionButtonStyle(variant: .approval)).reviewAcceptanceProbe("take.range.save")
                         .disabled(busy || !validRange || !canWrite)
                 }
-                if reviewID != nil || !savedRanges.isEmpty {
+                if reviewID != nil || !saved.ranges.isEmpty {
                     Toggle("Include take audio", isOn: $includeAudio).disabled(busy)
                         .reviewAcceptanceProbe("take.range.audio", state: includeAudio)
                 }
                 if let reviewID {
-                    if productionWorkflow { useForShotButton(reviewID) }
+                    if saved.productionWorkflow { useForShotButton(reviewID) }
                     Button("Add reviewed range at playhead") {
                         let withAudio = includeAudio
                         busy = true
@@ -115,16 +120,16 @@ struct TakeRangeReviewView: View {
                 Button("Discard range review draft") { reset() }
                     .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("take.range.discard")
                     .disabled(busy)
-                if !savedRanges.isEmpty {
+                if !saved.ranges.isEmpty {
                     DisclosureSection("Saved reviewed ranges", probe: "take.range.saved.open") {
-                        ForEach(savedRanges) { stored in
+                        ForEach(saved.ranges) { stored in
                             VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                                 Text("Frames \(stored.review.range.startFrame)–\(stored.review.range.endFrame) at \(stored.review.range.fps) fps")
                                     .fontWeight(AppTheme.FontWeight.semibold)
                                 ForEach(stored.review.findings, id: \.pass) { finding in
                                     Text("\(finding.pass.label): \(finding.observation)")
                                 }
-                                if productionWorkflow { useForShotButton(stored.id) }
+                                if saved.productionWorkflow { useForShotButton(stored.id) }
                                 Button("Add this reviewed range at playhead") {
                                     let withAudio = includeAudio
                                     busy = true
@@ -160,7 +165,7 @@ struct TakeRangeReviewView: View {
 
     private func loadSaved() async {
         do {
-            savedRanges = try await ReviewedTakeRange.saved(takeID: snapshot.take.id, home: snapshot.home)
+            saved.ranges = try await ReviewedTakeRange.saved(takeID: snapshot.take.id, home: snapshot.home)
             guard editor.workingRoot == snapshot.home, let root = DataRootResolver.dataRoot(of: snapshot.home) else { return }
             let binding = editor.declaredPluginBinding
             let contract = editor.declaredProductionContract
@@ -172,25 +177,25 @@ struct TakeRangeReviewView: View {
                 return (production, selection?.selection.nativeRange?.id)
             }.value
             guard editor.workingRoot == snapshot.home else { return }
-            productionWorkflow = state.0; selectedRangeID = state.1
+            saved.productionWorkflow = state.0; saved.selectedRangeID = state.1
         } catch { message = error.localizedDescription }
     }
 
     private func useForShotButton(_ id: String) -> some View {
-        Button(selectedRangeID == id ? "Selected for shot" : "Use range for shot") {
+        Button(saved.selectedRangeID == id ? "Selected for shot" : "Use range for shot") {
             busy = true; message = nil
             Task {
                 defer { busy = false }
                 do {
                     try await PipelineProductionRenderWriter.selectRangeNative(reviewID: id, editor: editor)
-                    selectedRangeID = id
+                    saved.selectedRangeID = id
                     message = "Range selected for this shot. Rebuild the assembly to update the cut."
                 } catch { message = error.localizedDescription }
             }
         }
         .buttonStyle(InlineActionButtonStyle(variant: .approval))
-        .disabled(busy || !canWrite || selectedRangeID == id)
-        .reviewAcceptanceProbe("take.range.use.\(id)", state: !busy && canWrite && selectedRangeID != id)
+        .disabled(busy || !canWrite || saved.selectedRangeID == id)
+        .reviewAcceptanceProbe("take.range.use.\(id)", state: !busy && canWrite && saved.selectedRangeID != id)
     }
 
     private func playRange() {

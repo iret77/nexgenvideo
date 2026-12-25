@@ -199,12 +199,16 @@ private struct ProductionPerformanceAlignmentSheet: View {
                 guard let value = try await PipelineProductionPerformanceAlignment.capture(shotID: shotID, editor: editor) else {
                     throw GateBlocked("The performance phrase changed. Reload the current shot before reviewing its alignment.")
                 }
+                let item = AVPlayerItem(url: value.previewURL)
+                item.forwardPlaybackEndTime = value.binding.duration.cmTime
+                // The preview keeps the take's own pictures, so its first one is rarely a key frame. A player shown without a
+                // position then opens at the next key frame, up to a second into the phrase.
+                let prepared = AVPlayer(playerItem: item)
+                _ = await prepared.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
                 guard !Task.isCancelled, presented, editor.workingRoot == home else {
                     PipelineProductionPerformanceAlignment.discard(value); return
                 }
-                let item = AVPlayerItem(url: value.previewURL)
-                item.forwardPlaybackEndTime = value.binding.duration.cmTime
-                snapshot = value; player = AVPlayer(playerItem: item)
+                snapshot = value; player = prepared
             } catch { if presented && !Task.isCancelled { failure = error.localizedDescription } }
         }
     }
