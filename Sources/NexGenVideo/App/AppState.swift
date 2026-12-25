@@ -291,46 +291,6 @@ final class AppState {
         }
     }
 
-    func enrollActiveProjectInProduction(expectedEditor: EditorViewModel? = nil) {
-        guard let project = activeProject,
-              expectedEditor == nil || expectedEditor === project.editorViewModel else { return }
-        Task { @MainActor in
-            guard let projectURL = project.fileURL, let root = project.editorViewModel.workingRoot,
-                  let key = project.editorViewModel.openWorkingCopyKey, productionUpgradeIsIdle(project) else { return }
-            let editor = project.editorViewModel
-            let phaseRoot = DataRootResolver.dataRoot(of: root) ?? root
-            guard let lease = editor.pipelinePhaseRunCoordinator.beginMutation(projectRoot: phaseRoot,
-                label: "Production workflow upgrade") else { return }
-            var holdsLease = true
-            defer { if holdsLease { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: phaseRoot, id: lease) } }
-            do {
-                try project.checkpointForProductionUpgrade()
-                let intent = try ProductionWorkflowRecoveryMigration.preview(projectURL: projectURL, sourceRoot: root,
-                                                                             source: .core, target: .core)
-                guard let window = project.windowForSheet, window.isVisible else { return }
-                let alert = confirmationAlert(message: "Start a new production workflow", informative: intent.explanation,
-                                              action: "Start Production")
-                let response = await withCheckedContinuation { continuation in
-                    alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
-                }
-                guard response == .alertFirstButtonReturn, window.isVisible,
-                      project.windowControllers.contains(where: { $0.window === window }) else { return }
-                guard editor.workingRoot == root, editor.openWorkingCopyKey == key,
-                      project.fileURL == projectURL, productionUpgradeIsIdle(project, ownedMutation: lease, notifyUser: false),
-                      editor.pipelinePhaseRunCoordinator.holdsMutation(projectRoot: phaseRoot, id: lease) else {
-                    throw GateBlocked("The project changed while the production upgrade review was open. Review it again.")
-                }
-                try ProductionWorkflowRecoveryMigration.requireSourceCurrent(intent, root: root)
-                try ProjectPackMigration.migrateCoreWorkingCopy(projectURL: projectURL, workingCopyKey: key, intent: intent)
-                try editor.reloadProductionWorkflowDeclaration(ownedMutation: lease)
-                editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: phaseRoot, id: lease)
-                holdsLease = false
-                await editor.refreshEngineState()
-            } catch is CancellationError {
-            } catch { NSAlert(error: error).runModal() }
-        }
-    }
-
     struct ProductionUpgradeBlocker: Equatable {
         let message: String
         let informative: String

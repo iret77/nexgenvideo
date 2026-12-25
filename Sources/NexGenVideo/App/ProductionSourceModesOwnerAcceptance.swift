@@ -93,6 +93,7 @@ enum ProductionSourceModesOwnerAcceptance {
             throw GateBlocked("Choose Animated still on the actual unapproved technical Shot List.")
         }
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
+        try await ProductionTechnicalOwnerAcceptance.select(shot.id, driver: driver)
         try await driver.click("production.plan.edit." + shot.id, in: driver.window)
         let sheet = try await driver.sheet("production.technical.delivery")
         try await driver.picker("production.technical.delivery", title: "Animated still",
