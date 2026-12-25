@@ -192,7 +192,7 @@ def private_project_fixture(root):
     def write(path, value):
         path.parent.mkdir(parents=True, exist_ok=True);path.write_text(json.dumps(value))
     project = report / 'approved-project.ngv';data = project / 'pipeline';data.mkdir(parents=True)
-    write(project / 'ngv.json', {'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.3', 'activePluginProjectSchema': 'musicvideo/3.0.0'})
+    write(project / 'ngv.json', {'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.4', 'activePluginProjectSchema': 'musicvideo/3.0.0'})
     (data / 'project.yaml').write_text('project: Unit\n')
     (data / 'audio').mkdir();(data / 'audio/Song.wav').write_bytes(song.read_bytes())
     (data / 'audio/vocals.wav').write_bytes(b'vocals' * 50)

@@ -13,14 +13,14 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
         contractID == "musicvideo.pipeline.v2" || contractID == "core.production.v2"
     }
 
-    static let musicvideoV2Version = "0.7.3"
+    static let musicvideoV2Version = "0.7.4"
     /// Published before sketches required the approved Bible. Its projects open, and the host Bible gate still applies.
     static let supersededMusicvideoV2Version = "0.6.0"
     static let musicvideoV2Schema = "musicvideo/3.0.0"
     static let musicvideoV2Contract = "musicvideo.pipeline.v2"
     static let supersededMusicvideoV2EngineContract = 12
     /// Every Music Video version above the superseded one runs the current V2 workflow, which its manifest must declare.
-    static let currentMusicvideoV2EngineContract = 13
+    static let currentMusicvideoV2EngineContract = 14
 
     /// The engine contract a V2 Music Video version must declare in its manifest; nil for legacy versions.
     static func musicvideoV2EngineContract(version: String) -> Int? {

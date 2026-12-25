@@ -18,7 +18,7 @@ plugin library). The still-earlier Python plugin contract (`ngv-plugin.json` +
   **shared dynamic library** (`libNexGenEngine.dylib`, embedded in the app's
   `Contents/Frameworks`).
 - **Pack** (thin, e.g. `musicvideo`) — only domain specifics: genre/mood/tempo
-  patterns, music-specific checks, duration policy, the pack's phase docs. A Swift
+  patterns, duration policy, the pack's phase docs. A Swift
   type conforming to `Pack`, built as its own dynamic library that **links the
   shared `NexGenEngine`** — so host and pack share one copy of the `Pack`/
   `PackEntry` protocol metadata and casts across the bundle boundary are sound.
@@ -203,9 +203,8 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
 - **Activation** — exactly one active pack per project (or none = the generic
   workflow), persisted in `<project>/ngv.json` as `activePlugin`,
   `activePluginVersion`, and `activePluginProjectSchema`. The active pack's
-  `name` threads into the engine paths that consume it: `run_sanity` adds its checks,
-  `get_ui_contract` overlays its entries, `init_project` creates its extra dirs, and
-  the agent context line names it.
+  `name` threads into the engine paths that consume it: `get_ui_contract` overlays its
+  entries, `init_project` creates its extra dirs, and the agent context line names it.
 - **Opening a project gates on its exact binding.** Before the document is loaded,
   `AppState` reads all three binding fields and checks that exact version/schema is
   installed and live (`ProjectPackGate`).
@@ -254,8 +253,7 @@ public protocol Pack: Sendable {
 
 `register(_:)` folds the pack's contributions into the engine via `EngineRegistry`:
 
-- `registerSanityCheck(_ name:_ check:)` — domain checks (e.g. music tempo/pacing). Last-write-wins by name.
-- `registerDurationPolicy(_:)` — mode → duration band (music makes it BPM-aware); the engine's Shot/sanity logic stays format-neutral.
+- `registerDurationPolicy(_:)` — mode → duration band (music makes it BPM-aware); the engine's shot logic stays format-neutral.
 - `registerProductionProfile(_:)` — activate reusable core filmmaking guidance and checks through a
   generic metadata condition; packs must not copy the profile into their own phase prose.
 - `registerProjectDirs(_:)` — extra project-layout subdirs (music: `audio`, `lyrics`, `analysis`).
@@ -268,16 +266,13 @@ public protocol Pack: Sendable {
 Production profiles and their planned cross-pack composition are specified in
 [`PRODUCTION_PROFILES.md`](PRODUCTION_PROFILES.md). Provider/model capability claims never belong in
 a profile because they expire independently of the pack and engine contracts. Executable provider
-parameters remain authoritative in the host model catalog. A pack may ship a separately versioned,
-fail-closed resource of its own sanity rules per model family; musicvideo uses
-`MusicvideoPack/model-capabilities.json`. Model-dependent sanity checks take provider facts from the
-selected route's live-catalog capability snapshot; such a resource only adds pack rules per family,
-stands in while no route is selected, and gives an unknown family the generic checks. It aliases
-provider-specific IDs to the same family and never makes a model runnable by itself.
+parameters remain authoritative in the host model catalog. Sanity checks live in the engine
+(`ProductionPlanAuditV1`), never in a pack, and take provider facts from the selected route's
+live-catalog capability snapshot.
 
 ## Knowledge resources
 
-A pack's knowledge (pattern libraries, phase docs, capability data, badge) ships as `MusicvideoPlugin`
+A pack's knowledge (pattern libraries, phase docs, badge) ships as `MusicvideoPlugin`
 target resources under `Sources/MusicvideoPlugin/Resources/<Pack>Pack/`, assembled into
 the `.ngvpack`. `PackKnowledge` resolves them either from the SwiftPM-generated resource
 bundle (dev/test/CI) or from the installed `.ngvpack` this dylib was loaded out of —
@@ -292,7 +287,7 @@ One always-available MCP server, registered with the embedded claude (see
   (`import_media`, `add_clips`, `generate_video`/`generate_image`/…, `get_timeline`,
   `export_project`) **and** the production-pipeline tools backed by `NexGenEngine`
   (`get_project_state`, `list_phases`, `run_sanity`, `get_ui_contract`, `init_project`,
-  gates, ledger, render manifest, …). Pack-registered checks/contract entries surface
+  gates, ledger, render manifest, …). Pack-registered contract entries surface
   through these; the tool surface stays standard so packs are swappable.
 
 External Claude-Code plugins can still contribute their own MCP servers via a

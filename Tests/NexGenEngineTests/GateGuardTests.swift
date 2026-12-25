@@ -1522,42 +1522,6 @@ struct GateGuardTests {
         }
     }
 
-    @Test("sanity gate accepts only a current report without errors")
-    func sanityRequirement() throws {
-        let root = try tempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        _ = try SanityArtifactStore.save(
-            report: SanityReport(project: "demo"),
-            dataRoot: root
-        )
-        try MusicvideoGateChecks.requireCurrentSanity(dataRoot: root)
-
-        try Data("changed".utf8).write(
-            to: root.appendingPathComponent(PipelineLayout.briefFile)
-        )
-        #expect(throws: GateBlocked.self) {
-            try MusicvideoGateChecks.requireCurrentSanity(dataRoot: root)
-        }
-
-        _ = try SanityArtifactStore.save(
-            report: SanityReport(
-                project: "demo",
-                findings: [
-                    Finding(
-                        level: .error,
-                        code: "BLOCKING",
-                        message: "A blocking finding."
-                    ),
-                ]
-            ),
-            dataRoot: root
-        )
-        #expect(throws: GateBlocked.self) {
-            try MusicvideoGateChecks.requireCurrentSanity(dataRoot: root)
-        }
-    }
-
     @Test("storyboard gate binds every section to the measured analysis timeline")
     func storyboardRequirement() throws {
         let root = try tempRoot()

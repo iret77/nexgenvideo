@@ -340,6 +340,8 @@ struct AIEditTab: View {
         case .generateSFX:
             presentVideoAudio(kind: .sfx)
         case .rerun:
+            do { if try editor.startProductionRerun(asset: asset, clipId: clipId) { return } }
+            catch { rerunError = error.localizedDescription; return }
             let modelId = asset.generationInput?.model ?? ""
             if UpscaleModelConfig.allIds.contains(modelId) {
                 let replacement = replacementTarget()

@@ -364,6 +364,7 @@ enum AppTheme {
         static let pluginLauncherWidth: CGFloat = 320
         static let pluginLauncherMaxHeight: CGFloat = 360
         static let captionPreviewMaxHeight: CGFloat = 150
+        static let mediaStateMinHeight: CGFloat = 150
         static let captionPreviewMaxTextWidthRatio: CGFloat = 0.9
         static let toolImagePreviewMaxHeight: CGFloat = 220
         static let slipPreviewMaxDimension: CGFloat = 960

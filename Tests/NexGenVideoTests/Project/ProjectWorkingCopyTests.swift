@@ -1133,6 +1133,52 @@ struct ProjectWorkingCopyTests {
         #expect(try Data(contentsOf: outside) == Data("outside".utf8))
     }
 
+    @Test("a project from a newer app is refused before anything is written", arguments: [
+        ("pipeline/brief.yaml", "schema: brief/v9\n"),
+        ("pipeline/bible/bible.yaml", "schema: bible/v99\n"),
+        ("pipeline/storyboard/current.v2.yaml", "schema: storyboard/v3\n"),
+        ("pipeline/shotlist/v1.v6.yaml", "schema: shotlist/v6\n"),
+        ("ngv.json", #"{"productionContract":{"id":"core.production.v2","version":"2.1.0"}}"#),
+    ])
+    func newerProjectStaysUnchanged(path: String, contents: String) async throws {
+        let pkg = try tempPackage()
+        defer { try? FileManager.default.removeItem(at: pkg) }
+        try FileManager.default.removeItem(at: pkg.appendingPathComponent(ProjectPluginSettings.filename))
+        let file = pkg.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(contents.utf8).write(to: file)
+        let before = try packageFiles(pkg)
+
+        let error = await #expect(throws: ProjectWorkingCopy.PersistError.self) {
+            _ = try await VideoProject.load(from: pkg, agentService: AgentService(refreshBackendStatusOnInit: false))
+        }
+        #expect(error?.errorDescription == "This project can't be opened in this version of NexGenVideo.")
+        #expect(error?.recoverySuggestion?.contains("Update NexGenVideo") == true)
+        #expect(try packageFiles(pkg) == before)
+    }
+
+    @Test("a project in the current format is not taken for a newer one")
+    func currentProjectIsSupported() throws {
+        let pkg = try tempPackage()
+        defer { try? FileManager.default.removeItem(at: pkg) }
+        let pipeline = pkg.appendingPathComponent(DataRootResolver.pipelineDirname)
+        for (path, schema) in [("brief.yaml", "brief/v1"), (ProductionPlanProjectionV1.versionPath(1), "shotlist/v5"),
+                               (StoryboardV2.currentPath, "storyboard/v2")] {
+            let file = pipeline.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("schema: \(schema)\n".utf8).write(to: file)
+        }
+        try ProjectWorkingCopy.requireSupportedVersion(pkg)
+    }
+
+    private func packageFiles(_ package: URL) throws -> [String: Data] {
+        try FileManager.default.subpathsOfDirectory(atPath: package.path).reduce(into: [:]) { files, path in
+            let url = package.appendingPathComponent(path)
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return }
+            files[path] = try Data(contentsOf: url)
+        }
+    }
+
     // MARK: - Idle-data sweep
 
     /// Build a throwaway store; entries are added by `makeHome`.

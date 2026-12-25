@@ -662,7 +662,7 @@ enum WorkspaceUIAcceptance {
                   let library = frames["mediaPanel"], let inspector = frames["inspectorPanel"],
                   visibleProbe(identifier: "media.search-result.fixture-498", in: window, containedBy: library),
                   mediaToolbarIsContained(in: window, workspace: .media),
-                  probeText(identifier: "media.image.source", in: window) == "Imported image",
+                  probeText(identifier: "media.asset.chips", in: window) == "Size: 32 × 18\nOrigin: Imported",
                   probeText(identifier: "media.image.preview", in: window) == "fixture-498",
                   visibleProbe(identifier: "media.image.enlarge", in: window, containedBy: inspector, requiredState: true),
                   let preview = probeFrame(identifier: "media.image.preview", in: window),
@@ -1240,6 +1240,17 @@ enum WorkspaceUIAcceptance {
                 "facts": text("media.asset.facts") ?? "", "technical": text("media.asset.technical") ?? "missing"])
             fail(reason, scale: scale)
         }
+        func openPrompt() async {
+            guard await revealProbe("media.asset.prompt.expand", in: window) else { reject("prompt control is unreachable") }
+            guard text("media.asset.prompt.expand") == "collapsed", text("media.asset.prompt") == nil else {
+                reject("the submitted prompt was not initially closed")
+            }
+            if let reason = click(identifier: "media.asset.prompt.expand", in: window) { reject("open prompt: \(reason)") }
+            guard await waitUntil(timeout: .seconds(5), {
+                host.layoutSubtreeIfNeeded()
+                return text("media.asset.prompt") == "Synthetic historical provenance fixture"
+            }) else { reject("the submitted prompt differs from the saved source") }
+        }
         func openTechnicalDetails(for id: String) async {
             guard await waitUntil(timeout: .seconds(5), {
                 host.layoutSubtreeIfNeeded()
@@ -1291,43 +1302,49 @@ enum WorkspaceUIAcceptance {
                 "Billed cost": item.family == "generated" ? "0.25 EUR" : "0.50 EUR",
                 "Provider job": "native-job-\(asset.id)",
             ] : ["Source": "Imported media", "Generation route": "Not applicable"]
-            var facts = ["Type: Image"]
+            var facts = ["Type: Image", "File name: " + asset.userFacingFilename]
+            var chips: [String] = []
             if item.family != "offline" {
                 guard let bytes = savedBytes["media/\(item.id).png"], let bitmap = NSBitmapImageRep(data: bytes) else {
                     reject("missing saved source pixels for \(item.family)")
                 }
-                facts.append("Size in pixels: \(bitmap.pixelsWide) × \(bitmap.pixelsHigh)")
+                chips.append("Size: \(bitmap.pixelsWide) × \(bitmap.pixelsHigh)")
                 facts.append("File size: " + ByteCountFormatter.string(fromByteCount: Int64(bytes.count), countStyle: .file))
                 if let created = try? asset.url.resourceValues(forKeys: [.creationDateKey]).creationDate {
                     facts.append("Created: " + created.formatted(date: .abbreviated, time: .shortened))
                 }
             }
             if isGenerated {
-                facts.append("Model: native-image-fixture")
-                facts.append("Provider: " + (item.family == "generated" ? "fal.ai" : "Higgsfield"))
+                facts.append("Aspect ratio: 16:9")
+                chips += ["Model: Unknown model", "Origin: Origin unavailable"]
+            } else {
+                chips.append("Origin: Imported")
             }
-            let source = isGenerated ? "Generated image" : "Imported image"
-            expectedRows = [prefix + "identity": asset.libraryDisplayName, "media.image.source": source,
-                            "media.asset.facts": facts.joined(separator: "\n")]
+            expectedRows = [prefix + "identity": asset.libraryDisplayName, "media.asset.chips": chips.joined(separator: "\n")]
+            if item.family == "offline" { expectedRows["media.asset.state"] = "File not found" }
             guard await waitUntil(timeout: .seconds(5), {
                 host.layoutSubtreeIfNeeded()
                 return expectedRows.allSatisfy { text($0.key) == $0.value }
                     && (item.family == "offline" || (text("media.image.preview") == item.id
                         && text("preview.reference.image") == "media/\(item.id).png"
                         && probeState(identifier: "preview.reference.image", in: window) == true))
-                    && (!isGenerated || text("media.asset.prompt") == "Synthetic historical provenance fixture")
             }) else { reject("\(item.family) title, preview or source facts differ from the saved source") }
-            renderedFacts[item.family] = text("media.asset.facts")
+            guard text("media.asset.facts") == nil, expected.keys.allSatisfy({ text(prefix + "origin." + $0) == nil }) else {
+                reject("\(item.family) technical identifiers are visible before Technical details is opened")
+            }
+            if isGenerated { await openPrompt() }
             await openTechnicalDetails(for: item.id)
             expectedRows = Dictionary(uniqueKeysWithValues: expected.map { (prefix + "origin." + $0.key, $0.value) })
+            expectedRows["media.asset.facts"] = facts.joined(separator: "\n")
             guard await waitUntil(timeout: .seconds(5), {
                 host.layoutSubtreeIfNeeded()
                 return window.isKeyWindow && abs(host.bounds.width - 440) <= 1 && abs(host.bounds.height - 650) <= 1
                     && editor.selectedMediaAssetIds == [item.id] && editor.inspectedObject == .mediaAsset(item.id)
                     && text(prefix + "identity") == asset.libraryDisplayName
                     && probeState(identifier: prefix + "identity", in: window) == (item.family == "offline")
-                    && expected.allSatisfy { text(prefix + "origin." + $0.key) == $0.value }
+                    && expectedRows.allSatisfy { text($0.key) == $0.value }
             }) else { reject("\(item.family) identity or recorded origin did not render correctly") }
+            renderedFacts[item.family] = text("media.asset.facts")
             expectedOrigins[item.family] = expected
             renderedOrigins[item.family] = expected.keys.reduce(into: [String: String]()) { $0[$1] = text(prefix + "origin." + $1) ?? "" }
             if item.family == "imported" {
@@ -1342,9 +1359,10 @@ enum WorkspaceUIAcceptance {
             }
             if item.family == "offline" {
                 offlineActionsCorrect = probeState(identifier: prefix + "relink", in: window) == true
-                    && probeState(identifier: prefix + "reveal", in: window) == false
+                    && findProbe(in: host, identifier: prefix + "reveal") == nil
+                    && findProbe(in: host, identifier: "inspector.task.stage") == nil
                 guard offlineActionsCorrect else {
-                    reject("offline asset did not enable relink and disable file reveal")
+                    reject("offline asset did not offer relink alone")
                 }
             }
             let anchor = prefix + "origin." + (isGenerated ? "Model ID" : "Source")
@@ -3341,6 +3359,9 @@ extension WorkspaceUIAcceptance {
         try savePipelineAssetProof(.init(project: "Legacy locations", scope: "bible", entries: [reference: .init(
             path: reference, sha256: FileDigest.sha256(of: root.appendingPathComponent(reference)),
             providerPrompt: "Compiled location reference.", generationModel: "fixture-image", sourceMediaId: "location")]), dataRoot: root)
+        try ImageVerdictFixture.saveMatches(path: reference, subjects: ids.enumerated().flatMap { index, id in
+            views.map { ImageVerdictV1.Subject(kind: .location, entityID: id, name: names[index], view: $0) }
+        }, dataRoot: root)
         let document = try await VideoProject.load(from: home)
         defer { document.close() }
         document.makeWindowControllers()
