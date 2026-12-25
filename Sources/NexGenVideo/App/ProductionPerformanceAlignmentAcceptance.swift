@@ -95,18 +95,7 @@ enum ProductionPerformanceAlignmentAcceptance {
         guard preparedCancelPreservedReceipt else { throw failed("Closing a preview recorded alignment without confirmation.") }
         try await press("performance.alignment.open." + shotID, in: window, driver: driver)
         sheet = try await driver.sheet("performance.alignment.sheet")
-        try await driver.wait("actual simultaneous phrase player ready", seconds: 60) {
-            ProductionNativePlaybackAcceptance.player("performance.alignment.player", in: sheet)?.currentItem?.status == .readyToPlay
-        }
-        guard let player = ProductionNativePlaybackAcceptance.player("performance.alignment.player", in: sheet),
-              let item = player.currentItem, let asset = item.asset as? AVURLAsset,
-              player.rate == 0, player.currentTime().seconds < 0.01,
-              CMTimeCompare(item.forwardPlaybackEndTime, expected.duration.cmTime) == 0,
-              try await asset.loadTracks(withMediaType: .video).count == 1,
-              try await asset.loadTracks(withMediaType: .audio).count == 1,
-              let previewHash = driver.text("performance.alignment.player", in: sheet) else {
-            throw failed("The visible player is not the exact simultaneous video/song preview with its rational playback boundary.")
-        }
+        let (player, asset, previewHash) = try await openedPreview(expected: expected, driver: driver, in: sheet)
         let previewURL = asset.url
         guard try await Task.detached(operation: { try FileDigest.sha256(of: previewURL) }).value == previewHash else {
             throw failed("The visible phrase preview bytes do not match their exact native binding.")
@@ -161,6 +150,50 @@ enum ProductionPerformanceAlignmentAcceptance {
         return result
     }
 
+    /// What the opened preview must be before anything is played, each with the value that was read, so a failure names it.
+    private static func previewProblems(expected: PipelineProductionPerformanceAlignment.Binding,
+                                        driver: ProductionVisualSourcesDriver, in sheet: NSWindow) -> [String] {
+        guard let player = ProductionNativePlaybackAcceptance.player("performance.alignment.player", in: sheet) else { return ["no visible player"] }
+        guard let item = player.currentItem else { return ["the player holds no preview"] }
+        var problems: [String] = []
+        if item.status != .readyToPlay { problems.append("item status \(item.status.rawValue) \(item.error?.localizedDescription ?? "")") }
+        if player.rate != 0 { problems.append("already playing at rate \(player.rate)") }
+        let position = player.currentTime(), end = item.forwardPlaybackEndTime
+        if !(position.seconds < 0.01) { problems.append("opened at \(position.value)/\(position.timescale) s instead of its start") }
+        if CMTimeCompare(end, expected.duration.cmTime) != 0 {
+            problems.append("ends at \(end.value)/\(end.timescale) instead of \(expected.duration.value)/\(expected.duration.timescale)")
+        }
+        if !(item.asset is AVURLAsset) { problems.append("the preview is no file") }
+        if driver.text("performance.alignment.player", in: sheet) == nil { problems.append("no preview hash") }
+        return problems
+    }
+
+    private static func openedPreview(expected: PipelineProductionPerformanceAlignment.Binding, driver: ProductionVisualSourcesDriver,
+                                      in sheet: NSWindow) async throws -> (AVPlayer, AVURLAsset, String) {
+        var problems: [String] = [], firstReady: [String]?
+        do {
+            try await driver.wait("actual simultaneous phrase preview ready at its start", seconds: 60) {
+                problems = previewProblems(expected: expected, driver: driver, in: sheet)
+                if firstReady == nil, ProductionNativePlaybackAcceptance.player("performance.alignment.player", in: sheet)?.currentItem?.status == .readyToPlay {
+                    firstReady = problems
+                }
+                return problems.isEmpty
+            }
+        } catch {
+            throw failed("The visible player is not the exact simultaneous video/song preview with its rational playback boundary: "
+                + problems.joined(separator: "; ") + ".")
+        }
+        try driver.record("phrase preview opened", fields: ["problemsWhenFirstReady": firstReady ?? []])
+        guard let player = ProductionNativePlaybackAcceptance.player("performance.alignment.player", in: sheet),
+              let asset = player.currentItem?.asset as? AVURLAsset,
+              let previewHash = driver.text("performance.alignment.player", in: sheet) else {
+            throw failed("The visible phrase preview disappeared.")
+        }
+        let pictures = try await asset.loadTracks(withMediaType: .video).count, sounds = try await asset.loadTracks(withMediaType: .audio).count
+        guard pictures == 1, sounds == 1 else { throw failed("The phrase preview has \(pictures) picture and \(sounds) sound tracks instead of one each.") }
+        return (player, asset, previewHash)
+    }
+
     /// The shots check their alignment again after every sheet and selection, and their buttons are locked meanwhile. A person
     /// waits until the button is usable; a click refused as disabled sent no input, so it is tried again until the limit.
     private static func press(_ id: String, in target: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
@@ -209,6 +242,10 @@ enum ProductionPerformanceAlignmentAcceptance {
         if whole { try await driver.click("take.use", in: sheet) }
         else {
             try await ProductionNativeDisclosureAcceptance.toggle("take.range.open", content: "take.range.start", expanded: true, driver: driver, in: sheet)
+            // A saved range is listed below the review draft in its own closed section, once the saved list has loaded.
+            try await driver.wait("saved reviewed ranges listed", seconds: 30) { driver.text("take.range.saved.open", in: sheet) == "collapsed" }
+            try await ProductionNativeDisclosureAcceptance.toggle("take.range.saved.open", content: "take.range.use." + rangeID, expanded: true,
+                                                                  driver: driver, in: sheet)
             try await press("take.range.use." + rangeID, in: sheet, driver: driver)
         }
         try await driver.wait("explicit native performance selection changed", seconds: 30) {
