@@ -16,8 +16,11 @@ enum ProductionPerformanceAlignmentAcceptance {
             guard rate.isFinite, (8_000...192_000).contains(rate), rate.rounded() == rate, file.length > 0 else {
                 throw failed("The actual original song has no valid native sample interval.")
             }
+            // The agent counts samples at the analysis rate the pack names; the writer converts them to the song's own rate.
+            let agentRate = Int64(analysisSampleRate)
+            let agentEnd = (file.length * agentRate + Int64(rate) - 1) / Int64(rate)
             let segment = MusicPerformanceSegmentDraftV1(id: "native-performance-phrase", shotIDs: board.timing.shots.map(\.id),
-                sourceStartSample: 0, sourceEndSample: file.length, sampleRate: Int(rate), timelineStartSeconds: 0,
+                sourceStartSample: 0, sourceEndSample: agentEnd, sampleRate: Int(agentRate), timelineStartSeconds: 0,
                 purpose: .timingOnly, performerIDs: [], audibleVoiceIDs: [], mouthOwnership: [],
                 routeInputRoleID: CoreReferenceInputSlotIDV1.audioTiming,
                 phraseBoundaryEvidence: "The complete approved original-song interval spans these two contiguous shots, from sample zero to the actual decoded source end.")

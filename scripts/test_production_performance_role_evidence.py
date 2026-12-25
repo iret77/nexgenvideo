@@ -17,49 +17,54 @@ from production_performance_role_evidence import validate, wav16
 from test_production_bible_entity_evidence import fixture as bible_fixture, put
 
 
-def wave_bytes(values):
+def wave_bytes(values, rate=22050):
     output = io.BytesIO()
     with wave.open(output, "wb") as writer:
-        writer.setnchannels(1); writer.setsampwidth(2); writer.setframerate(22050)
+        writer.setnchannels(1); writer.setsampwidth(2); writer.setframerate(rate)
         writer.writeframes(b"".join(struct.pack("<h", max(-32768, min(32767, round(value * 32768)))) for value in values))
     return output.getvalue()
 
 
-def fixture(root):
+def fixture(root, analysis_rate=22050):
     package_key = "00000000-0000-4000-8000-000000000001"
     native = bible_fixture(root, project_key=package_key)
     speech = [.15 * math.sin(i / 17) for i in range(44100)]
     speech_bytes = wave_bytes(speech)
     source = []
-    for i in range(22050 * 8):
-        t, beat = i / 22050, (i / 22050) % .5
+    # The song is a normal 48 kHz file; each sample holds the 22,050 Hz speech sample covering its instant.
+    for i in range(48000 * 8):
+        t, beat = i / 48000, (i / 48000) % .5
         carrier = .01 * math.sin(2 * math.pi * 173 * t) + (.5 * math.exp(-40 * beat) * math.sin(2 * math.pi * 1000 * beat) if beat < .04 else 0)
-        source.append(carrier + (.6 * speech[i - 11025] if 11025 <= i < 11025 + len(speech) else 0))
-    source_bytes = wave_bytes(source)
+        index = (i - 24000) * 22050 // 48000 if i >= 24000 else -1
+        source.append(carrier + (.6 * speech[index] if 0 <= index < len(speech) else 0))
+    source_bytes = wave_bytes(source, 48000)
     for name, data in (("role-speech.wav", speech_bytes), ("role-speech-analysis.wav", speech_bytes),
                        ("role-source.wav", source_bytes), ("performance-role-phrase.wav", source_bytes)):
         (root / name).write_bytes(data)
     digest = lambda value: hashlib.sha256(value).hexdigest()
     voice = dict(identifier="installed.voice", name="Installed fixture voice", language="en-US", availableVoiceIDs=["installed.voice"],
                  utterance="This voice owns this spoken phrase.", speechSHA256=digest(speech_bytes), normalizedSpeechSHA256=digest(speech_bytes),
-                 sourceSHA256=digest(source_bytes), sampleRate=22050, speechFrames=len(speech), sourceFrames=len(source),
+                 sourceSHA256=digest(source_bytes), sampleRate=48000, speechFrames=len(speech), sourceFrames=len(source),
                  startSeconds=.5, endSeconds=2.5, voiceDownloadRequested=False)
     put(root, "performance-role-voice.json", voice)
     segment = dict(id="native-spoken-owner", purpose="dialogue_diegetic", shot_ids=["shot1", "shot2"], performer_ids=["owner_performer"],
-                   audible_voice_ids=["installed.voice"], source_start_sample=0, source_end_sample=len(source), sample_rate=22050,
+                   audible_voice_ids=["installed.voice"], source_start_sample=0, source_end_sample=len(source), sample_rate=48000,
                    mouth_ownership=[dict(performer_id="owner_performer", voice_id="installed.voice", timeline_start_seconds=.5, timeline_end_seconds=2.5)])
     coverage = [dict(id="native-spoken-coverage", kind="staged_vocal", required_role_ids=["spoken-owner"], approved_exception_role_ids=[],
                     section_ids=["section-0"], evidence=[dict(role_id="spoken-owner", shot_ids=["shot1", "shot2"], performer_ids=["owner_performer"],
                                    reference_demand_ids=[], minimum_continuous_seconds=1)])]
     receipt = dict(schema="native-music-performance-audio/v2", projectID="project", revision=1, segmentID="native-spoken-owner", recordedAt="2026-10-19T12:00:00Z", source=dict(sha256=voice["sourceSHA256"]),
-                   startSample=0, endSample=len(source), sourceFrameCount=len(source), exportedSampleCount=len(source), sampleRate=22050,
+                   startSample=0, endSample=len(source), sourceFrameCount=len(source), exportedSampleCount=len(source), sampleRate=48000,
                    channels=1, output=dict(sha256=digest(source_bytes)), byteCount=len(source_bytes))
     put(root, "performance-role-audio-receipt.json", receipt)
     receipt_sha = digest((root / "performance-role-audio-receipt.json").read_bytes())
     extension = dict(schema="musicvideo-production/v2", header=dict(projectID="project", revision=1), track=dict(path="audio/role-source.wav", sha256=voice["sourceSHA256"]),
                      performanceSegments=[dict(draft=segment, segment_sha256=digest(source_bytes), segment_byte_count=len(source_bytes), exported_sample_count=len(source), source_track_sha256=digest(source_bytes))], performanceReceipts=[dict(sha256=receipt_sha)],
                      finalMix={}, visualArc={}, coverage=coverage)
-    put(root, "performance-role-analysis.json", dict(sections=[dict(index=0)]))
+    analysis = dict(sections=[dict(index=0)])
+    if analysis_rate is not None:
+        analysis["sample_rate"] = analysis_rate
+    put(root, "performance-role-analysis.json", analysis)
     analysis_sha = digest((root / "performance-role-analysis.json").read_bytes())
     extension["analysis"] = dict(path="analysis/current.json", sha256=analysis_sha)
     def retained_input(path, data, name):
@@ -102,7 +107,8 @@ def fixture(root):
         evidence=dict(projectKey=package_key, extensionSHA256=extension_sha)))
     negatives = []
     for case in ("foreign-performer", "unowned-voice", "missing-coverage-role"):
-        proposal = json.loads(json.dumps(dict(performance_segments=[segment], final_mix={}, visual_arc={}, coverage=coverage)))
+        declared = dict(segment, sample_rate=22050, source_end_sample=len(source) * 22050 // 48000)
+        proposal = json.loads(json.dumps(dict(performance_segments=[declared], final_mix={}, visual_arc={}, coverage=coverage)))
         if case == "foreign-performer":
             proposal["performance_segments"][0]["performer_ids"] = ["missing-native-performer"]
             proposal["performance_segments"][0]["mouth_ownership"][0]["performer_id"] = "missing-native-performer"
@@ -249,6 +255,11 @@ class RoleEvidenceTests(unittest.TestCase):
     def test_actual_artifact_and_pcm_joins(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); fixture(root); validate(root)
+
+    def test_an_analysis_without_its_measured_rate_is_refused(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); fixture(root, analysis_rate=None)
+            with self.assertRaisesRegex(ValueError, "measured analysis sample rate"): validate(root)
 
     def test_changed_source_phrase_and_reopened_extension(self):
         for name in ("role-source.wav", "role-speech-analysis.wav", "performance-role-phrase.wav", "performance-role-extension-reopened.json"):

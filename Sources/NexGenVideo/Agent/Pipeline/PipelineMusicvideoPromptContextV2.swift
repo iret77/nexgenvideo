@@ -17,7 +17,7 @@ enum PipelineMusicvideoPromptContextV2 {
                 if evidence.showsFloorContact { visible.append("floor contact") }
                 if evidence.showsHandsAndOrientation { visible.append("hands and orientation") }
                 if let instrument = evidence.instrumentID { visible.append("instrument " + instrument) }
-                return "Approved performance reference for role \(evidence.roleID): preserve \(visible.joined(separator: ", ")) in this boundary still. It does not prove continuous performance or musical synchronization."
+                return "Approved performance reference for role \(evidence.roleID): preserve \(visible.joined(separator: ", ")) in this boundary still. Continuous performance and musical synchronization are judged on the rendered take."
             }
         }
         return arc + coverage
@@ -28,16 +28,17 @@ enum PipelineMusicvideoPromptContextV2 {
         guard let audioLabel, !audioLabel.isEmpty else {
             throw GateBlocked("The exact approved original-song phrase is missing from this performance shot's compiled inputs.")
         }
-        var result = ["\(audioLabel) is the exact approved original-song phrase. Use it only for \(segment.purpose.rawValue.replacingOccurrences(of: "_", with: " ")). Do not generate replacement music or an additional song bed."]
+        // The host's own sentences carry no prohibition word: the prompt lint allows one negation, and it belongs to the agent.
+        var result = ["\(audioLabel) is the exact approved original-song phrase and the only song audio of this shot. Use it for \(segment.purpose.rawValue.replacingOccurrences(of: "_", with: " "))."]
         if segment.purpose == .performedSong {
             for owner in segment.mouthOwnership {
                 let start = owner.timelineStartSeconds - segment.timelineStartSeconds
                 let end = owner.timelineEndSeconds - segment.timelineStartSeconds
-                result.append("Within the supplied phrase, from \(seconds(start))s to \(seconds(end))s only performer \(owner.performerID) mouths voice \(owner.voiceID). These times use the phrase's own clock, not the project timeline.")
+                result.append("Within the supplied phrase, from \(seconds(start))s to \(seconds(end))s only performer \(owner.performerID) mouths voice \(owner.voiceID). These times run on the phrase's own clock, which starts with the phrase.")
             }
             let owners = Set(segment.mouthOwnership.map(\.performerID))
             let silent = segment.performerIDs.filter { !owners.contains($0) }
-            if !silent.isEmpty { result.append("These visible performers do not sing in this phrase: " + silent.joined(separator: ", ") + ".") }
+            if !silent.isEmpty { result.append("These visible performers keep their mouths closed during this phrase: " + silent.joined(separator: ", ") + ".") }
         }
         return result
     }

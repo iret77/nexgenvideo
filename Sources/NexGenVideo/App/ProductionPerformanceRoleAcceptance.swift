@@ -105,7 +105,8 @@ enum ProductionPerformanceRoleAcceptance {
         _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: movie, driver: driver, generatedFirstShot: false)
         try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver, requiresNativeLook: false, typedBibleGeneration: generation)
         let base = try await ProductionPlanningAcceptanceFixture.musicvideoPlan(in: context)
-        let plan = try await declared(base: base, voice: voice, context: context)
+        let declaration = try await declared(base: base, voice: voice, context: context)
+        let plan = declaration.declared, stored = declaration.stored
         let negatives = try await refusalCases(plan: plan, context: context)
         let projection = try await ProductionPlanningAcceptanceFixture.promoteImported(in: context, musicvideoPlan: plan)
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
@@ -145,7 +146,8 @@ enum ProductionPerformanceRoleAcceptance {
                 return ["path": reference.path, "sha256": reference.sha256, "retained": retained]
             }
         }.value
-        guard bound.0.performanceSegments.map(\.draft) == plan.performanceSegments, bound.0.finalMix == plan.finalMix,
+        // The agent's phrase at the analysis rate is stored converted into the song's own samples.
+        guard bound.0.performanceSegments.map(\.draft) == stored.performanceSegments, bound.0.finalMix == plan.finalMix,
               bound.0.visualArc == plan.visualArc, bound.0.coverage == plan.coverage else { throw failed("The canonical role plan differs from its declared native inspection.") }
         try bound.1.write(to: output.appendingPathComponent("performance-role-extension.json"))
         try bound.2.write(to: output.appendingPathComponent("performance-role-phrase.wav"))
@@ -169,7 +171,7 @@ enum ProductionPerformanceRoleAcceptance {
             let current = try ProductionPlanningLineageV2.projection(dataRoot: reopenedRoot)
             let value = try MusicvideoProductionExtensionStoreV2.requireCurrent(projection: current, dataRoot: reopenedRoot)
             guard let reference = current.executionPlan.extensionReferences.first(where: { $0.id == MusicvideoProductionExtensionV2.artifactID }),
-                  value.performanceSegments.map(\.draft) == plan.performanceSegments else { throw failed("Save/reopen lost the declared role binding.") }
+                  value.performanceSegments.map(\.draft) == stored.performanceSegments else { throw failed("Save/reopen lost the declared role binding.") }
             return try Data(contentsOf: ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: reopenedRoot))
         }.value
         guard reopenedBytes == bound.1 else { throw failed("Save/reopen changed the canonical performance extension bytes.") }
@@ -191,8 +193,10 @@ enum ProductionPerformanceRoleAcceptance {
         return result
     }
 
+    /// The phrase as the agent declares it, at the analysis rate it reads, and as the host stores it in the song's own rate.
     private static func declared(base: MusicvideoProductionPlanDraftV1, voice: PerformanceVoiceEvidence,
-                                 context: ProductionPlanningAcceptanceFixture.Context) async throws -> MusicvideoProductionPlanDraftV1 {
+                                 context: ProductionPlanningAcceptanceFixture.Context) async throws
+        -> (declared: MusicvideoProductionPlanDraftV1, stored: MusicvideoProductionPlanDraftV1) {
         let root = context.dataRoot
         let voiceID = voice.identifier, start = voice.startSeconds, end = voice.endSeconds
         let performerID = ProductionBibleEntityAcceptance.performerID, segmentID = Self.segmentID, coverageID = Self.coverageID, roleID = Self.roleID
@@ -201,9 +205,16 @@ enum ProductionPerformanceRoleAcceptance {
             guard let track = board.timing.audio?.source else { throw failed("The actual source track is missing.") }
             let audio = try AVAudioFile(forReading: ProjectLocalFile.requireHash(track.sha256, at: track.path, dataRoot: root))
             let rate = Int(audio.processingFormat.sampleRate)
-            guard rate == Int(analysisSampleRate), audio.length == Int64(rate * 8) else { throw failed("The exact native PCM source clock changed.") }
+            guard rate == voice.sampleRate, audio.length == Int64(rate * 8) else { throw failed("The exact native PCM source clock changed.") }
+            // As the agent does, read the rate from the verified analysis; an analysis without it is no basis for a phrase.
+            guard let analysisURL = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: root),
+                  let analysis = try JSONSerialization.jsonObject(with: Data(contentsOf: analysisURL)) as? [String: Any],
+                  let analysisRate = analysis["sample_rate"] as? Int, analysisRate == Int(analysisSampleRate) else {
+                throw failed("The verified analysis states no measured sample rate.")
+            }
+            let agentEnd = (audio.length * Int64(analysisRate) + Int64(rate) - 1) / Int64(rate)
             let segment = MusicPerformanceSegmentDraftV1(id: segmentID, shotIDs: board.timing.shots.map(\.id), sourceStartSample: 0,
-                sourceEndSample: audio.length, sampleRate: rate, timelineStartSeconds: 0, purpose: .dialogueDiegetic,
+                sourceEndSample: agentEnd, sampleRate: analysisRate, timelineStartSeconds: 0, purpose: .dialogueDiegetic,
                 performerIDs: [performerID], audibleVoiceIDs: [voiceID],
                 mouthOwnership: [.init(performerID: performerID, voiceID: voiceID,
                     timelineStartSeconds: start, timelineEndSeconds: end)], routeInputRoleID: CoreReferenceInputSlotIDV1.audioTiming,
@@ -214,7 +225,12 @@ enum ProductionPerformanceRoleAcceptance {
                     showsFloorContact: false, showsHandsAndOrientation: false, minimumContinuousSeconds: 1,
                     assemblyRoleID: "spoken-owner-assembly", referenceDemandIDs: [])], approvedExceptionRoleIDs: [], choreographyBeatIDs: [],
                 risk: "The geometric source has no performed mouth.", rescue: "Keep final musical and visible-mouth acceptance pending; this case verifies only declared owner/voice/coverage references.")
-            return .init(performanceSegments: [segment], finalMix: base.finalMix, visualArc: base.visualArc, coverage: [coverage])
+            let native = MusicPerformanceSegmentDraftV1(id: segment.id, shotIDs: segment.shotIDs, sourceStartSample: 0,
+                sourceEndSample: audio.length, sampleRate: rate, timelineStartSeconds: 0, purpose: segment.purpose,
+                performerIDs: segment.performerIDs, audibleVoiceIDs: segment.audibleVoiceIDs, mouthOwnership: segment.mouthOwnership,
+                routeInputRoleID: segment.routeInputRoleID, phraseBoundaryEvidence: segment.phraseBoundaryEvidence)
+            return (.init(performanceSegments: [segment], finalMix: base.finalMix, visualArc: base.visualArc, coverage: [coverage]),
+                    .init(performanceSegments: [native], finalMix: base.finalMix, visualArc: base.visualArc, coverage: [coverage]))
         }.value
     }
 
@@ -318,21 +334,27 @@ enum ProductionPerformanceRoleAcceptance {
         let identity = voice.identifier, language = voice.language, name = voice.name, availableIDs = available.map(\.identifier)
         return try await Task.detached {
             let pcm = try AVFoundationAudioDecoder().decode(raw), rate = pcm.sampleRate
+            // The speech is measured at the analysis rate; the song is a normal 48 kHz file, as a user's song is.
+            let songRate = 48_000.0
             guard rate == analysisSampleRate, pcm.samples.count > Int(rate), pcm.samples.count < Int(rate * 6),
                   pcm.samples.contains(where: { abs($0) > 0.01 }),
                   let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
-                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate * 8)),
+                  let songFormat = AVAudioFormat(standardFormatWithSampleRate: songRate, channels: 1),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: songFormat, frameCapacity: AVAudioFrameCount(songRate * 8)),
                   let channel = buffer.floatChannelData?[0] else { throw failed("The actual installed voice did not produce bounded non-silent PCM.") }
             buffer.frameLength = buffer.frameCapacity
-            let offset = Int(rate / 2)
+            let offset = Int(songRate / 2)
             for i in 0..<Int(buffer.frameLength) {
-                let t = Double(i) / rate, beat = t.truncatingRemainder(dividingBy: 0.5)
+                let t = Double(i) / songRate, beat = t.truncatingRemainder(dividingBy: 0.5)
                 let carrier = Float(0.01 * sin(2 * .pi * 173 * t) + (beat < 0.04 ? 0.5 * exp(-40 * beat) * sin(2 * .pi * 1000 * beat) : 0))
-                let sample = i >= offset && i - offset < pcm.samples.count ? pcm.samples[i - offset] * 0.6 : 0
+                // Each song sample holds the speech sample that covers its instant (integer sample-and-hold).
+                let index = i >= offset ? (i - offset) * Int(rate) / Int(songRate) : -1
+                let sample = index >= 0 && index < pcm.samples.count ? pcm.samples[index] * 0.6 : 0
                 channel[i] = max(-1, min(1, carrier + sample))
             }
             let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate,
                 AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+            let songSettings = settings.merging([AVSampleRateKey: songRate]) { _, new in new }
             let normalized = output.appendingPathComponent("role-speech-analysis.wav")
             guard let speech = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(pcm.samples.count)),
                   let samples = speech.floatChannelData?[0] else { throw failed("The normalized speech buffer could not be allocated.") }
@@ -340,12 +362,12 @@ enum ProductionPerformanceRoleAcceptance {
             for i in pcm.samples.indices { samples[i] = pcm.samples[i] }
             do { let file = try AVAudioFile(forWriting: normalized, settings: settings); try file.write(from: speech) }
             let target = output.appendingPathComponent("role-source.wav")
-            do { let file = try AVAudioFile(forWriting: target, settings: settings); try file.write(from: buffer) }
+            do { let file = try AVAudioFile(forWriting: target, settings: songSettings); try file.write(from: buffer) }
             let metadata = PerformanceVoiceEvidence(identifier: identity, name: name, language: language, availableVoiceIDs: availableIDs,
                 utterance: "This voice owns this spoken phrase.", speechSHA256: try FileDigest.sha256(of: raw),
-                sourceSHA256: try FileDigest.sha256(of: target), normalizedSpeechSHA256: try FileDigest.sha256(of: normalized), sampleRate: Int(rate), speechFrames: pcm.samples.count,
-                sourceFrames: Int(buffer.frameLength), startSeconds: Double(offset) / rate,
-                endSeconds: Double(offset + pcm.samples.count) / rate, voiceDownloadRequested: false)
+                sourceSHA256: try FileDigest.sha256(of: target), normalizedSpeechSHA256: try FileDigest.sha256(of: normalized), sampleRate: Int(songRate), speechFrames: pcm.samples.count,
+                sourceFrames: Int(buffer.frameLength), startSeconds: Double(offset) / songRate,
+                endSeconds: Double(offset) / songRate + Double(pcm.samples.count) / rate, voiceDownloadRequested: false)
             try JSONEncoder().encode(metadata).write(to: output.appendingPathComponent("performance-role-voice.json"))
             return metadata
         }.value

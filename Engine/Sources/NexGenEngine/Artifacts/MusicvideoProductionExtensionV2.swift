@@ -38,6 +38,52 @@ public struct MusicvideoProductionExtensionV2: Codable, Sendable, Equatable {
     }
 }
 
+/// The sample range rule of a performance phrase against its film interval, compared exactly in integers: half a
+/// sample is the limit at every frame, also where a frame lies exactly on half a sample (1,837.5 samples per frame at
+/// 24 fps and 44,100 Hz).
+public enum MusicPerformanceRangeV1 {
+    /// |sample / rate - ticks / ticksPerSecond| <= 0.5 / rate.
+    public static func within(sample: Int64, rate: Int, ticks: Int64, ticksPerSecond: Int64) -> Bool {
+        guard rate > 0, ticksPerSecond > 0, let a = product(sample, ticksPerSecond), let b = product(ticks, Int64(rate)) else { return false }
+        let difference = a.subtractingReportingOverflow(b)
+        guard !difference.overflow, difference.partialValue != .min else { return false }
+        return 2 * abs(difference.partialValue) <= ticksPerSecond
+    }
+
+    /// The film start lies at most half a sample before the source start: ticks / ticksPerSecond >= (startSample - 0.5) / rate.
+    public static func startsAfter(startSample: Int64, rate: Int, ticks: Int64, ticksPerSecond: Int64) -> Bool {
+        guard rate > 0, ticksPerSecond > 0, let film = product(2 * ticks, Int64(rate)),
+              let source = product(2 * startSample - 1, ticksPerSecond) else { return false }
+        return film >= source
+    }
+
+    /// The film end lies at most half a sample after the source end: ticks / ticksPerSecond <= (endSample + 0.5) / rate.
+    public static func covers(endSample: Int64, rate: Int, ticks: Int64, ticksPerSecond: Int64) -> Bool {
+        guard rate > 0, ticksPerSecond > 0, let film = product(2 * ticks, Int64(rate)),
+              let source = product(2 * endSample + 1, ticksPerSecond) else { return false }
+        return film <= source
+    }
+
+    /// The sample nearest to a non-negative film time; an exact half rounds up.
+    public static func nearest(ticks: Int64, rate: Int, ticksPerSecond: Int64) -> Int64? {
+        guard ticks >= 0, rate > 0, ticksPerSecond > 0, let scaled = product(2 * ticks, Int64(rate)) else { return nil }
+        return (scaled + ticksPerSecond) / (2 * ticksPerSecond)
+    }
+
+    /// timeline_start_seconds names the film start; the film tick decides, the typed seconds may carry their own rounding.
+    public static let typedSecondsTolerance = 0.0005
+
+    public static func namesStart(_ seconds: Double, ticks: Int64, ticksPerSecond: Int64) -> Bool {
+        guard seconds.isFinite, ticksPerSecond > 0 else { return false }
+        return abs(seconds - Double(ticks) / Double(ticksPerSecond)) <= typedSecondsTolerance
+    }
+
+    private static func product(_ left: Int64, _ right: Int64) -> Int64? {
+        let value = left.multipliedReportingOverflow(by: right)
+        return value.overflow ? nil : value.partialValue
+    }
+}
+
 public struct MusicPerformanceAudioReceiptV2: Codable, Sendable, Equatable {
     public static let schemaVersion = "native-music-performance-audio/v2"
     public let schema: String
@@ -163,10 +209,14 @@ public enum MusicvideoProductionExtensionStoreV2 {
             let end = try bound.map { try $0.endTicks() }.max() ?? -1
             let sourceStart = Double(input.sourceStartSample) / Double(input.sampleRate)
             let sourceEnd = Double(input.sourceEndSample) / Double(input.sampleRate)
-            try PlanningValidation.require(input.sampleRate == analysis.sample_rate
-                && abs(sourceStart - input.timelineStartSeconds) <= 0.5 / Double(input.sampleRate)
-                && abs(timing.timebase.seconds(for: first) - input.timelineStartSeconds) <= 0.5 / Double(input.sampleRate)
-                && timing.timebase.seconds(for: end) <= sourceEnd + 0.5 / Double(input.sampleRate), "musicvideo.performanceRange")
+            // The segment is in the song file's own rate; validateReceipt binds it to the host's export receipt.
+            let ticksPerSecond = timing.timebase.ticksPerSecond
+            try PlanningValidation.require((8_000...192_000).contains(input.sampleRate)
+                && MusicPerformanceRangeV1.within(sample: input.sourceStartSample, rate: input.sampleRate, ticks: first,
+                                                  ticksPerSecond: ticksPerSecond)
+                && MusicPerformanceRangeV1.namesStart(input.timelineStartSeconds, ticks: first, ticksPerSecond: ticksPerSecond)
+                && MusicPerformanceRangeV1.covers(endSample: input.sourceEndSample, rate: input.sampleRate, ticks: end,
+                                                  ticksPerSecond: ticksPerSecond), "musicvideo.performanceRange")
             try PlanningValidation.require(input.performerIDs.allSatisfy { id in
                 switch bible.lookupId(id) { case .character?, .ensemble?: true; default: false }
             }, "musicvideo.performer")
