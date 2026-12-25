@@ -250,6 +250,8 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
         default: throw GenerationRequestError.gate("The generation package has an unsupported modality.")
         }
         let home = editor.workingRoot
+        // A reviewed package runs only while its project still names a known knowledge revision.
+        _ = try PromptComposer.knowledgeRevision(projectDir: home)
         guard try await PromptCompiler.currentBinding(
             editor: editor,
             shotId: payload.binding.shotId,

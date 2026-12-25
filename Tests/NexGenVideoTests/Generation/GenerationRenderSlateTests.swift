@@ -190,7 +190,7 @@ struct GenerationRenderSlateTests {
             "negations 1/1 (music-bleed escalation: the music exclusion stated 2×, counted once)") == true)
     }
 
-    @Test func aProjectWithoutItsKnowledgePinGetsNoPackage() async throws {
+    @Test func aProjectWithoutItsKnowledgePinGetsNoPackageAndRunsNoReviewedOne() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("pin-package-\(UUID().uuidString).ngv")
         defer {
             if let key = ProjectIdentity.existingKey(for: home) { ProjectWorkingCopy.discard(key: key) }
@@ -200,10 +200,12 @@ struct GenerationRenderSlateTests {
         _ = try ProjectScaffold.initProject(home: home, name: "pin-package")
         let editor = EditorViewModel()
         editor.projectURL = home
-        let (generation, _) = try await GenerationPackageFixture.prepare(editor: editor)
+        let (generation, package) = try await GenerationPackageFixture.prepare(editor: editor)
         let root = try #require(DataRootResolver.dataRoot(of: try #require(editor.workingRoot)))
         try FileManager.default.removeItem(at: root.appendingPathComponent(ProductionKnowledgePinV1.filename))
-        await #expect(throws: ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)) {
+        let missing = ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)
+        await #expect(throws: missing) { try await package.requireCurrentContext(editor: editor) }
+        await #expect(throws: missing) {
             _ = try await GenerationController.prepareReviewPackage(generation, editor: editor,
                 quoteLoader: { _, _ in GenerationPackageFixture.money() })
         }
