@@ -6,8 +6,14 @@ import Yams
 /// with `sort_keys=False`, so byte equality is not meaningful across a
 /// round-trip — structural equality is.
 public enum YAMLCoding {
-    public enum Error: Swift.Error, Sendable {
+    public enum Error: LocalizedError, Sendable {
         case notFound(URL)
+
+        public var errorDescription: String? {
+            switch self {
+            case .notFound(let url): "'\(url.lastPathComponent)' does not exist in this project"
+            }
+        }
     }
 
     /// Decode a `Codable` value from a YAML string.

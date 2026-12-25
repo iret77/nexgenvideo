@@ -1150,6 +1150,19 @@ struct GateGuardTests {
         }
     }
 
+    @Test("the Brief gate names a missing file in a sentence, without the Swift error or a path")
+    func missingBriefFilesAreNamed() throws {
+        let root = try tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let noBrief = #expect(throws: GateBlocked.self) { try MusicvideoGateChecks.requireRealBrief(dataRoot: root) }
+        #expect(noBrief?.message.contains("no valid brief.yaml yet ('brief.yaml' does not exist in this project). Write the brief") == true)
+
+        try YAMLArtifactStore(dataRoot: root).save(try brief(), to: PipelineLayout.briefFile)
+        try FileManager.default.removeItem(at: PipelineLayout.url(PipelineLayout.projectFile, in: root))
+        let noProject = #expect(throws: GateBlocked.self) { try MusicvideoGateChecks.requireRealBrief(dataRoot: root) }
+        #expect(noProject?.message.contains("missing or invalid ('project.yaml' does not exist in this project).") == true)
+    }
+
     @Test("Brief and Production Design gates accept coherent artifacts")
     func coherentBriefAndDesign() throws {
         let root = try tempRoot()
