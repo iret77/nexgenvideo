@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from unittest.mock import patch
 
@@ -369,11 +370,11 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
             if case == 'job-name': carrier['job']['name'] = 'release'
             if case == 'job-label': carrier['job']['labels'] = ['macrunner']
             delivered = self.source_carrier_fixture({names[0]: b'original', names[1]: b'{}'})[1] if case == 'transport' else payload
-            routes = {'/actions/runs/46': carrier['run'], '/actions/jobs/143': carrier['job'],
-                '/actions/artifacts/16': carrier['artifact']}
+            routes = {'actions/runs/46': carrier['run'], 'actions/jobs/143': carrier['job'],
+                'actions/artifacts/16': carrier['artifact']}
             with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary, \
                     patch.object(source, 'SOURCE_PAIR_CARRIER', selected), patch.object(source, 'QUALIFIED_HANDOFF', pins), \
-                    patch.object(source, 'api', side_effect=lambda route: copy.deepcopy(routes[route])) as requests, \
+                    patch.object(source, 'retrying_api', side_effect=lambda route: copy.deepcopy(routes[route])) as requests, \
                     patch.object(source, 'download', side_effect=lambda item, destination: destination.write_bytes(delivered)) as fetch:
                 stage = Path(temporary) / 'stage'; stage.mkdir()
                 if case != 'valid':
@@ -388,6 +389,28 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
                 self.assertEqual((stage / names[0]).read_bytes(), b'original')
                 self.assertEqual((stage / names[1]).read_bytes(), b'{}')
 
+    def test_source_pair_carrier_metadata_survives_one_unavailable_github_answer(self):
+        import retained_app_test_products as retained
+        public, _, selected, carrier, pins = self.source_carrier_fixture()
+        answers = {'runs/46': carrier['run'], 'jobs/143': carrier['job'], 'artifacts/16': carrier['artifact']}
+        for failures, accepted in ((1, True), (3, False)):
+            remaining = {route: failures for route in answers}
+            def answer(request, timeout):
+                route = request.full_url.split('/actions/')[1]
+                if remaining[route]:
+                    remaining[route] -= 1
+                    raise urllib.error.HTTPError(request.full_url, 503, 'unavailable', {}, io.BytesIO())
+                response = io.BytesIO(json.dumps(answers[route]).encode()); response.status = 200
+                return response
+            with self.subTest(failures=failures), patch.dict(os.environ, GH_TOKEN='fixture-token'), \
+                    patch.object(source, 'SOURCE_PAIR_CARRIER', selected), patch.object(source, 'QUALIFIED_HANDOFF', pins), \
+                    patch.object(retained.time, 'sleep'), patch('urllib.request.build_opener') as opener:
+                opener.return_value.open.side_effect = answer
+                if accepted:
+                    self.assertEqual(source.source_pair_carrier_metadata(public), carrier)
+                else:
+                    with self.assertRaises(urllib.error.HTTPError): source.source_pair_carrier_metadata(public)
+
     def test_expired_original_source_is_replaced_only_by_the_recorded_rebuild_carrier(self):
         public, payload, selected, carrier, pins = self.source_carrier_fixture()
         producer = public['producer']
@@ -397,13 +420,14 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
         job = {'id': 9, 'run_id': 42, 'head_sha': producer['sourceSHA'], 'run_attempt': 1, 'status': 'completed',
             'conclusion': 'success', 'labels': ['ubuntu-24.04'], 'name': 'bpy-qualification / source',
             'started_at': '2026-10-19T17:33:18Z', 'completed_at': '2026-10-19T17:37:56Z'}
-        routes = {'/actions/runs/42': run, '/actions/runs/46': carrier['run'], '/actions/jobs/143': carrier['job'],
-            '/actions/artifacts/16': carrier['artifact']}
+        routes = {'/actions/runs/42': run, 'actions/runs/46': carrier['run'], 'actions/jobs/143': carrier['job'],
+            'actions/artifacts/16': carrier['artifact']}
         acquired = '2026-11-02T00:00:00Z'
         with tempfile.TemporaryDirectory() as temporary, patch.object(source, 'SOURCE_PAIR_CARRIER', selected), \
                 patch.object(source, 'QUALIFIED_HANDOFF', pins), \
                 patch.object(source, 'pages', side_effect=lambda path, key: [] if key == 'artifacts' else [job]), \
                 patch.object(source, 'api', side_effect=lambda route: copy.deepcopy(routes[route])), \
+                patch.object(source, 'retrying_api', side_effect=lambda route: copy.deepcopy(routes[route])), \
                 patch.object(source, 'download', side_effect=lambda item, destination: destination.write_bytes(payload)):
             stage = Path(temporary) / 'stage'; stage.mkdir()
             evidence = json.loads(json.dumps(source.acquire_source_pair(public, stage)))

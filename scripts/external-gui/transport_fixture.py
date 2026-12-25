@@ -68,7 +68,8 @@ def prepare(args):
     validator = work / 'original-validator'
     journey.command(['git', '-C', journey.REPOSITORY, 'worktree', 'add', '--detach', validator, args.source_sha], work / 'validator.log')
     journey.command(['python3', validator / 'scripts/external-gui/acceptance.py', 'validate', '--source-sha', args.source_sha,
-                     '--evidence', evidence, '--scale', '1', '--dmg-sha256', args.dmg_sha256], work / 'validator.log', timeout=180)
+                     '--evidence', evidence, '--scale', '1', '--dmg-sha256', args.dmg_sha256], work / 'validator.log', timeout=180,
+                    env=dict(os.environ, GITHUB_SHA=args.source_sha))
     result = journey.read_json(evidence / 'result.json')
     identity = journey.read_json(evidence / 'identity.json')
     require(result.get('completed') is True and result.get('dmgSHA256') == args.dmg_sha256

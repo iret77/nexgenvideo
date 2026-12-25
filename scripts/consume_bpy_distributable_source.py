@@ -15,6 +15,7 @@ import zipfile
 
 from reuse_bpy_binary_evidence import (REPOSITORY, SOURCE_LIMIT, NoRedirect, api, download, instant,
                                       pages, request, require_source_producer)
+from retained_app_test_products import api as retrying_api
 from verify_bpy_distributable_source import LOCK_PATH, digest, validate
 
 
@@ -313,9 +314,9 @@ def verify_source_pair_carrier(carrier, public, acquired_at):
 
 def source_pair_carrier_metadata(public):
     selected = SOURCE_PAIR_CARRIER
-    carrier = {'run': api(f"/actions/runs/{selected['runID']}"),
-        'job': api(f"/actions/jobs/{selected['jobID']}"),
-        'artifact': api(f"/actions/artifacts/{selected['artifactID']}")}
+    carrier = {'run': retrying_api(f"actions/runs/{selected['runID']}"),
+        'job': retrying_api(f"actions/jobs/{selected['jobID']}"),
+        'artifact': retrying_api(f"actions/artifacts/{selected['artifactID']}")}
     verify_source_pair_carrier(carrier, public, datetime.datetime.now(datetime.timezone.utc).isoformat())
     return carrier
 

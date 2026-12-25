@@ -364,6 +364,13 @@ class NativeQualificationTests(unittest.TestCase):
             self.identity_file.write_text(json.dumps(identity)); archive.write_bytes(b'changed-app')
             with self.assertRaises(ValueError): ci.verify_runtime(runtime, self.identity_file, ci.sha(self.identity_file))
 
+    def test_identity_of_an_app_built_in_this_run_allows_only_its_own_fields(self):
+        built = {'schema': 'nexgenvideo/native-input/1', 'sourceSHA': 'a' * 40, 'runtimeReceiptsArtifactID': 9}
+        self.assertEqual(ci.execution_source(built), 'a' * 40)
+        for extra in ('packaging', 'harnessSourceSHA', 'retainedRelease', 'mountedInternalImage'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'outside its schema'):
+                ci.execution_source(built | {extra: {}})
+
     def lane_publication(self, destination, plan, lane, entries, attempt):
         """entries: id -> (evidence directory, recorded exit code); archives them exactly as a lane does."""
         destination.mkdir(parents=True)

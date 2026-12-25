@@ -789,7 +789,7 @@ jobs:
       - uses: ./.github/actions/setup-xcode-27
 
       - name: Build file dialog XCTest
-        if: inputs.internal_release_tests_run_id != ''
+        if: needs.release-gate.outputs.pipeline != 'parallel' || inputs.internal_release_tests_run_id != ''
         uses: ./.github/actions/file-dialog-products
         with:
           mode: build
