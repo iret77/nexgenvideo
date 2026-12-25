@@ -29,6 +29,14 @@ struct FrameAuditToolTests {
             #expect(result.isError)
             #expect(ToolHarness.textOf(result).contains(refusal.reason), "\(ToolHarness.textOf(result))")
         }
+        let args: [String: Any] = ["shot_id": shotID, "auditor": "fixture observer", "overall": "clean", "checks": [String: Any](),
+            "path": FrameInventory.relativePath(of: image.url, to: fixture.home)]
+        #expect(ToolHarness.textOf(await fixture.call("save_frame_audit", args)).contains("observation_receipt"))
+        let other = try fixture.addImage(width: 480, name: "other.png")
+        let seen = try await fixture.object("inspect_media", ["mediaRef": other.id])
+        let unseen = await fixture.call("save_frame_audit",
+            args.merging(["observation_receipt": try #require(seen["observationReceipt"])]) { $1 })
+        #expect(ToolHarness.textOf(unseen).contains("Inspect this project's current image again"))
         let unknown = try await fixture.audit(shotID: "invented", image: image)
         #expect(unknown.isError)
         #expect(ToolHarness.textOf(unknown).contains("no audited image at the requested boundary"))

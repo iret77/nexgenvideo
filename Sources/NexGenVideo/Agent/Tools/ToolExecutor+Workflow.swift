@@ -181,7 +181,7 @@ extension ToolExecutor {
 
     func estimateCostTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        return try jsonResult(NativeCockpitReader.costDictionary(dataRoot: root, activePack: activePluginFor(dataRoot: root)))
+        return try jsonResult(NativeCockpitReader.costDictionary(dataRoot: root, workflow: resolvedWorkflow(dataRoot: root, editor: editor)))
     }
 
     // MARK: - Director patterns (#185) — the agent-callable path to the pack's pattern library.
@@ -1627,7 +1627,7 @@ extension ToolExecutor {
                 "done": false, "source_mode": pending.shot.sourceMode.rawValue,
                 "visual_prompt": PipelineProductionFramesWriter.boundaryIntent(shot: pending.shot, role: pending.role,
                     endBoundary: projection.endFrameBoundaries[pending.shot.id]),
-                "instruction": "Compile this exact visual_prompt for this shot with compile_prompt (image), passing frameRole equal to this role. Generate one image through phase cost approval, inspect the actual image, record_render its completed media with this role, then save_frame_audit."])
+                "instruction": "Compile this exact visual_prompt for this shot with compile_prompt (image), passing frameRole equal to this role. Generate one image through phase cost approval, open the actual image with inspect_media, record_render its completed media with this role, then save_frame_audit with the observationReceipt of that inspection."])
         }
         let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "render")
         try PipelineProductionRenderWriter.prepare(access: access)
@@ -1983,12 +1983,9 @@ extension ToolExecutor {
         guard overall == worst else {
             throw ToolError("The overall verdict must match the most severe concrete check finding. Record the corresponding observed finding before assigning minor or blocking.")
         }
-        var observation: ImageObservationCache.Entry?
+        let observation = try imageObservations.require(try args.requireString("observation_receipt"),
+                                                        project: home, sourceSHA256: sha)
         if style != nil {
-            let entry = try imageObservations.require(try args.requireString("observation_receipt"),
-                                                      project: home, sourceSHA256: sha)
-            observation = entry
-            let receipt = entry.receipt
             for criterion in styleCriteria {
                 guard let check = checks[criterion.auditKey], check.status != .notApplicable,
                       !check.observed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -1999,9 +1996,9 @@ extension ToolExecutor {
             guard checks.keys.filter({ $0.hasPrefix("style.") }).allSatisfy(allowed.contains) else {
                 throw ToolError("A frame audit cannot attest temporal, sequence, or audio style criteria.")
             }
-            checks[FrameObservationStoreV1.auditKey] = AuditCheck(status: .clean, expected: receipt.sourceSHA256,
-                observed: receipt.id, note: receipt.transmittedImageSHA256)
         }
+        checks[FrameObservationStoreV1.auditKey] = AuditCheck(status: .clean, expected: observation.receipt.sourceSHA256,
+            observed: observation.receipt.id, note: observation.receipt.transmittedImageSHA256)
 
         let audit: FrameAudit
         do {
@@ -2013,14 +2010,10 @@ extension ToolExecutor {
             throw ToolError("Frame audit rejected: \(frameAuditViolation(e)). Fix and re-call.")
         }
         do {
-            var paths = [frameAuditPath(dataRoot: root, shotId: shotId, role: role)]
-            if let observation {
-                paths += [".json", ".image"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
-            }
+            let paths = [frameAuditPath(dataRoot: root, shotId: shotId, role: role)]
+                + [".json", ".image"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
             try ArtifactTransaction.perform(paths: paths, dataRoot: root) {
-                if let observation {
-                    _ = try FrameObservationStoreV1.persist(observation.receipt, transmittedImage: observation.bytes, dataRoot: root)
-                }
+                _ = try FrameObservationStoreV1.persist(observation.receipt, transmittedImage: observation.bytes, dataRoot: root)
                 try saveFrameAudit(audit, dataRoot: root)
             }
         } catch {
@@ -2264,8 +2257,9 @@ extension ToolExecutor {
             ?? renderedFileURL(reference, dataRoot: root).flatMap { existingProjectAsset(at: $0, editor: editor) }
         guard let asset, let generated = try? GenerationOutputReceipt.load(assetID: asset.id, home: home),
               let package = try? GenerationPackageV1.load(id: generated.package.id, home: home),
-              generated.modality == "image", package.payload.binding.shotId == shotID,
-              package.payload.binding.frameRole == role else {
+              generated.modality == "image",
+              package.payload.generationInput.frameUpscaleSource.map({ $0.shotID == shotID && $0.role == role })
+                ?? (package.payload.binding.shotId == shotID && package.payload.binding.frameRole == role) else {
             throw ToolError("crop_to_aspect needs an unchanged image generated for shot \(shotID) (\(role)). "
                 + "Generate the wider image for it first, then pass its media id.")
         }

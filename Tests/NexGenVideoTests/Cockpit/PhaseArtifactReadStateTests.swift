@@ -9,17 +9,17 @@ struct PhaseArtifactReadStateTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root, workflow: nil, contract: nil) == .missing)
+        #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root) == .missing)
         let path = root.appendingPathComponent(PipelineLayout.productionDesignFile)
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("[not closed".utf8).write(to: path)
-        #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root, workflow: nil, contract: nil).diagnostic != nil)
+        #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root).diagnostic != nil)
         try Data("project: example\n".utf8).write(to: path)
-        #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root, workflow: nil, contract: nil).diagnostic != nil)
+        #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root).diagnostic != nil)
         let incomplete = try ProductionDesign(project: "Example", generated: "2026-12-12", generator: "fixture",
             visualMedium: .liveActionRealistic, refs: [.init(path: "production_design/refs/missing.png")])
         try YAMLCoding.encode(incomplete).write(to: path, atomically: true, encoding: .utf8)
-        #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root, workflow: nil, contract: nil) == .readable)
+        #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root) == .readable)
     }
 
     @Test func treatmentDirectoryFailureIsNotAnEmptyProject() throws {
@@ -30,7 +30,7 @@ struct PhaseArtifactReadStateTests {
         try Data("not a directory".utf8).write(to: root.appendingPathComponent(PipelineLayout.treatmentDir))
         #expect(throws: (any Error).self) { try TreatmentStore.load(dataRoot: root) }
         #expect(throws: (any Error).self) { try NativeCockpitReader.treatmentJSON(dataRoot: root) }
-        #expect(PhaseArtifactReadState.read(phase: "treatment", dataRoot: root, workflow: nil, contract: nil).diagnostic != nil)
+        #expect(PhaseArtifactReadState.read(phase: "treatment", dataRoot: root).diagnostic != nil)
     }
 
     @Test func missingAndUnreadableUseDifferentOrdersAndCurrentGlyphs() throws {

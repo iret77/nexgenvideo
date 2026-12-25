@@ -146,7 +146,7 @@ struct ProductionInputPreview: View {
     }
 }
 
-private struct ProductionAudioInputPreview: View {
+struct ProductionAudioInputPreview: View {
     let reference: CanonicalArtifactReferenceV1
     let dataRoot: URL
     let sourceRange: ProductionInputRange?

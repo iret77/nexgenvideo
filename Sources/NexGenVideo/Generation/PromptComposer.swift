@@ -205,7 +205,8 @@ enum PromptComposer {
         imageContext: ImageContext? = nil,
         capturesImageIR: Bool = false,
         steering: [PromptSteeringV1] = [],
-        techniqueCandidate: ProductionTechniqueV1? = nil
+        techniqueCandidate: ProductionTechniqueV1? = nil,
+        subjects: [LedgerDirectives.ShotRefs] = []
     ) async throws -> Composition {
         let trimmed = normalize(intent)
         guard !trimmed.isEmpty else { throw ComposeError.emptyIntent }
@@ -245,7 +246,7 @@ enum PromptComposer {
         var directives = await lockedProjectDirectives(
             projectDir: projectDir,
             modality: modality,
-            shot: shot
+            references: shot.map { [$0.ledgerReferences] } ?? subjects
         )
         // The preservation clause is COMPOSED IN, not asked for: it rides as a directive so it survives
         // into the built prompt deterministically, exactly like a locked ledger directive.
@@ -549,19 +550,13 @@ enum PromptComposer {
     private static func lockedProjectDirectives(
         projectDir: URL?,
         modality: Modality,
-        shot: ShotProjection?
+        references: [LedgerDirectives.ShotRefs]
     ) async -> ProjectDirectives {
         guard modality.usesVisualStyle,
               let projectDir,
               let root = DataRootResolver.dataRoot(of: projectDir) else {
             return ProjectDirectives(all: [], locked: [])
         }
-        let references = shot?.ledgerReferences ?? LedgerDirectives.ShotRefs(
-            id: nil,
-            characterRefs: [],
-            locationRef: nil,
-            propRefs: []
-        )
         return await Task.detached {
             loadDirectives(dataRoot: root, references: references)
         }.value
@@ -592,15 +587,7 @@ enum PromptComposer {
                                                    revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root)) {
                 hashes[PipelineLayout.bibleFile + "#look.lighting"] = FileDigest.sha256(of: Data(fragment.utf8))
             }
-            let values = loadDirectives(
-                dataRoot: root,
-                references: LedgerDirectives.ShotRefs(
-                    id: nil,
-                    characterRefs: [],
-                    locationRef: nil,
-                    propRefs: []
-                )
-            )
+            let values = loadDirectives(dataRoot: root, references: [])
             return FileDigest.sha256(of: try GenerationPackageV1.canonicalData(Inputs(compositionPolicy: compositionPolicy, artifactHashes: hashes,
                 directives: values.all, locked: values.locked)))
         }.value
@@ -608,7 +595,7 @@ enum PromptComposer {
 
     private static func loadDirectives(
         dataRoot root: URL,
-        references: LedgerDirectives.ShotRefs
+        references: [LedgerDirectives.ShotRefs]
     ) -> ProjectDirectives {
         let store = YAMLArtifactStore(dataRoot: root)
         var all: [String] = []
@@ -622,13 +609,13 @@ enum PromptComposer {
             if isLocked { locked.append(directive) }
         }
         if let ledger = try? store.load(Ledger.self, at: PipelineLayout.ledgerFile) {
-            let selected = LedgerDirectives.directivesForShot(
-                ledger: ledger,
-                shot: references
-            )
-            let lockedSet = Set(selected.locked.map { $0.lowercased() })
-            for directive in selected.directives {
-                add(directive, locked: lockedSet.contains(directive.lowercased()))
+            let film = LedgerDirectives.ShotRefs(id: nil, characterRefs: [], locationRef: nil, propRefs: [])
+            for shot in references.isEmpty ? [film] : references {
+                let selected = LedgerDirectives.directivesForShot(ledger: ledger, shot: shot)
+                let lockedSet = Set(selected.locked.map { $0.lowercased() })
+                for directive in selected.directives {
+                    add(directive, locked: lockedSet.contains(directive.lowercased()))
+                }
             }
         }
         return ProjectDirectives(all: all, locked: locked)

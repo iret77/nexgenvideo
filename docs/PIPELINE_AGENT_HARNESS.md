@@ -265,6 +265,21 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   static cameras retain their declared constraints unless explicit end values override them. Start
   geometry remains owned by the Shot List. Historical audits stay readable without granting current
   approval when execution inputs are stale.
+- A production frame is one image without a mask. In Frames and Render, an image, video or upscale
+  that belongs to no shot is a free request: the user confirms each one, also below the cost limit
+  and under a phase approval, and it stays a library item. The same confirmation applies
+  when a request runs on another model than the user's one-time or project choice.
+- The compile token binds the prompt together with the lyrics, style instructions and references of
+  the request, for a References image also with the obligation it fulfils, whose locked decisions the
+  prompt states. A changed value needs a new compile before any spend.
+- `run_provider_tool` runs only operations NGV names, and only when the live input schema matches the
+  checked one before the approval and is still the same at the call.
+- An upscale of a recorded frame candidate is a new candidate of the same shot and role. Its receipt
+  binds the source candidate, and it needs its own audit.
+- A Script event that no Storyboard step uses needs one reason. The reasons are bound to the Script
+  and Storyboard version and appear in the Storyboard approval.
+- Every new frame audit needs the observation receipt that `inspect_media` returned for the exact
+  current image.
 - Read-only image inspection never changes phase artifacts. Bounded transient observations become
   durable exact-byte evidence only when their canonical audit is saved. Minor/blocking findings
   require repair or native user acceptance of the exact audit, image and style with a reason. This
