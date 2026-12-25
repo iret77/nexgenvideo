@@ -145,6 +145,10 @@ extension ToolExecutor {
                             return .ok(
                                 "\(match.name) (\(provider.displayName)):\n\(body)\n\nIf this returned media URLs, import them with import_media before using them on the timeline."
                             )
+                        } catch let error as MCPProviderClient.ClientError where error.isToolChanged {
+                            await approvedClient.disconnect()
+                            release(editor)
+                            throw ToolError(error.localizedDescription)
                         } catch {
                             await approvedClient.disconnect()
                             // The call may have reached the provider, so it is booked as submitted, never released.

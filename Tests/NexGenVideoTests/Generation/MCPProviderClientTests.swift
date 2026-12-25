@@ -201,9 +201,10 @@ struct MCPProviderClientTests {
         let approved = try #require(tools.first?.inputSchema)
         _ = try await client.callTool(name: "generate", arguments: [:], inputSchema: approved)
         #expect(ModernURLProtocol.requests().count == 4)
-        await #expect(throws: MCPProviderClient.ClientError.self) {
-            try await client.callTool(name: "generate", arguments: [:], inputSchema: ["type": "object"])
-        }
+        do {
+            _ = try await client.callTool(name: "generate", arguments: [:], inputSchema: ["type": "object"])
+            Issue.record("Expected the changed tool to be refused")
+        } catch let error as MCPProviderClient.ClientError { #expect(error.isToolChanged) }
         #expect(ModernURLProtocol.requests().count == 4)
     }
 

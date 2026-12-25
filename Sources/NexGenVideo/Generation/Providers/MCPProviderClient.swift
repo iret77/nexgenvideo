@@ -24,6 +24,8 @@ actor MCPProviderClient {
     enum ClientError: LocalizedError, Sendable, ProviderRunEndReporting {
         case notConnected
         case toolFailed(String)
+        /// Thrown before the tool runs.
+        case toolChanged(String)
         case cancellationFailed(String)
 
         var providerRunEnded: Bool {
@@ -31,10 +33,16 @@ actor MCPProviderClient {
             return false
         }
 
+        var isToolChanged: Bool {
+            if case .toolChanged = self { return true }
+            return false
+        }
+
         var errorDescription: String? {
             switch self {
             case .notConnected: "The provider MCP is not connected."
             case .toolFailed(let message): message
+            case .toolChanged(let name): "The provider changed the inputs of \(name). Nothing was run. Request it again."
             case .cancellationFailed(let message):
                 "The provider MCP request could not be cancelled (\(message)). It may still run and incur charges."
             }
@@ -148,6 +156,11 @@ actor MCPProviderClient {
     func callTool(name: String, arguments: [String: Value], inputSchema: Value?) async throws -> [String] {
         switch try await resolvedProtocolMode() {
         case .legacy:
+            if let inputSchema {
+                guard try await discoverLegacyTools().contains(where: { $0.name == name && $0.inputSchema == inputSchema }) else {
+                    throw ClientError.toolChanged(name)
+                }
+            }
             let client = try await connectedLegacyClient()
             let context: RequestContext<CallTool.Result> = try await client.callTool(
                 name: name,
@@ -639,7 +652,7 @@ actor MCPProviderClient {
                 )
             }
             guard inputSchema == nil || tool.inputSchema == inputSchema else {
-                throw ClientError.toolFailed("The provider changed the inputs of \(name). Request it again.")
+                throw ClientError.toolChanged(name)
             }
             let wireArguments = arguments.mapValues {
                 MCP20260728.WireValue.fromMCP($0)

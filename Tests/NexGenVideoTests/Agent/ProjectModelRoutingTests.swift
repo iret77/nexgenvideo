@@ -452,6 +452,19 @@ struct ProjectModelRoutingTests {
         #expect(start(startFrame: true) == "seedance/2.5", "a start frame switches to the start-frame preference")
     }
 
+    @Test("a video input the chosen operation would not send is refused")
+    func videoInputsAreSent() throws {
+        let frames = ["startFrameMediaRef": "a", "endFrameMediaRef": "b"], source = ["sourceVideoMediaRef": "clip"]
+        try ToolExecutor.requireVideoInputsAreSent(frames, editsSource: false, modelName: "Fixture")
+        try ToolExecutor.requireVideoInputsAreSent(source, editsSource: true, modelName: "Fixture")
+        for (args, editsSource) in [(["endFrameMediaRef": "b"], false), (source, false),
+                                    (source.merging(["endFrameMediaRef": "b"]) { $1 }, true)] {
+            #expect(throws: ToolError.self) {
+                try ToolExecutor.requireVideoInputsAreSent(args, editsSource: editsSource, modelName: "Fixture")
+            }
+        }
+    }
+
     @Test("a request's inputs name the use case whose model it defaults to")
     func requestTasks() {
         #expect(ToolExecutor.videoRequestTask(["prompt": "dawn"]) == .videoFromText)

@@ -532,6 +532,9 @@ extension ToolExecutor {
                 )
             }
             let inputPolicy = offeringCapabilities.inputPolicy
+            if productionRouting == nil {
+                try Self.requireVideoInputsAreSent(args, editsSource: inputPolicy.requiresSourceVideo, modelName: model.displayName)
+            }
             try await enforceVideoShotSourceContract(
                 editor: editor,
                 args: args,
@@ -598,6 +601,20 @@ extension ToolExecutor {
         try PromptCompiler.validateImageShotSourceContract(
             sourceMode: shot.sourceMode
         )
+    }
+
+    /// An input the chosen operation would leave out is refused before any spend.
+    static func requireVideoInputsAreSent(_ args: [String: Any], editsSource: Bool, modelName: String) throws {
+        let unsent = (editsSource ? ["startFrameMediaRef", "endFrameMediaRef"] : ["sourceVideoMediaRef"]).filter { args.string($0) != nil }
+            + (editsSource ? ["referenceVideoMediaRefs", "referenceAudioMediaRefs"] : []).filter { !args.stringArray($0).isEmpty }
+        guard unsent.isEmpty else {
+            throw ToolError("\(modelName) \(editsSource ? "edits a source video" : "takes no source video") and would not send "
+                + "\(unsent.joined(separator: ", ")). Leave it out, or choose a model that takes it from list_models.")
+        }
+        // A lone frame is always sent as the first one.
+        guard args.string("endFrameMediaRef") == nil || args.string("startFrameMediaRef") != nil else {
+            throw ToolError("A last frame needs a first frame. Pass startFrameMediaRef with endFrameMediaRef, or leave both out.")
+        }
     }
 
     private func enforceVideoShotSourceContract(
@@ -1689,10 +1706,6 @@ extension ToolExecutor {
             editor: editor
         )
 
-        // A lone frame is always sent as the first one.
-        guard productionRouting != nil || args.string("endFrameMediaRef") == nil || args.string("startFrameMediaRef") != nil else {
-            throw ToolError("A last frame needs a first frame. Pass startFrameMediaRef with endFrameMediaRef, or leave both out.")
-        }
         var frameSlots: [MediaAsset] = []
         if let startRef = args.string("startFrameMediaRef") {
             frameSlots.append(try asset(startRef, editor: editor, label: "Start frame"))
