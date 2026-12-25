@@ -57,45 +57,4 @@ public enum FrameReferenceUsageStoreV1 {
         }
         return usage
     }
-
-    public static func requireCurrent(
-        shotID: String,
-        role: String,
-        framePath: String,
-        modelID: String,
-        provider: any FrameReferencePlanProviding,
-        dataRoot: URL
-    ) throws {
-        let usage = try load(shotID: shotID, role: role, dataRoot: dataRoot)
-        guard usage.schema == FrameReferenceUsageV1.schemaVersion,
-              usage.shotID == shotID,
-              usage.role == role,
-              usage.outputPath == framePath,
-              usage.modelID == modelID,
-              usage.generationPackageID.count == 64,
-              usage.generationPackageID.allSatisfy(\.isHexDigit),
-              usage.plan.isExecutable,
-              usage.plan.shotID == shotID else {
-            throw GateBlocked("The frame reference proof has the wrong identity.")
-        }
-        _ = try ProjectLocalFile.requireHash(
-            usage.outputSHA256,
-            at: usage.outputPath,
-            dataRoot: dataRoot
-        )
-        for binding in usage.plan.bindings {
-            _ = try ProjectLocalFile.requireHash(
-                binding.sha256,
-                at: binding.path,
-                dataRoot: dataRoot
-            )
-        }
-        guard let current = provider.planFrameReferences(
-            dataRoot: dataRoot,
-            shotID: shotID,
-            maxReferenceImages: usage.plan.maxReferenceImages
-        ), current == usage.plan else {
-            throw GateBlocked("The frame references no longer match the current semantic plan.")
-        }
-    }
 }

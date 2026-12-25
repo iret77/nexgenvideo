@@ -21,6 +21,16 @@ struct FrameAuditAcceptanceTests {
         #expect(throws: (any Error).self) { try FrameAuditAcceptanceStoreV1.accept(audit: audit, expectedSnapshot: snapshot, reason: " ", dataRoot: root) }
         try FrameAuditAcceptanceStoreV1.accept(audit: audit, expectedSnapshot: snapshot, reason: "The tighter composition preserves the intended action.", dataRoot: root)
         try FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: root)
+
+        // Judging another candidate for the same boundary leaves this image's audit and the user's acceptance in place.
+        let alternative = root.appendingPathComponent("frames/two.png")
+        try Data("other image bytes".utf8).write(to: alternative)
+        try saveFrameAudit(FrameAudit(shotId: "s001", renderPath: "frames/two.png", renderSha256: FileDigest.sha256(of: alternative),
+            generated: "fixture", auditor: "fixture", checks: ["framing": AuditCheck(status: .blocking, observed: "close-up")],
+            overall: .blocking), dataRoot: root)
+        #expect(try loadFrameAudit(dataRoot: root, shotId: "s001", role: "start", sha256: audit.renderSha256) == audit)
+        try FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: root)
+
         let original = try Data(contentsOf: image)
         try Data("changed image".utf8).write(to: image)
         #expect(throws: (any Error).self) { try FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: root) }

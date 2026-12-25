@@ -105,7 +105,6 @@ enum ToolName: String, CaseIterable, Sendable {
     case getRenderReviewInputs = "get_render_review_inputs"
     case writeBible = "write_bible"
     case writeShotlist = "write_shotlist"
-    case writePhaseExtension = "write_phase_extension"
 
     /// Filesystem writers that must dirty the live project before execution.
     var isDurableWrite: Bool {
@@ -118,7 +117,7 @@ enum ToolName: String, CaseIterable, Sendable {
              .writeAnalysisInterpretation,
              .writeProductionDesign, .writeTreatment, .writeBible,
              .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft,
-             .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
+             .writeShotlist, .cropToAspect, .assembleTimeline, .runSanity,
              .recordStoryVariants, .recordPromptTechnique, .recordImageVerdict:
             return true
         case .nextRenderShot:
@@ -145,9 +144,6 @@ enum ToolName: String, CaseIterable, Sendable {
         case .writeShotPlanningDraft:     return "shot_planning"
         case .writeBible:                 return "bible"
         case .writeShotlist:              return "shotlist"
-        case .writePhaseExtension:
-            let phase = (args["phase"] as? String)?.trimmingCharacters(in: .whitespaces)
-            return phase?.isEmpty == false ? phase : nil
         case .runSanity:                  return "sanity"
         case .extractScene3dPovs:         return "bible"
         case .saveFrameAudit:             return "frames"
@@ -174,7 +170,7 @@ enum ToolName: String, CaseIterable, Sendable {
         switch self {
         case .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
              .writeTreatment, .writeBible, .writeShotlist,
-             .writePhaseExtension, .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft:
+             .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft:
             true
         default:
             false
@@ -195,7 +191,7 @@ enum ToolName: String, CaseIterable, Sendable {
                 || !registry.deterministicSteps(forPhase: phase).isEmpty
         case .recordRender, .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment,
-             .writeBible, .writeShotlist, .writePhaseExtension, .writeScript, .writeStoryboardBundle,
+             .writeBible, .writeShotlist, .writeScript, .writeStoryboardBundle,
              .writeShotPlanningDraft, .runSanity, .saveFrameAudit:
             return true
         default:
@@ -300,7 +296,7 @@ enum ToolDefinitions {
             description: "Present a native structured dialog in the current task interaction dock for an enumerable user decision instead of asking with an option list in prose. It is the one input surface while open. Keep it focused: at most 3 sections; split larger decisions. Write every option from the user's point of view: first person always means the user, different actors must be named, and each outcome must be clear without its icon (for example, 'Create sequences for me' versus 'I'll provide sequences'). Every question is its own section with the question as its label and its own answer control: 'choices' when the answers can be listed, 'text' for a written answer, 'toggle' for on/off. Never put two questions in one section or a question into the intro. Set offersProposals on a text section when the user may prefer suggestions. Phrase an assumption as a suggestion the user can confirm or change; internal markers such as ASSUMED, phrases to type, and question counts in the title or intro are rejected. Use everyday words instead of editing jargon: ask about 'extra footage before and after each shot', never 'handles' or 'back to back', and never mix story and technical questions in one card. At most one section per card sets allowsCustom, for a non-exhaustive choice set. Use costHint when confirmation spends money. When the decision is between concrete image assets, call get_media and give every option its exact mediaRef plus a descriptive shortLabel; the card shows clickable thumbnails and the library filename, so never use bare labels such as v1/v2. Format-pack inputs such as the track, lyrics, scripts, prepared identities, and style references are host-owned hard steps: never ask for, combine, replace, or duplicate them with this tool. During Audio Analysis, workflowDecision is mandatory and the host accepts only its three bounded decisions; story, identity, style, and later-phase questions are rejected. At the start of Treatment, workflowDecision=treatment_path is mandatory and must offer agent_proposal before user_supplied; never require the user to bring a treatment. To let the user pick between story variants, first record them with record_story_variants so they appear as cards in the Treatment workspace, then ask with workflowDecision=treatment_variant whose options are exactly those variants; never offer content candidates as bare labels. Use fileIntake only for ad-hoc media-library input the workflow did not declare. The sole recovery exception is replacing a track after run_phase(\"analysis\") proved it undecodable: collect one audio file as ordinary media, then call attach_song(media, replace:true). Only one decision may be pending; after calling, STOP and wait for the user's answer. Use projection.timelineRanges for visible timeline spans and projection.reviewShot for generated-frame choices.",
             inputSchema: objectSchema(
                 properties: [
-                    "imageBatchID": ["type": "string", "description": "For a question about generated images, the exact completed batch ID from get_generation_batches. The host attaches and verifies every completed image and provides Keep all / Regenerate selected controls. In the Bible phase, record every image's verdict with record_image_verdict first. Do not duplicate those controls in sections."],
+                    "imageBatchID": ["type": "string", "description": "For a question about generated images, the exact completed batch ID from get_generation_batches. The host attaches and verifies every completed image and provides Keep all / Regenerate selected controls. In Production Design and Bible, record every image's verdict with record_image_verdict first. Do not duplicate those controls in sections."],
                     "title": ["type": "string", "description": "Short imperative title, e.g. 'Shape the B-roll'."],
                     "symbol": ["type": "string", "description": "SF Symbol for the dialog, e.g. 'film'."],
                     "intro": ["type": "string", "description": "One short sentence of context (optional). No questions and no count of the questions; the card shows them."],
@@ -348,6 +344,8 @@ enum ToolDefinitions {
                                 "multiline": ["type": "boolean", "description": "text sections only: tall field for a longer answer. Default false."],
                                 "offersProposals": ["type": "boolean", "description": "text sections only: also show the answer 'Suggest options for me'. When the user picks it, reply with a choices section of concrete suggestions."],
                                 "defaultOn": ["type": "boolean", "description": "toggle sections only"],
+                                "referenceShotID": ["type": "string", "minLength": 1, "description": "Only when this question asks what the picture on a planned object shows (canvas, painting, poster, photo): the shot of that object's obligation, together with obligationID. The user's answer then decides that picture and the image request is not asked about again."],
+                                "obligationID": ["type": "string", "minLength": 1, "description": "Only with referenceShotID: the obligation of that object, as in generate_image."],
                                 "options": [
                                     "type": "array",
                                     "minItems": 2,
@@ -453,7 +451,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .recordImageVerdict,
-            description: "Record what you see in generated images before they become references: look images in Production Design and Bible, character, ensemble, prop and location images in Bible, Storyboard sketches in Shot List. WRITES. Generated frames use save_frame_audit instead. First look at each exact image with inspect_media; for a generated image it also returns expected and, when stored, referenceShotID and obligationID. Compare the picture with expected and with the requirement of the approved Shot Planning obligation, not with the prompt or the file name. Check every panel, above all details that belong to one side of the body. Send all looked-at images in one call. One verdict covers one image for one target: a Bible entity and view, a look, or the moment of a sketch; an image used for several views or entities needs one verdict each. write_bible and Bible approval refuse a generated sheet or reference image without a current match, and assign_storyboard_sketch refuses such a sketch. A mismatch is preselected for Regenerate in the image question, so record verdicts before show_dialog with imageBatchID. Never regenerate a paid image without the user's decision. Refused entries come back with their reason; the others are saved.",
+            description: "Record what you see in generated images before they become references: look images in Production Design and Bible, character, ensemble, prop and location images in Bible, Storyboard sketches in Shot List. WRITES. Generated frames use save_frame_audit instead. First look at each exact image with inspect_media; for a generated image it also returns expected and, when stored, referenceShotID and obligationID. Compare the picture with expected and with the requirement of the approved Shot Planning obligation, not with the prompt or the file name. Check every panel, above all details that belong to one side of the body. Send all looked-at images in one call. One verdict covers one image for one target: a Bible entity and view, a look, or the moment of a sketch; an image used for several views or entities needs one verdict each. write_production_design, write_bible and the approval of both phases refuse a generated image without a current match, and assign_storyboard_sketch refuses such a sketch. A mismatch is preselected for Regenerate in the image question, so record verdicts before show_dialog with imageBatchID. Never regenerate a paid image without the user's decision. Refused entries come back with their reason; the others are saved.",
             inputSchema: objectSchema(properties: [
                 "project_dir": projectDirProperty,
                 "verdicts": ["type": "array", "minItems": 1, "maxItems": 50, "items": imageVerdictSchema],
@@ -1606,22 +1604,6 @@ enum ToolDefinitions {
             inputSchema: ProductionPlanToolContract.write
         ),
         AgentTool(
-            name: .writePhaseExtension,
-            description: "Write the current format pack's schema-validated extension artifact. The phase contract chooses the project-local destination and JSON Schema; callers provide only the declared phase and payload. Unknown fields, invalid values, undeclared phases, and non-generic writers fail before any bytes change.",
-            inputSchema: objectSchema(
-                properties: [
-                    "phase": ["type": "string", "description": "Exact current phase id from list_phases."],
-                    "payload": [
-                        "type": "object",
-                        "additionalProperties": true,
-                        "description": "Artifact object validated against the pack-declared closed schema.",
-                    ],
-                    "project_dir": projectDirProperty,
-                ],
-                required: ["phase", "payload"]
-            )
-        ),
-        AgentTool(
             name: .approveGate,
             description: "Request the user's approval for a production gate. DEFERRED WRITE.\n\nValidates the gate, opens one durable approval card, and returns immediately with `{status: 'approval_pending', request_id, phase}` without writing. End the turn after this result and never write that an approval is waiting; the card says it and disappears with the decision. Never retry while a card is open. The user's click writes the gate in the host; the in-app agent resumes automatically, while external MCP clients re-read the gate in their next turn. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
@@ -1736,7 +1718,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .getRenderManifest,
-            description: "Every shot of the production plan in plan order, with what is recorded and what is missing. Read-only.\n\n`shots` lists each shot with its required images (`frames`) or its delivery and output (`final`), and a status; `missing` names the shot ids that still have open work. A recorded file whose bytes or evidence changed counts as missing and carries the reason. `final` also returns the retained takes with their review findings and generation packages. Pass `take_id` to return one take with its complete exact generation package or a repairable package error. Use `estimate_cost` for project spend and `get_frames_manifest` for the audits of start and end images. `project_dir` is the pipeline data root; omit for the open project.",
+            description: "Every shot of the production plan in plan order, with what is recorded and what is missing. Read-only.\n\n`shots` lists each shot with its required images (`frames`) or its delivery and output (`final`), and a status: `rendered`, `pending` or `invalid`. `missing` names the pending shots, with work not recorded yet; `invalid` names the shots whose recorded file or evidence changed or is gone, each with the reason in `invalid_reason` (`final`) or `changed_roles` (`frames`). `publication_error` appears when the shared record of the final renders does not check out as a whole. `final` also returns the retained takes with their review findings and generation packages. Pass `take_id` to return one take with its complete exact generation package or a repairable package error. Use `estimate_cost` for project spend and `get_frames_manifest` for the audits of start and end images. `project_dir` is the pipeline data root; omit for the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1748,7 +1730,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .getFramesManifest,
-            description: "The authoritative role-aware Frames artifact. Read-only.\n\nReturns every shot's keyframe strategy and start/end entries with project path, media_ref, exact compiled provider prompt, and the stored vision audit. Each audit includes `current_image`, which is true only when its SHA-256 still matches the current frame bytes. Use this for resume, completion, inspection, and pre-gate reconciliation; never infer frame-role completion from get_render_manifest. Returns `{exists:false}` before the first frame is recorded. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "The authoritative role-aware Frames artifact. Read-only.\n\nReturns every shot's keyframe strategy and start/end entries with project path, media_ref, exact compiled provider prompt, and the vision audit of exactly this image; `audit.exists` is false until this image was audited. Use this for resume, completion, inspection, and pre-gate reconciliation; never infer frame-role completion from get_render_manifest. Returns `{exists:false}` before the first frame is recorded. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1778,12 +1760,13 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .getFrameAudit,
-            description: "The stored vision-audit for a keyframe and its routing verdict. Read-only.\n\nReturns `{exists, shot_id, role, overall, verdict, has_blocking, has_minor, auto_rerender_attempt, attempts_left, auditor, render_sha256, render_path, auto_rerender_patch, checks}` — or `{exists:false}` when no audit was saved for that shot+role. Read the verdict here rather than recomputing routing policy. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "The stored vision-audit of one image for a keyframe and its routing verdict: the recorded frame, or the image at `path`. Read-only.\n\nReturns `{exists, shot_id, role, overall, verdict, has_blocking, has_minor, auto_rerender_attempt, attempts_left, auditor, render_sha256, render_path, auto_rerender_patch, checks}` — or `{exists:false}` when no audit was saved for that image. Read the verdict here rather than recomputing routing policy. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
                     "shot_id": ["type": "string", "description": "The shot id."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "Keyframe role (default \"start\")."],
+                    "path": ["type": "string", "description": "Image path (project-home-relative or absolute) of a candidate that is not the recorded frame."],
                 ],
                 required: ["shot_id"]
             )

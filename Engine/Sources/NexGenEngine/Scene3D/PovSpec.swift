@@ -28,15 +28,6 @@ public struct PovSpec: Sendable, Equatable {
         self.pitchDegrees = pitchDegrees
         self.fovHorizontalDegrees = fovHorizontalDegrees
     }
-
-    /// Unit forward direction in a right-handed world (x = right, y = up, z = forward at yaw 0, pitch 0).
-    /// Yaw rotates about the vertical axis, pitch about the horizontal — the same convention the
-    /// equirect→perspective sampler uses, so `back` is exactly `−front` and `left` exactly `−right`.
-    public var forwardDirection: SIMD3<Double> {
-        let yaw = yawDegrees * .pi / 180
-        let pitch = pitchDegrees * .pi / 180
-        return SIMD3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw))
-    }
 }
 
 /// The four cardinal wall POVs — front / right / back / left at yaw 0 / 90 / 180 / −90, each a 75°

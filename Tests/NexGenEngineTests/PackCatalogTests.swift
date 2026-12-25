@@ -34,7 +34,6 @@ struct PackCatalogTests {
         #expect(registry.declarativeCockpitSurface?.phase == "analysis")
         #expect(registry.declarativeCockpitSurface?.dataFile == "analysis/{songStem}.json")
         #expect(registry.declarativeCockpitSurface?.layout.count == 3)
-        #expect(registry.cockpitSurfaces.isEmpty)
         let dirs = PackCatalog.projectDirs(activePack: "musicvideo")
         #expect(dirs.contains("audio"))
         #expect(dirs.contains("analysis"))

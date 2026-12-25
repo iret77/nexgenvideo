@@ -259,7 +259,6 @@ public protocol Pack: Sendable {
 - `registerProjectDirs(_:)` — extra project-layout subdirs (music: `audio`, `lyrics`, `analysis`).
 - `registerUIContract(phase:surface:taskClass:)` — override a phase's default interaction surface / router task class.
 - `registerPhase(_ name:runner:)` — workflow phase runners the pack contributes.
-- `registerLibrary(_ name:_ library:)` — domain reference data.
 - `registerProjectSchemaMigration(from:to:migrate:)` — exact, pack-owned project
   migration executed only through the host's transactional upgrade coordinator.
 

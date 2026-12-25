@@ -134,7 +134,7 @@ enum ProductionTechnicalOwnerAcceptance {
                               sheet: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         guard let model = snapshot.candidates.first(where: { $0.id == change.candidateID }),
               let mode = change.modeID, let duration = change.nativeDurationTicks else { throw failed("Expected native technical fields are incomplete.") }
-        try await driver.picker("production.technical.model", title: model.displayName + " · " + model.offering.providerID,
+        try await driver.picker("production.technical.model", title: model.displayName + " · " + ProductionPlanPresentation.provider(model.offering.providerID),
             expected: model.id, in: sheet)
         try await driver.picker("production.technical.mode", title: mode.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalized,
             expected: mode, in: sheet)

@@ -14,7 +14,6 @@ ENGINE_REGISTRY_STORED_PROPERTIES = [
     "phases",
     "phasePlacements",
     "durationPolicy",
-    "libraries",
     "projectDirs",
     "uiContracts",
     "gateRequirements",
@@ -26,8 +25,6 @@ ENGINE_REGISTRY_STORED_PROPERTIES = [
     "beatDetector",
     "chordRecognizer",
     "patternProvider",
-    "referencePlanProvider",
-    "cockpitSurfaces",
     "phaseLineageProviders",
     "projectSchemaMigrations",
     "progressPhaseRunners",
@@ -37,7 +34,6 @@ ENGINE_REGISTRY_STORED_PROPERTIES = [
     "declarativeCockpitSurface",
     "phaseArtifactProviders",
     "productionKnowledgeConsumers",
-    "frameReferencePlanProvider",
     "artifactCandidateRequirements",
 ]
 ENGINE_BOUNDARY_LAYOUT_CONTRACT = 14
@@ -136,15 +132,6 @@ ENGINE_BOUNDARY_VALUE_LAYOUTS = {
             "let beats: [Double]", "let bars: [Double]", "let bpm: Double?",
             "let sections: [MeasuredMusicRange]", "let segments: [MeasuredMusicRange]",
             "let phrases: [MeasuredMusicRange]",
-        ],
-    },
-    "CockpitSurface": {
-        "path": "Engine/Sources/NexGenEngine/Packs/EngineRegistry.swift",
-        "start": "public struct CockpitSurface: Sendable, Equatable {",
-        "end": "    public init(",
-        "members": [
-            "let id: String", "let title: String", "let symbol: String",
-            "let phase: String", "let kind: String",
         ],
     },
     "DeclarativeCockpitSurface": {

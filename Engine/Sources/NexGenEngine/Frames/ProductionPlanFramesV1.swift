@@ -85,7 +85,7 @@ public enum ProductionPlanFramesV1 {
         let image = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
         _ = try FrameRasterizer.loadImage(at: image)
         let digest = try FileDigest.sha256(of: image)
-        guard let audit = try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role) else {
+        guard let audit = try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role, sha256: digest) else {
             throw ProductionPlanningError.invalid("frames.auditMissing")
         }
         try audit.validate()
@@ -120,10 +120,10 @@ public enum ProductionPlanFramesV1 {
         }
         for shot in manifest.shots {
             for frame in shot.frames {
-                for path in [frame.path, "frames/\(shot.shotId)-\(frame.role).audit.yaml"] {
-                    refs.append(try ProductionPlanFilesV1.reference(path, dataRoot: dataRoot))
-                }
-                for optional in ["frames/\(shot.shotId)-\(frame.role).acceptance.json", ResolvedProductionStyleV1.relativePath] {
+                let image = try ProductionPlanFilesV1.reference(frame.path, dataRoot: dataRoot)
+                func file(_ kind: FrameAuditFile) -> String { kind.path(shotId: shot.shotId, role: frame.role, sha256: image.sha256) }
+                refs += try [image, ProductionPlanFilesV1.reference(file(.audit), dataRoot: dataRoot)]
+                for optional in [file(.acceptance), ResolvedProductionStyleV1.relativePath] {
                     if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(optional).path) {
                         refs.append(try ProductionPlanFilesV1.reference(optional, dataRoot: dataRoot))
                     }

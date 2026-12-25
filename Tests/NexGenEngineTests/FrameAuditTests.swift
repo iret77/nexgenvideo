@@ -93,10 +93,10 @@ struct FrameAuditTests {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("frameaudit-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        #expect(try loadFrameAudit(dataRoot: root, shotId: "s001") == nil)
+        #expect(try loadFrameAudit(dataRoot: root, shotId: "s001", role: "start", sha256: "abc") == nil)
         let audit = try make(overall: .clean, checks: ["framing": AuditCheck(status: .clean)])
         try saveFrameAudit(audit, dataRoot: root)
-        let loaded = try loadFrameAudit(dataRoot: root, shotId: "s001")
+        let loaded = try loadFrameAudit(dataRoot: root, shotId: "s001", role: "start", sha256: "abc")
         #expect(loaded == audit)
     }
 
