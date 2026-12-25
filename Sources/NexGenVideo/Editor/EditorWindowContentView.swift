@@ -39,6 +39,7 @@ struct EditorWindowContentView: View {
             }
             if !editor.theaterActive, let report = editor.currentGenerationFailure {
                 GenerationFailureBanner(report: report)
+                    .task(id: editor.engineStateRevision) { await editor.recheckGenerationFailure() }
             }
             if let notice = editor.sequenceFindingNotice {
                 HStack(spacing: AppTheme.Spacing.md) {

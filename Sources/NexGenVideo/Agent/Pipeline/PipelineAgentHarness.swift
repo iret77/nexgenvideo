@@ -804,7 +804,8 @@ final class PipelineAgentHarness {
         editor.onPipelineChanged?()
     }
 
-    func guardStoryVariants(editor: EditorViewModel, dataRoot: URL) throws {
+    /// Returns the format pack of the production the variants belong to.
+    func guardStoryVariants(editor: EditorViewModel, dataRoot: URL) throws -> String? {
         let prepared = try PipelinePhaseAccess.prepare(
             dataRoot: dataRoot,
             declaredBinding: editor.declaredPluginBinding,
@@ -825,7 +826,7 @@ final class PipelineAgentHarness {
             throw ToolError("A treatment already exists. Offer continue, revise, or restart instead of new variants.")
         }
         switch try effectiveTreatmentCreationPath(variants: try TreatmentVariants.load(dataRoot: dataRoot), dataRoot: dataRoot) {
-        case .agentProposal, .custom: return
+        case .agentProposal, .custom: return prepared.packName
         case .userSupplied: throw ToolError("The user supplies this treatment; do not propose variants.")
         case nil: throw ToolError("Present the Treatment path choice with workflowDecision=treatment_path before recording variants.")
         }

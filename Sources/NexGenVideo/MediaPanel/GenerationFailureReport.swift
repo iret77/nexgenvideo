@@ -63,6 +63,15 @@ extension EditorViewModel {
         return report
     }
 
+    /// A frame recorded since then fills the place without a new item in the library.
+    func recheckGenerationFailure() async {
+        for item in generationFailure?.items ?? [] where item.loss != nil {
+            guard let asset = mediaAssets.first(where: { $0.id == item.assetID }), await mediaLoss(without: asset) == nil,
+                  !Task.isCancelled, let index = generationFailure?.items.firstIndex(of: item) else { continue }
+            generationFailure?.items[index].loss = nil
+        }
+    }
+
     /// Opens Details of the first failed item; the banner stays for the items after it.
     func showGenerationFailure() {
         guard let report = currentGenerationFailure, let item = report.items.first,

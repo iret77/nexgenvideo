@@ -628,6 +628,48 @@ struct PipelineRenderRecordWriterTests {
         #expect(!FileManager.default.fileExists(atPath: lockURL.path))
     }
 
+    @Test("A rendered shot that the plan now delivers as an animated still leaves the current renders and keeps its take")
+    func planChangeToStillReconcilesTheRenders() async throws {
+        let fixture = try await ProductionFramesFixture.make()
+        defer { fixture.context.document.close() }
+        let root = fixture.root
+        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        let shot = try #require(projection.shots.first)
+        try #require(ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill)
+        let project = projection.header.projectID
+        let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: fixture.home)
+        let output = "rendered-video.mov"
+        try Data("render".utf8).write(to: fixture.home.appendingPathComponent(output))
+        let sha256 = FileDigest.sha256(of: Data("render".utf8))
+        let generation = try validGenerationProof(shotID: shot.id, predecessor: nil, projectID: project, dataRoot: root)
+        var manifest = RenderManifest(project: project, phase: "final")
+        record(&manifest, shotId: shot.id, output: output, costEur: 0, phase: "final")
+        var input = GenerationInput(prompt: "Compiled video prompt.", model: "fixture-model", duration: 5, aspectRatio: "16:9")
+        input.promptShotId = shot.id
+        input.promptShotFingerprint = String(repeating: "a", count: 64)
+        input.productionRouting = generation
+
+        // The plan had this shot as a video when it was rendered.
+        let video = try PipelineRenderRecordWriter.publish(manifest: manifest,
+            proof: RenderProofManifest(project: project, phase: "final", entries: [shot.id: RenderProofEntry(shotId: shot.id,
+                output: output, outputSha256: sha256, providerPrompt: input.prompt, generationModel: input.model)]),
+            routingProof: PipelineRenderRoutingProofManifestV1(project: project, phase: "final", entries: [shot.id: .init(
+                shotID: shot.id, output: output, outputSHA256: sha256, generation: generation)]),
+            framesManifest: nil, replacingShotID: shot.id, preparedLastFrame: nil,
+            completedTake: .init(eventID: "event-video", generationInput: input), expectedPublicationTransactionID: nil,
+            dataRoot: root, declaredPack: declaration.packName, declaredBinding: declaration.binding,
+            declaredProductionContract: declaration.productionContract)
+        #expect(try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: root, phase: "final") == video)
+
+        try PipelineProductionRenderWriter.reconcile(projection: projection, dataRoot: root, declaration: declaration)
+
+        #expect(try loadRenderManifest(dataRoot: root, phase: "final").entries.isEmpty)
+        #expect(try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: root, phase: "final") != nil)
+        #expect(try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: "final").takeIDs
+            == [PipelineRenderTakeStore.identity(eventID: "event-video", outputSHA256: sha256)])
+        #expect(try PipelineProductionRenderWriter.nextPending(dataRoot: root)?.id == shot.id)
+    }
+
     @Test("Three chained renders retain immutable predecessor provenance")
     func threeChainedRendersRetainImmutablePredecessorProvenance() throws {
         let fixture = try makeDataRoot(project: "project-001")
@@ -952,6 +994,7 @@ struct PipelineRenderRecordWriterTests {
     private func validGenerationProof(
         shotID: String,
         predecessor: AssetGraphNodeV1?,
+        projectID: String = "project-001",
         dataRoot: URL
     ) throws -> ProductionGenerationRoutingProofV1 {
         let modelID = "fixture-model"
@@ -1074,7 +1117,7 @@ struct PipelineRenderRecordWriterTests {
         )
         let route = ProductionRouteV1(
             id: "route-\(shotID)",
-            projectID: "project-001",
+            projectID: projectID,
             shotID: shotID,
             offering: offering,
             capabilitySnapshot: ProductionRouteCapabilitySnapshotV1(
@@ -1130,10 +1173,10 @@ struct PipelineRenderRecordWriterTests {
         let historicalAssets = predecessor.map { [$0] } ?? []
         let historicalGraph = AssetGraphV1(
             id: try AssetGraphContentAddressV1.graphID(
-                projectID: "project-001",
+                projectID: projectID,
                 assets: historicalAssets
             ),
-            projectID: "project-001",
+            projectID: projectID,
             assets: historicalAssets
         )
         let contentID = String(repeating: "a", count: 64)
@@ -1148,7 +1191,7 @@ struct PipelineRenderRecordWriterTests {
         let graphRef = try write(historicalGraph, file: "asset-graph.v1.json", id: historicalGraph.id, role: AssetGraphV1.artifactRole)
         let historicalDemandSet = ReferenceDemandSetV1(
             id: "demand-set-\(shotID)",
-            projectID: "project-001",
+            projectID: projectID,
             shotID: shotID,
             assetGraph: graphRef,
             demands: demands
@@ -1157,7 +1200,7 @@ struct PipelineRenderRecordWriterTests {
             role: ReferenceDemandSetV1.artifactRole)
         let plan = ReferencePlanV2(
             id: "reference-plan-\(shotID)",
-            projectID: "project-001",
+            projectID: projectID,
             shotID: shotID,
             demandSet: demandsRef,
             route: ReferencePlanRouteBindingV2(
@@ -1187,7 +1230,7 @@ struct PipelineRenderRecordWriterTests {
             requirement: requirement, sourceMedia: [], inputs: [], predecessor: nil)
         let receiptRef = try write(receipt, file: "receipt.v1.json", id: contentID, role: "host.production-input-materialization")
         return ProductionGenerationRoutingProofV1(
-            projectID: "project-001",
+            projectID: projectID,
             shotID: shotID,
             modelID: modelID,
             providerID: providerID,

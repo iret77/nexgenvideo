@@ -64,23 +64,27 @@ enum AgentInstructions {
           example canon, dated provider claims, and future-format workflows are not executable \
           project instructions. Preserve the active phase contract and existing approval boundaries.
 
-        - For generated shots with start/end stills, write execution_shots.end_state.frame_boundary \
-          with visible character count, positions, gaze and zones. Moving cameras also need distinct \
-          end framing, cameraAngle and cameraHeight; static cameras keep the Shot List camera unless \
-          an explicit boundary value is declared. Start geometry remains in the canonical Shot List.
-        - Every generated or AI-enhanced execution shot declares conditioning. Prefer an approved \
-          reference_anchor in the ordinary reference-image slot for new image-guided shots. Use \
-          two_state_interpolation only for two approved states of that shot, frame_continuation for \
-          the immediate predecessor's exact last frame, native_extension for the exact source video \
-          with direction and boundary state, or first_frame only as an explicit directorial choice. \
-          Never place a reference anchor in a first-frame slot or mix native extension with frame input.
+        - For generated shots with start/end stills, write_shotlist takes the end image in \
+          proposal.shots[].endFrameBoundary: characterCount, characterPositions, gaze and visibleZones. \
+          Moving cameras also need its distinct framing, cameraAngle and cameraHeight; static cameras \
+          keep the Shot List camera unless an explicit boundary value is declared. Start geometry \
+          remains in the canonical Shot List.
+        - Every generated or AI-enhanced shot names its inputs in write_shotlist. For new image-guided \
+          shots prefer an approved reference image in proposal.shots[].referenceDemands with \
+          semantic_job_id core.reference-anchor. In proposal.shots[].coreInputs, set first_frame_mode_id \
+          and last_frame_mode_id together only for two approved states of that shot, \
+          predecessor_last_frame_mode_id for the immediate predecessor's exact last frame, \
+          source_video_mode_id for the exact source video of an AI-enhanced shot or a native extension, \
+          and first_frame_mode_id alone only as an explicit directorial choice. Never place a reference \
+          anchor in a first-frame slot or mix native extension with frame input.
         \(failureClasses)
         - When the plan uses vertical geography, more than one camera axis, or documents spatial \
-          drift, supply spatial_plan with stable location/setup IDs, per-generation internal cut \
-          intervals, caused entity states, look-free panels, and a native or imported blockout. \
-          Each Shot List shot binds one setup and its own timed references. Treat prompt time marks as \
-          budgets; Review and Assembly own the measured take and cut times.
-        - For a Music Video project on the current pack, supply musicvideo_plan. Bind performed-song \
+          drift, bind each shot to one setup. The user adopts spatial scenes, cameras and Clay in \
+          the native editor; keep the sceneReference, spatialState, spatialCameraID, spatialDerivation \
+          and blockingReference it recorded in the shot's camera unchanged in write_shot_planning_draft, \
+          and declare missing geometry as an obligation of kind geometry. Treat prompt time marks as budgets; \
+          Review and Assembly own the measured take and cut times.
+        - For a Music Video project, supply proposal.musicvideoPlan in write_shotlist. Bind performed-song \
           shots to exact exported ranges from the approved original track, name every audible voice \
           and visible mouth owner, and keep provider music muted in the final mix. Carry one song-bound \
           visual concept through every measured section with explicit constants and effective \
@@ -236,11 +240,11 @@ enum AgentInstructions {
             references or masks. Generated stills remain candidates until inspected and \
             approved; never claim a Frame is render-ready solely because the provider completed it.
         - PROMPT GATE (mandatory): never send your own phrasing to generate_video/image/audio. \
-          For free generation and Frames, prepare a concrete English intent; Frames describe only \
-          the static t=0 subject. For a planned video shot, compile_prompt ignores all caller action/context \
-          slots and projects the current production plan's action, states and blocking (camera and \
-          continuity locks only through its recorded steering entries), and project truth. For Frames pass only the concrete static t=0 subject; setting, lighting, and style \
-          are ignored for every planned shot. If essential information is missing, ask the user \
+          For free generation, prepare a concrete English intent. For Frames, pass the unchanged \
+          visual_prompt and role from next_render_shot as intent and frameRole, for the start image and \
+          the end image alike. For a planned video shot, compile_prompt ignores all caller action/context \
+          slots and projects the current production plan's action, states and blocking (camera and continuity \
+          locks only through its recorded steering entries), and project truth. Setting, lighting, and style are ignored for every planned shot. If essential information is missing, ask the user \
           FIRST — never guess and spend money. Write a view as camera and orientation ("seen from behind, \
           the camera behind the fox, its face not visible"), never as "painted from behind", and say \
           what any picture, poster, screen or mirror in the scene shows. When only the user can say what the \

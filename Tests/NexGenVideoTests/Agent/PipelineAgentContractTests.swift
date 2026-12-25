@@ -82,14 +82,14 @@ struct PipelineAgentContractTests {
             of: "On `re-audit` → first call"
         ))
         let rewind = try #require(document.range(
-            of: "rewind(project_dir, target_phase=\"sanity\")",
+            of: "rewind(project_dir, target_phase=\"sanity\", change=",
             range: resume.lowerBound..<document.endIndex
         ))
-        let runner = try #require(document.range(
-            of: "call `run_sanity`",
+        let confirmation = try #require(document.range(
+            of: "wait until the user has confirmed",
             range: rewind.upperBound..<document.endIndex
         ))
-        #expect(rewind.lowerBound < runner.lowerBound)
+        #expect(document.range(of: "call `run_sanity`", range: confirmation.upperBound..<document.endIndex) != nil)
     }
 
     @Test("Sanity accepts the gate-approved macOS 26 rhythm path")
