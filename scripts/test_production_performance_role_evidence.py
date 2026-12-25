@@ -25,7 +25,7 @@ def wave_bytes(values, rate=22050):
     return output.getvalue()
 
 
-def fixture(root):
+def fixture(root, analysis_rate=22050):
     package_key = "00000000-0000-4000-8000-000000000001"
     native = bible_fixture(root, project_key=package_key)
     speech = [.15 * math.sin(i / 17) for i in range(44100)]
@@ -61,7 +61,10 @@ def fixture(root):
     extension = dict(schema="musicvideo-production/v2", header=dict(projectID="project", revision=1), track=dict(path="audio/role-source.wav", sha256=voice["sourceSHA256"]),
                      performanceSegments=[dict(draft=segment, segment_sha256=digest(source_bytes), segment_byte_count=len(source_bytes), exported_sample_count=len(source), source_track_sha256=digest(source_bytes))], performanceReceipts=[dict(sha256=receipt_sha)],
                      finalMix={}, visualArc={}, coverage=coverage)
-    put(root, "performance-role-analysis.json", dict(sample_rate=22050, sections=[dict(index=0)]))
+    analysis = dict(sections=[dict(index=0)])
+    if analysis_rate is not None:
+        analysis["sample_rate"] = analysis_rate
+    put(root, "performance-role-analysis.json", analysis)
     analysis_sha = digest((root / "performance-role-analysis.json").read_bytes())
     extension["analysis"] = dict(path="analysis/current.json", sha256=analysis_sha)
     def retained_input(path, data, name):
@@ -255,12 +258,8 @@ class RoleEvidenceTests(unittest.TestCase):
 
     def test_an_analysis_without_its_measured_rate_is_refused(self):
         with TemporaryDirectory() as temp:
-            root = Path(temp); fixture(root)
-            put(root, "performance-role-analysis.json", dict(sections=[dict(index=0)]))
-            evidence = json.loads((root / "performance-role-evidence.json").read_bytes())
-            evidence["analysisSHA256"] = hashlib.sha256((root / "performance-role-analysis.json").read_bytes()).hexdigest()
-            put(root, "performance-role-evidence.json", evidence)
-            with self.assertRaises(ValueError): validate(root)
+            root = Path(temp); fixture(root, analysis_rate=None)
+            with self.assertRaisesRegex(ValueError, "measured analysis sample rate"): validate(root)
 
     def test_changed_source_phrase_and_reopened_extension(self):
         for name in ("role-source.wav", "role-speech-analysis.wav", "performance-role-phrase.wav", "performance-role-extension-reopened.json"):
