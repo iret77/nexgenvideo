@@ -15,9 +15,8 @@ enum PipelineProductionKnowledgeContext {
             activeProfileIDs: { registry.activeProductionProfileIDs(metadata: $0) })
     }
 
-    /// Generic (core V2) phase knowledge; projects on the legacy revision keep their context unchanged.
+    /// Generic (core V2) phase knowledge.
     static func appendCore(to original: String, dataRoot: URL, phase: String) throws -> String {
-        guard try revision(dataRoot: dataRoot) != .legacy else { return original }
         let registration = CoreProductionKnowledge.registration
         let consumers = try ProductionKnowledgeConsumerRegistryV1(registrations: [registration])
         return try append(to: original, dataRoot: dataRoot, phase: phase, packName: CoreProductionKnowledge.packID,
@@ -136,8 +135,8 @@ enum PipelineProductionKnowledgeContext {
         return prompt
     }
 
-    /// The loading map's reads for `knowledgePhase`, or nil where the revision has no archive or the
-    /// phase is not one of its knowledge phases.
+    /// The loading map's reads for `knowledgePhase`, or nil where the phase is not one of its
+    /// knowledge phases.
     private static func loadingMap(
         revision: ProductionKnowledgeRevisionV1,
         knowledgePhase: String,
@@ -145,14 +144,13 @@ enum PipelineProductionKnowledgeContext {
         metadata: ProductionKnowledgeActivationMetadataV1
     ) throws -> String? {
         guard ProductionKnowledgeLoadingMapV1.knowledgePhases.contains(knowledgePhase) else { return nil }
-        let archive: ProductionKnowledgeArchiveV1?
+        let archive: ProductionKnowledgeArchiveV1
         do {
             archive = try EngineProductionKnowledgeResourcesV1.loadArchive(revision: revision)
         } catch {
             Log.agent.error("production knowledge archive unavailable error=\(error.localizedDescription)")
             throw ToolError("NexGenVideo's production knowledge is damaged. Reinstall the app.")
         }
-        guard let archive else { return nil }
         let brief: Brief?
         do {
             brief = try ProductionKnowledgeLoadingMapV1.brief(dataRoot: dataRoot)

@@ -4318,9 +4318,8 @@ final class AgentService {
             return .hostOwned(interfaceLanguage: language, tools: toolExecutor == nil ? [] : ToolDefinitions.all)
         }
         let resolved: PipelineAgentHarness.RuntimeContext
-        var knowledgeRevision = ProductionKnowledgeRevisionV1.legacy
         if let dataRoot = DataRootResolver.dataRoot(of: workingRoot) {
-            do { knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
+            do { _ = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
             catch { throw ToolError("The project's production knowledge pin is unreadable. Reopen the project before continuing.") }
             let timeline = editor.timeline
             let resolver = editor.mediaResolver.snapshot()
@@ -4380,7 +4379,6 @@ final class AgentService {
         }
         return .hostOwned(
             interfaceLanguage: language,
-            knowledgeRevision: knowledgeRevision,
             pack: pack,
             phaseInstructions: resolved.instructions
         )

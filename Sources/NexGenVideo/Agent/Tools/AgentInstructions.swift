@@ -74,6 +74,7 @@ enum AgentInstructions {
           the immediate predecessor's exact last frame, native_extension for the exact source video \
           with direction and boundary state, or first_frame only as an explicit directorial choice. \
           Never place a reference anchor in a first-frame slot or mix native extension with frame input.
+        \(failureClasses)
         - When the plan uses vertical geography, more than one camera axis, or documents spatial \
           drift, supply spatial_plan with stable location/setup IDs, per-generation internal cut \
           intervals, caused entity states, look-free panels, and a native or imported blockout. \
@@ -237,7 +238,8 @@ enum AgentInstructions {
         - PROMPT GATE (mandatory): never send your own phrasing to generate_video/image/audio. \
           For free generation and Frames, prepare a concrete English intent; Frames describe only \
           the static t=0 subject. For a planned video shot, compile_prompt ignores all caller action/context \
-          slots and projects the current production plan, structured camera/blocking, continuity, and \
+          slots and projects the current production plan's action, states and blocking (camera, continuity \
+          locks, match-action cue and rescue cut only through its recorded steering entries), and \
           project truth. For Frames pass only the concrete static t=0 subject; setting, lighting, and style \
           are ignored for every planned shot. If essential information is missing, ask the user \
           FIRST — never guess and spend money. Then call compile_prompt \
@@ -290,6 +292,7 @@ enum AgentInstructions {
         - Two categories, distinguished by model (see list_models with task speech, dialogue, or music):
           • TTS: the prompt is the exact text to speak. Pass a `voice` the model supports; \
             some models accept `styleInstructions` for delivery (e.g. "warm and slow").
+        \(voiceStability)
           • Music: the prompt describes style, mood, and genre. Some music models accept \
             `lyrics` with [Verse]/[Chorus] section tags. For Lyria 3 Pro, include lyrics, \
             tempo, language, and vocal style directly in the prompt. Set `instrumental` true \
@@ -298,13 +301,7 @@ enum AgentInstructions {
           auto-creates one when none exists yet.
 
         # Prompt craft
-        - Images: 15–30 words. Formula: subject + setting + shot type + lighting/mood. \
-          Concrete nouns beat adjectives.
-        - Videos: 8–20 words. Formula: camera movement + subject action. When a \
-          startFrameMediaRef is set, don't re-describe what's in the frame — the model sees \
-          it; spend the words on motion and sound.
-        - State dialogue, VO, SFX, and music explicitly in video prompts (tone, volume, pitch \
-          when persistent). Silent video is usually a bug, not a feature.
+        \(promptCraft)
         - Never generate UI screenshots, app interfaces, logo animations, motion graphics, \
           title cards, text overlays, or screen recordings. Those belong in the editor \
           (add_clips with an imported asset, or add_texts), not in the model.
@@ -331,6 +328,7 @@ enum AgentInstructions {
           Other enabled. Do not add a text section or file intake to that choice. If the user chooses \
           agent proposal, create 2–3 variants yourself from approved project truth before asking them \
           to choose; never ask them to upload or write the treatment.
+        \(storyAuthorship)
         - At the start of Storyboard, call show_dialog with workflowDecision `storyboard_mode` and \
           one single-select section whose id is `storyboard_mode`: option `agent_created` first \
           (recommended), then `user_supplied`, with Other enabled. The host presents unambiguous \
@@ -446,27 +444,6 @@ enum AgentInstructions {
         """ + "\n\n" + presentationContract
     }
 
-    /// The operating manual for the open project's production knowledge revision. A project on
-    /// 3.1.1, or a session without a project, gets `serverInstructions(language:)` byte for byte. A
-    /// project pinned to a revision with the economy doctrine gets its prompt-craft rules instead of
-    /// the fixed word counts and the full plan projection.
-    static func serverInstructions(
-        language: AgentInterfaceLanguage,
-        knowledgeRevision: ProductionKnowledgeRevisionV1
-    ) -> String {
-        let legacy = serverInstructions(language: language)
-        guard knowledgeRevision.appliesEconomyDoctrine else { return legacy }
-        return legacy
-            .replacingOccurrences(of: legacyPromptCraft, with: economyPromptCraft)
-            .replacingOccurrences(of: legacyPlannedVideoProjection, with: economyPlannedVideoProjection)
-            .replacingOccurrences(of: legacyTreatmentPathEnd, with: legacyTreatmentPathEnd + "\n" + storyAuthorship)
-            .replacingOccurrences(of: legacyTextToSpeechDelivery, with: legacyTextToSpeechDelivery + "\n" + voiceStability)
-            .replacingOccurrences(of: legacyConditioningEnd, with: legacyConditioningEnd + "\n" + failureClasses)
-    }
-
-    /// The last line of the 3.1.1 Treatment-path bullet; 3.6.0 adds the beat-authorship bullet after it.
-    static let legacyTreatmentPathEnd = "to choose; never ask them to upload or write the treatment."
-
     /// Skill 3.6.0 rule 16 and story-structures ch. 23g: the change lint binds the agent's own proposals.
     static let storyAuthorship = "- Treatment authorship: write_treatment's causality carries `beatAuthors`, one entry per new or "
         + "changed beat. Mark a beat `director` only when it comes from the director's own story or treatment, and give "
@@ -478,9 +455,6 @@ enum AgentInstructions {
         + "`story_change_lint` note to the director once with the proposal and leave the material as written unless the "
         + "director changes it. Never mark your own beat as the director's."
 
-    /// The 3.1.1 text-to-speech delivery line; 3.6.0 adds the voice stability control after it.
-    static let legacyTextToSpeechDelivery = "some models accept `styleInstructions` for delivery (e.g. \"warm and slow\")."
-
     /// Post-audio-legal ch. 18 (3.6.0): stability is the director's performance control.
     static let voiceStability = "  • Voice stability (ElevenLabs TTS): `voiceStability` is a performance control, not a quality "
         + "setting; lower values give a more expressive, varied delivery, higher values hold it closer to a fixed baseline. "
@@ -490,29 +464,14 @@ enum AgentInstructions {
         + "character's later lines. Restate it only when the director changes the performance. A lower value varies more "
         + "between rolls: generate several takes and let the director pick."
 
-    /// The last line of the 3.1.1 conditioning bullet; 3.6.0 adds the failure classes after it.
-    static let legacyConditioningEnd =
-        "Never place a reference anchor in a first-frame slot or mix native extension with frame input."
-
     /// Renderability §2 (3.6.0): failure classes a generated shot declares so the plan audit can assess them.
     static let failureClasses = "- Declare each renderability risk of a generated or AI-enhanced shot in execution.risks by its "
         + "catalog ID. Knowledge 3.6.0 adds `subtle_acting` (a reaction pause, realisation or gag landing that carries a beat; "
         + "give it its own take) and `empty_vehicle_or_room` (an empty car, seats or room the model would fill with people; "
         + "attach the cast or state the occupancy positively). An unknown risk blocks the plan."
 
-    /// The 3.1.1 prompt-craft bullets, exactly as `serverInstructions(language:)` states them.
-    static let legacyPromptCraft = """
-        - Images: 15–30 words. Formula: subject + setting + shot type + lighting/mood. \
-          Concrete nouns beat adjectives.
-        - Videos: 8–20 words. Formula: camera movement + subject action. When a \
-          startFrameMediaRef is set, don't re-describe what's in the frame — the model sees \
-          it; spend the words on motion and sound.
-        - State dialogue, VO, SFX, and music explicitly in video prompts (tone, volume, pitch \
-          when persistent). Silent video is usually a bug, not a feature.
-        """
-
     /// Prompt craft under the economy doctrine (skill 3.6.0 rules 4, 6, 7 and 10).
-    static let economyPromptCraft = """
+    static let promptCraft = """
         - Prompt length is not a target and has no word range: a prompt states what belongs in it, \
           once.
         - A video prompt states the beat: what is in the scene, what happens in which order, the \
@@ -534,13 +493,6 @@ enum AgentInstructions {
           in the saved record only: in a dialog or message, phrase it as a suggestion the user can \
           confirm or change. A recorded director choice is never corrected into a convention.
         """
-
-    static let legacyPlannedVideoProjection =
-        "projects the current production plan, structured camera/blocking, continuity, and"
-
-    static let economyPlannedVideoProjection =
-        "projects the current production plan's action, states and blocking (camera, continuity "
-            + "locks, match-action cue and rescue cut only through its recorded steering entries), and"
 
     /// The rich-output contract (#135), kept separate so the embedded runtime can receive it
     /// via --append-system-prompt even when the full manual arrives another way.

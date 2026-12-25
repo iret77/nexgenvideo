@@ -174,7 +174,7 @@ enum GenerationController {
         let replacementTarget: GenerationClipReplacement.Snapshot?
         private(set) var reviewedPackage: GenerationPackageV1?
         private(set) var batchItem: GenerationBatchAuthorization?
-        /// Compile-time facts for the Render Slate of a prompt in a 3.6.0 project (intent, crew
+        /// Compile-time facts for the Render Slate of a prompt (intent, crew
         /// choices, prompt-package revision). WP4 sets this from its compile result before review.
         var renderSlateFacts: RenderSlateCompileFactsV1?
         /// What a single agent image must show; a batch item keeps it beside its batch.
@@ -353,16 +353,14 @@ enum GenerationController {
             routeReceipt: .init(target: generation.target, checks: ModelCatalog.shared.routeChecks,
                 capabilitySnapshot: input.productionRouting?.route.capabilitySnapshot), estimate: estimate,
             pricingFailure: pricingFailure)
-        // Skill 3.6.0 rule 11: every prompt executed in a 3.6.0 project carries its Render Slate, whose
-        // Lint row the package recounts from the prompt bytes. Legacy projects keep slate-free packages.
-        if try GenerationPackageV1.knowledgeRevision(home: generation.home).appliesEconomyDoctrine {
-            payload.renderSlate = try GenerationPackageV1.renderSlate(
-                payload: payload, parameters: parameters.parameters, projectTitle: projectTitle,
-                modelName: ModelRegistry.displayName(for: generation.target.modelId),
-                facts: generation.renderSlateFacts,
-                canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
-                authorship: generation.request.origin == .agentTool ? .agent : .director)
-        }
+        // Skill 3.6.0 rule 11: every executed prompt carries its Render Slate, whose Lint row the
+        // package recounts from the prompt bytes.
+        payload.renderSlate = try GenerationPackageV1.renderSlate(
+            payload: payload, parameters: parameters.parameters, projectTitle: projectTitle,
+            modelName: ModelRegistry.displayName(for: generation.target.modelId),
+            facts: generation.renderSlateFacts,
+            canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
+            authorship: generation.request.origin == .agentTool ? .agent : .director)
         return try GenerationPackageV1(payload: payload)
     }
 

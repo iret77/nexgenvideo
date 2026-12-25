@@ -52,15 +52,13 @@ enum ProductionPlanningAcceptanceFixture {
                            beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            documentFixture: Bool = false,
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
-                           stopBeforeTreatment: Bool = false, pinsCurrentKnowledge: Bool = false,
+                           stopBeforeTreatment: Bool = false,
                            directorStyle: String? = nil) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
         diagnosticStage("scaffold.before")
         let root = try ProjectScaffold.initProject(home: home, name: projectName, mode: .generic)
-        // A project created in the app pins the current production knowledge right after its pipeline.
-        if pinsCurrentKnowledge { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root) }
         diagnosticStage("scaffold.after")
         do {
             diagnosticStage("startup.timeline.before")
@@ -153,6 +151,8 @@ enum ProductionPlanningAcceptanceFixture {
         if stopBeforeTreatment { ready = true; return context }
         if documentFixture { try documentAudioFixture(dataRoot: workingRoot) }
         try await writeTreatment(in: context, documentFixture: documentFixture)
+        // The agent records the project's prompt technique in Treatment; no video prompt compiles without it.
+        try await OwnerFlowData.recordPromptTechnique(in: context)
         try await beforeTreatmentApproval?(context)
         let gates = try YAMLArtifactStore(dataRoot: context.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
         if !gates.get("treatment").approved { try await approve("treatment", in: context) }

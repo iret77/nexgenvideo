@@ -609,8 +609,6 @@ extension ToolExecutor {
             let dataRoot = try ProjectScaffold.initProject(
                 home: home, name: name, mode: mode, budgetEur: budget, extraDirs: extraDirs
             )
-            // A new pipeline pins the current production knowledge; existing projects keep theirs.
-            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot)
             // Refresh engine state now (not just at turn end) so the cockpit sees the pipeline
             // immediately — the "Start production" affordances disable at once, no double-start window.
             Task { await editor.refreshEngineState() }
@@ -3125,9 +3123,9 @@ extension ToolExecutor {
                 observed: observed,
                 note: note)
         }
-        // From knowledge 3.6.0 a failed recipe Verify check is flagged off-recipe for the director
+        // A failed recipe Verify check is flagged off-recipe for the director
         // (keep as a logged deviation or ask for a new render); it never drives the automatic re-render.
-        if style != nil, try ProductionKnowledgePinStoreV1.revision(dataRoot: root) != .legacy {
+        if style != nil {
             let offRecipe = styleCriteria.map(\.auditKey).filter { checks[$0]?.status == .blocking }.sorted()
             guard offRecipe.isEmpty else {
                 throw ToolError("A failed recipe Verify check is flagged off-recipe for the director, never an automatic re-render. Record "
@@ -3215,9 +3213,7 @@ extension ToolExecutor {
                 for criterion in style.criteria where criterion.scope == .frame && criterion.evidenceKind == .image {
                     expected[criterion.auditKey] = criterion.expected
                 }
-                if try ProductionKnowledgePinStoreV1.revision(dataRoot: root) != .legacy {
-                    body["style_deviation_policy"] = "A failed style.* recipe check is off-recipe: record it as minor with the observed deviation, never blocking. The director keeps it as a logged deviation or asks for a new render."
-                }
+                body["style_deviation_policy"] = "A failed style.* recipe check is off-recipe: record it as minor with the observed deviation, never blocking. The director keeps it as a logged deviation or asks for a new render."
             }
             body["current_expected"] = expected
             body["current_expected_available"] = true
@@ -4327,7 +4323,7 @@ extension ToolExecutor {
             )
         }
         // The exact projection the prompt was compiled under: the project's knowledge revision plus
-        // the steering recorded with the generation (3.6.0); legacy projects project every directive.
+        // the steering recorded with the generation.
         // A technique-candidate compile is the director's draft-batch test, never a production render.
         guard gi.compileRecipe?.techniqueCandidate == nil else {
             throw ToolError(

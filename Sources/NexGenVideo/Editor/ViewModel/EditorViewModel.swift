@@ -960,10 +960,8 @@ final class EditorViewModel {
                             try ProjectPluginSettings.setProductionContract(productionContract, projectURL: stagingHome)
                         }
                         do {
-                            let created = try ProjectScaffold.initProject(home: stagingHome, name: name,
+                            _ = try ProjectScaffold.initProject(home: stagingHome, name: name,
                                 mode: productionContract == .current ? .generic : .beat, extraDirs: extraDirs)
-                            // A new pipeline pins the current production knowledge; an existing one keeps its pin.
-                            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: created)
                         } catch ProjectScaffold.ScaffoldError.alreadyAProject {
                             guard DataRootResolver.dataRoot(of: stagingHome) != nil else {
                                 throw GateBlocked("This project already has production files, but its project file can't be read. Nothing was changed.")

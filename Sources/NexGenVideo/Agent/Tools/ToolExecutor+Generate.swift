@@ -1356,12 +1356,11 @@ extension ToolExecutor {
     /// The `voiceCharacterId` argument (post-audio-legal ch. 18, knowledge 3.6.0): the Bible character whose voice
     /// profile (`bible/voice-profiles.v1.json`) carries the stability the director chose for that voice. A stated
     /// `voiceStability` is recorded as the character's profile; without one, the recorded stability applies, and the
-    /// recorded voice when `voice` is omitted. Nil without the argument; projects on 3.1.1 keep no profiles and
-    /// reject it.
+    /// recorded voice when `voice` is omitted. Nil without the argument.
     static func characterVoice(_ args: [String: Any], model: AudioModelConfig, dataRoot: URL?) throws -> CharacterVoiceChoiceV1? {
         guard let characterID = args.string("voiceCharacterId") else { return nil }
-        guard let dataRoot, try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) != .v3_1_1 else {
-            throw ToolError("voiceCharacterId needs a production project on knowledge 3.6.0, where character voice profiles are kept.")
+        guard let dataRoot else {
+            throw ToolError("voiceCharacterId needs a production project, where character voice profiles are kept.")
         }
         guard model.category == .tts, (model.entry.offers ?? []).contains(where: { $0.provider == .elevenlabs }) else {
             throw ToolError("voiceCharacterId applies only to ElevenLabs text-to-speech, where the character's voice profile keeps its stability. Leave it out for '\(model.id)'.")
@@ -3061,7 +3060,7 @@ extension ToolExecutor {
         return .ok("Rendered the result card natively in AI activity. Keep your closing reply to one short sentence and don't repeat its facts.")
     }
 
-    /// Parses compile_prompt's `steering`: model-owned axes a 3.6.0 video prompt states, each with its
+    /// Parses compile_prompt's `steering`: model-owned axes a video prompt states, each with its
     /// recorded reason. Absent means nothing is steered.
     static func promptSteering(_ value: Any?) throws -> [PromptSteeringV1] {
         guard let value else { return [] }

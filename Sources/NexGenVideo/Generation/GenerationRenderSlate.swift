@@ -133,13 +133,6 @@ extension GenerationController {
 }
 
 extension GenerationPackageV1 {
-    /// The production-knowledge revision of the project a package is prepared for: its pin, or
-    /// the current revision without a production.
-    static func knowledgeRevision(home: URL?) throws -> ProductionKnowledgeRevisionV1 {
-        guard let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return .current }
-        return try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
-    }
-
     /// The opening of the `Intent` row of a prompt written from an unapproved treatment (rule 14).
     static let canonDraftPrefix = "Canon: DRAFT — approve the treatment before running"
 
