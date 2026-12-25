@@ -153,22 +153,19 @@ enum GenerationBatchBusyOwnerAcceptance {
         return item
     }
 
-    // The same project-filtered snapshots, in the same order, that the activity panel's batch history renders.
+    // The same project-filtered snapshots, newest first, that the activity panel's batch history renders.
     private static func historySnapshots(_ editor: EditorViewModel) -> [GenerationBatchStore.Snapshot] {
-        editor.generationBatchCoordinator.snapshots.filter { $0.batch.payload.projectKey == editor.projectId }
+        editor.generationBatchCoordinator.snapshots.filter { $0.batch.payload.projectKey == editor.projectId }.reversed()
     }
 
-    // Every probed row of that history in view order; a row the view omits is never realized and is skipped.
+    // Every probed row of that history in reading order; a closed or omitted row is never realized and is skipped.
     private static func historyRows(_ editor: EditorViewModel) -> [String] {
         historySnapshots(editor).flatMap { snapshot -> [String] in
             let id = snapshot.batch.id
-            let items = snapshot.batch.payload.items.flatMap { item -> [String] in
-                let outputs = snapshot.journal.executions.first { $0.itemID == item.id }?.outputAssetIDs ?? []
-                return ["generation-batch.state." + item.id] + outputs.map { "generation-batch.open." + $0 }
-            }
-            return ["generation-batch.summary." + id, "generation-batch.authority-missing." + id] + items
-                + ["generation-batch.paused." + id, "generation-batch.continue." + id, "generation-batch.resume." + id,
-                   "generation-batch.cancel-remaining." + id]
+            return ["generation-batch.row." + id, "generation-batch.summary." + id, "generation-batch.authority-missing." + id,
+                    "generation-batch.paused." + id, "generation-batch.continue." + id, "generation-batch.resume." + id,
+                    "generation-batch.cancel-remaining." + id]
+                + snapshot.batch.payload.items.map { "generation-batch.state." + $0.id }
         }
     }
 
