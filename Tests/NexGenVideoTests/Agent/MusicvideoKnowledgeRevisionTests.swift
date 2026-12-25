@@ -48,10 +48,12 @@ struct MusicvideoKnowledgeRevisionTests {
             let text = try PipelineProductionRuntimeContext.instructions(dataRoot: dataRoot, workflow: workflow, phase: phase)
             let declaration = try #require(contract.phase(phase)?.declaration)
             let own = try String(contentsOf: contract.resourceRoot.appendingPathComponent(declaration.instructions), encoding: .utf8)
-            #expect(text.contains(own), "\(phase): pack text")
-            guard phase != "analysis" else { continue }
+            guard phase != "analysis" else {
+                #expect(text.hasPrefix(own), "analysis exists only in the pack")
+                continue
+            }
             let common = try core.instructions(for: phase)
-            #expect(text.contains(common), "\(phase): common text")
+            #expect(text.hasPrefix(common + "\n\n" + own), "\(phase): common text, then pack text")
             func paragraphs(_ text: String) -> Set<String> {
                 Set(text.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
             }
