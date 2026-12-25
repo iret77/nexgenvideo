@@ -195,4 +195,108 @@ struct ProductionWorkflowInitializationTests {
         #expect(DataRootResolver.dataRoot(of: home) == nil)
     }
 
+    @Test @MainActor func plainProjectStartsProductionInItsWorkingCopyOnly() async throws {
+        let home = try plainPackage()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let saved = try Data(contentsOf: home.appendingPathComponent(ProjectPluginSettings.filename))
+        let editor = startupEditor()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy() }
+        #expect(editor.declaredProductionContract == nil && editor.canChangeFormat)
+        editor.startProduction()
+        await editor.waitForProductionStartup()
+        #expect(editor.mediaPanelToast == nil)
+        let working = try #require(editor.workingRoot)
+        let root = try #require(DataRootResolver.dataRoot(of: working))
+        #expect(editor.declaredProductionContract == .current && !editor.canChangeFormat)
+        #expect(ProjectPluginSettings.productionContractResolution(projectURL: working) == .bound(.current))
+        #expect(ProjectPluginSettings.bindingResolution(projectURL: working) == .absent)
+        #expect(try ProductionKnowledgePinStoreV1.load(dataRoot: root)?.revision == .v3_6_0)
+        try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: root, workflow: .core(.current))
+        #expect(try Data(contentsOf: home.appendingPathComponent(ProjectPluginSettings.filename)) == saved)
+        #expect(DataRootResolver.dataRoot(of: home) == nil)
+    }
+
+    @Test @MainActor func productionStartedBeforeACrashIsRecoveredAndCanBeSaved() async throws {
+        let home = try plainPackage()
+        let key = try ProjectIdentity.key(for: home)
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: home) }
+        let crashed = startupEditor()
+        crashed.projectURL = home
+        crashed.startProduction()
+        await crashed.waitForProductionStartup()
+        let working = try #require(crashed.workingRoot)
+        let gates = try Data(contentsOf: working.appendingPathComponent("pipeline/" + PipelineLayout.gatesFile))
+
+        let editor = startupEditor()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy() }
+        #expect(editor.recoveredUnsavedWork && editor.workingRoot == working)
+        #expect(editor.declaredProductionContract == .current && editor.hasProductionPipeline)
+        #expect(try Data(contentsOf: working.appendingPathComponent("pipeline/" + PipelineLayout.gatesFile)) == gates)
+        _ = try ProjectPackGate.requireLiveMutation(projectURL: working, declaredPack: editor.declaredPluginName,
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        try ProjectWorkingCopy.persist(key: key, to: home)
+        #expect(ProjectPluginSettings.productionContractResolution(projectURL: home) == .bound(.current))
+        let savedRoot = try #require(DataRootResolver.dataRoot(of: home))
+        try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: savedRoot, workflow: .core(.current))
+    }
+
+    @Test @MainActor func crashBetweenTheContractAndItsPipelineCanStartAgain() async throws {
+        let home = try plainPackage()
+        let key = try ProjectIdentity.key(for: home)
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: home) }
+        let opened = try ProjectWorkingCopy.open(key: key, packageURL: home)
+        try ProjectWorkingCopy.markDirty(key: key)
+        try FileManager.default.createDirectory(at: opened.home.appendingPathComponent(DataRootResolver.pipelineDirname),
+            withIntermediateDirectories: true)
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: opened.home)
+
+        let editor = startupEditor()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy() }
+        #expect(editor.recoveredUnsavedWork && editor.declaredProductionContract == .current)
+        #expect(!editor.hasProductionPipeline && !editor.canChangeFormat)
+        editor.startProduction()
+        await editor.waitForProductionStartup()
+        let root = try #require(DataRootResolver.dataRoot(of: opened.home))
+        try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: root, workflow: .core(.current))
+    }
+
+    @Test @MainActor func recoveredContractWithoutItsInitializedProductionIsRefused() throws {
+        let home = try plainPackage()
+        let key = try ProjectIdentity.key(for: home)
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: home) }
+        let opened = try ProjectWorkingCopy.open(key: key, packageURL: home)
+        _ = try ProjectScaffold.initProject(home: opened.home, name: "Uninitialized", mode: .generic)
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: opened.home)
+        try ProjectWorkingCopy.markDirty(key: key)
+        #expect(throws: ProjectWorkingCopy.PersistError.self) { try ProjectWorkingCopy.open(key: key, packageURL: home) }
+    }
+
+    @Test @MainActor func failedPlainStartLeavesNoProductionBehind() async throws {
+        let home = try plainPackage()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let editor = startupEditor()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy() }
+        editor.productionStartupPreparationBarrier = { throw GateBlocked("The startup fixture stops here.") }
+        editor.startProduction()
+        await editor.waitForProductionStartup()
+        let working = try #require(editor.workingRoot)
+        #expect(editor.mediaPanelToast != nil && !editor.productionStarting)
+        #expect(editor.declaredProductionContract == nil && editor.canChangeFormat)
+        #expect(ProjectPluginSettings.productionContractResolution(projectURL: working) == .absent)
+        #expect(DataRootResolver.dataRoot(of: working) == nil)
+    }
+
+    @MainActor private func startupEditor() -> EditorViewModel {
+        EditorViewModel(agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
+            runtimeReadinessOverride: { .upstream("The startup unit fixture does not launch an agent runtime.") }))
+    }
+
+    private func plainPackage() throws -> URL {
+        try Fixtures.prepareProjectPackage(at: FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString + ".ngv"))
+    }
 }
