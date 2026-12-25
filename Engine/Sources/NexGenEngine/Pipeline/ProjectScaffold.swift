@@ -1,8 +1,8 @@
 import Foundation
 
 /// Project folder layout for a fresh project. The generic mechanism; a pack
-/// contributes its own subdirs via `extraDirs`. Port of `core/layout.py`. Reuses `PipelineLayout` (core subdirs, user dirs) and the
-/// Gates / ProjectMeta artifact types.
+/// contributes its own subdirs via `extraDirs`. Port of `core/layout.py`. Reuses
+/// `PipelineLayout` (core subdirs, user dirs) and the Gates / ProjectMeta artifact types.
 public enum ProjectScaffold {
     public enum ScaffoldError: Swift.Error, Sendable, Equatable {
         /// `home` already contains a project. Port of the `FileExistsError` in `init_project`.
