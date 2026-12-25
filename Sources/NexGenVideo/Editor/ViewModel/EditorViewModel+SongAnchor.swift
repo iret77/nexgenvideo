@@ -249,13 +249,15 @@ extension EditorViewModel {
         )
     }
 
-    /// Replaces only the unchanged clip the app placed itself and returns the new one, or nil when the user already placed the song.
+    /// Replaces only the app's own song clip, at the position it has now, and returns the new one, or nil when the user already placed the song.
     private func placeProjectSong(_ song: MediaAsset) throws -> Clip? {
         var freedTrack: Int?
+        var startFrame = 0
         if let placed = mediaManifest.songAnchorClip, let location = findClip(id: placed.id) {
             let clip = timeline.tracks[location.trackIndex].clips[location.clipIndex]
             if clip.mediaRef == song.id { return placed }
             if mediaManifest.ownsSongClip(clip) {
+                startFrame = clip.startFrame
                 timeline.tracks[location.trackIndex].clips.remove(at: location.clipIndex)
                 if timeline.tracks[location.trackIndex].type == .audio, timeline.tracks[location.trackIndex].clips.isEmpty {
                     freedTrack = location.trackIndex
@@ -274,7 +276,7 @@ extension EditorViewModel {
         let clipIds = placeClip(
             asset: song,
             trackIndex: trackIndex,
-            startFrame: 0,
+            startFrame: startFrame,
             durationFrames: frames,
             addLinkedAudio: false
         )

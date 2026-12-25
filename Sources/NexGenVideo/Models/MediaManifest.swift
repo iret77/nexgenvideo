@@ -9,7 +9,7 @@ struct MediaManifest: Codable, Sendable, Equatable {
     var folders: [MediaFolder] = []
     var songAnchorAssetId: String?
     var songAnchorOwnsAsset = false
-    /// The song clip exactly as the app placed it. Every other clip belongs to the user.
+    /// The song clip as the app placed it. An insert in front of it may move it; every other difference makes it the user's.
     var songAnchorClip: Clip?
     var intakeRoleByAssetID: [String: String] = [:]
 
@@ -52,10 +52,14 @@ struct MediaManifest: Codable, Sendable, Equatable {
 }
 
 extension MediaManifest {
-    /// Whether the app may replace this song clip. Any difference from what it placed makes the clip the user's.
+    /// Whether the app may replace this song clip. Its position does not decide that: an insert in front of the song moves it.
+    /// Any other difference from what the app placed makes the clip the user's.
     /// With `adoptingAt`, a clip the user placed counts too while it equals what the app would place at that frame rate.
     func ownsSongClip(_ clip: Clip, adoptingAt fps: Int? = nil) -> Bool {
-        if clip == songAnchorClip { return true }
+        if var placed = songAnchorClip {
+            placed.startFrame = clip.startFrame
+            if clip == placed { return true }
+        }
         guard let fps, let song = entries.first(where: { $0.id == songAnchorAssetId }) else { return false }
         let whole = Clip(id: clip.id, mediaRef: song.id, mediaType: .audio, sourceClipType: .audio,
             startFrame: 0, durationFrames: clip.durationFrames)
