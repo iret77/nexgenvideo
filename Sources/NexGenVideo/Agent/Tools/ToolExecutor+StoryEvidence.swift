@@ -19,7 +19,7 @@ extension ToolExecutor {
         guard requests.allSatisfy({ $0["look"] == nil }) else { throw ToolError("look names an image of Production Design. Leave it out in this phase.") }
         guard phase == "bible" else {
             return .ready(try requests.map { request in
-                try expectedLine(request, editor: editor, dataRoot: root).map { StoryImageRequestV1(expected: StoryContext.collapsed($0)) }
+                try expectedLine(request, phase: phase, editor: editor, dataRoot: root).map { StoryImageRequestV1(expected: StoryContext.collapsed($0)) }
             })
         }
         let check = try StoryImageRequestCheck.load(workflow: workflow, dataRoot: root)
@@ -41,8 +41,8 @@ extension ToolExecutor {
 
     /// A sketch shows what its moment says, a planned frame its start or end state; for any other image the agent says it.
     /// Nil only for a frame without a valid compiled prompt, which the generation refuses.
-    private func expectedLine(_ request: [String: Any], editor: EditorViewModel, dataRoot: URL) throws -> String? {
-        if let sketch = try storyboardSketchRequest(request, editor: editor) {
+    private func expectedLine(_ request: [String: Any], phase: String, editor: EditorViewModel, dataRoot: URL) throws -> String? {
+        if let sketch = try storyboardSketchRequest(request, phase: phase, editor: editor) {
             return try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false).timing.shots
                 .flatMap(\.moments).first { $0.id == sketch.selection.momentID }?.intent
         }

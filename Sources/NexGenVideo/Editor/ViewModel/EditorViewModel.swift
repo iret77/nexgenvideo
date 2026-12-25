@@ -524,14 +524,21 @@ final class EditorViewModel {
         Task { [weak self] in await self?.refreshEngineState() }
     }
 
-    /// A production started after the last save is declared only by the Recovery copy, which its open verified.
+    /// A format chosen or a production started after the last save is not in the saved project; the open verified it.
     private func adoptRecoveredProductionStart() {
-        guard recoveredUnsavedWork, declaredProductionContract == nil,
-              ProjectPluginSettings.bindingResolution(projectURL: workingCopyHome) == .absent else { return }
+        guard recoveredUnsavedWork, let home = workingCopyHome, let projectURL, let key = activeWorkingCopyKey else { return }
+        if let chosen = UnsavedFormatChoice.recovered(from: home, packageURL: projectURL, key: key) {
+            activePluginName = chosen.id
+            declaredPluginName = chosen.id
+            declaredPluginBinding = chosen
+            return
+        }
+        guard declaredProductionContract == nil,
+              ProjectPluginSettings.bindingResolution(projectURL: home) == .absent else { return }
         activePluginName = nil
         declaredPluginName = nil
         declaredPluginBinding = nil
-        if case .bound(let contract) = ProjectPluginSettings.productionContractResolution(projectURL: workingCopyHome) {
+        if case .bound(let contract) = ProjectPluginSettings.productionContractResolution(projectURL: home) {
             declaredProductionContract = contract
         }
     }
@@ -804,7 +811,7 @@ final class EditorViewModel {
     /// Enforced at the MODEL so every surface (title-bar chip, project cockpit) honors the lock — not
     /// just the ones that remembered to check. A no-op once production has started.
     func setActivePlugin(_ name: String?) {
-        guard let home = workingCopyHome, canChangeFormat else { return }
+        guard let home = workingCopyHome, let projectURL, let key = activeWorkingCopyKey, canChangeFormat else { return }
         do {
             let binding: ProjectPackBinding?
             if let name {
@@ -814,10 +821,7 @@ final class EditorViewModel {
                     )
                     return
                 }
-                try ProjectPluginSettings.setActivePlugin(
-                    resolvedBinding,
-                    projectURL: home
-                )
+                try UnsavedFormatChoice.choose(resolvedBinding, workingCopy: home, packageURL: projectURL, key: key)
                 binding = resolvedBinding
             } else {
                 try ProjectPluginSettings.setActivePlugin(nil, projectURL: home)

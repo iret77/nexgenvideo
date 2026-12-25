@@ -57,6 +57,14 @@ struct ProductionMusicMixRangeTests {
         let media = [PipelineProductionAssemblyWriter.ExistingMedia(id: song.mediaRef, path: "media/song.wav", url: url, type: .audio)]
         #expect(try PipelineProductionMusicMix.startupSongTrack(timeline: timeline, manifest: manifest, media: media, source: source) == track.id)
         try PipelineProductionMusicMix.requireNoForeignTracks(timeline, owned: [track.id])
+        let cut = Track(type: .audio, clips: [Clip(mediaRef: song.mediaRef, mediaType: .audio, sourceClipType: .audio, startFrame: 30, durationFrames: 30)])
+        timeline.tracks = [cut, track]
+        #expect(throws: (any Error).self) {
+            try PipelineProductionMusicMix.startupSongTrack(timeline: timeline, manifest: manifest, media: media, source: source)
+        }
+        manifest.songAnchorClipId = song.id
+        #expect(try PipelineProductionMusicMix.startupSongTrack(timeline: timeline, manifest: manifest, media: media, source: source) == track.id)
+        timeline.tracks = [track]
         timeline.tracks[0].clips.append(Clip(mediaRef: "other", mediaType: .audio, sourceClipType: .audio, startFrame: 240, durationFrames: 30))
         #expect(throws: (any Error).self) {
             try PipelineProductionMusicMix.startupSongTrack(timeline: timeline, manifest: manifest, media: media, source: source)

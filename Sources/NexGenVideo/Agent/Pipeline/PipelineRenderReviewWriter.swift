@@ -72,12 +72,15 @@ enum PipelineRenderReviewWriter {
 
     /// Read-only: whether shown inputs still match the project, so showing them again needs no preparation lease.
     static func isStillCurrent(_ snapshot: Snapshot, editor: EditorViewModel) async -> Bool {
-        guard editor.projectId == snapshot.projectKey,
-              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
         let check = Task.detached(priority: .userInitiated) {
             (try? PipelineRenderReviewSnapshotCheck.capture(snapshot, root: root)) != nil
         }
         return await withTaskCancellationHandler { await check.value } onCancel: { check.cancel() }
+    }
+
+    private static func owns(_ snapshot: Snapshot, editor: EditorViewModel) -> Bool {
+        editor.workingRoot.map { ProjectIdentity.recognizesEvidence(of: snapshot.projectKey, in: $0) } == true
     }
 
     static func capture(editor: EditorViewModel,
@@ -101,7 +104,7 @@ enum PipelineRenderReviewWriter {
             }
             try revalidate?()
             guard editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root,
-                  editor.projectId == snapshot.projectKey else { throw GateBlocked("The active project changed while loading the review.") }
+                  owns(snapshot, editor: editor) else { throw GateBlocked("The active project changed while loading the review.") }
             return snapshot
         }
         let access: PipelinePlanningWriteAccess
@@ -204,7 +207,8 @@ enum PipelineRenderReviewWriter {
                     let packagePath = "generation-packages/\(usage.generationPackageID).json"
                     let packageBytes = try Data(contentsOf: ProjectLocalFile.resolve(packagePath, dataRoot: root))
                     let package = try JSONDecoder().decode(GenerationPackageV1.self, from: packageBytes)
-                    guard package.id == usage.generationPackageID, package.payload.binding.projectKey == projectKey,
+                    guard package.id == usage.generationPackageID,
+                          ProjectIdentity.recognizesEvidence(of: package.payload.binding.projectKey, in: FrameInventory.projectHome(of: root)),
                           package.payload.binding.shotId == shot.id, package.payload.prompt == frame.providerPrompt,
                           package.payload.target.modelId == frame.runwayModel else {
                         throw GateBlocked("The animated still does not bind its original compiled generation request.")
@@ -367,12 +371,12 @@ enum PipelineRenderReviewWriter {
         editor: EditorViewModel, revalidate: @escaping @MainActor @Sendable () throws -> Void = {},
         mutation: @escaping @Sendable (PipelinePlanningWriteAccess) throws -> RenderReviewV1) async throws -> RenderReviewV1 {
         let root = access.dataRoot
-        guard editor.projectId == snapshot.projectKey, let key = editor.openWorkingCopyKey,
+        guard owns(snapshot, editor: editor), let key = editor.openWorkingCopyKey,
               let generation = editor.openWorkingCopyGeneration else { throw GateBlocked("Reopen the review project.") }
         let validate: @MainActor @Sendable () throws -> Void = {
             try Task.checkCancellation()
             try revalidate()
-            guard editor.projectId == snapshot.projectKey, editor.openWorkingCopyKey == key,
+            guard owns(snapshot, editor: editor), editor.openWorkingCopyKey == key,
                   editor.openWorkingCopyGeneration == generation,
                   editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root,
                   editor.pipelinePhaseRunCoordinator.holdsMutation(projectRoot: root, id: lease) else {
@@ -437,11 +441,9 @@ enum PipelineRenderReviewWriter {
               finding.acceptance == nil, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw GateBlocked("Only a current semantic concern or creative suggestion can be explicitly accepted with a reason.")
         }
-        guard let projectKey = ProjectIdentity.existingUUID(for: FrameInventory.projectHome(of: root)),
-              editor.projectId == projectKey else { throw GateBlocked("Reopen the review project.") }
         let snapshot = try PlanningWriterIO.read(Receipt.self, at: current.reviewEvidence.path, dataRoot: root).snapshot
         return try await publishTransaction(snapshot: snapshot, access: access, lease: lease, editor: editor) { writer in
-            try acceptValue(current: current, finding: finding, reason: reason, projectKey: projectKey, access: writer)
+            try acceptValue(current: current, finding: finding, reason: reason, projectKey: snapshot.projectKey, access: writer)
         }
     }
 
@@ -668,7 +670,7 @@ enum PipelineRenderReviewWriter {
     }
 
     nonisolated static func requireSnapshot(_ value: Snapshot, root: URL) throws {
-        guard value.projectKey == ProjectIdentity.existingUUID(for: FrameInventory.projectHome(of: root)),
+        guard ProjectIdentity.recognizesEvidence(of: value.projectKey, in: FrameInventory.projectHome(of: root)),
               try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
                 expectedPack: value.workflow.packID.flatMap { id in value.workflow.packVersion.flatMap { ProjectPackBinding(id: id, version: $0, projectSchema: value.workflow.projectSchema) } },
                 expectedProductionContract: value.workflow.packID == nil ? .current : nil) == value.workflow,
@@ -692,7 +694,8 @@ enum PipelineRenderReviewWriter {
                     throw GateBlocked("A prompting-technique candidate compile is the director's test, not a production compile.")
                 }
                 guard record.projectID == value.projection.header.projectID, record.shotID == shot.shotID,
-                      record.binding.projectKey == value.projectKey, record.modelID == shot.modelID,
+                      ProjectIdentity.recognizesEvidence(of: record.binding.projectKey, in: FrameInventory.projectHome(of: root)),
+                      record.modelID == shot.modelID,
                       record.text == shot.compiledPrompt, record.steering ?? [] == shot.steering, record.binding.promptIRSHA256 == shot.review.promptIRSHA256 else {
                     throw GateBlocked("The captured compiler evidence changed.")
                 }
