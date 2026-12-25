@@ -1035,7 +1035,7 @@ final class ToolExecutor {
         case .addTexts:      return try addTexts(editor, args)
         case .addCaptions:   return try await addCaptions(editor, args)
         case .exportProject: return try await exportProject(editor, args)
-        case .showDialog: return try showDialog(editor, args, origin: origin)
+        case .showDialog: return try await showDialog(editor, args, origin: origin)
         case .showBlocks: return try showBlocks(args)
         case .showResultSummary: return try showResultSummary(args)
         case .recordPromptTechnique: return try await recordPromptTechnique(editor, args, turn: hostTurnReference)

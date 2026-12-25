@@ -2828,7 +2828,7 @@ extension ToolExecutor {
         _ editor: EditorViewModel,
         _ args: [String: Any],
         origin: ToolCallOrigin
-    ) throws -> ToolResult {
+    ) async throws -> ToolResult {
         if case .externalMCP = origin {
             throw ToolError(
                 "External MCP sessions cannot own an in-app dialog. Ask in the MCP client or start the request from an in-app chat."
@@ -2840,15 +2840,16 @@ extension ToolExecutor {
         ) {
             throw ToolError("Internal execution identifiers are not a user decision; this dialog asks about \(identifier). Read get_project_state.execution_input_contract and list_models.production_routes; correct the rejected field using host definitions. Do not present a technical recovery questionnaire.")
         }
-        let dialog = try AgentDialog.parse(args)
-        if dialog.imageBatchID == nil, editor.projectState?.nextPhaseName == "bible",
-           let images = try GeneratedImageQuestion.latest(editor: editor) {
-            throw ToolError("Review the completed images in batch \(images.batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
-        }
-        if let batchID = dialog.imageBatchID, let question = try GeneratedImageQuestion.latest(editor: editor, batchID: batchID),
-           case let unchecked = question.outputs.filter({ $0.verdict == .missing }), !unchecked.isEmpty {
-            throw ToolError("Look at these images with inspect_media and record all results in one record_image_verdict call before asking the user: "
-                + unchecked.map { $0.image.title + " (media \($0.id))" }.joined(separator: "; ") + ".")
+        var dialog = try AgentDialog.parse(args)
+        if let batchID = dialog.imageBatchID {
+            dialog.generatedImageQuestion = try await GeneratedImageQuestion.load(editor: editor, batchID: batchID)
+            let unchecked = dialog.generatedImageQuestion?.outputs.filter { $0.verdict == .missing } ?? []
+            guard unchecked.isEmpty else {
+                throw ToolError("Look at these images with inspect_media and record all results in one record_image_verdict call before asking the user: "
+                    + unchecked.map { $0.image.title + " (media \($0.id))" }.joined(separator: "; ") + ".")
+            }
+        } else if editor.projectState?.nextPhaseName == "bible", let batchID = GeneratedImageQuestion.undecidedBatchID(editor: editor) {
+            throw ToolError("Review the completed images in batch \(batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
         }
         try validateDialogMediaChoices(dialog, editor: editor)
         for picture in dialog.sections.compactMap(\.picture) {

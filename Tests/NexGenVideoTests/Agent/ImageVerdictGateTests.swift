@@ -11,16 +11,17 @@ struct ImageVerdictGateTests {
     private let scar = ShotPlanningDraftV1.Obligation(id: "anna-look", kind: .characterIdentity, subject: "Anna",
         requirement: "A scar on her left cheek.", required: true)
 
-    private func project(_ body: (URL) throws -> Void) throws {
-        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    private func project(_ body: @MainActor (URL) async throws -> Void) async throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        let root = home.appendingPathComponent(DataRootResolver.pipelineDirname)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { try? FileManager.default.removeItem(at: home) }
         try YAMLArtifactStore(dataRoot: root).save(ProjectMeta(project: "fixture", mode: .generic), to: PipelineLayout.projectFile)
         try FullflowAcceptanceFixture.writeReference(to: root.appendingPathComponent(sheet))
         let bytes = try OwnerFlowData.distinctImage(from: Data(contentsOf: root.appendingPathComponent(sheet)))
         try bytes.write(to: root.appendingPathComponent(reference))
         try stage([sheet, reference], root)
-        try body(root)
+        try await body(root)
     }
 
     /// The provenance copy_project_file writes for a generated image.
@@ -61,8 +62,8 @@ struct ImageVerdictGateTests {
         try PlanningWriterIO.json(draft).write(to: url)
     }
 
-    @Test func aSheetAndAReferenceImageBothNeedTheirOwnMatch() throws {
-        try project { root in
+    @Test func aSheetAndAReferenceImageBothNeedTheirOwnMatch() async throws {
+        try await project { root in
             let bound = try bible(sheets: ["front": sheet], references: [reference])
             let missing = try #require(refusal(bound, root))
             #expect(missing.contains("media-" + sheet) && missing.contains("media-" + reference))
@@ -74,8 +75,70 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func aVerdictCountsOnlyForItsEntityAndView() throws {
-        try project { root in
+    /// A distinct image in the project's media folder; `generated` adds the receipt the host writes for a completed generation.
+    private func media(_ name: String, generated: Bool, _ root: URL) async throws -> String {
+        let path = "media/" + name + ".png", home = FrameInventory.projectHome(of: root), url = home.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let bytes = try Data(contentsOf: root.appendingPathComponent(reference)) + Data(name.utf8)
+        try bytes.write(to: url)
+        guard generated else { return path }
+        let (_, package) = try await GenerationPackageFixture.prepare(editor: EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false)))
+        let receipt = GenerationOutputReceipt(schema: "generation-output-receipt/v1", projectKey: "fixture", assetID: name, modality: "image",
+            output: .init(id: name, role: "host.generated-output", path: path, sha256: FileDigest.sha256(of: bytes)),
+            package: .init(id: package.id, role: "host.generation-package", path: "generation-packages/\(package.id).json", sha256: package.id),
+            input: package.payload.generationInput, activity: .init(model: package.payload.target.modelId, costCredits: nil, createdAt: nil), spendEvents: [])
+        let target = home.appendingPathComponent(GenerationOutputReceipt.path(assetID: name))
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try GenerationPackageV1.canonicalData(receipt).write(to: target)
+        return path
+    }
+
+    @Test func aGeneratedImageBoundFromTheMediaFolderNeedsItsLook() async throws {
+        try await project { root in
+            let generated = try await media("generated", generated: true, root), own = try await media("own", generated: false, root)
+            let digest = try FileDigest.sha256(of: ProjectLocalFile.resolve(generated, dataRoot: root))
+            try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front), root)
+            try check(try bible(sheets: ["front": sheet], references: [own]), root)
+            let bound = try bible(sheets: ["front": sheet], references: [generated, own])
+            #expect(refusal(bound, root)?.contains(generated + " (media generated, character anna) has no recorded visual check") == true)
+            try record(ImageVerdictFixture.verdict(sha256: digest, subject: front, mismatch: "The scar is on the right cheek."), root)
+            let mismatch = try #require(refusal(bound, root))
+            #expect(mismatch.contains(generated) && mismatch.contains("does not match: The scar is on the right cheek.") && !mismatch.contains(own))
+        }
+    }
+
+    @Test func everyImageALocationAndTheLookBindIsAsked() async throws {
+        try await project { root in
+            let zone = try await media("zone", generated: true, root), anchor = try await media("anchor", generated: true, root)
+            var bound = try bible()
+            bound.locations = [try Location(id: "harbor", name: "Harbor", visualPrompt: "A quiet harbor.",
+                zones: [Zone(id: "pier", description: "The pier.", status: .safe, bibleAssets: [zone])])]
+            bound.look.lightingAnchor = anchor
+            let open = try #require(refusal(bound, root))
+            #expect(open.contains(zone + " (media zone, location harbor)") && open.contains(anchor + " (media anchor, look)"))
+        }
+    }
+
+    @Test func aGeneratedLookReferenceNeedsAMatchingLookAndAnUploadNone() async throws {
+        try await project { root in
+            let generated = try await media("look", generated: true, root), own = try await media("own", generated: false, root)
+            let digest = try FileDigest.sha256(of: ProjectLocalFile.resolve(generated, dataRoot: root))
+            func refusal(refs: [String], anchor: String = "") throws -> String? {
+                let uses = (refs + [anchor]).filter { !$0.isEmpty }.map { GeneratedImageGate.Use(path: $0, kind: .look) }
+                do { try GeneratedImageGate.require(uses, as: .look, dataRoot: root); return nil } catch { return error.localizedDescription }
+            }
+            #expect(try refusal(refs: [own]) == nil)
+            #expect(try refusal(refs: [own], anchor: generated)?.contains(generated + " (media look, look) has no recorded visual check") == true)
+            let dusk = ImageVerdictV1.Subject(kind: .look, entityID: "Dusk", name: "Dusk")
+            try record(ImageVerdictFixture.verdict(sha256: digest, subject: front), root)
+            #expect(try refusal(refs: [generated]) != nil)
+            try record(ImageVerdictFixture.verdict(sha256: digest, subject: dusk), root)
+            #expect(try refusal(refs: [generated]) == nil)
+        }
+    }
+
+    @Test func aVerdictCountsOnlyForItsEntityAndView() async throws {
+        try await project { root in
             for subject in [ImageVerdictV1.Subject(kind: .character, entityID: "anna", name: "Anna", view: "back"),
                             .init(kind: .character, entityID: "berta", name: "Berta", view: "front"),
                             .init(kind: .ensemble, entityID: "anna", name: "Anna", view: "front")] {
@@ -85,8 +148,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func aMismatchNamesTheDifferenceAndTheWayToKeepTheImage() throws {
-        try project { root in
+    @Test func aMismatchNamesTheDifferenceAndTheWayToKeepTheImage() async throws {
+        try await project { root in
             try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front, mismatch: "The scar is on the right cheek."), root)
             let reason = try #require(refusal(try bible(sheets: ["front": sheet]), root))
             #expect(reason.contains("does not match: The scar is on the right cheek."))
@@ -94,8 +157,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func aFaultOfThePictureStandsWhateverViewItIsUsedAs() throws {
-        try project { root in
+    @Test func aFaultOfThePictureStandsWhateverViewItIsUsedAs() async throws {
+        try await project { root in
             let image = try hash(reference, root)
             let back = ImageVerdictV1.Subject(kind: .character, entityID: "anna", name: "Anna", view: "back")
             try record(ImageVerdictFixture.verdict(sha256: image, subject: back, mismatch: "The scar is on the right cheek."), root)
@@ -104,8 +167,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func theNameInTheBibleDecidesWhichObligationApplies() throws {
-        try project { root in
+    @Test func theNameInTheBibleDecidesWhichObligationApplies() async throws {
+        try await project { root in
             try plan([.init(id: "look", kind: .characterIdentity, subject: "Anna", requirement: "A scar on her left cheek.", required: true)], root)
             let renamed = ImageVerdictV1.Subject(kind: .character, entityID: "anna_1", name: "Person", view: "front")
             try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: renamed), root)
@@ -115,8 +178,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func onlyAChangedOwnObligationNeedsANewLook() throws {
-        try project { root in
+    @Test func onlyAChangedOwnObligationNeedsANewLook() async throws {
+        try await project { root in
             let bound = try bible(sheets: ["front": sheet])
             let lamp = ShotPlanningDraftV1.Obligation(id: "lamp", kind: .prop, subject: "Lamp", requirement: "A brass lamp.", required: true)
             try plan([scar, lamp], root)
@@ -129,8 +192,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func aChangedRequestNeedsANewLook() throws {
-        try project { root in
+    @Test func aChangedRequestNeedsANewLook() async throws {
+        try await project { root in
             let bound = try bible(sheets: ["front": sheet])
             let origin = ImageVerdictV1.Origin(packageID: "package", batchID: "batch", itemID: "item")
             try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front, origin: origin), root)
@@ -141,8 +204,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func aVerdictWithoutObligationEndsWhenOneNamesTheEntity() throws {
-        try project { root in
+    @Test func aVerdictWithoutObligationEndsWhenOneNamesTheEntity() async throws {
+        try await project { root in
             try plan([], root)
             try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front), root)
             try check(try bible(sheets: ["front": sheet]), root)
@@ -151,8 +214,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func replacedBytesNeedTheirOwnLook() throws {
-        try project { root in
+    @Test func replacedBytesNeedTheirOwnLook() async throws {
+        try await project { root in
             let bound = try bible(references: [reference])
             try record(ImageVerdictFixture.verdict(sha256: hash(reference, root), subject: front), root)
             try check(bound, root)
@@ -163,8 +226,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func theUsersOwnReferenceNeedsNoVerdict() throws {
-        try project { root in
+    @Test func theUsersOwnReferenceNeedsNoVerdict() async throws {
+        try await project { root in
             let bound = try bible(references: [reference])
             for (folder, accepted) in [("import/filmflow/snapshot", false), ("import", true)] {
                 let copy = root.appendingPathComponent(folder + "/own.png")
@@ -175,8 +238,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func aSketchNeedsAMatchForItsOwnUnchangedMoment() throws {
-        try project { root in
+    @Test func aSketchNeedsAMatchForItsOwnUnchangedMoment() async throws {
+        try await project { root in
             let image = try hash(sheet, root)
             func sketch(_ moment: String, shot: String = "s001", mismatch: String? = nil) throws -> ImageVerdictV1 {
                 try ImageVerdictFixture.verdict(sha256: image, subject: .init(kind: .sketch, entityID: moment, name: moment),
@@ -198,8 +261,8 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func anAnsweredMismatchCannotBecomeAMatchForTheSameFacts() throws {
-        try project { root in
+    @Test func anAnsweredMismatchCannotBecomeAMatchForTheSameFacts() async throws {
+        try await project { root in
             let image = try hash(sheet, root)
             try plan([scar], root)
             try record(ImageVerdictFixture.verdict(sha256: image, subject: front, serving: (shotID: "s001", obligation: scar), mismatch: "Wrong cheek."), root)

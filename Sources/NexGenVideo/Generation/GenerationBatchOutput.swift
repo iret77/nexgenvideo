@@ -10,15 +10,28 @@ struct GenerationBatchOutput: Codable, Sendable, Equatable {
     let asset: MediaManifestEntry
     let sha256: String
 
+    /// Every completed image of a batch by asset ID. The archive is loaded and hashed once; all receipts are checked against that snapshot.
+    nonisolated static func images(of snapshot: GenerationBatchStore.Snapshot, home: URL) throws -> [String: Self] {
+        let items = Set(snapshot.batch.payload.items.filter { $0.package.payload.modality == "image" }.map(\.id))
+        var images: [String: Self] = [:]
+        for execution in snapshot.journal.executions where execution.state == .complete && items.contains(execution.itemID) {
+            for id in execution.outputAssetIDs {
+                images[id] = try load(authorization: .init(batchID: snapshot.batch.id, itemID: execution.itemID), assetID: id,
+                    home: home, snapshot: snapshot)
+            }
+        }
+        return images
+    }
+
     nonisolated static func load(authorization: GenerationBatchAuthorization, assetID: String,
-                                 home: URL) throws -> Self? {
+                                 home: URL, snapshot: GenerationBatchStore.Snapshot? = nil) throws -> Self? {
         let path = try receiptPath(authorization: authorization, assetID: assetID)
         let candidate = home.appendingPathComponent(path)
         guard FileManager.default.fileExists(atPath: candidate.path) ||
                 (try? FileManager.default.destinationOfSymbolicLink(atPath: candidate.path)) != nil else { return nil }
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: home))
         let receipt = try JSONDecoder().decode(Self.self, from: bytes)
-        let snapshot = try GenerationBatchStore.load(id: authorization.batchID, home: home)
+        let snapshot = try snapshot ?? GenerationBatchStore.load(id: authorization.batchID, home: home)
         try validate(receipt, snapshot: snapshot, home: home)
         guard try GenerationPackageV1.canonicalData(receipt) == bytes else {
             throw GenerationRequestError.storage("A completed batch output no longer matches its recorded request.")

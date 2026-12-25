@@ -100,5 +100,18 @@ struct GenerationOutputReceipt: Codable, Sendable, Equatable {
         return value
     }
 
+    /// The media ID of every image generated in this project, by the hash of its bytes.
+    static func images(home: URL) throws -> [String: String] {
+        let folder = home.appendingPathComponent("generation-output-receipts", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [:] }
+        var images: [String: String] = [:]
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() where name.hasSuffix(".v1.json") {
+            let receipt = try JSONDecoder().decode(Self.self, from: Data(contentsOf:
+                ProjectLocalFile.resolve("generation-output-receipts/" + name, dataRoot: home)))
+            if receipt.modality == "image" { images[receipt.output.sha256] = receipt.assetID }
+        }
+        return images
+    }
+
     private static func invalid() -> GateBlocked { GateBlocked("The generated output has no matching completed host request and exact media receipt.") }
 }

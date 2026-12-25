@@ -257,6 +257,7 @@ extension ToolExecutor {
                     + "production_design/lighting/: '\(design.lightingAnchor)'.")
             }
         }
+        try GeneratedImageGate.require(GeneratedImageGate.uses(design), as: .look, dataRoot: root)
 
         let relative = "production_design/production_design.yaml"
         do {
