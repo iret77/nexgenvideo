@@ -132,7 +132,8 @@ enum CurrentMusicvideoFixture {
             "project": "demo",
             "song_path": "audio/song.wav",
             "song_sha256": songHash,
-            "sample_rate": 44_100,
+            // The app measures every song at 22,050 Hz; the track itself stays at 44.1 kHz.
+            "sample_rate": 22_050,
             "duration_s": 12,
             "bpm": 120,
             "beats": [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0],

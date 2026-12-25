@@ -38,7 +38,12 @@ struct MusicvideoProductionPromptContextV2Tests {
         #expect(performance.contains("@Audio1"))
         #expect(performance.contains("from 1.000000s to 3.000000s"))
         #expect(performance.contains("only performer singer mouths voice lead"))
-        #expect(performance.contains("silent"))
+        #expect(performance.contains("keep their mouths closed during this phrase: silent"))
+        // The host's sentences add no prohibition: the lint's single allowed negation stays with the agent's prompt.
+        for text in [performance, visual, still] {
+            let report = VideoPromptLintV1.lint(text, musicBleed: true)
+            #expect(report.negations == 0, "\(report.findings)")
+        }
         #expect(throws: (any Error).self) {
             try PipelineMusicvideoPromptContextV2.performance(music: music, shotID: "performer-shot", audioLabel: nil)
         }
