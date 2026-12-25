@@ -979,7 +979,7 @@ enum ToolDefinitions {
                             ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame] as [String: Any],
                             ["type": "string", "enum": ["auto"]] as [String: Any],
                         ],
-                        "description": "Duration in seconds, or 'auto' when list_models reports supportsAuto. Valid seconds and ranges depend on model.",
+                        "description": "Duration in seconds, or 'auto' when list_models reports supportsAuto. Valid seconds and ranges depend on model. Omit it for a planned shot: the host orders the length from the Shot List.",
                     ],
                     "aspectRatio": ["type": "string", "description": "Aspect ratio (e.g. '16:9', '9:16', '1:1')"],
                     "resolution": ["type": "string", "description": "Resolution (e.g. '720p', '1080p', '4k')"],

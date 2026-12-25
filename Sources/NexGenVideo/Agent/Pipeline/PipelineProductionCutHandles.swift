@@ -40,11 +40,12 @@ enum PipelineProductionCutHandles {
             guard let planned = board.timing.shots.first(where: { $0.id == id }),
                   let intent = draft.shots.first(where: { $0.shotID == id }),
                   carriesHandles(input.execution, coreInputs: input.coreInputs, chainKind: intent.chainKind),
-                  let selected = PipelineProductionPlanWriter.selectedCandidate(input, in: candidates) else { return input }
+                  let selected = PipelineProductionPlanWriter.selectedCandidate(input, in: candidates),
+                  let lengths = orderableSeconds(selected.target) else { return input }
             let net = timebase.seconds(for: planned.durationTicks)
             let given = input.nativeDurationTicks
                 ?? input.execution.generationRequirement?.duration?.preferredSeconds.flatMap { Int64(exactly: ($0 * Double(timebase.ticksPerSecond)).rounded()) }
-            guard let order = CutHandles.order(net: net, lengths: orderableSeconds(selected.target)) else {
+            guard let order = CutHandles.order(net: net, lengths: lengths) else {
                 if given == nil {
                     refused.append("Shot \(id) lasts \(seconds(net)) s and the selected model cannot order a video that long. Choose another model for it.")
                 }
@@ -52,14 +53,18 @@ enum PipelineProductionCutHandles {
             }
             let native = Int64(order.seconds) * timebase.ticksPerSecond
             let sourceIn = Int64((order.pre * Double(timebase.ticksPerSecond)).rounded())
-            let covered = planned.durationTicks + Int64((order.post * Double(timebase.ticksPerSecond)).rounded(.down))
+            let covered = planned.durationTicks + Int64((min(CutHandles.handleSeconds, order.post) * Double(timebase.ticksPerSecond)).rounded(.down))
             if let given {
-                if input.sourceInTicks < sourceIn || input.sourceInTicks > given || given - input.sourceInTicks < covered {
-                    refused.append("Shot \(id) needs the extra footage the Brief asks for: order \(order.seconds) s "
+                let offered = lengths.contains { Int64($0) * timebase.ticksPerSecond == given }
+                if !offered || input.sourceInTicks < sourceIn || input.sourceInTicks > given || given - input.sourceInTicks < covered {
+                    refused.append("Shot \(id) needs a length the selected model offers, with the extra footage the Brief asks for: order \(order.seconds) s "
                         + "(nativeDurationTicks \(native)) and start the visible part at \(seconds(order.pre)) s (sourceInTicks \(sourceIn)). "
-                        + "Without nativeDurationTicks and preferred_seconds the host sets both.")
+                        + "Without nativeDurationTicks and generation_requirement.duration the host sets both.")
                 }
                 return input
+            }
+            if input.execution.timedActionBeats.contains(where: { $0.timeSeconds > net }) {
+                refused.append("Shot \(id) has an action beat after its visible end at \(seconds(net)) s. Beats count from the start of the visible shot.")
             }
             ordered.append(.init(shotID: id, seconds: order.seconds, pre: order.pre, post: order.post))
             return input.ordering(nativeDurationTicks: native, sourceInTicks: sourceIn, seconds: Double(order.seconds))
@@ -79,7 +84,7 @@ enum PipelineProductionCutHandles {
             chainKind: projection.chains.first { $0.shotID == shotID }?.kind) else { return nil }
         // Less than a tenth of a second comes from rounding to whole seconds.
         func extra(_ ticks: Int64) -> Double {
-            let value = min(CutHandles.handleSeconds, projection.timebase.seconds(for: ticks))
+            let value = projection.timebase.seconds(for: ticks)
             return value < 0.1 ? 0 : value
         }
         let pre = extra(timing.sourceInTicks), post = extra(native - timing.sourceInTicks - timing.durationTicks)
@@ -93,6 +98,7 @@ enum PipelineProductionCutHandles {
             && chainKind != .nativeExtension && coreInputs?.audioTimingModeID == nil
     }
 
+    /// nil for a model that decides its length itself.
     private static func orderableSeconds(_ target: ResolvedGenerationTarget?) -> [Int]? {
         let seconds = target?.binding?.resolvedVideoCapabilities?.durationCapabilities.options.compactMap { option -> Int? in
             guard case .seconds(let value) = option else { return nil }

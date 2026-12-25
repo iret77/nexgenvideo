@@ -48,21 +48,17 @@ public enum CutHandles {
         return orderableGrossDuration(net: shot.durationS, pre: h.pre, post: h.post)
     }
 
-    /// The length to order for a shot handled on both sides, on a route that offers only `lengths` (nil: any).
-    /// When the route can't order the full length, the handle after the shot is dropped first, then the one before.
+    /// The length to order for a shot handled on both sides, on a route that offers only `lengths`.
+    /// Takes the shortest offered length that holds both handles; without one, the handle after the shot is dropped
+    /// first, then the one before. `post` is everything after the visible part, so it can exceed one handle.
     /// nil when no offered length covers the shot.
-    public static func order(net: Double, lengths: [Int]?) -> (seconds: Int, pre: Double, post: Double)? {
+    public static func order(net: Double, lengths: [Int]) -> (seconds: Int, pre: Double, post: Double)? {
         let attempts: [(pre: Double, post: Double)] = [(handleSeconds, handleSeconds), (handleSeconds, 0), (0, 0)]
         for (pre, post) in attempts {
-            let seconds = orderableGrossDuration(net: net, pre: pre, post: post)
-            if lengths?.contains(seconds) ?? true {
-                return (seconds, pre, min(handleSeconds, Double(seconds) - pre - net))
-            }
+            let needed = orderableGrossDuration(net: net, pre: pre, post: post)
+            if let seconds = lengths.filter({ $0 >= needed }).min() { return (seconds, pre, Double(seconds) - pre - net) }
         }
-        guard let seconds = lengths?.filter({ Double($0) >= net }).min() else { return nil }
-        let slack = Double(seconds) - net
-        let pre = slack >= handleSeconds ? handleSeconds : 0
-        return (seconds, pre, min(handleSeconds, slack - pre))
+        return nil
     }
 
     /// The deterministic temporal instruction handed to the video prompt for a handled shot, so the

@@ -85,14 +85,14 @@ struct CutHandlesTests {
     // MARK: - Order on a route's offered lengths
 
     @Test("the full extra footage is ordered where the route allows it; the part after the shot is dropped first", arguments: [
-        (4.0, nil, 6, 1.0, 1.0),
         (4.0, Array(4...15), 6, 1.0, 1.0),
-        (3.5, nil, 6, 1.0, 1.0),
+        (3.5, Array(4...15), 6, 1.0, 1.5),
+        (3.0, [4, 6, 8], 6, 1.0, 2.0),
         (4.0, Array(2...5), 5, 1.0, 0.0),
-        (4.5, [5, 10], 5, 0.0, 0.5),
-        (6.0, [5, 10], 10, 1.0, 1.0),
-    ] as [(Double, [Int]?, Int, Double, Double)])
-    func ordersWhatTheRouteOffers(net: Double, lengths: [Int]?, seconds: Int, pre: Double, post: Double) throws {
+        (4.5, [5, 10], 10, 1.0, 4.5),
+        (4.5, [5], 5, 0.0, 0.5),
+    ] as [(Double, [Int], Int, Double, Double)])
+    func ordersWhatTheRouteOffers(net: Double, lengths: [Int], seconds: Int, pre: Double, post: Double) throws {
         let order = try #require(CutHandles.order(net: net, lengths: lengths))
         #expect(order.seconds == seconds)
         #expect(order.pre == pre)

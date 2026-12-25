@@ -28,7 +28,7 @@ enum ProductionPlanToolContract {
             "musicvideoPlan": PipelineArtifactWriteContract.musicvideoProductionPlan,
             "shots": array(object([
                 "execution": execution,
-                "nativeDurationTicks": described(positiveInteger, "Length to order for this shot's video. Omit it and duration.preferred_seconds and the host sets both with the extra footage the Brief asks for."),
+                "nativeDurationTicks": described(positiveInteger, "Length to order for this shot's video. Omit it and generation_requirement.duration and the host sets both with the extra footage the Brief asks for."),
                 "sourceInTicks": described(integer, "Where the visible part starts in the source or ordered video. 0 when nativeDurationTicks is omitted for a generated video."),
                 "sourceInputRange": object(["shotID": text, "source": reference, "timebase": timebase,
                     "startTicks": integer, "durationTicks": positiveInteger], required: ["shotID", "source", "timebase", "startTicks", "durationTicks"]),
