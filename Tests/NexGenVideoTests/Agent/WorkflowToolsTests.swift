@@ -2272,7 +2272,8 @@ struct WorkflowToolsTests {
         let look = "restrained hand-drawn animation"
         let context = try await ProductionPlanningAcceptanceFixture.makeScript(beforeDesignApproval: { context in
             try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: [
-                "visual_medium": "2d_animation", "visual_medium_notes": look, "refs": [], "color_script": [],
+                "visual_medium": "2d_animation", "visual_medium_notes": look, "color_script": [],
+                "refs": [["path": "production_design/refs/lighting.png", "note": "Hard side light and a pale neutral background."]],
             ], in: context)
         }, beforeBriefApproval: { context in
             try await ProductionPlanningAcceptanceFixture.run("write_brief", args: ProductionPlanningAcceptanceFixture.coreBrief

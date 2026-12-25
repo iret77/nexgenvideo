@@ -34,9 +34,8 @@ struct FrameAuditToolTests {
             "path": path]
         #expect(ToolHarness.textOf(await fixture.call("save_frame_audit", args)).contains("observation_receipt"))
         let other = try fixture.addImage(width: 480, name: "other.png")
-        let seen = try await fixture.object("inspect_media", ["mediaRef": other.id])
-        let unseen = await fixture.call("save_frame_audit",
-            args.merging(["observation_receipt": try #require(seen["observationReceipt"])]) { $1 })
+        let unseen = try await fixture.audit(shotID: shotID, image: other, path: path)
+        #expect(unseen.isError)
         #expect(ToolHarness.textOf(unseen).contains("Inspect this project's current image again"))
         let unknown = try await fixture.audit(shotID: "invented", image: image)
         #expect(unknown.isError)
