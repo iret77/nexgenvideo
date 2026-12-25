@@ -7,7 +7,7 @@ import Foundation
 /// `PluginLoader`), and registers itself here via `register(_:)`. The compiled-in
 /// list is therefore EMPTY — every pack comes from the plugin library. The read
 /// surface (`all`, `pack(named:)`, `registry(activePack:)`, `projectDirs`) is
-/// unchanged, so the app-side wiring (run_sanity, get_ui_contract, init_project)
+/// unchanged, so the app-side wiring (get_ui_contract, init_project)
 /// keeps resolving the active pack the same way; it just sees whatever is loaded.
 public enum PackCatalog {
     /// Thread-safe backing store — the app registers packs on the main thread at
@@ -72,12 +72,10 @@ public enum PackCatalog {
         store.revision(named: name)
     }
 
-    /// An `EngineRegistry` with core sanity checks installed plus the active
-    /// pack's contributions folded in (checks/dirs/uiContract/duration policy).
-    /// With no active (or no loaded) pack it carries the core checks alone.
+    /// An `EngineRegistry` with the active pack's contributions folded in
+    /// (phases/dirs/uiContract/duration policy). Empty without an active or loaded pack.
     public static func registry(activePack name: String?) -> EngineRegistry {
         let registry = EngineRegistry()
-        registerCoreChecks(registry.checkRegistry)
         pack(named: name)?.register(registry)
         return registry
     }

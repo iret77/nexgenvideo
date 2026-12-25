@@ -632,6 +632,7 @@ final class AppState {
         if let existing = showExistingProject(at: resolved, register: register, options: options) {
             return existing
         }
+        try ProjectWorkingCopy.requireSupportedVersion(resolved)
         // Before the document exists: a pack project opened without its pack would come up generic
         // and could be SAVED that way, normalizing it to the wrong shape.
         guard await ensurePackAvailable(for: resolved) else { return nil }

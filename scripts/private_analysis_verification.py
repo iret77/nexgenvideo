@@ -329,7 +329,7 @@ def project_evidence(root, analysis, song, lyrics, canonicalizer):
     check(project.is_dir() and not project.is_symlink() and data.is_dir() and not data.is_symlink()
         and local(data, 'project.yaml').stat().st_size > 0, 'PROJECT')
     pinned = read_json(local(project, 'ngv.json'))
-    check(pinned.get('activePlugin') == 'musicvideo' and pinned.get('activePluginVersion') == '0.7.3'
+    check(pinned.get('activePlugin') == 'musicvideo' and pinned.get('activePluginVersion') == '0.7.4'
         and pinned.get('activePluginProjectSchema') == 'musicvideo/3.0.0', 'PROJECT')
     measured = local(root, 'analysis.json'); approved = local(root, 'approved-analysis.json')
     check(flow.get('analysisLineage') == {'measured': {'path': 'analysis.json', 'sha256': checksum(measured)},
@@ -587,7 +587,7 @@ def validate_report(root, fixture_root, manifest, selected, canonicalizer=founda
         and report.get('fixture_reference') == FIXTURE_REPO + '@' + selected['fixtureDigest']
         and report.get('fixture_tree_sha256') == manifest['tree_sha256'] and report.get('commit') == selected['productSourceSHA']
         and report.get('run_id') == str(selected['nativeRunID']) and report.get('run_attempt') == '1'
-        and report.get('pack_version') == '0.7.3' and report.get('acceptance') == {'status': 'passed', 'failures': []}, 'ANALYSIS')
+        and report.get('pack_version') == '0.7.4' and report.get('acceptance') == {'status': 'passed', 'failures': []}, 'ANALYSIS')
     datasets = [d for d in manifest['datasets'] if d['id'] == report.get('dataset')]
     check(len(datasets) == 1, 'FIXTURE'); dataset = datasets[0]
     check(report.get('source_files') == dataset['files'] and report.get('expectations') == dataset['expectations'], 'FIXTURE')

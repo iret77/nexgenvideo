@@ -116,6 +116,11 @@ enum HostProductionPhaseGate {
                     try FrameAuditExpectations.requireCurrent(audit, dataRoot: dataRoot)
                 }
             }
+            let problems = try ProductionFrameImageAuditV1(projection: projection, dataRoot: dataRoot)
+                .findings(frames, dataRoot: dataRoot).filter { $0.level == .error }
+            guard problems.isEmpty else {
+                throw GateBlocked("Can't approve Frames. " + problems.map(\.message).joined(separator: " "))
+            }
         case "render":
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
             for shot in projection.shots where shot.sourceMode != .imported {

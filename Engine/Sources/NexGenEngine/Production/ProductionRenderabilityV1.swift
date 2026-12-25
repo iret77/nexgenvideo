@@ -309,7 +309,7 @@ public enum ProductionRenderabilityAuditV1 {
         }
         if let fragment = context.lightingFragment {
             out += ProductionLightingFragmentV1.lint(fragment).map {
-                Finding(level: .warn, code: "LIGHTING_FRAGMENT_LINT", message: $0.message)
+                Finding(.lightingFragmentLint, message: $0.message)
             }
         }
         return out
@@ -321,23 +321,23 @@ public enum ProductionRenderabilityAuditV1 {
         let risks = Set(shot.risks.map(ProductionIdentifierNormalizerV1.canonical))
         func declares(_ id: String) -> Bool { risks.contains(ProductionIdentifierNormalizerV1.canonical(id)) }
         if declares(ProductionFailureClassCatalogV1.subtleActingRiskID), shot.timedActionBeats.count > 1 {
-            out.append(.init(level: .warn, code: "SUBTLE_ACTING_SHARED_TAKE", shotId: shot.id, message:
+            out.append(.init(.subtleActingSharedTake, shotId: shot.id, message:
                 "The subtle-acting beat shares its take with other action. Give the beat its own take and cut on the reaction, "
                 + "act it for real and re-skin it, or carry it by a cut to the object's state and the still pose after it."))
         }
         if declares(ProductionFailureClassCatalogV1.emptyVehicleOrRoomRiskID), shot.blocking.isEmpty {
-            out.append(.init(level: .warn, code: "EMPTY_SPACE_OCCUPANCY", shotId: shot.id, message:
+            out.append(.init(.emptySpaceOccupancy, shotId: shot.id, message:
                 "The model fills an empty vehicle or room with people nobody asked for. Attach the cast that belongs in the space, "
                 + "state the occupancy positively, or describe an intended empty space by what fills it."))
         }
         if declares(RenderabilityRisk.readableInFrameText.rawValue), let modelIdentity {
             switch ProductionVideoModelFamilyV1.classify(modelIdentity) {
             case .kling40, .geminiOmni:
-                out.append(.init(level: .info, code: "IN_FRAME_TEXT_PROMPT_EXCEPTION", shotId: shot.id, message:
+                out.append(.init(.inFrameTextPromptException, shotId: shot.id, message:
                     "This route may render short static text written in the prompt (exception e); check every frame before delivery, "
                     + "leave `no text` out of the prohibition sentence and keep `no subtitles`. Timed and changing text stays in post."))
             case .seedance25:
-                out.append(.init(level: .info, code: "IN_FRAME_TEXT_IMAGE_REPAIR", shotId: shot.id, message:
+                out.append(.init(.inFrameTextImageRepair, shotId: shot.id, message:
                     "If generated text comes out misspelled, supply the exact text as an image reference (exception d) as a repair; "
                     + "the default stays post-compositing."))
             case .minimaxH3, .other:

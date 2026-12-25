@@ -96,12 +96,6 @@ public enum ContentBlockLinter {
         "photo", "photograph", "selfie", "real_person", "real-person", "headshot", "portrait_real",
     ]
 
-    static let multiCharHighRiskFramings: Set<String> = ["ms", "mcu", "cu", "ecu", "ots"]
-    static let multiCharWideTierFramings: Set<String> = ["wide", "full", "pov"]
-    static let atRiskVisualMedia: Set<String> = [
-        "3d_cg", "2d_animation", "illustration", "stop_motion", "mixed", "other",
-    ]
-
     /// Port of `lint_provider_prompt`.
     public static func lintProviderPrompt(_ prompt: String) -> [BlockRiskFinding] {
         var out: [BlockRiskFinding] = []
@@ -192,72 +186,6 @@ public enum ContentBlockLinter {
                 }
             }
         }
-        return out
-    }
-
-    /// Port of `lint_shot_for_multi_character_block`. `framing` and
-    /// `visualMedium` are the enum raw values (or nil).
-    public static func lintShotForMultiCharacterBlock(
-        characterRefs: [String], framing: String?, visualMedium: String? = nil
-    ) -> [BlockRiskFinding] {
-        var out: [BlockRiskFinding] = []
-        let n = characterRefs.count
-        if n < 2 { return out }
-        guard let framing else { return out }
-        let framingVal = framing.lowercased()
-        let tier: String
-        if multiCharHighRiskFramings.contains(framingVal) {
-            tier = "high"
-        } else if multiCharWideTierFramings.contains(framingVal) {
-            tier = "wide"
-        } else {
-            return out
-        }
-        if let visualMedium {
-            if !atRiskVisualMedia.contains(visualMedium.lowercased()) { return out }
-        }
-        let rateText: String
-        let framingNote: String
-        if tier == "high" {
-            rateText = "~90% Block-Rate"
-            framingNote = "(nahe Framings triggern den Filter besonders zuverlaessig)"
-        } else {
-            rateText = "~50% Block-Rate"
-            framingNote = "(WIDE/FULL/POV reduziert das Risiko, eliminiert es aber "
-                + "NICHT — s027-wide wurde explizit getestet und trotzdem "
-                + "geblockt; nicht als zuverlaessiger Workaround verwenden)"
-        }
-        out.append(BlockRiskFinding(
-            severity: .warn,
-            code: "BLOCKING_RISK_MULTI_CHARACTER",
-            matched: "\(n) character_refs in framing=\(framingVal) [\(tier)-tier]",
-            suggestion: "(a) Single-Character Schuss/Gegenschuss "
-                + "(p_fail≈0, primary), oder "
-                + "(c) Still-Frame + Ken-Burns/Pan-Zoom im NLE "
-                + "(nur nach User-Approval, Minimum-Einsatz, "
-                + "Ruhepositionen, in Live-Action nur ohne Menschen "
-                + "im Frame — Pflicht-Bedingungen siehe Shotlist-Doku "
-                + "Block -2)",
-            message: "Shot hat \(n) character_refs (framing=\(framingVal), "
-                + "\(tier)-tier, \(rateText)) — der ByteDance-Output-Filter "
-                + "triggert auf die Praesenz anthropomorpher Figuren-Paare, "
-                + "framing-weitgehend-unabhaengig. \(framingNote). "
-                + "Token-Linter sieht das nicht (rein visuelle Gestalt). "
-                + "Verlaessliche Loesungen: "
-                + "(a) Shot splitten in Single-Char-Schuss + Gegenschuss "
-                + "(p_fail≈0 bei Single-Char). "
-                + "(c) Still-Frame im Image-Modell generieren (Image-Pfad "
-                + "hat vermutlich den Seedance-Video-Output-Filter NICHT — "
-                + "noch nicht empirisch verifiziert) und Bewegung "
-                + "via Ken-Burns/Pan-Zoom im NLE (FCP/DaVinci) machen. "
-                + "(c) braucht User-Approval, Minimum-Einsatz, "
-                + "Ruhepositionen; in Live-Action nur ohne Menschen im "
-                + "Frame. Bind the approved choice as modality=image with "
-                + "mode_id=timeline_animated_still in the execution plan. "
-                + "NICHT empfohlen: WIDE-Reframing (s.o.) und Brute-Force-"
-                + "Retry (p_fail≈0.91 → ~21 Retries fuer 85% Confidence, "
-                + "unwirtschaftlich trotz 0-EUR-Fails)."
-        ))
         return out
     }
 

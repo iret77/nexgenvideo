@@ -2,7 +2,9 @@ import Foundation
 
 public enum ProductionPlanAuditV1 {
     public static func run(projection: ProductionPlanProjectionV1, timing: StoryboardTimingV1,
-                           profileIDs: Set<ProductionProfileID>, routes: ProductionDisciplineSidecarV1) throws -> SanityReport {
+                           profileIDs: Set<ProductionProfileID>, routes: ProductionDisciplineSidecarV1,
+                           renderability: ProductionRenderabilityContextV1 = .init(revision: .v3_1_1),
+                           facts: ProductionPlanFactsV1 = .init()) throws -> SanityReport {
         try ProductionPlanProjectionValidatorV1.validate(projection)
         _ = try PlanningValidation.end(start: timing.rangeStartTicks, duration: timing.rangeDurationTicks)
         try PlanningValidation.require(projection.timebase == timing.timebase && projection.mode == timing.mode
@@ -11,73 +13,83 @@ public enum ProductionPlanAuditV1 {
             try PlanningValidation.require(actual.startTicks == planned.startTicks && actual.durationTicks == planned.durationTicks,
                                            "sanity.editorialTiming")
         }
+        let shots = PlannedShotV1.timeline(projection: projection, timing: timing, routes: routes, facts: facts)
         var findings = coverage(projection: projection, timing: timing)
+        if let brief = facts.brief, brief.projectMode != projection.mode.rawValue {
+            findings.append(.init(.modeMismatch, message: "The plan is made for \(projection.mode.rawValue), the Brief asks for \(brief.projectMode)."))
+        }
         let modes = Dictionary(grouping: projection.shots, by: \.sourceMode)
         if modes[.imported] != nil || modes[.aiEnhanced] != nil {
-            findings.append(.init(level: .info, code: "SOURCE_MODE_COVERAGE", message:
+            findings.append(.init(.sourceModeCoverage, message:
                 "source modes — generated: \(modes[.generated]?.count ?? 0), imported: \(modes[.imported]?.count ?? 0), ai_enhanced: \(modes[.aiEnhanced]?.count ?? 0)"))
         }
         if profileIDs.contains(.generativeFilm) {
             for shot in projection.shots where shot.sourceMode != .imported {
                 guard let requirement = shot.generationRequirement else {
-                    findings.append(.init(level: .error, code: "PRODUCTION_ROUTE_MISSING", shotId: shot.id,
+                    findings.append(.init(.productionRouteMissing, shotId: shot.id,
                                           message: "Resolve a current production route for this shot."))
                     continue
                 }
                 if ShotDeliveryModeResolverV1.resolve(shot) == .providerVideo {
                     guard let route = routes.route(for: shot.id) else {
-                        findings.append(.init(level: .error, code: "PRODUCTION_ROUTE_MISSING", shotId: shot.id,
+                        findings.append(.init(.productionRouteMissing, shotId: shot.id,
                                               message: "Resolve a current production route for this shot."))
                         continue
                     }
                     if let maximum = route.maximumVisibleCharacters, requirement.visibleEntityCount > maximum {
-                        findings.append(.init(level: .error, code: "TOO_MANY_VISIBLE_CHARACTERS", shotId: shot.id,
+                        findings.append(.init(.tooManyVisibleCharacters, shotId: shot.id,
                                               message: "The shot exceeds the selected route's visible-character capacity."))
                     }
                     if let maximum = route.maximumDurationSeconds, let duration = projection.timing(for: shot.id),
                        projection.timebase.seconds(for: duration.nativeDurationTicks ?? duration.durationTicks) > maximum,
                        !shot.risks.contains(RenderabilityRisk.longTake.rawValue) {
-                        findings.append(.init(level: .error, code: "LONG_TAKE_RISK_UNDECLARED", shotId: shot.id,
+                        findings.append(.init(.longTakeRiskUndeclared, shotId: shot.id,
                                               message: "Declare this route's duration risk and rescue or select a capable route."))
                     }
                 }
                 if shot.sourceMode == .generated && shot.blocking.contains(where: { $0.anchorAssetID == nil }) {
-                    findings.append(.init(level: .error, code: "BLOCKING_ANCHOR_MISSING", shotId: shot.id,
+                    findings.append(.init(.blockingAnchorMissing, shotId: shot.id,
                                           message: "Bind generated character blocking to a named set or prop asset."))
                 }
                 if !requirement.identityLockAssetIDs.isEmpty && shot.continuityLocks.isEmpty {
-                    findings.append(.init(level: .warn, code: "CONTINUITY_LOCKS_MISSING", shotId: shot.id,
+                    findings.append(.init(.continuityLocksMissing, shotId: shot.id,
                                           message: "Named production assets require explicit continuity locks."))
                 }
                 if shot.renderability != .green && shot.rescue == nil {
-                    findings.append(.init(level: .error, code: "RESCUE_CUT_MISSING", shotId: shot.id,
+                    findings.append(.init(.rescueCutMissing, shotId: shot.id,
                                           message: "Define a rescue cut for this yellow or red shot."))
                 }
             }
         }
         if profileIDs.contains(.narrativeStorytelling) {
-            findings += narrative(projection)
+            findings += narrative(projection, shots: shots)
+        }
+        findings += PlanPacingChecksV1.tempo(shots, mode: projection.mode, bpm: facts.perceivedBPM)
+        findings += PlanPacingChecksV1.density(shots)
+        findings += PlanPictureChecksV1.variation(shots, mode: projection.mode)
+        findings += PlanPictureChecksV1.redundancy(shots, mode: projection.mode)
+        findings += PlanPictureChecksV1.composition(shots, mode: projection.mode)
+        findings += PlanPictureChecksV1.patternDrift(shots, mode: projection.mode, facts: facts)
+        findings += PlanSourceChecksV1.bible(facts.bible)
+        findings += PlanSourceChecksV1.proportions(shots, bible: facts.bible)
+        findings += PlanSourceChecksV1.views(shots)
+        findings += PlanSourceChecksV1.references(shots)
+        findings += PlanSourceChecksV1.crowds(shots)
+        findings += PlanSourceChecksV1.firstMoment(shots)
+        findings += PlanSourceChecksV1.expandingCamera(shots)
+        findings += PlanSourceChecksV1.model(shots, facts: facts)
+        findings += PlanSourceChecksV1.medium(shots, brief: facts.brief)
+        if profileIDs.contains(.generativeFilm) {
+            findings += ProductionRenderabilityAuditV1.findings(projection: projection, context: renderability)
         }
         return SanityReport(project: projection.header.projectID, findings: findings)
-    }
-
-    /// The audit with the renderability findings of the project's knowledge revision. For 3.1.1 it returns
-    /// exactly what `run(projection:timing:profileIDs:routes:)` returns.
-    public static func run(projection: ProductionPlanProjectionV1, timing: StoryboardTimingV1,
-                           profileIDs: Set<ProductionProfileID>, routes: ProductionDisciplineSidecarV1,
-                           renderability: ProductionRenderabilityContextV1) throws -> SanityReport {
-        let report = try run(projection: projection, timing: timing, profileIDs: profileIDs, routes: routes)
-        guard profileIDs.contains(.generativeFilm) else { return report }
-        let added = ProductionRenderabilityAuditV1.findings(projection: projection, context: renderability)
-        guard !added.isEmpty else { return report }
-        return SanityReport(project: report.project, findings: report.findings + added)
     }
 
     @discardableResult
     public static func save(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> SanityArtifact {
         let inputs = try currentInputs(projection: projection, dataRoot: dataRoot)
         let report = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes,
-                                renderability: inputs.renderability)
+                             renderability: inputs.renderability, facts: inputs.facts)
         let artifact = SanityArtifact(report: report, inputFingerprint: try ProductionPlanFilesV1.fingerprint(inputs.references))
         try ProductionPlanFilesV1.require(inputs.references, dataRoot: dataRoot)
         try JSONArtifactStore(dataRoot: dataRoot).save(artifact, to: PipelineLayout.sanityReportFile)
@@ -87,7 +99,7 @@ public enum ProductionPlanAuditV1 {
     public static func report(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> SanityReport {
         let inputs = try currentInputs(projection: projection, dataRoot: dataRoot)
         let result = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes,
-                                renderability: inputs.renderability)
+                             renderability: inputs.renderability, facts: inputs.facts)
         try ProductionPlanFilesV1.require(inputs.references, dataRoot: dataRoot)
         return result
     }
@@ -98,7 +110,7 @@ public enum ProductionPlanAuditV1 {
         let reportReference = try ProductionPlanFilesV1.reference(PipelineLayout.sanityReportFile, dataRoot: dataRoot)
         let artifact = try SanityArtifactStore.load(dataRoot: dataRoot)
         let actual = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes,
-                                renderability: inputs.renderability)
+                             renderability: inputs.renderability, facts: inputs.facts)
         try PlanningValidation.require(artifact.schema == "sanity/v1" && artifact.project == projection.header.projectID
             && artifact.inputFingerprint == ProductionPlanFilesV1.fingerprint(inputs.references)
             && artifact.findings == actual.findings && artifact.errors.isEmpty, "sanity.currentReport")
@@ -116,6 +128,7 @@ public enum ProductionPlanAuditV1 {
         let routes: ProductionDisciplineSidecarV1
         let references: [CanonicalArtifactReferenceV1]
         let renderability: ProductionRenderabilityContextV1
+        let facts: ProductionPlanFactsV1
     }
 
     private static func currentInputs(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> Inputs {
@@ -128,18 +141,12 @@ public enum ProductionPlanAuditV1 {
         var references = bundle.references
         references.append(try ProductionPlanFilesV1.reference(PipelineLayout.briefFile, dataRoot: dataRoot))
         let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
+        let known = try ProductionPlanFactsV1.load(projection: projection, timing: bundle.timing, draft: bundle.draft, brief: brief, dataRoot: dataRoot)
+        references += known.references
         var modelIdentities: [String: String] = [:]
-        var lightingFragment: String?
-        if ProductionReferencePlanningRevisionV1.applies(revision), let bible = try loadBible(dataRoot: dataRoot) {
-            lightingFragment = ProductionLightingFragmentV1.fragment(bible: bible)
-            references.append(try ProductionPlanFilesV1.reference(PipelineLayout.bibleFile, dataRoot: dataRoot))
-        }
         for shot in projection.shots {
-            guard let requirement = shot.generationRequirement, ShotDeliveryModeResolverV1.resolve(shot) == .providerVideo else { continue }
-            let path = ShotPlanningPromotionV1.routePath(shotID: shot.id, revision: projection.header.revision)
-            guard let bound = projection.header.inputs.first(where: { $0.path == path }) else { throw ProductionPlanningError.invalid("sanity.routeBinding") }
-            _ = try ProjectLocalFile.requireHash(bound.sha256, at: path, dataRoot: dataRoot)
-            let route = try JSONDecoder().decode(ProductionRouteV1.self, from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)))
+            guard let requirement = shot.generationRequirement,
+                  let route = try ProductionPlanFilesV1.route(for: shot, projection: projection, dataRoot: dataRoot) else { continue }
             let candidate = ProductionPlanFilesV1.candidate(route)
             let hashes = try ProductionRequirementResolverV1.fingerprints(requirement: requirement, candidate: candidate)
             try PlanningValidation.require(route.schema == productionRouteV1Schema && route.projectID == projection.header.projectID
@@ -147,13 +154,15 @@ public enum ProductionPlanAuditV1 {
                 && route.capabilitiesSHA256 == hashes.capabilitiesSHA256 && route.routeSHA256 == hashes.routeSHA256,
                                            "sanity.currentRoute")
             routes[shot.id] = ProductionRouteDisciplineV1(capabilityProfile: candidate.capabilities.effective)
-            modelIdentities[shot.id] = route.offering.catalogModelID + " " + route.offering.endpointID
-            references.append(try ProductionPlanFilesV1.reference(path, dataRoot: dataRoot))
+            modelIdentities[shot.id] = ProductionPlanFilesV1.modelIdentity(route)
+            references.append(try ProductionPlanFilesV1.reference(
+                ShotPlanningPromotionV1.routePath(shotID: shot.id, revision: projection.header.revision), dataRoot: dataRoot))
         }
         return Inputs(timing: bundle.timing, profiles: profiles, routes: .init(routesByShotID: routes),
                       references: try ProductionPlanFilesV1.unique(references),
                       renderability: .init(revision: revision, modelIdentityByShotID: modelIdentities,
-                                           lightingFragment: lightingFragment))
+                                           lightingFragment: known.facts.bible.flatMap(ProductionLightingFragmentV1.fragment)),
+                      facts: known.facts)
     }
 
     private static func coverage(projection: ProductionPlanProjectionV1, timing: StoryboardTimingV1) -> [Finding] {
@@ -164,30 +173,27 @@ public enum ProductionPlanAuditV1 {
            rangeEndSeconds: projection.timebase.seconds(for: timing.rangeStartTicks + timing.rangeDurationTicks))
     }
 
-    private static func narrative(_ projection: ProductionPlanProjectionV1) -> [Finding] {
+    private static func narrative(_ projection: ProductionPlanProjectionV1, shots: [PlannedShotV1]) -> [Finding] {
         var out = projection.editorialBindings.filter { $0.narrativeBeat == nil }.map {
-            Finding(level: .error, code: "NARRATIVE_BEAT_MISSING", shotId: $0.shotID,
+            Finding(.narrativeBeatMissing, shotId: $0.shotID,
                     message: "Narrative and hybrid projects require a narrative beat for every shot.")
         }
-        let groups = Dictionary(grouping: projection.editorialBindings, by: \.sceneID)
-        for scene in groups.keys.sorted() {
-            let entries = (groups[scene] ?? []).sorted {
-                let first = projection.timing(for: $0.shotID)?.startTicks ?? 0
-                let second = projection.timing(for: $1.shotID)?.startTicks ?? 0
-                return first == second ? $0.shotID < $1.shotID : first < second
+        let beatByShot = Dictionary(uniqueKeysWithValues: projection.editorialBindings.map { ($0.shotID, $0.narrativeBeat) })
+        for part in shots.parts where part.shots.count >= 3 {
+            let beats = part.shots.compactMap { beatByShot[$0.id] ?? nil }
+            func add(_ code: SanityFindingCodeV1, _ message: String) {
+                out.append(.init(code, shotId: part.shots[0].id, relatedShotIds: part.shots.dropFirst().map(\.id), message: message))
             }
-            guard entries.count >= 3 else { continue }
-            let beats = entries.compactMap(\.narrativeBeat)
             if !beats.isEmpty && beats.allSatisfy({ $0 == .performance || $0 == .atmosphere }) { continue }
             guard let action = beats.firstIndex(of: .action) else {
-                out.append(.init(level: .warn, code: "NARRATIVE_ACTION_MISSING", message: "Scene \(scene) has no observable action beat."))
+                add(.narrativeActionMissing, "\(part.id) has no observable action beat.")
                 continue
             }
             if !beats[..<action].contains(where: { $0 == .establish || $0 == .atmosphere }) {
-                out.append(.init(level: .warn, code: "NARRATIVE_CONTEXT_MISSING", message: "Scene \(scene) has no establish or atmosphere beat before its action."))
+                add(.narrativeContextMissing, "\(part.id) has no establish or atmosphere beat before its action.")
             }
             if !beats[beats.index(after: action)...].contains(where: { $0 == .reaction || $0 == .detail || $0 == .transition }) {
-                out.append(.init(level: .warn, code: "NARRATIVE_CONSEQUENCE_MISSING", message: "Scene \(scene) has no reaction, detail, or transition beat after its action."))
+                add(.narrativeConsequenceMissing, "\(part.id) has no reaction, detail, or transition beat after its action.")
             }
         }
         return out
@@ -245,6 +251,17 @@ enum ProductionPlanFilesV1 {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return FileDigest.sha256(of: try encoder.encode(refs.map { [$0.path, $0.sha256] }))
     }
+
+    /// The bound route file of a provider-video shot; nil for every other shot.
+    static func route(for shot: ExecutionShotV1, projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> ProductionRouteV1? {
+        guard ShotDeliveryModeResolverV1.resolve(shot) == .providerVideo else { return nil }
+        let path = ShotPlanningPromotionV1.routePath(shotID: shot.id, revision: projection.header.revision)
+        guard let bound = projection.header.inputs.first(where: { $0.path == path }) else { throw ProductionPlanningError.invalid("sanity.routeBinding") }
+        return try JSONDecoder().decode(ProductionRouteV1.self, from: Data(contentsOf:
+            ProjectLocalFile.requireHash(bound.sha256, at: path, dataRoot: dataRoot)))
+    }
+
+    static func modelIdentity(_ route: ProductionRouteV1) -> String { route.offering.catalogModelID + " " + route.offering.endpointID }
 
     static func candidate(_ route: ProductionRouteV1) -> ProductionRouteCandidateV1 {
         .init(capabilities: route.capabilitySnapshot.capabilities, providerActivated: true, liveAvailable: true,

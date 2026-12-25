@@ -164,6 +164,7 @@ final class VideoProject: NSDocument {
     }
 
     private nonisolated static func readProjectPackage(at url: URL) throws -> ProjectPackageContents {
+        try ProjectWorkingCopy.requireSupportedVersion(url)
         if ProjectIdentity.existingKey(for: url) == nil {
             try ProjectWorkingCopy.validateForOpen(url)
             _ = try readEditableContents(at: url, normalizeResources: false)

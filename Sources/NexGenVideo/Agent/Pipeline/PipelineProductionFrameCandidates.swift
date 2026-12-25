@@ -27,6 +27,7 @@ enum PipelineProductionFrameCandidates {
         let id: String
         let candidate: Candidate
         let unavailable: String?
+        let problems: [SanityFindingCodeV1]
     }
 
     struct Snapshot: Sendable {
@@ -269,6 +270,7 @@ enum PipelineProductionFrameCandidates {
             guard let root = DataRootResolver.dataRoot(of: home) else { throw changed() }
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
             let hash = FileDigest.sha256(of: try PlanningWriterIO.json(projection))
+            let images = try ProductionFrameImageAuditV1(projection: projection, dataRoot: root)
             return try projection.shots.flatMap { shot in
                 try projection.requiredFrameRoles(for: shot.id).map { role in
                     let index = try load(shotID: shot.id, role: role, project: projection.header.projectID, dataRoot: root)
@@ -280,7 +282,9 @@ enum PipelineProductionFrameCandidates {
                                 projection: projection, dataRoot: root)
                             failure = nil
                         } catch { failure = error.localizedDescription }
-                        return Item(id: ref.id, candidate: value, unavailable: failure)
+                        let problems = try images.findings(shotID: shot.id, frame: value.receipt.frame, dataRoot: root)
+                        return Item(id: ref.id, candidate: value, unavailable: failure,
+                                    problems: problems.compactMap { SanityFindingCodeV1(rawValue: $0.code) })
                     }
                     return Snapshot(home: home, index: index, projectionSHA256: hash, items: items)
                 }

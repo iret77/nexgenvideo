@@ -11,7 +11,6 @@ import validate_pipeline_contract as validate_pipeline_contract_module
 ROOT = Path(__file__).resolve().parent.parent
 KNOWN_ATTACH_AS = {"song", "lyrics", "script", "character", "location", "style"}
 ENGINE_REGISTRY_STORED_PROPERTIES = [
-    "checkRegistry",
     "phases",
     "phasePlacements",
     "durationPolicy",
@@ -41,8 +40,8 @@ ENGINE_REGISTRY_STORED_PROPERTIES = [
     "frameReferencePlanProvider",
     "artifactCandidateRequirements",
 ]
-ENGINE_BOUNDARY_LAYOUT_CONTRACT = 13
-ENGINE_BOUNDARY_COMPATIBILITY_FLOOR = 2
+ENGINE_BOUNDARY_LAYOUT_CONTRACT = 14
+ENGINE_BOUNDARY_COMPATIBILITY_FLOOR = 14
 ENGINE_AUDIO_BOUNDARY_FILES = [
     "Engine/Sources/NexGenEngine/Audio/PCM.swift",
     "Engine/Sources/NexGenEngine/Audio/AudioML.swift",
@@ -63,14 +62,6 @@ ENGINE_BOUNDARY_LAYOUTS = {
             "sceneVideoProvider", "seedanceInputMode", "referenceImageRefs",
             "chainWithPreviousEnd", "transitionIn", "transitionOut", "notes",
             "sourcePath",
-        ],
-    },
-    "AuditContext": {
-        "path": "Engine/Sources/NexGenEngine/Sanity/Audit.swift",
-        "start": "public struct AuditContext: Sendable {",
-        "end": "    public init(",
-        "properties": [
-            "shotlist", "brief", "bible", "extra",
         ],
     },
 }
