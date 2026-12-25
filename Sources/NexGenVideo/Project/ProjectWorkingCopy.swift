@@ -80,7 +80,7 @@ enum ProjectWorkingCopy {
             throw PersistError.newerProject
         }
         guard let dataRoot = DataRootResolver.dataRoot(of: project) else { return }
-        if SchemaVersions.anyAhead(SchemaVersions.checkProjectVersions(dataRoot: dataRoot)) {
+        if SchemaVersions.anyAhead(SchemaVersions.checkProjectVersions(dataRoot: dataRoot)) || SchemaVersions.planIsAhead(dataRoot: dataRoot) {
             throw PersistError.newerProject
         }
     }

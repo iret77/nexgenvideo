@@ -178,6 +178,8 @@ public enum ProductionPlanAuditV1 {
             Finding(.narrativeBeatMissing, shotId: $0.shotID,
                     message: "Narrative and hybrid projects require a narrative beat for every shot.")
         }
+        // The angles of one multicam take run at the same time, so they tell no order.
+        guard projection.mode != .multicam else { return out }
         let beatByShot = Dictionary(uniqueKeysWithValues: projection.editorialBindings.map { ($0.shotID, $0.narrativeBeat) })
         for part in shots.parts where part.shots.count >= 3 {
             let beats = part.shots.compactMap { beatByShot[$0.id] ?? nil }

@@ -34,6 +34,11 @@ struct ProductionFrameImageAuditV1Tests {
         #expect(try findings(1920, 1080).isEmpty)
         #expect(try findings(1376, 768).isEmpty)
         #expect(try findings(1080, 1920, aspect: .vertical9x16).isEmpty)
+        for other in ["2:1", "2.39:1"] {
+            #expect(try findings(1024, 1024, aspect: .other, other: other).map(\.code) == ["FRAME_RATIO_MISMATCH"])
+        }
+        #expect(try findings(2048, 1024, aspect: .other, other: "2:1").isEmpty)
+        #expect(try findings(2390, 1000, aspect: .other, other: "2.39:1").isEmpty)
     }
 
     @Test("a Brief without a clear format is an error of its own")

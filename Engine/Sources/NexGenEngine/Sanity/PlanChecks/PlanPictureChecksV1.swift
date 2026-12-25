@@ -11,9 +11,10 @@ enum PlanPictureChecksV1 {
         guard mode != .multicam else { return [] }
         var out: [Finding] = []
         for part in shots.parts {
-            for (index, shot) in part.shots.enumerated() {
+            let pictures = part.shots.pictures
+            for (index, shot) in pictures.enumerated() {
                 guard let size = shot.size, establishing.contains(size) else { continue }
-                let next = part.shots[(index + 1)...].prefix(2)
+                let next = pictures[(index + 1)...].prefix(2)
                 // An unknown size may well be the closer one.
                 guard !next.isEmpty, next.allSatisfy({ $0.size.map { !detail.contains($0) } ?? false }) else { continue }
                 out.append(Finding(.postEstablishingNoVariation, shotId: shot.id, message:
@@ -21,15 +22,15 @@ enum PlanPictureChecksV1 {
                     + "Add a detail after it."))
             }
         }
-        for part in shots.parts where part.shots.count >= 3 {
-            let sizes = part.shots.compactMap(\.size)
-            guard sizes.count == part.shots.count else { continue }
+        for part in shots.parts {
+            let pictures = part.shots.pictures, sizes = pictures.compactMap(\.size)
+            guard pictures.count >= 3, sizes.count == pictures.count else { continue }
             let hasEstablishing = sizes.contains(where: establishing.contains), hasDetail = sizes.contains(where: detail.contains)
             let related = part.shots.dropFirst().map(\.id)
             if hasEstablishing && !hasDetail {
                 out.append(Finding(.sectionNoArc, shotId: part.shots[0].id, relatedShotIds: related, message:
                     "\(part.id) has only establishing shots and no detail. Add at least one closer shot."))
-            } else if hasDetail && !hasEstablishing && part.shots.count >= 4 {
+            } else if hasDetail && !hasEstablishing && pictures.count >= 4 {
                 out.append(Finding(.sectionNoArc, shotId: part.shots[0].id, relatedShotIds: related, message:
                     "\(part.id) has only details and no establishing shot (wide, full or aerial), so the place stays unclear."))
             }
@@ -54,17 +55,11 @@ enum PlanPictureChecksV1 {
             .filter { $0.count >= 3 && !stopwords.contains($0) }
     }
 
-    private static func sameSize(_ first: PlannedShotV1, _ second: PlannedShotV1) -> Bool {
-        if let size = first.size, let other = second.size { return size == other }
-        let scale = ProductionIdentifierNormalizerV1.canonical(first.framing.scale)
-        return !scale.isEmpty && scale == ProductionIdentifierNormalizerV1.canonical(second.framing.scale)
-    }
-
     static func redundancy(_ shots: [PlannedShotV1], mode: Mode) -> [Finding] {
         guard mode != .multicam else { return [] }
         let words = Dictionary(shots.map { ($0.id, contentWords($0)) }, uniquingKeysWith: { first, _ in first })
         return shots.cuts.compactMap { before, after in
-            guard after.isAtSamePlace(as: before), sameSize(before, after),
+            guard after.isAtSamePlace(as: before), let size = after.size, size == before.size,
                   let first = words[before.id], let second = words[after.id], !first.isEmpty, !second.isEmpty else { return nil }
             let common = first.intersection(second)
             let similarity = Double(common.count) / Double(first.union(second).count)
@@ -81,9 +76,7 @@ enum PlanPictureChecksV1 {
         guard mode != .multicam else { return [] }
         var out: [Finding] = []
         for part in shots.parts {
-            // A continued take is one picture, however many shots it is made of.
-            let takes = part.shots.enumerated().filter { $0.offset == 0 || !$0.element.continuesPrevious }.map(\.element)
-            out += monotony(takes, part: part.id)
+            out += monotony(part.shots.pictures, part: part.id)
         }
         for (before, after) in shots.cuts {
             let samePart = after.part != nil && after.part == before.part
@@ -132,9 +125,10 @@ enum PlanPictureChecksV1 {
     // MARK: - Director pattern
 
     static func patternDrift(_ shots: [PlannedShotV1], mode: Mode, facts: ProductionPlanFactsV1) -> [Finding] {
-        guard mode != .multicam, let pattern = facts.pattern, shots.count >= 6,
+        let takes = shots.filter { !$0.continuesPrevious }.count
+        guard mode != .multicam, let pattern = facts.pattern, takes >= 6,
               facts.brief?.notes?.lowercased().contains("pattern_override:") != true else { return [] }
-        let sizes = shots.compactMap(\.size)
+        let sizes = shots.pictures.compactMap(\.size)
         var lines: [String] = []
         if sizes.count >= 6 {
             var drifts: [(size: Framing, target: Int, actual: Int)] = []
@@ -146,7 +140,7 @@ enum PlanPictureChecksV1 {
             drifts.sort { abs($0.actual - $0.target) > abs($1.actual - $1.target) }
             lines = drifts.prefix(3).map { "\($0.size.rawValue) \($0.actual)% instead of \($0.target)%" }
         }
-        let average = shots.map(\.durationSeconds).reduce(0, +) / Double(shots.count)
+        let average = shots.map(\.durationSeconds).reduce(0, +) / Double(takes)
         if average < pattern.asl_range.min_s || average > pattern.asl_range.max_s {
             lines.append(String(format: "average shot length %.2f s instead of %.2f to %.2f s",
                                 average, pattern.asl_range.min_s, pattern.asl_range.max_s))

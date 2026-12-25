@@ -9,10 +9,6 @@ struct PatternLegacyIdTests {
     private static let retired = "visual-album-khalil-joseph"
     private static let current = "visual-album-kahlil-joseph"
 
-    private func renamedPattern() throws -> Pattern {
-        try #require(try Patterns.loadAllPatterns().first { $0.id == Self.current })
-    }
-
     @Test("every retired id points at a bundled pattern and shadows no live id")
     func aliasTableIsConsistent() throws {
         let ids = Set(try Patterns.loadAllPatterns().map(\.id))

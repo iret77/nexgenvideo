@@ -49,7 +49,7 @@ enum PlanPacingChecksV1 {
     /// Compares the planned action beats with the shot length. A shot without timed beats says nothing about its density.
     static func density(_ shots: [PlannedShotV1]) -> [Finding] {
         shots.compactMap { shot in
-            let beats = shot.execution.timedActionBeats.count, seconds = shot.durationSeconds
+            let beats = shot.usedBeats, seconds = shot.durationSeconds
             guard beats > 0, seconds > 0 else { return nil }
             if seconds >= 5, seconds / Double(beats) > 4 {
                 return Finding(.shotPacingImplausible, shotId: shot.id, message: String(

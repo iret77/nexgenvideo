@@ -27,8 +27,8 @@ public struct RenderEntry: Codable, Sendable, Equatable {
     /// Port of `RenderResult.last_frame_path`.
     public var lastFramePath: String?
     /// What this render was ACTUALLY conditioned on, stamped by `record_render` from the submitted
-    /// generation input — the audit counterpart to what `next_render_shot` planned. `plan_adherence`
-    /// compares the two (#231). Nil on manifests written before the fields existed.
+    /// generation input — the audit counterpart to what `next_render_shot` planned
+    /// (#231). Nil on manifests written before the fields existed.
     public var startFramePath: String?
     public var referencePaths: [String]?
 

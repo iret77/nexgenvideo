@@ -1195,6 +1195,8 @@ struct ProjectWorkingCopyTests {
     @Test("a project from a newer app is refused before anything is written", arguments: [
         ("pipeline/brief.yaml", "schema: brief/v9\n"),
         ("pipeline/bible/bible.yaml", "schema: bible/v99\n"),
+        ("pipeline/storyboard/current.v2.yaml", "schema: storyboard/v3\n"),
+        ("pipeline/shotlist/v1.v6.yaml", "schema: shotlist/v6\n"),
         ("ngv.json", #"{"productionContract":{"id":"core.production.v2","version":"2.1.0"}}"#),
     ])
     func newerProjectStaysUnchanged(path: String, contents: String) async throws {

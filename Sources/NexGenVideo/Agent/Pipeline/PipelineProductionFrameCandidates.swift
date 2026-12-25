@@ -276,13 +276,13 @@ enum PipelineProductionFrameCandidates {
                     let index = try load(shotID: shot.id, role: role, project: projection.header.projectID, dataRoot: root)
                     let items = try index.candidates.map { ref in
                         let value = try candidate(ref, index: index, dataRoot: root)
-                        let failure: String?
+                        var failure: String?
+                        var problems: [Finding] = []
                         do {
                             _ = try PipelineProductionFramesWriter.requireEvidence(receipt: value.receipt, usage: value.usage,
                                 projection: projection, dataRoot: root)
-                            failure = nil
+                            problems = try images.findings(shotID: shot.id, frame: value.receipt.frame, dataRoot: root)
                         } catch { failure = error.localizedDescription }
-                        let problems = try images.findings(shotID: shot.id, frame: value.receipt.frame, dataRoot: root)
                         return Item(id: ref.id, candidate: value, unavailable: failure,
                                     problems: problems.compactMap { SanityFindingCodeV1(rawValue: $0.code) })
                     }

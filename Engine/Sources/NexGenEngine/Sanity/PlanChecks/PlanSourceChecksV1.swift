@@ -113,7 +113,7 @@ enum PlanSourceChecksV1 {
 
     static func firstMoment(_ shots: [PlannedShotV1]) -> [Finding] {
         shots.compactMap { shot in
-            guard shot.frameRoles.contains("start"), let people = shot.people, !people.isEmpty else { return nil }
+            guard shot.frameRoles.contains("start"), let people = shot.startPeople, !people.isEmpty else { return nil }
             let state = shot.execution.startState
             let unclear = people.filter { person in
                 let placed = shot.execution.blocking.filter { $0.entityID == person.shownEntityID }
@@ -154,8 +154,7 @@ enum PlanSourceChecksV1 {
         return shots.flatMap { shot -> [Finding] in
             guard let route = shot.route, let requirement = shot.execution.generationRequirement else { return [] }
             var out: [Finding] = []
-            // A named requirement was already checked when the route was bound; this covers what the plan left open.
-            if requirement.aspectRatio == nil, let aspect, let ratios = route.aspectRatios, !ratios.isEmpty,
+            if let aspect, let ratios = route.aspectRatios, !ratios.isEmpty,
                ratios.allSatisfy({ Aspect.ratioStringToFloat($0) != nil }), Aspect.resolveForModel(aspect, supportedRatios: ratios) == nil {
                 out.append(Finding(.ratioNotSupported, shotId: shot.id, message:
                     "The Brief asks for \(aspect); the chosen model makes \(ratios.joined(separator: ", "))."))
@@ -166,7 +165,10 @@ enum PlanSourceChecksV1 {
                     shot.takeSeconds, minimum)))
             }
             if let maximum = route.maximumVisibleCharacters, requirement.visibleEntityCount <= maximum, let people = shot.people {
-                let count = people.reduce(0) { $0 + ($1.kind == .ensemble ? ensembles[$1.entityID] ?? 1 : 1) }
+                let count = people.reduce(0) { sum, person in
+                    let members = person.kind == .ensemble ? ensembles[person.entityID] ?? 1 : 1
+                    return sum > Int.max - members ? Int.max : sum + members
+                }
                 if count > maximum {
                     out.append(Finding(.tooManyCharacters, shotId: shot.id, message:
                         "The shot shows \(count) people of the Bible; the chosen model keeps \(maximum) apart."))

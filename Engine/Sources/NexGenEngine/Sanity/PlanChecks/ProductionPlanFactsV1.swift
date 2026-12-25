@@ -31,8 +31,9 @@ public struct ProductionPlanFactsV1: Sendable {
 
     var brief: Brief?
     var bible: Bible?
-    /// Continuity rows by shot.
+    /// What each shot shows at its start, and what differs at its end.
     var shows: [String: [ContinuityRowV1.Appearance]] = [:]
+    var ends: [String: [ContinuityRowV1.Appearance]] = [:]
     var songSections: [MusicvideoSongSectionV2] = []
     var perceivedBPM: Double?
     var pattern: DirectorPattern?
@@ -41,11 +42,12 @@ public struct ProductionPlanFactsV1: Sendable {
     public init() {}
 
     init(brief: Brief?, bible: Bible? = nil, shows: [String: [ContinuityRowV1.Appearance]] = [:],
-         songSections: [MusicvideoSongSectionV2] = [], perceivedBPM: Double? = nil, pattern: DirectorPattern? = nil,
+         ends: [String: [ContinuityRowV1.Appearance]] = [:], songSections: [MusicvideoSongSectionV2] = [], perceivedBPM: Double? = nil, pattern: DirectorPattern? = nil,
          references: [String: [BoundReference]] = [:]) {
         self.brief = brief
         self.bible = bible
         self.shows = shows
+        self.ends = ends
         self.songSections = songSections
         self.perceivedBPM = perceivedBPM
         self.pattern = pattern
@@ -87,6 +89,7 @@ extension ProductionPlanFactsV1 {
         if draft.header.inputs.contains(where: { $0.path == ledgerPath }) {
             let ledger = try read(ContinuityLedgerV1.self, ledgerPath)
             facts.shows = Dictionary(ledger.rows.map { ($0.targetID, $0.shows) }, uniquingKeysWith: { first, _ in first })
+            facts.ends = Dictionary(ledger.rows.map { ($0.targetID, $0.ends) }, uniquingKeysWith: { first, _ in first })
         }
 
         if let bound = projection.executionPlan.extensionReferences.first(where: { $0.id == MusicvideoProductionExtensionV2.artifactID }) {
@@ -130,6 +133,8 @@ struct PlannedShotV1: Sendable {
     let size: Framing?
     /// The song section holding most of the shot, otherwise its scene; nil outside every section.
     let part: String?
+    let startShows: [ContinuityRowV1.Appearance]?
+    /// The start and whatever enters until the end; an element that only changes its state counts once.
     let shows: [ContinuityRowV1.Appearance]?
     let route: ProductionRouteDisciplineV1?
     let references: [ProductionPlanFactsV1.BoundReference]?
@@ -139,6 +144,8 @@ struct PlannedShotV1: Sendable {
     let continuesPrevious: Bool
     let durationSeconds: Double
     let takeSeconds: Double
+    /// The action beats inside the part of the take that the film uses.
+    let usedBeats: Int
 
     var id: String { execution.id }
     var delivery: ShotDeliveryModeV1? { ShotDeliveryModeResolverV1.resolve(execution) }
@@ -147,7 +154,12 @@ struct PlannedShotV1: Sendable {
         let ids = Set((shows ?? []).filter { $0.kind == .location }.map(\.shownEntityID))
         return ids.isEmpty ? nil : ids
     }
-    var people: [ContinuityRowV1.Appearance]? { shows?.filter { $0.kind == .character || $0.kind == .ensemble } }
+    var people: [ContinuityRowV1.Appearance]? { shows?.filter(Self.isPerson) }
+    var startPeople: [ContinuityRowV1.Appearance]? { startShows?.filter(Self.isPerson) }
+
+    private static func isPerson(_ appearance: ContinuityRowV1.Appearance) -> Bool {
+        appearance.kind == .character || appearance.kind == .ensemble
+    }
 
     func isAtSamePlace(as other: Self) -> Bool { places != nil && places == other.places }
 
@@ -167,12 +179,17 @@ struct PlannedShotV1: Sendable {
             let start = timing.timebase.seconds(for: planned.startTicks)
             let duration = timing.timebase.seconds(for: planned.durationTicks)
             let chain = chains[planned.id]
+            let used = native[planned.id].map { timing.timebase.seconds(for: $0.sourceInTicks) } ?? 0
+            let startShows = facts.shows[planned.id]
+            let known = Set((startShows ?? []).map(\.entityID))
             return Self(execution: shot, framing: planned.framing, size: size(named: planned.framing.scale),
                 part: facts.songSections.isEmpty ? scenes[planned.id] : section(from: start, to: start + duration, in: facts.songSections),
-                shows: facts.shows[planned.id], route: routes.route(for: planned.id), references: facts.references[planned.id],
+                startShows: startShows, shows: startShows.map { $0 + (facts.ends[planned.id] ?? []).filter { !known.contains($0.entityID) } },
+                route: routes.route(for: planned.id), references: facts.references[planned.id],
                 frameRoles: projection.requiredFrameRoles(for: planned.id), isChained: chain != nil,
                 continuesPrevious: chain != nil && chain?.predecessorShotID == previousID, durationSeconds: duration,
-                takeSeconds: native[planned.id]?.nativeDurationTicks.map { timing.timebase.seconds(for: $0) } ?? duration)
+                takeSeconds: native[planned.id]?.nativeDurationTicks.map { timing.timebase.seconds(for: $0) } ?? duration,
+                usedBeats: shot.timedActionBeats.filter { $0.timeSeconds >= used && $0.timeSeconds < used + duration }.count)
         }
     }
 
@@ -213,6 +230,11 @@ extension Array where Element == PlannedShotV1 {
             groups[part, default: []].append(shot)
         }
         return order.map { ($0, groups[$0] ?? []) }
+    }
+
+    /// The shots without those that go on with the take before them at the same size, which show the same picture.
+    var pictures: [PlannedShotV1] {
+        enumerated().filter { $0.offset == 0 || !$0.element.continuesPrevious || $0.element.size != self[$0.offset - 1].size }.map(\.element)
     }
 
     /// Each cut inside the timeline: two shots in a row that are not one continued take.

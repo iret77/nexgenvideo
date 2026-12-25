@@ -25,6 +25,11 @@ struct PlanSketch {
         var rescue: String?
         var story: NarrativeBeat? = .performance
         var shows: [ContinuityRowV1.Appearance]? = [PlanSketch.mara, PlanSketch.hall]
+        var ends: [ContinuityRowV1.Appearance] = []
+        /// Length of the generated take and where the used part starts in it.
+        var takeSeconds: Double?
+        var trim = 0.0
+        var aspectRatio: String?
         var pose: String? = "Sings to the camera"
         var relation = "Beside the piano"
         var references: [ProductionPlanFactsV1.BoundReference] = []
@@ -115,7 +120,10 @@ struct PlanSketch {
             executionPlan: ExecutionPlanV1(id: "plan", projectID: "fixture",
                 creativeContext: .init(id: ExecutionPlanV1.creativeContextArtifactID, role: ExecutionPlanV1.creativeContextArtifactRole,
                                        path: context.path, sha256: context.sha256), shots: execution),
-            timings: planned.map { .init(shotID: $0.id, startTicks: $0.startTicks, durationTicks: $0.durationTicks) },
+            timings: zip(planned, shots).map { timed, shot in
+                .init(shotID: timed.id, startTicks: timed.startTicks, durationTicks: timed.durationTicks,
+                      nativeDurationTicks: shot.takeSeconds.map { Int64(($0 * 24).rounded()) }, sourceInTicks: Int64((shot.trim * 24).rounded()))
+            },
             sourceBindings: shots.contains(where: { $0.imported }) ? [reference("footage", "import/footage.mov")] : [],
             draftReference: draft, storyboardReference: board, editorialBindings: bindings, chains: chains, endFrameBoundaries: endFrames)
         var song: [MusicvideoSongSectionV2] = []
@@ -128,18 +136,20 @@ struct PlanSketch {
             first += count
         }
         var shows: [String: [ContinuityRowV1.Appearance]] = [:]
+        var ends: [String: [ContinuityRowV1.Appearance]] = [:]
         var references: [String: [ProductionPlanFactsV1.BoundReference]] = [:]
         var routes: [String: ProductionRouteDisciplineV1] = [:]
         for (index, shot) in shots.enumerated() {
             shows[Self.id(index)] = shot.shows
+            ends[Self.id(index)] = shot.ends
             references[Self.id(index)] = shot.references
             routes[Self.id(index)] = shot.route
         }
         let brief = try Brief(project: "fixture", generated: "fixture", mission: .demo, targetPlatform: "web", aspectRatio: .landscape16x9,
-            projectMode: (briefMode ?? mode).rawValue, conceptType: .performance, visualMedium: medium, figures: .artistOnly,
+            projectMode: (briefMode ?? mode).rawValue, conceptType: .performance, visualMedium: medium, visualMediumNotes: "Hand-drawn lines", figures: .artistOnly,
             lyricsIntegration: .ignored)
         return try ProductionPlanAuditV1.run(projection: plan, timing: timing, profileIDs: profiles, routes: .init(routesByShotID: routes),
-            facts: ProductionPlanFactsV1(brief: brief, bible: bible, shows: shows, songSections: song, perceivedBPM: bpm, pattern: pattern,
+            facts: ProductionPlanFactsV1(brief: brief, bible: bible, shows: shows, ends: ends, songSections: song, perceivedBPM: bpm, pattern: pattern,
                                          references: references))
     }
 
@@ -148,7 +158,8 @@ struct PlanSketch {
         if !shot.imported {
             requirement = GenerationRequirementV1(modalityID: shot.still ? "image" : "video",
                 modeIDs: [shot.still ? ShotDeliveryModeResolverV1.timelineAnimatedStillModeID : "keyframe"], visibleEntityCount: 1,
-                referenceDemandIDs: shot.demandIDs, requiresFirstFrame: shot.firstFrame && !shot.still, requiresLastFrame: shot.lastFrame)
+                referenceDemandIDs: shot.demandIDs, requiresFirstFrame: shot.firstFrame && !shot.still, requiresLastFrame: shot.lastFrame,
+                aspectRatio: shot.aspectRatio)
         }
         let blocking = ExecutionBlockingV1(entityID: "mara", anchorAssetID: "piano", relation: shot.relation, performance: shot.pose)
         return ExecutionShotV1(id: Self.id(index), sourceMode: shot.imported ? .imported : .generated,
@@ -190,6 +201,9 @@ struct ProductionPlanChecksV1Tests {
         PlanCase(.shotPacingImplausible, shot: 1, reports: { $0.shots[1].seconds = 6 },
                  staysSilent: { $0.shots[1].seconds = 6; $0.shots[1].beats = 2 }),
         PlanCase(.shotPacingImplausible, shot: 1, reports: { $0.shots[1].beats = 3 }, staysSilent: { $0.shots[1].beats = 2 }),
+        // Beats at 0, 0.5 … 3.5 s of an eight-second take: all lie in the used first four seconds, or only three do.
+        PlanCase(.shotPacingImplausible, shot: 1, reports: { $0.shots[1].seconds = 4; $0.shots[1].beats = 8; $0.shots[1].takeSeconds = 8 },
+                 staysSilent: { $0.shots[1].seconds = 4; $0.shots[1].beats = 8; $0.shots[1].takeSeconds = 8; $0.shots[1].trim = 2.5 }),
         PlanCase(.uncoveredGap, reports: { $0.shots[3].gapBefore = 1 }, staysSilent: { $0.shots[3].gapBefore = 0.5 }),
         PlanCase(.uncoveredTail, reports: { $0.tail = 1 }, staysSilent: { $0.tail = 0.5 }),
         PlanCase(.modeMismatch, reports: { $0.briefMode = .section }, staysSilent: { $0.briefMode = .beat }),
@@ -249,6 +263,8 @@ struct ProductionPlanChecksV1Tests {
                      sketch.shots[5].action = "The crowd raises its hands"
                      sketch.shots[5].shows = [PlanSketch.choir, PlanSketch.roof]
                  }),
+        PlanCase(.undefinedGroup, shot: 5, reports: { $0.shots[5].action = "The crowd enters" },
+                 staysSilent: { $0.shots[5].action = "The crowd enters"; $0.shots[5].ends = [PlanSketch.choir] }),
         PlanCase(.noBlockingAtT0, shot: 1, reports: { $0.shots[1].pose = nil },
                  staysSilent: { $0.shots[1].pose = nil; $0.shots[1].relation = "Leans on the piano" }),
     ]
@@ -265,6 +281,8 @@ struct ProductionPlanChecksV1Tests {
         }),
         PlanCase(.ratioNotSupported, shot: 1, reports: { $0.shots[1].route = route(ratios: ["1:1", "9:16"]) },
                  staysSilent: { $0.shots[1].route = route(ratios: ["1:1", "16:9"]) }),
+        PlanCase(.ratioNotSupported, shot: 1, reports: { $0.shots[1].aspectRatio = "1:1"; $0.shots[1].route = route(ratios: ["1:1"]) },
+                 staysSilent: { $0.shots[1].route = route(ratios: ["1:1", "16:9"]) }),
         PlanCase(.shotUnderModelMinimum, shot: 1, reports: { $0.shots[1].route = route(shortest: 4) },
                  staysSilent: { $0.shots[1].route = route(shortest: 3) }),
         PlanCase(.tooManyCharacters, shot: 1, reports: { $0.shots[1].shows = [PlanSketch.mara, PlanSketch.choir, PlanSketch.hall] },
@@ -272,6 +290,13 @@ struct ProductionPlanChecksV1Tests {
                      sketch.shots[1].shows = [PlanSketch.mara, PlanSketch.choir, PlanSketch.hall]
                      sketch.shots[1].route = route(people: 7)
                  }),
+        PlanCase(.tooManyCharacters, shot: 1, reports: { sketch in
+            sketch.bible.ensembles[0].memberCount = .max
+            sketch.shots[1].shows = [PlanSketch.mara, PlanSketch.choir, PlanSketch.hall]
+        }, staysSilent: { sketch in
+            sketch.bible.ensembles[0].memberCount = 2
+            sketch.shots[1].shows = [PlanSketch.mara, PlanSketch.choir, PlanSketch.hall]
+        }),
         PlanCase(.referenceCapacityExceeded, shot: 1, reports: { sketch in
             sketch.shots[1].references = [PlanSketch.picture("mara", of: "mara"), PlanSketch.picture("mood", of: nil, required: false)]
             sketch.shots[1].route = route(references: 1)
@@ -384,6 +409,26 @@ struct ProductionPlanChecksV1Tests {
         #expect(try plan.report().findings.isEmpty)
     }
 
+    @Test("the parts of one wide take count as one picture")
+    func continuedWideTake() throws {
+        var plan = try PlanSketch()
+        for index in 1..<4 { plan.shots[index].size = "wide" }
+        #expect(try plan.report().findings.contains { $0.code == SanityFindingCodeV1.sectionNoArc.rawValue })
+        for index in 1..<4 { plan.shots[index].continues = true }
+        #expect(try plan.report().findings.isEmpty)
+    }
+
+    @Test("multicam angles have no story order")
+    func multicamStory() throws {
+        var plan = try PlanSketch()
+        plan.profiles = [.narrativeStorytelling]
+        for index in 0..<8 { plan.shots[index].story = .action }
+        #expect(try plan.report().findings.contains { $0.code == SanityFindingCodeV1.narrativeContextMissing.rawValue })
+        plan.mode = .multicam
+        plan.sections = [8]
+        #expect(try plan.report().findings.isEmpty)
+    }
+
     @Test("an end frame alone anchors a shot")
     func endFrameAnchors() throws {
         var plan = try PlanSketch()
@@ -403,6 +448,10 @@ struct ProductionPlanChecksV1Tests {
             plan.shots[index].firstFrame = false
         }
         plan.bpm = nil
+        #expect(try plan.report().findings.isEmpty)
+
+        plan = try PlanSketch()
+        for index in 1..<3 { plan.shots[index] = plan.shots[1]; plan.shots[index].size = "as fits the moment" }
         #expect(try plan.report().findings.isEmpty)
 
         plan = try PlanSketch()

@@ -159,7 +159,7 @@ public struct FrameEntry: Codable, Sendable, Equatable {
     public var runwayModel: String
     public var approved: Bool
     /// The exact instruction sent to the image provider.
-    /// Empty only for legacy / bypassed frames — which is what `builder_bypass` flags.
+    /// Empty only for legacy or bypassed frames; `ProductionPlanFramesV1` refuses them.
     public var providerPrompt: String
     public var multiRefHints: [String]
 

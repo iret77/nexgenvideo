@@ -2637,8 +2637,7 @@ extension ToolExecutor {
         var proof = mutationSnapshot.proof
         var routingProof = mutationSnapshot.routingProof
         record(&manifest, shotId: shotId, output: output, costEur: costEur, status: status, phase: phase)
-        // #231: stamp what this render was ACTUALLY conditioned on, so `plan_adherence` can audit it
-        // against what `next_render_shot` planned. Read off the submitted GenerationInput — the record
+        // #231: stamp what this render was ACTUALLY conditioned on. Read off the submitted GenerationInput — the record
         // of the real submission — not off the agent's say-so.
         if status == .rendered, let output, !output.isEmpty {
             guard let completedAsset else {

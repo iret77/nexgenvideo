@@ -150,6 +150,23 @@ public enum SchemaVersions {
         }
     }
 
+    /// Whether a newer app wrote the plan. Its files carry their format in the name, like `shotlist/v3.v5.yaml`.
+    public static func planIsAhead(dataRoot: URL) -> Bool {
+        [("storyboard", StoryboardV2.schemaVersion), ("shotlist", ProductionPlanProjectionV1.schemaVersion)].contains { directory, current in
+            guard let supported = parseVersion(current) else { return false }
+            let folder = dataRoot.appendingPathComponent(directory)
+            let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap { name -> (name: String, revision: Int, format: Int)? in
+                let parts = name.split(separator: ".")
+                guard parts.count == 3, parts[2] == "yaml", parts[1].hasPrefix("v"), let format = Int(parts[1].dropFirst()) else { return nil }
+                return (name, Int(parts[0].dropFirst()) ?? .max, format)
+            }
+            if files.contains(where: { $0.format > supported }) { return true }
+            guard let newest = files.max(by: { $0.revision < $1.revision }),
+                  let schema = readSchemaField(at: folder.appendingPathComponent(newest.name)) else { return false }
+            return (parseVersion(schema) ?? 0) > supported
+        }
+    }
+
     /// At least one artifact declares a version the skill doesn't know —
     /// phase code should hard-stop.
     public static func anyAhead(_ findings: [Finding]) -> Bool {

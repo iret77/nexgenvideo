@@ -232,7 +232,7 @@ ENGINE_BOUNDARY_VALUE_LAYOUTS = {
         "end": "    public init(",
         "members": [
             "var level: Level", "var code: String", "var shotId: String?",
-            "var message: String",
+            "var relatedShotIds: [String]", "var message: String",
         ],
     },
     "ProductionProfileID": {

@@ -54,8 +54,7 @@ public struct ProductionFrameImageAuditV1: Sendable {
         return out
     }
 
-    /// Nil when the format is concrete but has no known ratio.
     private func targetRatio() throws -> Double? {
-        Aspect.toFloat[try Aspect.resolveBriefAspect(aspectRatio: brief.aspectRatio.rawValue, aspectRatioOther: brief.aspectRatioOther)]
+        Aspect.ratioStringToFloat(try Aspect.resolveBriefAspect(aspectRatio: brief.aspectRatio.rawValue, aspectRatioOther: brief.aspectRatioOther))
     }
 }
