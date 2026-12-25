@@ -121,7 +121,10 @@ struct GenerationRetakeTests {
         #expect(try refusal(target(request("other-shot", name: "brass  lamp", view: "front")), made, nil, history) != nil)
         #expect(try refusal(target(nil, .init(kind: .prop, name: "Brass lamp", view: "front")), made, nil, history) != nil)
         #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "seen from the front")), made, nil, history) != nil)
-        #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "three-quarter front view")), made, nil, history) == nil)
+        for other in ["three-quarter front view", "3/4 front view"] {
+            #expect(try refusal(target(request("lamp", name: "Brass lamp", view: other)), made, nil, history) == nil)
+        }
+        #expect(try target(request("lamp", name: "Brass lamp", view: "top view")).isSame(as: target(request("lamp", name: "Brass lamp", view: "Top-down"))))
         #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "back")), made, nil, history) == nil)
         #expect(try refusal(target(request("broken-lamp", name: "Brass lamp", view: "front", state: "broken")), made, nil, history) == nil)
         var document = try ImageVerdictDocument.load(dataRoot: project.root)
