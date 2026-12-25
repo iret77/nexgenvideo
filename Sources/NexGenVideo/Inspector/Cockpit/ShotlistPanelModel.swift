@@ -117,5 +117,4 @@ enum SourceModeTag: String, CaseIterable {
         case .aiEnhanced: "Enhanced"
         }
     }
-
 }
