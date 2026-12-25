@@ -189,6 +189,9 @@ def _film(states, interactions, directory, delivery):
 
 def validate_section(case, section, rows, output, scale):
     """(valid, screenshots) of one Core film section run."""
+    if case == "planning":
+        from planning_section_evidence import validate
+        return validate(section, rows, output, scale)
     if case != "corefilmreview" or section not in CORE_SECTIONS or scale not in checks.SCALES:
         return False, []
     candidates = [row for row in rows if row.get("event") == "production-v2-section"]

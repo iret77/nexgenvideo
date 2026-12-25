@@ -43,7 +43,7 @@ def validate_case(case, rows, output, scale):
                 "frames": "frames_owner_evidence", "manualvideomodes": "manual_video_modes_evidence",
                 "sourceoperations": "source_operations_evidence", "mediabrowser": "media_browser_owner_evidence",
                 "appnle": "app_nle_owner_evidence", "filmreview": "filmreview_evidence",
-                "corefilmreview": "corefilmreview_evidence", "planning": "planning_evidence",
+                "corefilmreview": "corefilmreview_evidence",
                 "genericnle": "generic_nle_evidence", "medialibrary": "media_library_evidence",
                 "animationaudio": "animation_audio_evidence", "manualgeneration": "manual_generation_evidence",
                 "performance": "performance_evidence", "performanceroles": "performance_role_evidence", "textcaptions": "text_captions_evidence",
