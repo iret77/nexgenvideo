@@ -56,13 +56,14 @@ struct AgentChoiceRecord: Codable, Equatable, Sendable {
     var scope: String? = nil
     var generatedImageDecision: GeneratedImageDecision? = nil
 
+    /// What the user reads about this record in the chat and as a chat title.
     var summary: String {
         var parts = selections.map { selection in
-            let shown = selection.values.isEmpty ? [selection.userText].compactMap { $0 } : selection.values
-            return "\(selection.label): \(shown.joined(separator: ", "))"
+            let shown = selection.values.isEmpty ? [selection.userText].compactMap { $0 } : selection.visibleValues
+            return "\(selection.visibleLabel): \(shown.joined(separator: ", "))"
         }
         if !attachmentNames.isEmpty {
-            parts.append("\(attachmentNames.count == 1 ? "File" : "Files"): \(attachmentNames.joined(separator: ", "))")
+            parts.append("Attached: " + DecisionText.files(attachmentNames))
         }
         if parts.isEmpty, confirmed { return "Confirmed" }
         return parts.joined(separator: " · ")

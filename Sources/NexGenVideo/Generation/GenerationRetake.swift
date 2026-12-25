@@ -79,12 +79,36 @@ enum GenerationRetakeTarget: Sendable, Equatable {
         }
     }
 
+    /// The result for the agent, with its identifiers.
     var label: String {
         switch self {
         case .moment(let shotID, let momentID): "the sketch of moment \(momentID) in shot \(shotID)"
         case .frame(let shotID, let role): "the \(role) frame of shot \(shotID)"
         case .take(let shotID): "the video of shot \(shotID)"
         case .reference(let value): "the \(value.kind) reference \(value.name), view \(value.view)"
+        }
+    }
+
+    /// The result for the user, by numbers and names.
+    func selections(dataRoot: URL) -> [AgentChoiceRecord.Selection] {
+        func number(_ shotID: String) -> Int? {
+            (try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot))?.shots.firstIndex { $0.id == shotID }.map { $0 + 1 }
+        }
+        switch self {
+        case .moment(let shotID, let momentID):
+            let shots = (try? PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false))?.timing.shots ?? []
+            let shot = shots.firstIndex { $0.id == shotID }
+            let sketch = shot.flatMap { shots[$0].moments.firstIndex { $0.id == momentID } }
+            var result: [AgentChoiceRecord.Selection] = [.shot(shot.map { $0 + 1 })]
+            if let sketch { result.append(.numbered("Sketch", [sketch + 1])) }
+            return result
+        case .frame(let shotID, let role):
+            return [.shot(number(shotID)), .init(label: "Frame", values: [role.capitalized])]
+        case .take(let shotID):
+            return [.shot(number(shotID)), .init(label: "Result", values: ["Video"])]
+        case .reference(let value):
+            let names = (try? ProductionReferenceNames.bible(dataRoot: dataRoot)) ?? .init()
+            return [.init(label: "Reference", values: [names.subject(value.name)]), .init(label: "View", values: [FramingDisplay.value(value.view)])]
         }
     }
 

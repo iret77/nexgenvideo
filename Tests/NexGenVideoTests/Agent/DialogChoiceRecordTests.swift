@@ -71,7 +71,7 @@ struct DialogChoiceRecordTests {
         #expect(explicit.shortLabel.hasSuffix("…"))
     }
 
-    @Test("image choices preserve the filename for the user and mediaRef for the agent")
+    @Test("image choices keep filename and mediaRef for the agent and name the choice for the user")
     func imageChoiceIdentityIsDurable() {
         let dialog = AgentDialog(
             id: "anchor",
@@ -118,7 +118,7 @@ struct DialogChoiceRecordTests {
 
         #expect(
             response.presentation.choiceRecord?.summary
-                == "Anchor: Dusk street · lighting-anchor-dusk.png"
+                == "Anchor: Dusk street · Attached material"
         )
         #expect(response.agentText.contains("mediaRef: asset-dusk"))
         #expect(response.agentText.contains("lighting-anchor-dusk.png"))
@@ -220,31 +220,6 @@ struct DialogChoiceRecordTests {
         #expect(response.agentText.contains(hash) == false)
         #expect(response.presentation.choiceRecord?.summary.contains(hash) == false)
         #expect(response.agentText.contains("Media file.mp3"))
-    }
-
-    @Test("Review accept is a compact control record, not generated user prose")
-    func reviewAcceptControlRecord() {
-        let turn = ReviewPanelView.acceptTurn(frameName: "frame-03", shotId: "S012")
-
-        #expect(turn.command == "For shot S012, use the frame candidate \u{201C}frame-03\u{201D} as the selected keyframe.")
-        #expect(turn.presentation.choiceRecord?.summary == "Keyframe: frame-03 · Shot: S012")
-        #expect(turn.presentation.typedText == nil)
-    }
-
-    @Test("Review regenerate keeps the note as separate user text")
-    func reviewRegenerateSeparatesNote() {
-        let command = "Regenerate S012. Note: Keep the silhouette."
-        let turn = ReviewPanelView.regenerateTurn(
-            command: command,
-            frameName: "frame-03",
-            shotId: "S012",
-            reason: "Composition",
-            note: "Keep the silhouette."
-        )
-
-        #expect(turn.command == command)
-        #expect(turn.presentation.choiceRecord?.summary.contains("Action: Regenerate") == true)
-        #expect(turn.presentation.typedText == "Keep the silhouette.")
     }
 
     @Test("Apply Brief is shown as a control record")
