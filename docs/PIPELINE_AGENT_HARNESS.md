@@ -106,10 +106,14 @@ video, a request carries `retake`: the newest result, the finding, one cause (wo
 chance) and, except for chance, one line that names what changes. `TakeRepairPlan.requireForGeneration`
 checks it before the approval, before submission and before dispatch, for single and batch requests alike.
 The look it rests on is the image verdict, the frame audit, or for a video the user's take review or the
-`inspect_media` receipt. A sketch is judged against the moment it was compiled for. A run without a result and the variants of one order are no repeats. After two
-started repeats of a frame with an open finding, for a frame that passed its check or that the user chose, and
-for every repeat of a Storyboard sketch, a phase approval or an automatic amount does not cover the next run;
-the user decides on its card. "Rerun" on such a result starts an agent task; free library media reruns directly.
+`inspect_media` receipt. A sketch is judged against the moment it was compiled for. A run without a result
+and the variants of one order are no repeats.
+
+Under a phase approval or an automatic amount, at most two repeats of a frame or a reference with an open
+finding start on their own, counted by the runs actually started. After that the user decides on the card of
+the next run, as for a frame or reference that passed its check, a frame the user chose or whose deviation
+the user accepted, and every repeat of a Storyboard sketch. "Rerun" on such a result starts an agent task;
+free library media reruns directly.
 
 Upgrading a Music Video 0.6.0 project keeps the approvals up to and including Script when their evidence
 still verifies and restarts at Storyboard. The former Storyboard, its sketches and all later planning move
