@@ -11,7 +11,8 @@ enum UnsavedFormatChoice {
 
     static let keyPrefix = "NGVUnsavedFormatChoice."
 
-    static func record(_ binding: ProjectPackBinding, key: String, packageURL: URL) throws {
+    /// Recorded before it is written, so a crash in between leaves a record without effect, never an unproven format.
+    static func choose(_ binding: ProjectPackBinding, workingCopy: URL, packageURL: URL, key: String) throws {
         let saved: ProjectPackBinding?
         switch ProjectPluginSettings.bindingResolution(projectURL: packageURL) {
         case .absent: saved = nil
@@ -21,6 +22,7 @@ enum UnsavedFormatChoice {
         var record = load(key: key).flatMap { $0.saved == saved ? $0 : nil } ?? Record(saved: saved, chosen: [])
         if !record.chosen.contains(binding) { record.chosen.append(binding) }
         UserDefaults.standard.set(try JSONEncoder().encode(record), forKey: keyPrefix + key)
+        try ProjectPluginSettings.setActivePlugin(binding, projectURL: workingCopy)
     }
 
     static func clear(key: String) {

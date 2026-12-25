@@ -821,11 +821,7 @@ final class EditorViewModel {
                     )
                     return
                 }
-                try UnsavedFormatChoice.record(resolvedBinding, key: key, packageURL: projectURL)
-                try ProjectPluginSettings.setActivePlugin(
-                    resolvedBinding,
-                    projectURL: home
-                )
+                try UnsavedFormatChoice.choose(resolvedBinding, workingCopy: home, packageURL: projectURL, key: key)
                 binding = resolvedBinding
             } else {
                 try ProjectPluginSettings.setActivePlugin(nil, projectURL: home)
