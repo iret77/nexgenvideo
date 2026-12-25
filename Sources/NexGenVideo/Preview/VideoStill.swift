@@ -67,10 +67,14 @@ enum VideoStill {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maximumPixelSize, height: maximumPixelSize)
-        // A video may open a moment after zero; every other start is exact.
         generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = request.startValue == 0 ? .positiveInfinity : .zero
-        let (image, _) = try await generator.image(at: request.start)
+        generator.requestedTimeToleranceAfter = .zero
+        // A video may open a moment after zero; its first picture then stands for the start.
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw ToolError("This video has no readable picture.")
+        }
+        let first = try await track.load(.timeRange).start
+        let (image, _) = try await generator.image(at: first.isNumeric ? CMTimeMaximum(request.start, first) : request.start)
         _ = try verified(request)
         cache.entries.setObject(Entry(image: image, seconds: duration.seconds), forKey: key, cost: image.bytesPerRow * image.height)
         return Loaded(image: image, seconds: duration.seconds, readSeconds: readSeconds,

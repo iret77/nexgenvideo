@@ -14,6 +14,8 @@ enum PipelineHistoricalTakeStore {
         let shotNumber: Int?
         /// Whether the workflow archived a production plan with the take.
         let hasPlan: Bool
+        /// The range the previous workflow had selected; nil for the whole take.
+        var range: ReviewedTakeRange.Range? = nil
         var id: String { historyID + ":" + take.phase + ":" + take.id }
     }
 
@@ -24,22 +26,22 @@ enum PipelineHistoricalTakeStore {
 
     /// One group per archived plan in film order; takes without a plan are grouped by the day they were recorded. Newest group first.
     static func groups(_ items: [Item]) -> [TakeTilePresentation.Group<Item>] {
+        func key(_ item: Item) -> String {
+            item.hasPlan ? "plan:" + item.historyID : "day:" + TakeTilePresentation.day(item.take.recordedAt)
+        }
         let newest = TakeTilePresentation.newestFirst(items) { .init($0.take) }
         var order: [String] = []
-        let grouped = Dictionary(grouping: newest) { item -> String in
-            let key = item.hasPlan ? "plan:" + item.historyID : "day:" + TakeTilePresentation.day(item.take.recordedAt)
-            if !order.contains(key) { order.append(key) }
-            return key
-        }
-        let names = TakeTilePresentation.numbered(order.map { key -> String in
-            guard let first = grouped[key]?.first else { return "" }
+        for item in newest where !order.contains(key(item)) { order.append(key(item)) }
+        let grouped = Dictionary(grouping: items, by: key)
+        let names = TakeTilePresentation.numbered(order.map { id -> String in
+            guard let first = newest.first(where: { key($0) == id }) else { return "" }
             let day = TakeTilePresentation.day(first.take.recordedAt)
             return first.hasPlan ? String(localized: "Previous plan · \(day)") : day
         })
-        return zip(order, names).map { key, name in
-            let shots = TakeTilePresentation.shotGroups(grouped[key] ?? [], recording: { .init($0.take) },
+        return zip(order, names).map { id, name in
+            let shots = TakeTilePresentation.shotGroups(grouped[id] ?? [], recording: { .init($0.take) },
                 shotNumber: \.shotNumber, unplannedTitle: { $0 })
-            return .init(id: key, title: name, items: shots.flatMap(\.items))
+            return .init(id: id, title: name, items: shots.flatMap(\.items))
         }
     }
 
@@ -91,12 +93,13 @@ enum PipelineHistoricalTakeStore {
                         continue
                     }
                     let number = projection?.shots.firstIndex { $0.id == take.shotID }
-                    items.append(.init(historyID: history.intent.fingerprint, take: take,
-                        previouslySelected: selected[take.shotID] == take.id,
+                    let previouslySelected = selected[take.shotID] == take.id
+                    items.append(.init(historyID: history.intent.fingerprint, take: take, previouslySelected: previouslySelected,
                         media: .init(id: take.id, role: "historical.video-take", path: path, sha256: recorded.sha256),
                         shotLabel: number.map { "Shot \($0 + 1)" } ?? take.shotID,
                         shotName: number.flatMap { projection?.shots[$0].primaryAction },
-                        title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 }, hasPlan: projection != nil))
+                        title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 }, hasPlan: projection != nil,
+                        range: previouslySelected ? (try? TakeTilePresentation.selectedRange(of: take, dataRoot: archive)) : nil))
                 }
             }
         }
