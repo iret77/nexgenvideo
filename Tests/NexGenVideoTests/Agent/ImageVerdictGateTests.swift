@@ -120,7 +120,7 @@ struct ImageVerdictGateTests {
             let url = try ProjectLocalFile.resolve(path, dataRoot: root)
             return GeneratedImageGate.OrderReference(name: path, url: url, sha256: try FileDigest.sha256(of: url))
         }
-        do { try GeneratedImageGate.requireOrder(references, workflow: .core(.current), dataRoot: root); return nil }
+        do { try GeneratedImageGate.requireOrder(references, edit: nil, workflow: .core(.current), dataRoot: root); return nil }
         catch { return error.localizedDescription }
     }
 

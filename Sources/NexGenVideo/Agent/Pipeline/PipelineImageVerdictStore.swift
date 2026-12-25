@@ -257,16 +257,19 @@ struct GeneratedImageGate {
 
     /// Refuses an order whose references include an image generated here without a current matching look for any target.
     /// Only Production Design and Bible record looks at such images; later phases refuse the ones recorded as a mismatch.
-    static func requireOrder(_ references: [OrderReference], workflow: HostWorkflowKey, dataRoot: URL) throws {
+    /// A mismatching image passes as the source that `edit` corrects.
+    static func requireOrder(_ references: [OrderReference], edit: GenerationEdit?, workflow: HostWorkflowKey, dataRoot: URL) throws {
         guard !references.isEmpty else { return }
         let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: PhaseContractRuntime.order(workflow: workflow)).nextPhase
         let gate = try Self(dataRoot: dataRoot)
-        let refusals = try references.compactMap { try gate.refusal($0, needsLook: ImageVerdictV1.Kind.precedesQuestion(in: phase)) }
+        let refusals = try references.compactMap { try gate.refusal($0, edit: edit, needsLook: ImageVerdictV1.Kind.precedesQuestion(in: phase)) }
         guard refusals.isEmpty else {
             throw GateBlocked("A generated image is sent as a reference only with a current matching visual check: "
                 + refusals.joined(separator: "; ")
                 + ". Look at each unchecked image with inspect_media and record all results in one record_image_verdict call. "
-                + "For a mismatching image use another reference; if the user wants exactly this one, they send it themselves from the Generation panel.")
+                + "To correct a detail of a mismatching image of References, edit it: send it as a reference image of a repeat for the same "
+                + "obligation and view (name the obligation in compile_prompt too), with retake naming it and the finding to correct. "
+                + "For anything else use another reference; if the user wants exactly this one, they send it themselves from the Generation panel.")
         }
     }
 
@@ -274,7 +277,7 @@ struct GeneratedImageGate {
     /// their Bible, sketch or frame; what the user picks in the Generation panel is their own choice.
     @MainActor
     static func requireOrder(_ generation: GenerationController.PreparedGeneration, package: GenerationPackageV1,
-                             workflow: HostWorkflowKey, dataRoot: URL) async throws {
+                             workflow: HostWorkflowKey, dataRoot: URL, editor: EditorViewModel) async throws {
         let payload = package.payload, input = package.payload.generationInput
         guard generation.request.origin == .agentTool || generation.batchItem != nil, let sources = generation.references?.sources,
               payload.binding.shotId == "none", input.storyboardCompileReceipt == nil, input.frameReferencePlan == nil,
@@ -284,18 +287,28 @@ struct GeneratedImageGate {
             OrderReference(name: payload.references[index].displayName ?? payload.references[index].assetID, url: sources[index].url,
                 sha256: payload.references[index].sourceSHA256)
         }
+        let single = generation.storyRequest, item = generation.batchItem
+        let history = input.retake == nil ? nil : GenerationRunHistory(editor: editor, excluding: item?.batchID)
         try await Task.detached(priority: .userInitiated) {
-            try requireOrder(references, workflow: workflow, dataRoot: dataRoot)
+            var edit: GenerationEdit?
+            if payload.modality == "image", let retake = input.retake, let history {
+                let story = try item == nil ? single : StoryEvidenceStore.imageRequest(packageID: package.id, batch: item, dataRoot: dataRoot)
+                edit = GenerationRetakeTarget(type: .image, input: input, frameRole: nil, story: story, dataRoot: dataRoot)
+                    .map { .requested(retake, target: $0, history: history) }
+            }
+            try requireOrder(references, edit: edit, workflow: workflow, dataRoot: dataRoot)
         }.value
     }
 
-    private func refusal(_ reference: OrderReference, needsLook: Bool) throws -> String? {
+    private func refusal(_ reference: OrderReference, edit: GenerationEdit?, needsLook: Bool) throws -> String? {
         let sha256 = reference.sha256
         guard let mediaID = mediaIDs[sha256] else { return nil }
         let own = review.document.verdicts.filter { $0.sha256 == sha256 }
         let targets = Dictionary(grouping: own) { $0.subject.kind.rawValue + ":" + $0.subject.entityID }
+        let isRejected = try review.deciding(own) != nil
         guard try !targets.values.contains(where: { try review.finding($0) == nil }),
-              try needsLook || review.deciding(own) != nil, let finding = try review.finding(own),
+              needsLook || isRejected, let finding = try review.finding(own),
+              !(isRejected && edit?.corrects(mediaID: mediaID, sha256: sha256) == true),
               try !isUserSupplied(reference.url, sha256: sha256),
               try !ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot).entries.values.contains(where: { $0.sha256 == sha256 }),
               !PipelineStoryboardSketchAssignments.userChose(sha256: sha256, dataRoot: dataRoot) else { return nil }

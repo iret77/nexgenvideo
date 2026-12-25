@@ -106,8 +106,10 @@ keep `save_frame_audit`.
 The same gate covers the free references of an agent's image or video order, single or batch: before the
 prompt is compiled or priced, and again right before the request is sent. In Production Design and Bible a
 generated reference needs a current match; later phases record no such looks and refuse only an image that was
-recorded as a mismatch. The references of planned sketches, frames and videos passed their own approval, and
-what the user sends from the Generation panel is the user's choice.
+recorded as a mismatch. One repeat may send a mismatching image: the one that edits it, for the same target and
+with `retake` naming it (`GenerationEdit`); the new image needs its own look. The references of planned
+sketches, frames and videos passed their own approval, and what the user sends from the Generation panel is
+the user's choice.
 
 The sketch pass relies on the approved Bible. `ApprovedBibleCheck` runs its full check once, away from the main
 actor, and holds until a file it read changes. Every later step of a batch, including the one right before a
