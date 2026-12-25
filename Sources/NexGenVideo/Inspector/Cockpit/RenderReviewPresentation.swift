@@ -134,6 +134,13 @@ enum RenderReviewPresentation {
         }
     }
 
+    /// What the prompt states beyond the shot's action, with the reason of each.
+    static func steering(_ steering: [PromptSteeringV1]) -> String? {
+        guard !steering.isEmpty else { return nil }
+        let reasons = RenderSlateCompileFactsV1.crewChoices(steering: steering).decidedByCrew.joined(separator: "; ")
+        return String(localized: "Set on purpose: \(reasons)")
+    }
+
     static func medium(_ path: String) -> Input.Medium? {
         switch ClipType(fileExtension: (path as NSString).pathExtension.lowercased()) {
         case .image: .image
