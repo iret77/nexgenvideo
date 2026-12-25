@@ -181,8 +181,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   signature). Only once all pass is the validated bundle **atomically swapped** into
   `~/Library/Application Support/NexGenVideo/Plugins/<id>/<version>.ngvpack`.
   Installed versions are immutable and coexist; a validated update never overwrites or
-  removes the version pinned by an existing project. Legacy flat
-  `Plugins/<id>.ngvpack` installs remain readable as their declared version.
+  removes the version pinned by an existing project.
 - **Removal is exact-version and explicit** — Settings lists every installed version and removes
   only the selected `<id>/<version>.ngvpack`; it never collapses side-by-side installs into an
   id-wide delete. The open project's exact version is protected. Other known projects pinned to
@@ -221,10 +220,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   phase set with the pack's analysis and gates off — and a save would normalize the project
   to that shape.
   A project arriving from another machine, or a fresh install, is the normal case here.
-  A legacy id-only project opens with the currently live legacy version and pins that
-  exact binding in its Recovery copy. If no legacy-schema version is available, opening
-  requires explicit approval of a target that declares a migration from `<id>/legacy`.
-  In both cases the package remains untouched until Save.
+  A project that names a pack without its version and schema does not open.
 - **New-project freshness is a hard gate.** Catalog checking and update staging finish
   before a selected format project is created. If newer code is already on disk while
   an older dylib is resident, the Home window and title bar show restart-required state
@@ -241,8 +237,6 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   `.ngv` package is the rollback source and changes only on the next Save. The pending
   upgrade record remains until that Save, so a crash can reopen the migrated Recovery
   copy; closing without saving cancels the upgrade and restores the source-version pin.
-  `musicvideo/legacy|1.0.0 → musicvideo/2.0.0` transactionally resets Analysis and
-  downstream approvals because the new measured-structure artifact contract must be rerun.
 
 ## The `Pack` protocol
 

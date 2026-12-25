@@ -1913,6 +1913,7 @@ enum WorkspaceUIAcceptance {
         try JSONEncoder().encode(MediaManifest()).write(to: home.appendingPathComponent(Project.manifestFilename))
         try JSONEncoder().encode(GenerationLog()).write(to: home.appendingPathComponent(Project.generationLogFilename))
         try Data("project: Native analysis acceptance\nmode: generic\n".utf8).write(to: root.appendingPathComponent("project.yaml"))
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: home)
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96_000),
               let samples = buffer.floatChannelData?[0] else { throw CocoaError(.fileWriteUnknown) }

@@ -556,7 +556,7 @@ struct AgentMessageView: View {
         guard let data = inputJSON.data(using: .utf8),
               let args = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return nil }
-        return AgentBlocks.parseForRendering(args)
+        return try? AgentBlocks.parse(args)
     }
 }
 

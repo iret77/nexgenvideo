@@ -297,7 +297,7 @@ Modell-Call" reicht — sie macht die Konsistenz über Shots und Re-Renders repr
   erstes Pack unter `Sources/MusicvideoPlugin/`, ausgeliefert als signiertes `.ngvpack`-Bundle.
 - ✅ **Umgesetzt — Projektablage:** `.ngv` mit UTI `de.h5ventures.nexgenvideo.project`;
   kanonische Engine-Daten unter `pipeline/`, Editing in der Recovery-Arbeitskopie und atomisches Save.
-  Das frühere `_studio/` ist ein erkannter Migrationspfad; Details im gesperrten `PROJECT_STORAGE.md`.
+  Details im gesperrten `PROJECT_STORAGE.md`.
 
 ## 10. Bauphasen (Sequenz)
 

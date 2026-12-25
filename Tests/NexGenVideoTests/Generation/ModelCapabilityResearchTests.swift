@@ -281,8 +281,8 @@ struct ModelCapabilityResearchTests {
         #expect(deletedSnapshot.records.isEmpty)
     }
 
-    @Test("V0 local knowledge migrates to the closed V1 store schema")
-    func storeMigration() throws {
+    @Test("local knowledge opens only in the closed V1 store schema")
+    func closedStoreSchema() throws {
         let (request, candidate) = try decodedFixture("music-eleven-v1")
         let record = ModelCapabilityResearchOverlayRecordV1(
             id: "b30d7862-ef50-48a0-b15e-ad7eb649437f",
@@ -296,28 +296,24 @@ struct ModelCapabilityResearchTests {
         let v1 = try ModelCapabilityResearchStoreCodec.encode(
             ModelCapabilityResearchStoreDocumentV1(revision: 4, records: [record])
         )
-        let root = try #require(
-            try JSONSerialization.jsonObject(with: v1, options: .mutableContainers)
-                as? NSMutableDictionary
-        )
-        root["schema"] = "model-capability-research-store/v0"
-        let records = try #require(root["records"] as? NSMutableArray)
-        let rawRecord = try #require(records.firstObject as? NSMutableDictionary)
-        rawRecord.removeObject(forKey: "status")
-        rawRecord.removeObject(forKey: "supersedes_record_id")
-        let migrated = try ModelCapabilityResearchStoreCodec.decode(
-            JSONSerialization.data(withJSONObject: root)
-        )
-        #expect(migrated.schema == modelCapabilityResearchStoreV1Schema)
-        #expect(migrated.revision == 4)
-        #expect(migrated.records.first?.status == .active)
+        #expect(try ModelCapabilityResearchStoreCodec.decode(v1).records == [record])
 
-        root["unknown"] = true
-        #expect(throws: ModelCapabilityResearchStoreError.self) {
-            try ModelCapabilityResearchStoreCodec.decode(
-                JSONSerialization.data(withJSONObject: root)
+        func expectRefused(_ change: (NSMutableDictionary, NSMutableDictionary) -> Void) throws {
+            let root = try #require(
+                try JSONSerialization.jsonObject(with: v1, options: .mutableContainers)
+                    as? NSMutableDictionary
             )
+            let records = try #require(root["records"] as? NSMutableArray)
+            change(root, try #require(records.firstObject as? NSMutableDictionary))
+            let data = try JSONSerialization.data(withJSONObject: root)
+            #expect(throws: ModelCapabilityResearchStoreError.self) {
+                try ModelCapabilityResearchStoreCodec.decode(data)
+            }
         }
+        try expectRefused { root, _ in root["schema"] = "model-capability-research-store/v0" }
+        try expectRefused { root, _ in root["unknown"] = true }
+        try expectRefused { _, record in record["unknown"] = true }
+        try expectRefused { _, record in record.removeObject(forKey: "status") }
     }
 
     @Test("a conflict keeps fallback while a live endpoint clamps proven fields")
