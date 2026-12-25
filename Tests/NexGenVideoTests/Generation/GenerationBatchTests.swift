@@ -2162,6 +2162,76 @@ struct GenerationBatchTests {
         #expect(editor.mediaManifest.entries.contains(entry))
     }
 
+    @Test func batchImagesAreCheckedAgainstOneLoadedArchive() async throws {
+        let (root, editor, batch) = try await fixture()
+        let authorityRoot = FileManager.default.temporaryDirectory.appendingPathComponent("ngv-authority-\(UUID().uuidString)")
+        let authority = try GenerationExecutionAuthorityStore(root: authorityRoot, hostID: UUID().uuidString)
+        defer {
+            cleanup(root)
+            try? FileManager.default.removeItem(at: authorityRoot)
+        }
+        let approved = try await GenerationBatchStore.approve(batch, editor: editor, authority: authority)
+        let home = try #require(editor.workingRoot)
+        let item = batch.payload.items[0]
+        let entries = placeholders(item, transaction: "image-transaction")
+        let running = try GenerationBatchStore.update(approved, editor: editor, authority: authority) {
+            try $0.beginSubmission(itemID: item.id, packageID: item.package.id,
+                transactionID: "image-transaction", placeholders: entries, batch: batch)
+            try $0.recordProviderRequest(itemID: item.id, transactionID: "image-transaction", requestID: "provider-image", resumable: true)
+        }
+        let entry = try #require(entries.first)
+        guard case .project(let path) = entry.source else { Issue.record("Expected a project output"); return }
+        let image = home.appendingPathComponent(path), bytes = Data("completed image".utf8)
+        try FileManager.default.createDirectory(at: image.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bytes.write(to: image)
+        let receipt = GenerationBatchOutput(schema: "generation-batch-output/v1", batchID: batch.id, itemID: item.id,
+            packageID: item.package.id, transactionID: "image-transaction", asset: entry, sha256: FileDigest.sha256(of: bytes))
+        try authority.archiveOutput(receipt, home: home)
+        _ = try GenerationBatchStore.update(running, editor: editor, authority: authority) {
+            try $0.finish(itemID: item.id, outputAssetIDs: [entry.id], batch: batch)
+        }
+        let snapshot = try GenerationBatchStore.load(id: batch.id, home: home, authority: authority)
+        let key = GenerationBatchOutput.receiptKey(authorization: .init(batchID: batch.id, itemID: item.id), assetID: entry.id)
+        let files = try #require(FileManager.default.enumerator(at: authorityRoot, includingPropertiesForKeys: nil)).allObjects.compactMap { $0 as? URL }
+        try Data("damaged".utf8).write(to: #require(files.first { $0.lastPathComponent == key + "." + image.pathExtension }))
+        #expect(throws: (any Error).self) { try GenerationBatchStore.load(id: batch.id, home: home, authority: authority) }
+        #expect(try GenerationBatchOutput.images(of: snapshot, home: home) == [entry.id: receipt])
+        try Data("replaced image".utf8).write(to: image)
+        #expect(throws: (any Error).self) { try GenerationBatchOutput.images(of: snapshot, home: home) }
+    }
+
+    @Test func theImageQuestionShowsVerifiedImagesAndRefusesReplacedOnes() async throws {
+        let (root, editor, source) = try await fixture()
+        defer { cleanup(root) }
+        let item = source.payload.items[0]
+        let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: source.payload.projectKey, phase: nil, items: [item]))
+        let approved = try await GenerationBatchStore.approve(batch, editor: editor)
+        let home = try #require(editor.workingRoot)
+        let entry = try #require(placeholders(item, transaction: "question").first)
+        let running = try GenerationBatchStore.update(approved, editor: editor) {
+            try $0.beginSubmission(itemID: item.id, packageID: item.package.id, transactionID: "question", placeholders: [entry], batch: batch)
+            try $0.recordProviderRequest(itemID: item.id, transactionID: "question", requestID: "question-job", resumable: true)
+        }
+        #expect(GeneratedImageQuestion.undecidedBatchID(editor: editor) == nil)
+        guard case .project(let path) = entry.source else { Issue.record("Expected a project output"); return }
+        let image = home.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: image.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("completed image".utf8).write(to: image)
+        let asset = MediaAsset(entry: entry, resolvedURL: image)
+        editor.mediaAssets.append(asset)
+        try await GenerationBatchOutput.record(asset: asset, authorization: .init(batchID: batch.id, itemID: item.id), editor: editor)
+        _ = try GenerationBatchStore.update(running, editor: editor) {
+            try $0.finish(itemID: item.id, outputAssetIDs: [entry.id], batch: batch)
+        }
+        #expect(GeneratedImageQuestion.undecidedBatchID(editor: editor) == batch.id)
+        let question = try #require(try await GeneratedImageQuestion.load(editor: editor, batchID: batch.id))
+        #expect(question.outputs.map(\.id) == [entry.id])
+        #expect(try question.outputs.first?.image.sha256 == FileDigest.sha256(of: image))
+        try await question.validate(editor: editor, selected: [entry.id])
+        try Data("replaced image".utf8).write(to: image)
+        await #expect(throws: (any Error).self) { try await question.validate(editor: editor, selected: []) }
+    }
+
     @Test(arguments: [GenerationSpendEvent.Kind.charged, .settled, .released])
     func finalHostBillingRefusesACachedLateCommit(kind: GenerationSpendEvent.Kind) async throws {
         let hostKind: GenerationSpendEvent.Kind = kind == .released ? .reserved : kind == .settled ? .submitted : .settled

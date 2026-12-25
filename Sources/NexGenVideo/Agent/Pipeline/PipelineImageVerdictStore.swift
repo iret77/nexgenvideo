@@ -18,6 +18,8 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
             default: []
             }
         }
+        /// Whether an image generated in this phase needs its look before the user is asked about it; a sketch needs it when it is assigned.
+        static func precedesQuestion(in phase: String?) -> Bool { judged(in: phase).contains { $0 != .sketch } }
     }
     enum Check: String, Codable, Sendable, CaseIterable {
         case subject, depictedContent, state, view, panels, oneSidedDetails
@@ -202,114 +204,142 @@ struct ImageVerdictReview {
     }
 }
 
-/// Which images of a Bible were generated here, and which of those still need a matching verdict.
-struct BibleImageVerdictGate {
-    struct Anchor {
+/// Which generated images need a recorded look, and whether they have one. Every step that binds an image as a reference asks here.
+struct GeneratedImageGate {
+    struct Use {
         let path: String
-        let sha256: String
         let kind: ImageVerdictV1.Kind
-        let entityID: String
-        let name: String
-        /// The sheet view; nil for a reference image.
-        let view: String?
+        /// The Bible entity; nil for a look, which any look verdict on the image clears.
+        var entityID: String?
+        var name: String?
+        /// The sheet view; nil for a reference image or a look.
+        var view: String?
     }
+    enum Target { case look, bible }
 
     private let review: ImageVerdictReview
-    private let provenance: Provenance
+    /// The media ID of every image generated here, by image hash.
+    private let mediaIDs: [String: String]
+    /// The image hash copy_project_file recorded for each file it filled with a generated image.
+    private let staged: [String: String]
     private let dataRoot: URL
 
-    init(dataRoot: URL) throws {
-        let review = try ImageVerdictReview.load(dataRoot: dataRoot)
-        self.review = review
-        provenance = try Provenance(document: review.document, dataRoot: dataRoot)
+    private init(dataRoot: URL) throws {
+        review = try ImageVerdictReview.load(dataRoot: dataRoot)
+        var mediaIDs = try GenerationOutputReceipt.images(home: FrameInventory.projectHome(of: dataRoot))
+        var staged: [String: String] = [:]
+        for scope in ["production_design", "bible"] {
+            for (path, entry) in try loadPipelineAssetProof(dataRoot: dataRoot, scope: scope).entries {
+                mediaIDs[entry.sha256] = entry.sourceMediaId
+                staged[dataRoot.appendingPathComponent(path).standardizedFileURL.path] = entry.sha256
+            }
+        }
+        self.mediaIDs = mediaIDs
+        self.staged = staged
         self.dataRoot = dataRoot
     }
 
-    /// Why this image cannot be an anchor yet; nil when it can.
-    func refusal(_ anchor: Anchor) throws -> String? {
-        guard provenance.covers(anchor) else { return nil }
-        let role: ConfirmedIdentityAssetRoleV1? = anchor.kind == .character ? .character : anchor.kind == .location ? .location : nil
-        if let role, try ConfirmedIdentityAssetStoreV1.matchesCurrent(anchor.path, role: role, identityID: anchor.entityID,
-            identityName: anchor.name, dataRoot: dataRoot) { return nil }
-        let own = review.document.verdicts.filter { $0.judges(anchor.sha256, anchor.kind, anchor.entityID) }
-        guard let finding = try review.finding(own, view: anchor.view, name: anchor.name) else { return nil }
-        if try isUserSupplied(anchor) { return nil }
-        guard let mediaID = provenance.mediaIDs[anchor.sha256] else {
-            return anchor.path + " changed after it was staged; copy its image again with copy_project_file"
-        }
-        let label = anchor.path + " (media \(mediaID), \(anchor.kind.rawValue) \(anchor.entityID)" + (anchor.view.map { ", view " + $0 } ?? "") + ")"
-        return label + finding
+    /// Refuses the step that binds these images while one that was generated here has no current matching look.
+    static func require(_ uses: [Use], as target: Target, dataRoot: URL) throws {
+        guard !uses.isEmpty else { return }
+        let refusals = try Self(dataRoot: dataRoot).refusals(uses)
+        guard refusals.isEmpty else { throw blocked(refusals, as: target) }
     }
 
-    static func blocked(_ refusals: [String]) -> GateBlocked {
-        GateBlocked("Generated images need a current matching visual check before they become Bible references: "
-            + refusals.joined(separator: "; ")
+    private func refusals(_ uses: [Use]) throws -> [String] {
+        var files: [String: (url: URL, sha256: String)] = [:]
+        var refusals: [String] = []
+        for use in uses {
+            if files[use.path] == nil {
+                do {
+                    let url = try ProjectLocalFile.resolve(use.path, dataRoot: dataRoot)
+                    files[use.path] = (url: url, sha256: try FileDigest.sha256(of: url))
+                } catch let error as ProjectLocalFileError {
+                    // A missing image is reported by the check that reads it.
+                    guard case .missingOrNonRegularFile = error else { throw error }
+                    continue
+                }
+            }
+            guard let file = files[use.path], let reason = try refusal(use, url: file.url, sha256: file.sha256) else { continue }
+            refusals.append(reason)
+        }
+        return refusals
+    }
+
+    private func refusal(_ use: Use, url: URL, sha256: String) throws -> String? {
+        guard mediaIDs[sha256] != nil || staged[url.path] != nil else { return nil }
+        let role: ConfirmedIdentityAssetRoleV1? = use.kind == .character ? .character : use.kind == .location ? .location : nil
+        if let role, let id = use.entityID, let name = use.name,
+           try ConfirmedIdentityAssetStoreV1.matchesCurrent(use.path, role: role, identityID: id, identityName: name, dataRoot: dataRoot) { return nil }
+        let own = review.document.verdicts.filter { verdict in
+            use.entityID.map { verdict.judges(sha256, use.kind, $0) } ?? (verdict.sha256 == sha256 && verdict.subject.kind == use.kind)
+        }
+        guard let finding = try review.finding(own, view: use.view, name: use.name) else { return nil }
+        if try isUserSupplied(url, sha256: sha256) { return nil }
+        guard let mediaID = mediaIDs[sha256] else {
+            return use.path + " changed after it was staged; copy its image again with copy_project_file"
+        }
+        return use.path + " (media \(mediaID), \(use.kind.rawValue)" + (use.entityID.map { " " + $0 } ?? "")
+            + (use.view.map { ", view " + $0 } ?? "") + ")" + finding
+    }
+
+    private static func blocked(_ refusals: [String], as target: Target) -> GateBlocked {
+        let ownReference: String = switch target {
+        case .look:
+            "they confirm it as their own style reference in the Brief; then bind its copy. In a project without this Brief step, "
+                + "choose or generate another look image with the user."
+        case .bible:
+            "they confirm it as their own reference in the Brief: Characters or Locations for those, Style references for a "
+                + "prop, group or look; then bind its copy. In a project without these Brief steps, the approved Shot Planning requirement for it "
+                + "is changed or added with the user to what the image shows; then judge it against that."
+        }
+        return GateBlocked("Generated images need a current matching visual check before they become "
+            + (target == .look ? "look" : "Bible") + " references: " + refusals.joined(separator: "; ")
             + ". Look at each unchecked image with inspect_media and record all results in one record_image_verdict call. "
             + "A mismatching image stays in the library; ask in the image question whether to regenerate it. If the user wants exactly "
-            + "this image, they confirm it as their own reference in the Brief: Characters or Locations for those, Style references for a "
-            + "prop or group; then bind its copy. In a project without these Brief steps, the approved Shot Planning requirement for it "
-            + "is changed or added with the user to what the image shows; then judge it against that.")
+            + "this image, " + ownReference)
     }
 
-    static func anchors(_ bible: Bible, dataRoot: URL) throws -> [Anchor] {
-        var hashes: [String: String] = [:]
-        var result: [Anchor] = []
-        func add(_ kind: ImageVerdictV1.Kind, _ id: String, _ name: String, sheets: [String: String], references: [String]) throws {
-            var slots: [(path: String, view: String?)] = sheets.sorted { $0.key < $1.key }.map { ($0.value, $0.key) }
-            for path in references { slots.append((path, nil)) }
-            for slot in slots {
-                let hash: String
-                if let known = hashes[slot.path] { hash = known }
-                // A missing reference image is reported by the check that reads the file, not by this one.
-                else if slot.view == nil, !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(slot.path).path) { continue }
-                else { hash = try FileDigest.sha256(of: ProjectLocalFile.resolve(slot.path, dataRoot: dataRoot)) }
-                hashes[slot.path] = hash
-                result.append(.init(path: slot.path, sha256: hash, kind: kind, entityID: id, name: name, view: slot.view))
-            }
+    static func uses(_ design: ProductionDesign) -> [Use] {
+        (design.refs.map(\.path) + [design.lightingAnchor]).filter { !$0.isEmpty }.map { Use(path: $0, kind: .look) }
+    }
+
+    /// Every image a Bible binds.
+    static func uses(_ bible: Bible) -> [Use] {
+        var result: [Use] = []
+        func add(_ kind: ImageVerdictV1.Kind, _ id: String, _ name: String, sheets: [String: String], references: [String]) {
+            for view in sheets.keys.sorted() { result.append(.init(path: sheets[view]!, kind: kind, entityID: id, name: name, view: view)) }
+            for path in references { result.append(.init(path: path, kind: kind, entityID: id, name: name)) }
         }
-        for entity in bible.characters { try add(.character, entity.id, entity.name, sheets: entity.sheets, references: entity.referenceImages) }
-        for entity in bible.ensembles { try add(.ensemble, entity.id, entity.name, sheets: entity.sheets, references: entity.referenceImages) }
-        for entity in bible.props { try add(.prop, entity.id, entity.name, sheets: entity.sheets, references: entity.referenceImages) }
+        for entity in bible.characters { add(.character, entity.id, entity.name, sheets: entity.sheets, references: entity.referenceImages) }
+        for entity in bible.ensembles { add(.ensemble, entity.id, entity.name, sheets: entity.sheets, references: entity.referenceImages) }
+        for entity in bible.props { add(.prop, entity.id, entity.name, sheets: entity.sheets, references: entity.referenceImages) }
         for entity in bible.locations {
-            try add(.location, entity.id, entity.name, sheets: entity.sheets, references: entity.referenceImages)
-            guard !entity.scene3d.panorama.isEmpty else { continue }
-            try add(.location, entity.id, entity.name, sheets: [panoramaView: entity.scene3d.panorama], references: [])
+            add(.location, entity.id, entity.name, sheets: entity.sheets, references: entity.referenceImages)
+            if !entity.scene3d.panorama.isEmpty {
+                add(.location, entity.id, entity.name, sheets: [panoramaView: entity.scene3d.panorama], references: [])
+            }
+            let checked = Set(entity.sheets.values).union(entity.referenceImages).union([entity.scene3d.panorama, ""])
+            add(.location, entity.id, entity.name, sheets: [:],
+                references: Set(entity.zones.flatMap(\.bibleAssets) + [entity.floorplan]).subtracting(checked).sorted())
         }
+        if !bible.look.lightingAnchor.isEmpty { result.append(.init(path: bible.look.lightingAnchor, kind: .look)) }
         return result
     }
 
     static let panoramaView = "panorama"
 
-    /// The images this project generated and staged or judged.
-    private struct Provenance {
-        /// Media IDs by image hash.
-        let mediaIDs: [String: String]
-        /// The image hash copy_project_file recorded for each path it filled with a generated image.
-        let staged: [String: String]
-
-        init(document: ImageVerdictDocument, dataRoot: URL) throws {
-            var mediaIDs = Dictionary(document.verdicts.map { ($0.sha256, $0.mediaID) }, uniquingKeysWith: { first, _ in first })
-            let staged = try loadPipelineAssetProof(dataRoot: dataRoot, scope: "bible").entries
-            let design = try loadPipelineAssetProof(dataRoot: dataRoot, scope: "production_design").entries
-            for entry in Array(design.values) + Array(staged.values) { mediaIDs[entry.sha256] = entry.sourceMediaId }
-            self.mediaIDs = mediaIDs
-            self.staged = design.merging(staged) { _, bible in bible }.mapValues(\.sha256)
-        }
-
-        func covers(_ anchor: Anchor) -> Bool { mediaIDs[anchor.sha256] != nil || staged[anchor.path] != nil }
-    }
-
     /// The user brought these exact bytes in through one of the project's reference questions.
-    private func isUserSupplied(_ anchor: Anchor) throws -> Bool {
+    private func isUserSupplied(_ image: URL, sha256: String) throws -> Bool {
         let root = dataRoot.appendingPathComponent("import", isDirectory: true)
-        let size = try ProjectLocalFile.resolve(anchor.path, dataRoot: dataRoot).resourceValues(forKeys: [.fileSizeKey]).fileSize
+        let size = try image.resourceValues(forKeys: [.fileSizeKey]).fileSize
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
         guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]) else { return false }
         for case let url as URL in files {
             if files.level == 1, ["filmflow", "filmflow-adoptions"].contains(url.lastPathComponent) { files.skipDescendants(); continue }
             let values = try url.resourceValues(forKeys: keys)
             guard values.isRegularFile == true, values.fileSize == size else { continue }
-            if try FileDigest.sha256(of: url) == anchor.sha256 { return true }
+            if try FileDigest.sha256(of: url) == sha256 { return true }
         }
         return false
     }

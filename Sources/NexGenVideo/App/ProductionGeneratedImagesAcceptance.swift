@@ -51,8 +51,10 @@ enum ProductionGeneratedImagesAcceptance {
               selected.batchID == batchID, Set(selected.regenerate) == Set(picked), selected.kept.count == 5 else {
             throw GateBlocked("Regeneration did not retain the exact two selected and five unselected image identities.")
         }
-        try editor.agentService.presentDialog(AgentDialog(id: UUID().uuidString, title: "Keep the seven location sheets",
-            symbol: "photo", intro: nil, costHint: nil, confirmLabel: "Continue", textField: nil, sections: [], imageBatchID: batchID))
+        var again = AgentDialog(id: UUID().uuidString, title: "Keep the seven location sheets",
+            symbol: "photo", intro: nil, costHint: nil, confirmLabel: "Continue", textField: nil, sections: [], imageBatchID: batchID)
+        again.generatedImageQuestion = try await GeneratedImageQuestion.load(editor: editor, batchID: batchID)
+        try editor.agentService.presentDialog(again)
         try await driver.wait("same exact image question restored") { driver.text("agent.dialog.images", in: window) == "7" }
         try await settledImageQuestion(question, driver: driver, in: window)
         try await driver.click("agent.dialog.confirm", in: window)
