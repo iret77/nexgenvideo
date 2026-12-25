@@ -82,6 +82,28 @@ struct CutHandlesTests {
         #expect(CutHandles.orderableGrossDuration(for: tiny, forceAll: false) >= 1)
     }
 
+    // MARK: - Order on a route's offered lengths
+
+    @Test("the full extra footage is ordered where the route allows it; the part after the shot is dropped first", arguments: [
+        (4.0, nil, 6, 1.0, 1.0),
+        (4.0, Array(4...15), 6, 1.0, 1.0),
+        (3.5, nil, 6, 1.0, 1.0),
+        (4.0, Array(2...5), 5, 1.0, 0.0),
+        (4.5, [5, 10], 5, 0.0, 0.5),
+        (6.0, [5, 10], 10, 1.0, 1.0),
+    ] as [(Double, [Int]?, Int, Double, Double)])
+    func ordersWhatTheRouteOffers(net: Double, lengths: [Int]?, seconds: Int, pre: Double, post: Double) throws {
+        let order = try #require(CutHandles.order(net: net, lengths: lengths))
+        #expect(order.seconds == seconds)
+        #expect(order.pre == pre)
+        #expect(order.post == post)
+    }
+
+    @Test("a shot longer than every offered length has no order")
+    func noOrderBeyondTheRoute() {
+        #expect(CutHandles.order(net: 6, lengths: [4, 5]) == nil)
+    }
+
     // MARK: - Temporal structure prompt
 
     @Test("temporal structure describes a held pre-beat and post-hold for a handled shot")

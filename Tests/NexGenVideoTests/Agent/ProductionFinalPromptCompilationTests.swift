@@ -28,7 +28,9 @@ struct ProductionFinalPromptCompilationTests {
         let context = ProductionPlanningAcceptanceFixture.Context(document: original.document,
             packageURL: original.packageURL, dataRoot: root, executor: executor, presentation: .editorSession)
         let inputs = try await Task.detached { try PipelineProductionPlanWriter.nativeInputs(dataRoot: root) }.value
-        let shots = try inputs.proposal.shots.map { input -> PipelineProductionPlanWriter.ShotProposal in
+        let second = inputs.projection.timebase.ticksPerSecond
+        #expect(inputs.projection.timings.allSatisfy { $0.durationTicks == 4 * second })
+        func proposed(seconds: Int64?) throws -> [PipelineProductionPlanWriter.ShotProposal] { try inputs.proposal.shots.map { input -> PipelineProductionPlanWriter.ShotProposal in
             let old = input.execution
             let reference = try #require(input.referenceDemands.first)
             let demand = ReferenceDemandV1(id: reference.id, assetID: reference.assetID, modality: .image,
@@ -38,19 +40,34 @@ struct ProductionFinalPromptCompilationTests {
                 startState: old.startState, endState: old.endState, primaryAction: old.primaryAction,
                 camera: old.camera, renderability: .green, acceptance: old.acceptance,
                 generationRequirement: .init(modalityID: "video", modeIDs: [mode], visibleEntityCount: 0,
-                    referenceDemandIDs: [demand.id], duration: .init(preferredSeconds: 8,
-                        minimumSeconds: 8, maximumSeconds: 8), resolution: "720p", aspectRatio: "16:9"))
-            return .init(execution: shot, nativeDurationTicks: 8 * inputs.projection.timebase.ticksPerSecond,
-                sourceInTicks: inputs.projection.timebase.ticksPerSecond, sourceInputRange: nil,
+                    referenceDemandIDs: [demand.id], duration: seconds.map { RequestedDurationV1(preferredSeconds: Double($0)) },
+                    resolution: "720p", aspectRatio: "16:9"))
+            return .init(execution: shot, nativeDurationTicks: seconds.map { $0 * second }, sourceInTicks: 0, sourceInputRange: nil,
                 coreInputs: .init(), referenceDemands: [demand], selectedModelID: modelID,
                 selectedOffering: candidate.candidate.capabilities.offering)
+        } }
+        func arguments(_ shots: [PipelineProductionPlanWriter.ShotProposal]) throws -> [String: Any] {
+            ["origin": "agentRevision", "proposal": try ProductionPlanningAcceptanceFixture.object(PipelineProductionPlanWriter.Proposal(
+                expectedDraftFingerprint: inputs.proposal.expectedDraftFingerprint,
+                expectedAssetGraphFingerprint: inputs.proposal.expectedAssetGraphFingerprint, shots: shots))]
         }
-        let proposal = PipelineProductionPlanWriter.Proposal(
-            expectedDraftFingerprint: inputs.proposal.expectedDraftFingerprint,
-            expectedAssetGraphFingerprint: inputs.proposal.expectedAssetGraphFingerprint, shots: shots)
-        try await ProductionPlanningAcceptanceFixture.run("write_shotlist", args: [
-            "origin": "agentRevision", "proposal": try ProductionPlanningAcceptanceFixture.object(proposal),
-        ], in: context)
+        let withoutExtraFootage = await executor.execute(name: "write_shotlist", args: try arguments(proposed(seconds: 4)))
+        #expect(withoutExtraFootage.isError)
+        #expect(ToolHarness.textOf(withoutExtraFootage).contains("order 6 s (nativeDurationTicks \(6 * second))"))
+        #expect(try ProductionPlanningLineageV2.projection(dataRoot: root).header.revision == inputs.projection.header.revision)
+
+        let shots = try proposed(seconds: nil)
+        let written = try await ProductionPlanningAcceptanceFixture.run("write_shotlist", args: arguments(shots), in: context)
+        #expect(written.contains("ordered_lengths"))
+        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        for (timing, shot) in zip(projection.timings, projection.shots) {
+            #expect(timing.durationTicks == 4 * second)
+            #expect(timing.nativeDurationTicks == 6 * second)
+            #expect(timing.sourceInTicks == second)
+            #expect(shot.generationRequirement?.duration?.preferredSeconds == 6)
+            #expect(try PipelineProductionCutHandles.current(shotID: shot.id, projection: projection, dataRoot: root)
+                == PipelineProductionCutHandles.Planned(pre: 1, post: 1))
+        }
         try await ProductionPlanningAcceptanceFixture.approve("shotlist", in: context)
         try await ProductionPlanningAcceptanceFixture.prepareImportedSanity(in: context)
         try await ProductionPlanningAcceptanceFixture.approve("sanity", in: context)
@@ -86,6 +103,8 @@ struct ProductionFinalPromptCompilationTests {
             #expect(approved.modality == "video")
             #expect(approved.modelID == modelID)
             #expect(!reviewed.review.conditioning.isEmpty)
+            #expect(approved.text.contains("1s of near-stillness"))
+            #expect(approved.text.contains("holding the final pose for 1s"))
 
             for _ in 0..<2 {
                 let result = await executor.execute(name: "next_render_shot", args: ["phase": "final"])

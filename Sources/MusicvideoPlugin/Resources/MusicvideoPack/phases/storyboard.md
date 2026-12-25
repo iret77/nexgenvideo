@@ -12,11 +12,15 @@ This phase plans in words and structure; it makes no image. Give every shot its 
 
 A user may already choose an own image for a moment through the native Storyboard controls. import_media only creates candidates; it does not choose a sketch or fabricate native selection. Never invent receipts, provider IDs, generation provenance or source-frame evidence. Never offer or promise a generated sketch in this phase.
 
+Give every moment one continuity row in proposal.continuity: the exact characters, ensembles, location and props it shows, the state each is in, and who holds or wears each prop. An empty row states that nothing recurring is visible. When a state or holder differs from the last earlier moment that shows the element, name the Treatment beat that visibly causes it. Resolve every entry of continuity_deficits before requesting approval; the host refuses approval and generation of an unexplained change.
+
 ## Musical and visual construction
 
 Translate approved Script scenes into stable planned shots with explicit adaptation links, visible action, framing and intra-shot moments. Every required Script action must be covered or have its explicitly reviewable adaptation decision. A second moment within a shot is not an editorial cut. Keep world chronology/causality separate from display order. Use native reorder/duplicate/split/delete/timing edits as genuine new canonical revisions; never overwrite a native decision with an older agent draft.
 
 Beat mode places cuts on measured beat/downbeat boundaries when appropriate. Section mode follows the actual musical structure and can use several atomic coverage shots within a section. Multicam uses two to five distinct camera setups across the complete song, each beginning at zero and ending at the exact original audio end. Do not invent section timestamps, shorten the song to a frame boundary, or duplicate a shot identity merely because it overlaps two musical sections.
+
+Give each longer section some shots that do not advance the story but show mood, a detail or performance: about one shot in four. Make the bridge look different from the rest of the song. The first and the last shot of a section are good places for transitions.
 
 Give each shot one readable primary action, concrete start/end state and a deliberate camera/framing intent. Vary shot size, axis and height with purpose; consecutive shots of one subject need an intentional size or angle change, or an explicit jump-cut intent. Establish a new location unless deliberately withholding orientation. Resolve figure entrances/exits, eyelines, screen direction, positions, prop ownership, floor contact and visible world zones. Additional required image moments make changes inspectable inside a long shot.
 
