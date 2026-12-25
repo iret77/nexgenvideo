@@ -15,9 +15,10 @@ struct ProductionFrameSpendTests {
         let live = FalModelRegistry.liveEntries(availableModelIds: [Self.imageModel])
         // Package checks resolve the frame model through the shared catalog.
         let route = try OwnerFlowData.Route(catalog: .shared)
-        ModelCatalog.shared.load(entries: ModelCatalog.launchEntries.filter { entry in !live.contains { $0.id == entry.id } } + live)
-        let original = try await Fixture.makePromotion(withLookObligation: true, presentation: .editorSession)
+        ModelCatalog.shared.applyDiscovered(live, for: .fal)
         var ready = false
+        defer { if !ready { ModelCatalog.shared.setDiscovered([:]) } }
+        let original = try await Fixture.makePromotion(withLookObligation: true, presentation: .editorSession)
         defer { if !ready { original.document.close() } }
         let simulator = OwnerFlowData.Simulator(route: route)
         simulator.configure(editor: original.editor)
@@ -39,7 +40,7 @@ struct ProductionFrameSpendTests {
 
     private func batch(_ request: [String: Any], purpose: String, in context: Fixture.Context) async -> ToolResult {
         await context.executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString,
-            "items": [["tool": "generate_image", "purpose": purpose, "request": request]]])
+            "items": [["tool": "generate_image", "title": purpose, "purpose": purpose, "request": request]]])
     }
 
     private var submissions: Int {
@@ -64,7 +65,7 @@ struct ProductionFrameSpendTests {
     @Test func framesRunUnderThePhaseApprovalFreeImagesAskAndUpscalesKeepTheirSource() async throws {
         let (context, simulator) = try await framesProject()
         let editor = context.editor, root = context.dataRoot, service = editor.agentService
-        defer { context.document.close(); simulator.close(); ModelCatalog.shared.load(entries: ModelCatalog.launchEntries) }
+        defer { context.document.close(); simulator.close(); ModelCatalog.shared.setDiscovered([:]) }
         let home = try #require(editor.workingRoot)
         let pending = try await object("next_render_shot", ["phase": "frames"], in: context)
         let shotID = try #require(pending["shot_id"] as? String), role = try #require(pending["role"] as? String)
@@ -133,7 +134,8 @@ struct ProductionFrameSpendTests {
         #expect(source.shotID == shotID && source.role == role)
         let entry = try #require(FalModelRegistry.entries.first { $0.id == Self.upscaler })
         guard case .upscale(let caps) = entry.uiCapabilities else { Issue.record("Expected an upscaler"); return }
-        let target = ResolvedGenerationTarget(modelId: Self.upscaler, provider: .fal, endpoint: Self.upscaler, binding: nil)
+        let binding = try #require(ProviderManifest.bindings(forModelId: Self.upscaler).first { $0.provider == .fal })
+        let target = ResolvedGenerationTarget(modelId: Self.upscaler, provider: .fal, endpoint: Self.upscaler, binding: binding)
         func upscale(_ source: FrameUpscaleSourceV1) async throws -> (GenerationController.PreparedGeneration, GenerationPackageV1) {
             let request = try EditSubmitter.upscaleRequest(asset: asset, model: UpscaleModelConfig(entry: entry, caps: caps),
                 origin: .agentTool, target: target, frameSource: source)
