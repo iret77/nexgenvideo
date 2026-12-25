@@ -267,8 +267,8 @@ struct GeneratedImageGate {
             throw GateBlocked("A generated image is sent as a reference only with a current matching visual check: "
                 + refusals.joined(separator: "; ")
                 + ". Look at each unchecked image with inspect_media and record all results in one record_image_verdict call. "
-                + "To correct a detail of a mismatching image, edit it: send it as a reference image of a repeat for its own target, with the same "
-                + "referenceShotID and obligationID in compile_prompt and the request, and with retake naming it and the finding to correct. "
+                + "To correct a detail of a mismatching image of References, edit it: send it as a reference image of a repeat for the same "
+                + "obligation and view (name the obligation in compile_prompt too), with retake naming it and the finding to correct. "
                 + "For anything else use another reference; if the user wants exactly this one, they send it themselves from the Generation panel.")
         }
     }

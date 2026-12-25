@@ -232,6 +232,50 @@ struct GenerationRetakeTests {
         #expect(try asks(2))
     }
 
+    @Test func aProductionDesignLookIsOneTargetWhateverItsNumber() throws {
+        let project = try Project()
+        defer { project.remove() }
+        func target(_ look: String) throws -> GenerationRetakeTarget {
+            .reference(try #require(.init(StoryImageRequestV1(expected: "A wet street under lamps.", look: look))))
+        }
+        func run(_ id: String, look: String, minute: Int) throws -> GenerationRunHistory.Run {
+            var made = input(plan: "none")
+            made.promptShotId = "none"; made.generationPackageID = "package-" + id
+            try project.save(.init(expected: "A wet street under lamps.", look: look), as: "package-" + id)
+            return try project.run(id, minute: minute, input: made)
+        }
+        func look(_ id: String) throws {
+            var document = try ImageVerdictDocument.load(dataRoot: project.root)
+            try document.record(ImageVerdictFixture.verdict(media: id, sha256: project.sha(id),
+                subject: .init(kind: .look, entityID: "Night street light", name: "Night street light"), mismatch: "The street is dry."))
+            try document.save(dataRoot: project.root)
+        }
+        let runs = try [run("first", look: "Night street light", minute: 1), run("second", look: "New night street light 2", minute: 2),
+                        run("third", look: "night street light, version 3", minute: 3)]
+        for name in ["The night street light", "Night street light 4", "Another night street light"] {
+            #expect(try refusal(target(name), runs[0].input, nil, project.history([runs[0]]))?.contains("first") == true, "\(name)")
+        }
+        for name in ["Day street light", "Blue hour"] {
+            #expect(try refusal(target(name), runs[0].input, nil, project.history(runs)) == nil, "\(name)")
+        }
+        // Editing corrects the newest result of the same look and serves no other one.
+        func corrects(_ id: String, for name: String) throws -> Bool {
+            try GenerationEdit.requested(project.retake(id, .wording, change: "Wet street"), target: target(name), history: project.history(runs))
+                .corrects(mediaID: id, sha256: project.sha(id))
+        }
+        #expect(try corrects("third", for: "Night street light"))
+        #expect(try !corrects("second", for: "Night street light"))
+        #expect(try !corrects("third", for: "Day street light"))
+        func asks(_ count: Int, checked: String) throws -> Bool {
+            try GenerationRetake.needUserDecision([(target: target("Night street light"), plan: "none", retake: project.retake(checked, .chance))],
+                history: project.history(Array(runs.prefix(count))))
+        }
+        for id in ["first", "second", "third"] { try look(id) }
+        #expect(try !asks(1, checked: "first"))
+        #expect(try !asks(2, checked: "second"))
+        #expect(try asks(3, checked: "third"))
+    }
+
     @Test func theUserDecidesAboutEveryRepeatOfASketch() throws {
         let project = try Project()
         defer { project.remove() }

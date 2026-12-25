@@ -30,6 +30,17 @@ struct ExportDataRootTests {
         #expect(throws: (any Error).self) { try ExportDataRoot.resolve(in: home) }
     }
 
+    @Test func onlyEarlierExportsCountAsNoProduction() throws {
+        let home = try fixture()
+        defer { try? FileManager.default.removeItem(at: home) }
+        #expect(try ExportDataRoot.holdsNoProduction(home))
+        let pipeline = home.appendingPathComponent("pipeline")
+        try FileManager.default.createDirectory(at: pipeline.appendingPathComponent("delivery"), withIntermediateDirectories: true)
+        #expect(try ExportDataRoot.holdsNoProduction(home))
+        try FileManager.default.createDirectory(at: pipeline.appendingPathComponent("treatment"), withIntermediateDirectories: true)
+        #expect(try !ExportDataRoot.holdsNoProduction(home))
+    }
+
     @Test func missingBoundProductionAndSymlinkedDeliveryRootAreRejected() throws {
         let home = try fixture()
         defer { try? FileManager.default.removeItem(at: home) }

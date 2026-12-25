@@ -34,6 +34,7 @@ enum GenerationRetakeTarget: Sendable, Equatable {
     case reference(Reference)
 
     /// One view of one subject; the approved obligation it fulfils decides, whatever the request calls the subject.
+    /// A look of Production Design is its name alone and has no view.
     struct Reference: Sendable, Equatable {
         let kind: String
         let name: String
@@ -42,6 +43,10 @@ enum GenerationRetakeTarget: Sendable, Equatable {
         let obligation: String?
 
         init?(_ story: StoryImageRequestV1?) {
+            if let look = story?.look {
+                kind = StoryImageRequestInput.Kind.look.rawValue; name = StoryNameMatcher.lookKey(look); view = ""; state = ""; obligation = nil
+                return
+            }
             guard let story, story.isReference else { return nil }
             kind = story.kind ?? ""; name = Self.normalized(story.name ?? story.subject ?? ""); view = Self.view(story.view ?? "")
             state = Self.normalized(story.stateID ?? "")
@@ -85,7 +90,7 @@ enum GenerationRetakeTarget: Sendable, Equatable {
         case .moment(let shotID, let momentID): "the sketch of moment \(momentID) in shot \(shotID)"
         case .frame(let shotID, let role): "the \(role) frame of shot \(shotID)"
         case .take(let shotID): "the video of shot \(shotID)"
-        case .reference(let value): "the \(value.kind) reference \(value.name), view \(value.view)"
+        case .reference(let value): "the \(value.kind) reference \(value.name)" + (value.view.isEmpty ? "" : ", view \(value.view)")
         }
     }
 
@@ -108,7 +113,8 @@ enum GenerationRetakeTarget: Sendable, Equatable {
             return [.shot(number(shotID)), .init(label: "Result", values: ["Video"])]
         case .reference(let value):
             let names = (try? ProductionReferenceNames.bible(dataRoot: dataRoot)) ?? .init()
-            return [.init(label: "Reference", values: [names.subject(value.name)]), .init(label: "View", values: [FramingDisplay.value(value.view)])]
+            return [.init(label: "Reference", values: [names.subject(value.name)])]
+                + (value.view.isEmpty ? [] : [.init(label: "View", values: [FramingDisplay.value(value.view)])])
         }
     }
 
@@ -229,7 +235,7 @@ struct GenerationRunHistory: Sendable {
 
 /// The one case in which a rejected image is sent: a repeat for the same reference edits it to correct what its check found.
 enum GenerationEdit: Sendable {
-    /// compile_prompt knows only the obligation; the request it is compiled for passes the full check.
+    /// compile_prompt knows only the obligation, and none for a look; the request it is compiled for passes the full check.
     case compiled(obligation: String?, history: GenerationRunHistory)
     case requested(GenerationRetake, target: GenerationRetakeTarget, history: GenerationRunHistory)
 

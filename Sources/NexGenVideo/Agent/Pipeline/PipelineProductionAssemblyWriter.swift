@@ -145,7 +145,8 @@ enum PipelineProductionAssemblyWriter {
         let previous: Receipt?
         if FileManager.default.fileExists(atPath: root.appendingPathComponent(receiptPath).path) {
             previous = try PlanningWriterIO.read(Receipt.self, at: receiptPath, dataRoot: root)
-            guard let previous, previous.schema == "production-assembly-host/v1", previous.projectKey == projectKey,
+            guard let previous, previous.schema == "production-assembly-host/v1",
+                  ProjectIdentity.recognizesEvidence(of: previous.projectKey, in: context.home),
                   previous.workflow == access.workflow else { throw changed() }
             let current = previous.tracks.compactMap { expected in context.timeline.tracks.first(where: { $0.id == expected.id }) }
             if try !tracksEqual(current, previous.tracks), driftAction != "rebuild" {
@@ -409,7 +410,7 @@ enum PipelineProductionAssemblyWriter {
         let receipt = try JSONDecoder().decode(Receipt.self, from: bytes)
         let home = FrameInventory.projectHome(of: root)
         let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: home)
-        guard receipt.schema == "production-assembly-host/v1", receipt.projectKey == ProjectIdentity.existingUUID(for: home),
+        guard receipt.schema == "production-assembly-host/v1", ProjectIdentity.recognizesEvidence(of: receipt.projectKey, in: home),
               try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
                 expectedProductionContract: declaration.productionContract) == receipt.workflow,
               receipt.assembly.path == ProductionPlanAssemblyProofV1.relativePath,

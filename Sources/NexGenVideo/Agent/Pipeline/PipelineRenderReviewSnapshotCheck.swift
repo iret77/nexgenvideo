@@ -44,7 +44,7 @@ struct PipelineRenderReviewSnapshotCheck: Sendable {
 
     func requireCurrent(excludingRunProgress: Bool = false) throws {
         try Task.checkCancellation()
-        guard ProjectIdentity.existingUUID(for: FrameInventory.projectHome(of: root)) == projectKey else { throw Self.changed() }
+        guard ProjectIdentity.recognizesEvidence(of: projectKey, in: FrameInventory.projectHome(of: root)) else { throw Self.changed() }
         try fence.requireUnchanged(excluding: excludingRunProgress
             ? root.standardizedFileURL.appendingPathComponent(Self.runProgressPath) : nil)
         for file in files {

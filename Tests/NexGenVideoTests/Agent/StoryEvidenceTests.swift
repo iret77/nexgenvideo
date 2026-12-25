@@ -345,6 +345,26 @@ struct StoryEvidenceTests {
         return context
     }
 
+    @Test func everyProductionDesignImageNamesItsLook() async throws {
+        let context = try await Fixture.makeScript(presentation: .editorSession, beforeDesignStart: { context in
+            let executor = makeExecutor(context.editor)
+            var image: [String: Any] = ["prompt": "Unsent.", "shotId": "none", "expected": "A wet street under lamps."]
+            for look in [nil, "Version 2"] as [String?] {
+                image["look"] = look
+                for (tool, args) in [("generate_image", image), ("prepare_generation_batch", batch([image]))] {
+                    let result = await executor.execute(name: tool, args: args)
+                    #expect(result.isError && ToolHarness.textOf(result).contains("look: name the look"), "\(tool): \(ToolHarness.textOf(result))")
+                }
+            }
+            image["look"] = "Night street light"
+            guard case .ready(let records) = try executor.checkStoryRequests([image], editor: context.editor, origin: .direct) else {
+                Issue.record("A named look was not accepted."); return
+            }
+            #expect(records == [StoryImageRequestV1(expected: "A wet street under lamps.", look: "Night street light")])
+        }, stopBeforeTreatment: true)
+        context.document.close()
+    }
+
     @Test func noImageIsSubmittedForWhatIsNotInTheFilmEvenUnderAPhaseApproval() async throws {
         let context = try await approved()
         defer { context.document.close() }

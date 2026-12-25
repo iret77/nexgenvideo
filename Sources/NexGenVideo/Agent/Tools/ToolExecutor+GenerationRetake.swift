@@ -36,7 +36,7 @@ extension ToolExecutor {
         }
         guard let raw = args["retake"] else { return .init(retake: nil, isRepeat: isRepeat) }
         guard let history, let target else {
-            throw ToolError("retake belongs to a repeated sketch, frame, reference sheet or shot video. Leave it out for free library media; for a reference name its obligation.")
+            throw ToolError("retake belongs to a repeated sketch, frame, look, reference sheet or shot video. Leave it out for free library media; for a reference name its obligation.")
         }
         guard let fields = raw as? [String: Any] else { throw ToolError("retake is an object with media, cause, finding and change.") }
         try validateUnknownKeys(fields, allowed: ["media", "cause", "finding", "change", "observationReceipt"], path: "retake")
