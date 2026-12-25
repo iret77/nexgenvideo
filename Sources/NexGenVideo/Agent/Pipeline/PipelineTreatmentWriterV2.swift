@@ -12,7 +12,7 @@ enum PipelineTreatmentWriterV2 {
         let stateChanges: [StoryCausalityDraftV1.StateChange]
         let unresolvedDecisions: [StoryCausalityDraftV1.Decision]
         let changeReview: StoryCausalityDraftV1.ChangeReview
-        /// Who wrote each new or changed beat (skill 3.6.0 rule 16). Read only for projects pinned to 3.6.0.
+        /// Who wrote each new or changed beat (skill 3.6.0 rule 16).
         var beatAuthors: [StoryCausalityAuthorshipV1.Claim]? = nil
     }
 
@@ -64,14 +64,12 @@ enum PipelineTreatmentWriterV2 {
         var files: [(path: String, bytes: Data)] = [(PipelineLayout.treatmentVersionFile(revision), treatmentBytes),
             (PipelineLayout.treatmentCurrentFile, treatmentBytes), (TreatmentCausalityV2.versionPath(revision), bytes),
             (TreatmentCausalityV2.currentPath, bytes)]
-        let knowledge = try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
-        if knowledge.bindsStoryLintToAgentProposals {
-            let authorship = try StoryCausalityAuthorshipStoreV1.make(causality: value, causalityBytes: bytes,
-                treatment: treatment, claims: proposal.beatAuthors, previous: previous, knowledge: knowledge, dataRoot: root)
-            let authorshipBytes = try PlanningWriterIO.json(authorship)
-            files += [(StoryCausalityAuthorshipV1.versionPath(revision), authorshipBytes),
-                      (StoryCausalityAuthorshipV1.currentPath, authorshipBytes)]
-        }
+        let authorship = try StoryCausalityAuthorshipStoreV1.make(causality: value, causalityBytes: bytes,
+            treatment: treatment, claims: proposal.beatAuthors, previous: previous,
+            knowledge: ProductionKnowledgePinStoreV1.revision(dataRoot: root), dataRoot: root)
+        let authorshipBytes = try PlanningWriterIO.json(authorship)
+        files += [(StoryCausalityAuthorshipV1.versionPath(revision), authorshipBytes),
+                  (StoryCausalityAuthorshipV1.currentPath, authorshipBytes)]
         try access.publish(files) {
             _ = try TreatmentCausalityStoreV2.requireCurrent(dataRoot: root, approval: false)
         }

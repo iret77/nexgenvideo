@@ -1,7 +1,7 @@
 import Foundation
 import NexGenEngine
 
-/// Facts of a 3.6.0 prompt that only its compiler knows: the director-readable intent, the two halves
+/// Facts of a prompt that only its compiler knows: the director-readable intent, the two halves
 /// of the crew choices, the prompt-package revision and, for asset orders, the asset's tag and
 /// operation. Every field enters the Render Slate as given; a nil field leaves its row to what the
 /// generation package itself can state, or omits it (no placeholders).
@@ -29,7 +29,7 @@ struct RenderSlateCompileFactsV1: Sendable, Equatable {
 }
 
 extension RenderSlateCompileFactsV1 {
-    /// The facts of a compiled 3.6.0 video prompt. `steering` is nil when the compile is unknown
+    /// The facts of a compiled video prompt. `steering` is nil when the compile is unknown
     /// (a raw prompt), which holds the Crew choices row; `record` is the prompt's entry in the
     /// production store, which alone knows the prompt-package revision; `musicBleed` is a documented
     /// music-bleed repeat on the shot (video-prompting 12b).
@@ -75,7 +75,7 @@ extension RenderSlateCompileFactsV1 {
 }
 
 extension GenerationController {
-    /// The Render Slate facts of a video prompt compiled in a 3.6.0 project; nil otherwise. The
+    /// The Render Slate facts of a video prompt compiled in a production; nil otherwise. The
     /// steering comes from the prompt's production-store record, else from the agent's compile recipe,
     /// else from the host compile (which steers nothing). A raw prompt, or one without a planned shot,
     /// has no plan axes to leave out, so its Crew choices are held. The prompt-package revision exists
@@ -85,8 +85,7 @@ extension GenerationController {
         recipe: GenerationCompileRecipe?, home: URL?
     ) throws -> RenderSlateCompileFactsV1? {
         guard request.modality == .video, !compiledPrompt.isEmpty,
-              let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEconomyDoctrine else { return nil }
+              let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
         let record = try ProductionCompiledPromptStore.recorded(binding: binding, modelID: request.modelId,
                                                                 text: compiledPrompt, dataRoot: root)
         let steering: [PromptSteeringV1]?
@@ -135,9 +134,9 @@ extension GenerationController {
 
 extension GenerationPackageV1 {
     /// The production-knowledge revision of the project a package is prepared for: its pin, or
-    /// 3.1.1 when it has none or has no pipeline.
+    /// the current revision without a production.
     static func knowledgeRevision(home: URL?) throws -> ProductionKnowledgeRevisionV1 {
-        guard let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return .legacy }
+        guard let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return .current }
         return try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
     }
 
@@ -185,8 +184,7 @@ extension GenerationPackageV1 {
 
     /// Kling 4.x admits one style exclusion beside the style statement (SKILL rule 6, ch. 14): a
     /// prompt compiled in the Kling 4.x container, or one routed to a Kling 4.x model (model id and
-    /// endpoint, as the dialect registry reads them). A slate exists only in a 3.6.0 project, where
-    /// Kling 4.x compiles in its own container. The package re-checks it on decode.
+    /// endpoint, as the dialect registry reads them). The package re-checks it on decode.
     static func admitsKling4StyleExclusion(_ payload: Payload) -> Bool {
         payload.binding.promptDialectID == "kling-4"
             || PromptDialectRegistry.isKling4(
@@ -194,7 +192,7 @@ extension GenerationPackageV1 {
             )
     }
 
-    /// The Render Slate of a package prepared in a 3.6.0 project: video and still prompts only.
+    /// The Render Slate of a package: video and still prompts only.
     /// The Lint row is counted from `payload.prompt`; settings come from the prepared provider request.
     static func renderSlate(
         payload: Payload,

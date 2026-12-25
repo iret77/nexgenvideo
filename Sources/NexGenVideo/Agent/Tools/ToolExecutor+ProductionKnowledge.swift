@@ -21,7 +21,7 @@ extension ToolExecutor {
         return editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
     }
 
-    /// The knowledge revision a call reads: the project's pin, or `legacy` without a project. An
+    /// The knowledge revision a call reads: the project's pin, or the current one without a project. An
     /// explicit `sourceVersion` must equal the pin, because one project never mixes revisions.
     static func productionKnowledgeRevision(
         requested: String?,
@@ -35,7 +35,7 @@ extension ToolExecutor {
                 throw ToolError("The project's production knowledge pin is unusable: \(error.localizedDescription)")
             }
         }
-        guard let requested else { return pinned ?? .legacy }
+        guard let requested else { return pinned ?? .current }
         guard let revision = ProductionKnowledgeRevisionV1(rawValue: requested) else {
             throw ToolError("Unsupported production knowledge sourceVersion '\(requested)'. Use "
                 + ProductionKnowledgeRevisionV1.allCases.map(\.rawValue).joined(separator: " or ") + ".")
@@ -63,36 +63,22 @@ extension ToolExecutor {
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            // 3.6.0 offers recipes, pairings and genre defaults as ASSUMED proposals the director decides;
-            // 3.1.1 projects keep the V1 recommendation byte for byte.
-            guard revision == .legacy else {
-                let proposals = try ProductionStyleAdvisorV2.recommend(
-                    revision: revision, genre: args.string("genre"), namedStyles: named, moods: moods,
-                    constraints: constraints, catalog: catalog
-                )
-                return .ok(String(decoding: try encoder.encode(proposals), as: UTF8.self))
-            }
-            let recommendation = try ProductionStyleAdvisorV1.recommend(
-                genre: args.string("genre"), namedStyles: named, moods: moods,
+            // Recipes, pairings and genre defaults are ASSUMED proposals the director decides.
+            let proposals = try ProductionStyleAdvisorV2.recommend(
+                revision: revision, genre: args.string("genre"), namedStyles: named, moods: moods,
                 constraints: constraints, catalog: catalog
             )
-            return .ok(String(decoding: try encoder.encode(recommendation), as: UTF8.self))
+            return .ok(String(decoding: try encoder.encode(proposals), as: UTF8.self))
         }
         if operation == "evidence" {
-            guard let archive else {
-                throw ToolError("Evidence records need production knowledge 3.6.0 or later; this project reads \(revision.rawValue). Use search and read.")
-            }
             return try readProductionKnowledgeEvidence(args, archive: archive)
         }
         if operation == "read_plan" {
-            guard let archive else {
-                throw ToolError("Read plans need production knowledge 3.6.0 or later; this project reads \(revision.rawValue). Use search and read.")
-            }
             return try readProductionKnowledgePlan(args, archive: archive)
         }
         if operation == "read" {
             let id = try args.requireString("entryID")
-            if let archive, let record = archive.record(id) ?? archive.resolveCitation(id) {
+            if let record = archive.record(id) ?? archive.resolveCitation(id) {
                 return try readProductionKnowledgeRecord(
                     archive.read(record.id), archive: archive, citation: record.id == id ? nil : id
                 )
@@ -135,7 +121,7 @@ extension ToolExecutor {
         }
         // Sections and recipes are library entries above; the archive adds the records that have no
         // library entry of their own. Units are reached through read plans or by exact ID.
-        for record in archive?.records ?? [] where Self.searchableArchiveKinds.contains(record.kind) {
+        for record in archive.records where Self.searchableArchiveKinds.contains(record.kind) {
             let heading = searchable(record.id + " " + record.kind + " " + record.title)
             let content = searchable(record.text)
             if terms.allSatisfy({ heading.contains($0) || content.contains($0) }) {

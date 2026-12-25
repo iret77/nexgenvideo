@@ -11,8 +11,7 @@ enum TreatmentVariantAcceptance {
         try await driver.wait("Treatment workspace before variants", seconds: 30) {
             editor.projectState?.nextPhaseName == "treatment" && editor.cockpitTab == .treatment && !service.isStreaming
         }
-        if try ProductionTechniqueStoreV1.offersMenu(dataRoot: context.dataRoot),
-           try ProductionTechniqueStoreV1.load(dataRoot: context.dataRoot) == nil {
+        if try ProductionTechniqueStoreV1.load(dataRoot: context.dataRoot) == nil {
             try await recordTechnique(context: context, driver: driver)
         }
         try await present(pathDialog, context: context)

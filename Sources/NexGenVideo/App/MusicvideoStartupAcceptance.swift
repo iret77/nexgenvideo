@@ -45,7 +45,6 @@ enum MusicvideoStartupAcceptance {
         lightingAnchor: (@MainActor (Context) async throws -> String)? = nil,
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .editorSession,
-        pinsCurrentKnowledge: Bool = false,
         recordsPromptTechnique: Bool = true,
         beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
         directorStyle: String? = nil,
@@ -54,7 +53,6 @@ enum MusicvideoStartupAcceptance {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Current musicvideo \(UUID().uuidString).ngv")
         let root = try ProjectScaffold.initProject(home: home, name: projectName, mode: .section,
             extraDirs: ["audio", "lyrics", "analysis"])
-        if pinsCurrentKnowledge { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root) }
         try JSONEncoder().encode(Timeline()).write(to: home.appendingPathComponent(Project.timelineFilename))
         try JSONEncoder().encode(MediaManifest()).write(to: home.appendingPathComponent(Project.manifestFilename))
         try JSONEncoder().encode(GenerationLog()).write(to: home.appendingPathComponent(Project.generationLogFilename))

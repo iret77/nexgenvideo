@@ -1,8 +1,7 @@
 import Foundation
 import NexGenEngine
 
-/// Host side of the knowledge-3.6.0 draft and production-take rules (skill rules 2 and 13, W3 steps 5–6,
-/// W8 step 1b). Every check reads the project's pinned revision; projects pinned to 3.1.1 pass unchanged.
+/// Host side of the draft and production-take rules (skill 3.6.0 rules 2 and 13, W3 steps 5–6, W8 step 1b).
 enum PipelineProductionTakeGate {
     /// Transports (`providerID/transportID`) whose request builder sends a Draft→Final render: the draft's
     /// provider task reference plus the target resolution and nothing else. None yet: the skill's evidence
@@ -20,9 +19,8 @@ enum PipelineProductionTakeGate {
             return
         }
         try await Task.detached(priority: .utility) {
-            let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
             if input.draftTakeID != nil {
-                try requireDraftToFinal(input: input, dataRoot: root, revision: revision)
+                try requireDraftToFinal(input: input, dataRoot: root)
                 guard draftToFinalTransports.contains(routing.providerID + "/" + routing.transportID) else {
                     throw ToolError("The catalog lists Draft→Final for this route, but its transport cannot send a draft reference. Generate the locked prompt again at target resolution; that take is approved on its own.")
                 }
@@ -36,7 +34,7 @@ enum PipelineProductionTakeGate {
             }
             let requested: Double?
             if let duration = input.videoDuration { requested = duration.seconds.map { Double($0) } } else { requested = Double(input.duration) }
-            if let violation = ProductionTakePolicyV1.draftLengthViolation(revision: revision,
+            if let violation = ProductionTakePolicyV1.draftLengthViolation(
                 plannedSeconds: planned, requestedSeconds: requested) {
                 throw ToolError(violation)
             }
@@ -45,11 +43,8 @@ enum PipelineProductionTakeGate {
 
     /// Requires that a Draft→Final request renders the approved draft roll of its shot, on the route
     /// that offers the operation, with nothing changed but the target resolution.
-    static func requireDraftToFinal(input: GenerationInput, dataRoot: URL, revision: ProductionKnowledgeRevisionV1) throws {
+    static func requireDraftToFinal(input: GenerationInput, dataRoot: URL) throws {
         guard let draftTakeID = input.draftTakeID else { return }
-        guard revision.appliesProductionTakeDoctrine else {
-            throw ToolError("Draft→Final is a production take of knowledge 3.6.0; this project is pinned to \(revision.rawValue).")
-        }
         guard let capabilities = input.productionRouting?.offeringCapabilities, capabilities.offersDraftToFinal,
               let draftToFinal = capabilities.draftToFinal else {
             throw ToolError("The selected route does not offer Draft→Final. Generate the locked prompt again at target resolution; that take is approved on its own.")
@@ -91,12 +86,9 @@ enum PipelineProductionTakeGate {
         return nil
     }
 
-    /// The production-take path of a shot in a 3.6.0 project, from its approved draft (the selected,
-    /// accepted preview take) and the Draft→Final capability of the route that draft was rendered on.
-    /// Nil for 3.1.1 projects.
-    static func productionTake(shotID: String, project: String, dataRoot: URL) throws -> ProductionTakePolicyV1.ProductionTakeV1? {
-        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
-        guard revision.appliesProductionTakeDoctrine else { return nil }
+    /// The production-take path of a shot, from its approved draft (the selected, accepted preview take)
+    /// and the Draft→Final capability of the route that draft was rendered on.
+    static func productionTake(shotID: String, project: String, dataRoot: URL) throws -> ProductionTakePolicyV1.ProductionTakeV1 {
         let index = try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: "preview")
         var approved: ProductionTakePolicyV1.ApprovedDraftV1?
         var routeOffers = false
@@ -111,14 +103,11 @@ enum PipelineProductionTakeGate {
                 approved = ProductionTakePolicyV1.ApprovedDraftV1(takeID: takeID, renderedInDraftMode: inDraftMode)
             }
         }
-        return ProductionTakePolicyV1.productionTake(revision: revision, routeOffersDraftToFinal: routeOffers, approvedDraft: approved)
+        return ProductionTakePolicyV1.productionTake(routeOffersDraftToFinal: routeOffers, approvedDraft: approved)
     }
 
-    /// Approved shots (selected draft or production takes) whose take used an input whose bytes changed
-    /// since, in a 3.6.0 project. Empty for 3.1.1 projects.
+    /// Approved shots (selected draft or production takes) whose take used an input whose bytes changed since.
     static func redrafts(project: String, dataRoot: URL) throws -> [ProductionTakePolicyV1.RedraftV1] {
-        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
-        guard revision.appliesProductionTakeDoctrine else { return [] }
         var inputs: [ProductionTakePolicyV1.ApprovedTakeInputV1] = []
         for phase in ["preview", "final"] {
             let index = try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: phase)
@@ -129,18 +118,17 @@ enum PipelineProductionTakeGate {
                 }
             }
         }
-        return ProductionTakePolicyV1.redraftsAfterAssetSwap(revision: revision, approvedInputs: inputs) {
+        return ProductionTakePolicyV1.redraftsAfterAssetSwap(approvedInputs: inputs) {
             currentSHA256(path: $0, dataRoot: dataRoot)
         }
     }
 
-    /// The 3.6.0 additions to `get_render_manifest` for a video render phase: prompt revisions with more
-    /// rolls than the current roll limit, approved shots to re-draft after an asset swap, and (final phase)
-    /// each shot's production-take path. Empty for 3.1.1 projects and for frames, so their output is unchanged.
+    /// What `get_render_manifest` adds for a video render phase: prompt revisions with more rolls than the
+    /// current roll limit, approved shots to re-draft after an asset swap, and (final phase) each shot's
+    /// production-take path. Empty for frames.
     static func manifestReport(phase: String, shotIDs: [String], takeShotIDs: Set<String>, project: String,
                                dataRoot: URL) throws -> [String: Any] {
-        guard ["preview", "final"].contains(phase),
-              try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesProductionTakeDoctrine else { return [:] }
+        guard ["preview", "final"].contains(phase) else { return [:] }
         var excess: [String: Any] = [:]
         for shotID in takeShotIDs.sorted() {
             let policy = (try? TakeRepairPlan.current(shotID: shotID, dataRoot: dataRoot))?.plan.policy ?? TakeIterationPolicyV1()
@@ -157,12 +145,10 @@ enum PipelineProductionTakeGate {
             var production: [String: Any] = [:]
             for shotID in shotIDs {
                 switch try productionTake(shotID: shotID, project: project, dataRoot: dataRoot) {
-                case .draftToFinal(let draftTakeID)?:
+                case .draftToFinal(let draftTakeID):
                     production[shotID] = ["path": "draft_to_final", "draft_take_id": draftTakeID, "approval": "carried_from_draft"] as [String: Any]
-                case .newGeneration?:
+                case .newGeneration:
                     production[shotID] = ["path": "new_generation", "approval": "own"] as [String: Any]
-                case nil:
-                    break
                 }
             }
             report["production_take"] = production

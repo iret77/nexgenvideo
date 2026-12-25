@@ -1,7 +1,7 @@
 import Foundation
 import NexGenEngine
 
-/// The host-owned production-knowledge consumer of Generic (core V2) projects pinned to a revision after 3.1.1.
+/// The host-owned production-knowledge consumer of Generic (core V2) projects.
 enum CoreProductionKnowledge {
     static let packID = "core"
 
