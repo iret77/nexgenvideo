@@ -736,6 +736,15 @@ public enum ProductionRequirementResolverV1 {
         }
     }
 
+    private static func isValid(_ candidate: ProductionRouteCandidateV1) -> Bool {
+        do {
+            try validate(candidate)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private static func modalityDeficit(
         requirement: ProductionRequirementV1,
         candidate: ProductionRouteCandidateV1
