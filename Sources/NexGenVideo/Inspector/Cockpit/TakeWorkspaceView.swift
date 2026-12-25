@@ -194,18 +194,22 @@ struct TakeWorkspaceView: View {
                     let takes = try index.takeIDs.map { try PipelineRenderTakeStore.take(id: $0, dataRoot: root) }
                     let titles = TakeTilePresentation.titles(takes.map { .init($0) })
                     let selectedTakes = index.selected
+                    let manifest = phase == "final" && !productionV2 ? try? loadRenderManifest(dataRoot: root, phase: phase) : nil
                     return try takes.map { take -> Item in
                         let number = shots.firstIndex(of: take.shotID)
                         let indexed = phase == "final" && selectedTakes[take.shotID] == take.id
-                        let selected = indexed && (!productionV2
-                            || (try? PipelineProductionRenderWriter.requireSelected(shotID: take.shotID, dataRoot: root)) != nil)
+                        let review = try TakeReview.load(take: take, dataRoot: root)
+                        let accepted = review?.accepted == true
+                        let selected = indexed && (productionV2
+                            ? (try? PipelineProductionRenderWriter.requireSelected(shotID: take.shotID, dataRoot: root)) != nil
+                            : TakeTilePresentation.isInFilm(output: take.output.path, accepted: accepted, entry: manifest?.entries[take.shotID]))
                         var range: ReviewedTakeRange.Range?, rangeProblem: String?
                         if selected {
                             do { range = try TakeTilePresentation.selectedRange(of: take, dataRoot: root) }
                             catch { rangeProblem = String(localized: "The range selected for the film cannot be read. Review the take again and select its range.") }
                         }
-                        return Item(take: take, selected: selected, outdated: indexed && !selected,
-                            review: try TakeReview.load(take: take, dataRoot: root),
+                        return Item(take: take, selected: selected, outdated: indexed && !selected && (productionV2 || accepted),
+                            review: review,
                             title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 },
                             shotLabel: number.map { "Shot \($0 + 1)" } ?? (productionV2 ? "Previous plan shot" : take.shotID),
                             shotName: number.flatMap { projection?.shots[$0].primaryAction },
