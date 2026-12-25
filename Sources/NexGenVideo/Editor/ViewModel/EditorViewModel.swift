@@ -525,8 +525,11 @@ final class EditorViewModel {
 
     /// A production started after the last save is declared only by the Recovery copy, which its open verified.
     private func adoptRecoveredProductionStart() {
-        guard recoveredUnsavedWork, declaredPluginName == nil, declaredProductionContract == nil,
+        guard recoveredUnsavedWork, declaredProductionContract == nil,
               case .bound(let contract) = ProjectPluginSettings.productionContractResolution(projectURL: workingCopyHome) else { return }
+        activePluginName = nil
+        declaredPluginName = nil
+        declaredPluginBinding = nil
         declaredProductionContract = contract
     }
 
@@ -1571,7 +1574,7 @@ final class EditorViewModel {
             workflowHandoffPending = false
             return
         }
-        guard workflowHandoffPending else { return }
+        guard workflowHandoffPending, hasProductionPipeline else { return }
         let kickoff = reconciliation.agentPrompt
             ?? "The production pipeline is initialized. Continue from the next unapproved phase."
         if agentService.send(text: kickoff, mentions: [], hidden: true,
