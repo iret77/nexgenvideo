@@ -35,13 +35,30 @@ public enum CutHandles {
         return shot.durationS + h.pre + h.post
     }
 
-    /// The gross duration as a whole second the agent can actually ORDER. Video models take discrete
+    /// The gross duration as a whole second that can actually be ORDERED. Video models take discrete
     /// whole-second durations, and a beat-derived net is often fractional (e.g. 3.5s), so the raw gross
-    /// is frequently unorderable. Rounding it here — rather than asking the agent in prose to round —
-    /// keeps the contract deterministic; any slack from the round-up lands in the handle material, which
+    /// is frequently unorderable. Any slack from the round-up lands in the handle material, which
     /// is exactly what it is for. The timeline still trims to the net, so the extra never shows.
+    public static func orderableGrossDuration(net: Double, pre: Double, post: Double) -> Int {
+        max(1, Int((net + pre + post).rounded(.up)))
+    }
+
     public static func orderableGrossDuration(for shot: Shot, forceAll: Bool) -> Int {
-        max(1, Int(grossDuration(for: shot, forceAll: forceAll).rounded(.up)))
+        let h = handles(for: shot, forceAll: forceAll)
+        return orderableGrossDuration(net: shot.durationS, pre: h.pre, post: h.post)
+    }
+
+    /// The length to order for a shot handled on both sides, on a route that offers only `lengths`.
+    /// Takes the shortest offered length that holds both handles; without one, the handle after the shot is dropped
+    /// first, then the one before. `post` is everything after the visible part, so it can exceed one handle.
+    /// nil when no offered length covers the shot.
+    public static func order(net: Double, lengths: [Int]) -> (seconds: Int, pre: Double, post: Double)? {
+        let attempts: [(pre: Double, post: Double)] = [(handleSeconds, handleSeconds), (handleSeconds, 0), (0, 0)]
+        for (pre, post) in attempts {
+            let needed = orderableGrossDuration(net: net, pre: pre, post: post)
+            if let seconds = lengths.filter({ $0 >= needed }).min() { return (seconds, pre, Double(seconds) - pre - net) }
+        }
+        return nil
     }
 
     /// The deterministic temporal instruction handed to the video prompt for a handled shot, so the
@@ -50,18 +67,22 @@ public enum CutHandles {
     /// Phrased the way a director calls it — "hold … then … and hold".
     public static func temporalStructure(for shot: Shot, forceAll: Bool) -> String? {
         let h = handles(for: shot, forceAll: forceAll)
-        guard h.pre > 0 || h.post > 0 else { return nil }
+        return temporalStructure(pre: h.pre, post: h.post)
+    }
+
+    public static func temporalStructure(pre: Double, post: Double) -> String? {
+        guard pre > 0 || post > 0 else { return nil }
         func secs(_ v: Double) -> String {
             v == v.rounded() ? String(Int(v)) : String(format: "%.2g", v)
         }
         var parts: [String] = []
-        if h.pre > 0 {
-            parts.append("Open with \(secs(h.pre))s of near-stillness — only micro-motion (breath, "
+        if pre > 0 {
+            parts.append("Open with \(secs(pre))s of near-stillness — only micro-motion (breath, "
                 + "hair, ambient drift), the subject settled before the action")
         }
-        parts.append(h.pre > 0 || h.post > 0 ? "then the described action" : "the described action")
-        if h.post > 0 {
-            parts.append("and end holding the final pose for \(secs(h.post))s with only micro-motion")
+        parts.append("then the described action")
+        if post > 0 {
+            parts.append("and end holding the final pose for \(secs(post))s with only micro-motion")
         }
         return parts.joined(separator: ", ") + "."
     }

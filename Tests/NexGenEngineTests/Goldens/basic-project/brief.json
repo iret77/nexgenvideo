@@ -34,7 +34,6 @@
     "enable_chord_analysis": false,
     "stems_provider": "demucs",
     "final_resolution": "1080p",
-    "preview_mode": "skip",
     "cut_handles_mode": "with_overlap",
     "director_pattern": null,
     "allow_genre_cross_patterns": false,
