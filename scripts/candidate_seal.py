@@ -17,8 +17,7 @@ SEAL_LABELS = ('ubuntu-24.04',)
 SEALED_TESTS = 'sealed-release-tests/v1'
 BINDING = 'release-candidate-binding'
 TESTS_RESULT = 'release-tests-result'
-BASE_MEMBERS = {'manifest.json', 'release-workspace-producer.json'}
-PRODUCT_MEMBERS = BASE_MEMBERS | {'notarization-proof.json', 'release-image-check.json'}
+PRODUCT_MEMBERS = {'manifest.json', 'release-workspace-producer.json', 'notarization-proof.json', 'release-image-check.json'}
 TEST_STEP = 'Test the exact release configuration'
 LIMIT = 16 * 1024**2
 SHA = re.compile('[a-f0-9]{64}')
@@ -50,7 +49,7 @@ def release_run(run_id, source):
     return run, jobs['jobs']
 
 
-def acquire(run, job, name, allowed):
+def acquire(run, job, name, members):
     inventory = api(f"actions/runs/{run['id']}/artifacts?name={name}&per_page=100")
     require(inventory.get('total_count') == len(inventory.get('artifacts', [])) == 1,
             'Missing or ambiguous candidate artifact: ' + name)
@@ -64,7 +63,7 @@ def acquire(run, job, name, allowed):
         require(checksum(path) == item['digest'][7:], 'Candidate artifact changed: ' + name)
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
-            require(len(names) == len(archive.namelist()) and any(names == members for members in allowed),
+            require(len(names) == len(archive.namelist()) and names == members,
                     'Unexpected candidate artifact entries: ' + name)
             files = {member: json.loads(archive_bytes(archive, member, LIMIT)) for member in names}
     return files, {'artifactID': item['id'], 'sha256': item['digest'][7:], 'jobID': job['id']}
@@ -103,7 +102,7 @@ def seal(output):
     run_id, harness = int(environment['GITHUB_RUN_ID']), environment['GITHUB_SHA']
     run, jobs = release_run(run_id, harness)
     release = job_named(jobs, 'release', run_id, harness, ('macrunner',))
-    files, binding = acquire(run, release, BINDING, (BASE_MEMBERS, PRODUCT_MEMBERS))
+    files, binding = acquire(run, release, BINDING, PRODUCT_MEMBERS)
     manifest, producer = files['manifest.json'], files['release-workspace-producer.json']
     product = manifest.get('sourceSHA')
     app = producer.get('app', {})
@@ -118,31 +117,24 @@ def seal(output):
     record = {'schema': SCHEMA, 'harnessSourceSHA': harness, 'sourceSHA': product, 'runID': run_id, 'attempt': 1,
               'signedManifestSHA256': canonical(manifest), 'signedManifestRunID': manifest.get('runID'),
               'identity': manifest['identity'], 'appTreeSHA256': manifest.get('appTreeSHA256'),
-              'dmgSHA256': producer['dmgSHA256'], 'notaryMode': manifest.get('notaryMode', 'app-and-dmg'),
+              'dmgSHA256': producer['dmgSHA256'], 'notaryMode': manifest.get('notaryMode'),
               'releaseJobID': release['id'], 'binding': binding}
-    if evidence.get('schema') == SEALED_TESTS:
-        require(set(files) == PRODUCT_MEMBERS and product == harness and evidence.get('sourceSHA') == product
-                and type(evidence.get('runID')) is int and evidence['runID'] == manifest.get('runID'),
-                'Separately sealed candidate lacks its complete product evidence')
-        if environment.get('INTERNAL_TEST_RUN'):
-            from internal_release_tests import sealed_tests
-            require(evidence['runID'] == run_id, 'Original test proof requires a new signed product')
-            record['tests'] = sealed_tests(run, jobs, manifest['identity'])
-        else:
-            tests_run, tests_jobs = (run, jobs) if evidence['runID'] == run_id else release_run(evidence['runID'], product)
-            tester = job_named(tests_jobs, 'release-tests', tests_run['id'], product, ('macrunner',))
-            steps = {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}
-            require(steps.get(TEST_STEP) == 'success', 'Native Release tests did not pass')
-            result, origin = acquire(tests_run, tester, TESTS_RESULT, ({'suite.json'},))
-            record['tests'] = {'schema': 'fresh-release-tests/v1', 'suite': fresh_suite(result['suite.json'], product),
-                               'origin': dict(origin, runID=tests_run['id'])}
-        record['product'] = product_evidence(files, manifest, producer)
+    require(evidence.get('schema') == SEALED_TESTS and product == harness and evidence.get('sourceSHA') == product
+            and type(evidence.get('runID')) is int and evidence['runID'] == manifest.get('runID'),
+            'Separately sealed candidate lacks its complete product evidence')
+    if environment.get('INTERNAL_TEST_RUN'):
+        from internal_release_tests import sealed_tests
+        require(evidence['runID'] == run_id, 'Original test proof requires a new signed product')
+        record['tests'] = sealed_tests(run, jobs, manifest['identity'])
     else:
-        require(not environment.get('INTERNAL_TEST_RUN') and isinstance(evidence.get('schema'), str) and evidence['schema'] and 'notaryMode' not in manifest,
-                'Signed manifest carries no Release test evidence')
-        record['tests'] = {'schema': evidence['schema'], 'embedded': True}
-        if set(files) == PRODUCT_MEMBERS:
-            record['product'] = product_evidence(files, dict(manifest, notaryMode='app-and-dmg'), producer)
+        tests_run, tests_jobs = (run, jobs) if evidence['runID'] == run_id else release_run(evidence['runID'], product)
+        tester = job_named(tests_jobs, 'release-tests', tests_run['id'], product, ('macrunner',))
+        steps = {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}
+        require(steps.get(TEST_STEP) == 'success', 'Native Release tests did not pass')
+        result, origin = acquire(tests_run, tester, TESTS_RESULT, {'suite.json'})
+        record['tests'] = {'schema': 'fresh-release-tests/v1', 'suite': fresh_suite(result['suite.json'], product),
+                           'origin': dict(origin, runID=tests_run['id'])}
+    record['product'] = product_evidence(files, manifest, producer)
     verify_record(record, harness, run_id)
     output.mkdir(parents=True, exist_ok=False)
     (output / 'release-candidate-seal.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
@@ -160,12 +152,12 @@ def verify_record(record, harness, run_id):
             'Candidate seal is malformed or belongs to another run')
     import internal_release_tests
     if tests['schema'] == internal_release_tests.SCHEMA:
-        require(record['sourceSHA'] == harness and 'embedded' not in tests
+        require(record['sourceSHA'] == harness
                 and record['product']['notaryMode'] == record['notaryMode']
                 and SHA.fullmatch(tests['binding']['sha256']) and tests['binding']['artifactID'] > 0,
                 'Internal candidate lacks its verified product or test binding')
         internal_release_tests.verify_binding(tests, harness, run_id, record['identity'])
-    elif tests.get('embedded') is not True:
+    else:
         require(tests['schema'] == 'fresh-release-tests/v1' and 'product' in record
                 and fresh_suite(tests.get('suite'), record['sourceSHA']) is not None
                 and record['product'].get('notaryMode') == record['notaryMode'],

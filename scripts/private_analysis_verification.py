@@ -1,8 +1,6 @@
 """Verify private originals in CI; publish only a finite provenance receipt."""
 import argparse
-import datetime
 import hashlib
-import io
 import json
 import math
 import os
@@ -16,7 +14,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-from retained_app_test_products import api, archive_bytes, checksum, download, require, verify_artifact
+from retained_app_test_products import api, archive_bytes, checksum, download, verify_artifact
 
 REPOSITORY = 'iret77/nexgenvideo'
 REPORT_REPO = 'ghcr.io/iret77/nexgenvideo-analysis-reports'
@@ -510,26 +508,7 @@ def verify_dialog_selection(path, action, event, typed, selected):
 def verify_private_dialogs(root, identity, manifest):
     client = read_json(local(root, 'dialog-client.json'))
     artifact = api('actions/artifacts/' + str(client['artifactID']))
-    if client['source'] != identity['productSourceSHA']:
-        from file_dialog_products import QUALIFIED_CLIENT, QUALIFIED_JOB, project_tree
-        from retained_packaging import artifact_bytes
-        check(client == QUALIFIED_CLIENT and project_tree(identity['productSourceSHA']) == project_tree(client['source']) == client['tree'], 'ORIGIN')
-        run = api('actions/runs/' + str(client['run']))
-        job = api('actions/jobs/' + str(QUALIFIED_JOB))
-        check(run['repository']['full_name'] == REPOSITORY and run['workflow_id'] == 355242770
-              and run['path'] == '.github/workflows/diagnostic-acceptance.yml' and run['event'] == 'workflow_dispatch'
-              and run['actor']['login'] == 'iret77' and run['status'] == 'completed'
-              and run['id'] == job['run_id'] == client['run'] and run['head_sha'] == job['head_sha'] == client['source']
-              and run['run_attempt'] == job['run_attempt'] == 1 and job['id'] == QUALIFIED_JOB
-              and job['labels'] == ['macrunner'] and job['name'] == 'app-target-build' and job['status'] == 'completed'
-              and [s['conclusion'] for s in job['steps'] if s['name'] == 'Build file dialog XCTest'] == ['success'], 'ORIGIN')
-        verify_artifact(artifact, run, job, client['artifactID'], client['artifactDigest'][7:], 'file-dialog-ui')
-        with zipfile.ZipFile(io.BytesIO(artifact_bytes(artifact, 128 * 1024**2))) as archive:
-            check(sorted(archive.namelist()) == ['client.json', 'products.tar.gz']
-                  and archive.getinfo('client.json').file_size < 16384 and archive.getinfo('products.tar.gz').file_size <= 128 * 1024**2, 'ORIGIN')
-            receipt = json.loads(archive.read('client.json'))
-            check(receipt == {k: v for k, v in client.items() if k not in {'artifactID', 'artifactDigest'}}
-                  and hashlib.sha256(archive.read('products.tar.gz')).hexdigest() == client['sha256'], 'ORIGIN')
+    check(client['source'] == identity['productSourceSHA'], 'ORIGIN')
     check(artifact.get('id') == client['artifactID'] and artifact.get('name') == 'file-dialog-ui'
           and artifact.get('digest') == client['artifactDigest'] and DIGEST.fullmatch(client['artifactDigest'])
           and artifact.get('workflow_run', {}).get('id') == client['run']
@@ -698,9 +677,8 @@ def verify(output, work):
             if name != 'musicvideo-acceptance.tar.gz':check(local(root, name).read_bytes() == (work / 'report-oci' / name).read_bytes(), 'OCI')
         runtime = read_json(local(root, 'retained-runtime.json'))
         from retained_release_runtime import bind
-        from retained_packaging import environment_selectors
         _, bound = bind(identity['productRunID'], identity['productSourceSHA'], identity['runtimeArtifactID'],
-            identity['runtimeArtifactSHA256'], packaging=environment_selectors())
+            identity['runtimeArtifactSHA256'])
         runtime_binding(runtime, bound, identity)
         receipt['checks']['runtime_origin'] = True
         validate_report(root, fixture_root, manifest, identity)

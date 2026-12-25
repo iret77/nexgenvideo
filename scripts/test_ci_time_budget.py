@@ -98,8 +98,8 @@ class EvaluationTests(unittest.TestCase):
     def test_stage_selection_skips_the_guard_skipped_jobs_and_includes_reusable_children(self):
         jobs = [job("release", 0, 10, 100), job("bpy-source / closure", 0, 5, 400),
                 job("acceptance-pending", 0, 100, 1000), job("ci-time-budget", 0, 400, 3000),
-                dict(job("release-build", 0, 0, 0), conclusion="skipped", started_at=None)]
-        names = ["release", "bpy-source", "release-build", "ci-time-budget"]
+                dict(job("release-tests", 0, 0, 0), conclusion="skipped", started_at=None)]
+        names = ["release", "bpy-source", "release-tests", "ci-time-budget"]
         selected = budget.stage_jobs(jobs, names, {"ci-time-budget"})
         self.assertEqual([row["name"] for row in selected], ["release", "bpy-source / closure"])
         everything = budget.stage_jobs(jobs, [], {"ci-time-budget"})

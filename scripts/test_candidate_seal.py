@@ -28,25 +28,21 @@ def job(name, identifier, run_id=RUN, labels=('macrunner',), conclusion='success
 
 
 class Producer:
-    def __init__(self, *, tests_run=RUN, embedded=False):
+    def __init__(self, *, tests_run=RUN):
         self.artifacts, self.payloads, self.runs = {}, {}, {}
         manifest = {'sourceSHA': SOURCE, 'runID': tests_run, 'appTreeSHA256': 'e' * 64,
                     'identity': {'version': '1.8.0', 'build': '141', 'sourceSHA': SOURCE, 'catalogURL': 'https://x'},
-                    'nativeEvidence': ({'schema': 'fresh-release-tests/v1', 'suite': SUITE} if embedded else
-                                       {'schema': seal.SEALED_TESTS, 'sourceSHA': SOURCE, 'runID': tests_run})}
-        if not embedded:
-            manifest['notaryMode'] = 'dmg-only'
+                    'nativeEvidence': {'schema': seal.SEALED_TESTS, 'sourceSHA': SOURCE, 'runID': tests_run},
+                    'notaryMode': 'dmg-only'}
         proof = sample_proof(DMG)
         producer = {'schema': 'nexgenvideo/release-workspace-producer/1', 'sourceSHA': SOURCE, 'runID': str(RUN),
                     'runAttempt': '1', 'dmgSHA256': DMG, 'notarization': summary(proof),
                     'app': {'NGVSourceCommit': SOURCE, 'CFBundleVersion': '141', 'CFBundleShortVersionString': '1.8.0'}}
-        self.binding = {'manifest.json': manifest, 'release-workspace-producer.json': producer}
-        if not embedded:
-            self.binding.update({
-                'notarization-proof.json': proof,
-                'release-image-check.json': {'schema': 'nexgenvideo/release-image-check/1', 'passed': True,
-                                             'dmgSHA256': DMG, 'expected': {'build': '141', 'version': '1.8.0',
-                                                                            'sourceSHA': SOURCE, 'notaryMode': 'dmg-only'}}})
+        self.binding = {
+            'manifest.json': manifest, 'release-workspace-producer.json': producer, 'notarization-proof.json': proof,
+            'release-image-check.json': {'schema': 'nexgenvideo/release-image-check/1', 'passed': True,
+                                         'dmgSHA256': DMG, 'expected': {'build': '141', 'version': '1.8.0',
+                                                                        'sourceSHA': SOURCE, 'notaryMode': 'dmg-only'}}}
         self.jobs = {RUN: [job('release-gate', 1), job('release', 2), job('candidate-seal', 4, labels=('ubuntu-24.04',))]}
         tester = job('release-tests', 3, run_id=tests_run, steps=(seal.TEST_STEP,))
         self.jobs.setdefault(tests_run, []).append(tester)
@@ -115,18 +111,14 @@ class CandidateSealTests(unittest.TestCase):
             record = self.seal(Producer(tests_run=400), Path(directory))
             self.assertEqual(record['tests']['origin']['runID'], 400)
 
-    def test_embedded_legacy_tests_are_recorded_without_new_product_evidence(self):
-        with tempfile.TemporaryDirectory() as directory:
-            record = self.seal(Producer(embedded=True), Path(directory))
-            self.assertEqual(record['tests'], {'schema': 'fresh-release-tests/v1', 'embedded': True})
-            self.assertNotIn('product', record)
-
     def test_any_failed_or_foreign_part_voids_the_candidate(self):
         def failed_tests(producer): producer.jobs[RUN][-1]['steps'][0]['conclusion'] = 'failure'
         def cancelled_tests(producer): producer.jobs[RUN][-1]['conclusion'] = 'cancelled'
         def foreign_suite(producer): producer.suite['sourceSHA'] = 'b' * 40
         def filtered_suite(producer): producer.suite['filter'] = 'NexGenVideoTests.Only'
         def reused_suite(producer): producer.suite['phases'] = [{'reusedFrom': 1}]
+        def embedded_tests(producer): producer.binding['manifest.json']['nativeEvidence'] = {
+            'schema': 'fresh-release-tests/v1', 'suite': SUITE}
         def missing_image(producer): producer.binding.pop('release-image-check.json')
         def image_failed(producer): producer.binding['release-image-check.json']['passed'] = False
         def stray_offline(producer): producer.binding['offline-gatekeeper.json'] = {'passed': True}
@@ -135,7 +127,7 @@ class CandidateSealTests(unittest.TestCase):
         def mode_mismatch(producer): producer.binding['manifest.json']['notaryMode'] = 'app-and-dmg'
         def release_failed(producer): producer.jobs[RUN][1]['conclusion'] = 'failure'
         def foreign_label(producer): producer.jobs[RUN][-1]['labels'] = ['ubuntu-24.04']
-        for change in (failed_tests, cancelled_tests, foreign_suite, filtered_suite, reused_suite, missing_image,
+        for change in (failed_tests, cancelled_tests, foreign_suite, filtered_suite, reused_suite, embedded_tests, missing_image,
                        image_failed, stray_offline, image_build, other_dmg, mode_mismatch, release_failed, foreign_label):
             with self.subTest(change=change.__name__), tempfile.TemporaryDirectory() as directory:
                 producer = Producer()

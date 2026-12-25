@@ -19,8 +19,6 @@ import zipfile
 import yaml
 
 import release_checkpoint as checkpoint
-import release_native_proof as native
-from run_macos_tests import VerificationError
 from test_release_workflow import APP_VERSION, active_publication_steps, condition_enabled
 
 
@@ -31,56 +29,6 @@ UUID = "12345678-1234-1234-1234-123456789abc"
 
 
 class ReleaseRecoveryTests(unittest.TestCase):
-    def test_internal_image_binds_fresh_builder_and_mounted_evidence_from_the_same_attempt(self):
-        run = {'id': 12, 'run_attempt': 1, 'actor': {'login': 'iret77'},
-               'head_branch': 'iret77/rc-delivery-base-795', 'head_sha': SOURCE}
-        manifest = {'identity': {'build': '141', 'version': '1.8.0'}, 'nativeEvidence': {'schema': 'fresh-release-tests/v1'}}
-        app = {'NGVSourceCommit': SOURCE, 'CFBundleVersion': '141', 'CFBundleShortVersionString': '1.8.0',
-               'treeSHA256': 'a' * 64}
-        mounted = dict.fromkeys(('dmgSHA256', 'mountedAppTreeSHA256', 'mountedPackTreeSHA256', 'packTreeSHA256',
-                                 'archiveSHA256', 'runtimeInputSHA256', 'bpySourceReceiptSHA256'), 'a' * 64)
-        mounted.update(schema='nexgenvideo/release-workspace-producer/1', app=app, packOrigin='mounted-dmg',
-                       sourceSHA=SOURCE, runID='12', runAttempt='1')
-        for variant in ('valid', 'foreign-builder', 'wrong-attempt', 'reused-tests', 'missing-compiler-origin', 'different-pack', 'wrong-digest'):
-            builder_record, mounted_record = copy.deepcopy(manifest), dict(mounted)
-            if variant == 'reused-tests': builder_record['nativeEvidence']['schema'] = 'retained'
-            if variant == 'different-pack': mounted_record['mountedPackTreeSHA256'] = 'b' * 64
-            jobs, artifacts, data = [], [], {}
-            for number, (role, name, member, value) in enumerate((
-                    ('release-build', 'release-signed-input-' + SOURCE + '-proof', 'manifest.json', builder_record),
-                    ('release', 'release-workspace-producer', 'release-workspace-producer.json', mounted_record)), start=1):
-                job = dict(id=number, name=role, labels=['macrunner'], conclusion='success', status='completed',
-                           run_attempt=1, run_id=12, head_sha=SOURCE, started_at='2025-01-01T00:00:00Z',
-                           completed_at='2025-01-01T00:05:00Z')
-                if number == 1 and variant == 'missing-compiler-origin':
-                    job['steps'] = [{'name': 'Restore the original release test compiler products', 'conclusion': 'success'}]
-                if number == 1 and variant == 'foreign-builder': job['head_sha'] = 'b' * 40
-                if number == 2 and variant == 'wrong-attempt': job['run_attempt'] = 2
-                jobs.append(job)
-                archive = io.BytesIO()
-                with zipfile.ZipFile(archive, 'w') as bundle:
-                    bundle.writestr(member, json.dumps(value))
-                data[number] = archive.getvalue()
-                digest = hashlib.sha256(data[number]).hexdigest()
-                artifacts.append(dict(id=number, name=name, size_in_bytes=len(data[number]), expired=False,
-                    workflow_run={'id': 12, 'head_sha': SOURCE}, digest='sha256:' + digest,
-                    created_at='2025-01-01T00:01:00Z', updated_at='2025-01-01T00:02:00Z',
-                    expires_at='2099-01-01T00:00:00Z'))
-            if variant == 'wrong-digest': artifacts[1]['digest'] = 'sha256:' + 'f' * 64
-            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temp, \
-                    patch.dict(os.environ, RUNNER_TEMP=temp, GITHUB_SHA=SOURCE), \
-                    patch.object(checkpoint.subprocess, 'check_output', side_effect=[SOURCE, b'']), \
-                    patch.object(checkpoint, 'api', return_value={'total_count': 2, 'artifacts': artifacts}), \
-                    patch.object(checkpoint, 'download', side_effect=lambda item, path: path.write_bytes(data[item['id']])), \
-                    patch.object(checkpoint, 'verify_manifest'):
-                if variant == 'valid':
-                    result = checkpoint.internal_image_evidence(run, {'jobs': jobs}, SOURCE)
-                    self.assertEqual(result['dmgSHA256'], mounted['dmgSHA256'])
-                    self.assertEqual(result['evidenceArtifacts']['release-workspace-producer']['artifactID'], 2)
-                else:
-                    with self.assertRaises(ValueError):
-                        checkpoint.internal_image_evidence(run, {'jobs': jobs}, SOURCE)
-
     def native_checkpoint_fixture(self, root):
         scratch = root / 'scratch'
         binary = scratch / 'arm64-apple-macosx/release'
@@ -95,7 +43,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
                                              'CLD_EXITED', 'CLD_KILLED', 'CLD_DUMPED'), True)}
         (root / 'native-test-python.json').write_text(json.dumps(proof))
         environment = {'GITHUB_REPOSITORY': checkpoint.REPOSITORY, 'GITHUB_ACTIONS': 'true',
-                       'GITHUB_JOB': 'release-build', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_RUN_ID': '123',
+                       'GITHUB_JOB': 'release-tests', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_RUN_ID': '123',
                        'GITHUB_SHA': SOURCE, 'RUNNER_TEMP': str(root), 'GITHUB_ENV': str(root / 'environment')}
         def output(command, **kwargs):
             if command[:2] == ['xcrun', 'dwarfdump']: return 'UUID: ' + UUID
@@ -210,79 +158,6 @@ class ReleaseRecoveryTests(unittest.TestCase):
                             checkpoint.confirm_native_test_products(root, '7', 'd' * 64)
                     self.assertEqual(get.call_count, count)
 
-    def original(self):
-        run = {"id": native.RUN, "head_sha": native.SOURCE, "repository": {"full_name": checkpoint.REPOSITORY},
-               "path": ".github/workflows/release.yml", "actor": {"login": "iret77"},
-               "event": "workflow_dispatch", "run_attempt": 1, "status": "completed", "conclusion": "cancelled"}
-        names = ("Build the exact release test configuration", "Stage release test runtime inputs",
-                 "Test the exact release configuration", "Upload release test evidence",
-                 "Verify release build did not mutate tracked source", "Verify release tests did not mutate tracked source")
-        job = {"id": native.JOB, "run_id": native.RUN, "run_attempt": 1, "head_sha": native.SOURCE,
-               "name": "release", "labels": ["macrunner"], "status": "completed", "conclusion": "cancelled",
-               "started_at": "2026-11-02T10:00:00Z", "completed_at": "2026-11-02T12:00:00Z",
-               "steps": [{"name": name, "conclusion": "success"} for name in names] + [
-                   {"name": "Notarize app and build signed, notarized DMG", "conclusion": "cancelled"}]}
-        return run, {"total_count": 1, "jobs": [job]}
-
-    def suite(self, root):
-        files = {}
-        phases = []
-        for name, count, skips in (("xctest", 48, 0), ("engine-swift-testing", 896, 14),
-                                   ("app-swift-testing", 3663, 8)):
-            swift = name != "xctest"
-            if swift:
-                console = "◇ Test run started.\n" + f"✔ Test run with {count} tests in 1 suite passed after 1 second.\n"
-                module = "NexGenEngineTests" if name.startswith("engine") else "NexGenVideoTests"
-                records = [{"version": 0, "kind": "event", "payload": {"kind": "runStarted"}}]
-                for index in range(count + skips):
-                    identity = f"{module}/test{index}"
-                    records.append({"version": 0, "kind": "test", "payload": {"kind": "function", "id": identity,
-                                    "sourceLocation": {"fileID": module + "/Fixture.swift"}}})
-                    kinds = ("testStarted", "testEnded") if index < count else ("testSkipped",)
-                    for kind in kinds:
-                        records.append({"version": 0, "kind": "event", "payload": {"kind": kind, "testID": identity}})
-                records.append({"version": 0, "kind": "event", "payload": {"kind": "runEnded"}})
-                event_data = "".join(json.dumps(record) + "\n" for record in records).encode()
-                event_path = root / (name + ".jsonl")
-                event_path.write_bytes(event_data)
-                events = native.swift_events(event_path, module)
-                files[name + "/events.jsonl"] = event_data
-            else:
-                console = "Test Suite 'All tests' started at now.\n"
-                console += "".join(f"Test Case 'Fixture.test{index}' passed\n" for index in range(count))
-                console += "Test Suite 'All tests' passed at now.\n"
-                console += "Test Suite 'All tests' started at now.\nTest Suite 'All tests' passed at now.\n"
-            log = root / (name + ".log")
-            log.write_text(console)
-            phase = {"name": name, "status": "verified-execution", "exitCode": 0,
-                     "outputCapture": {"originalExitCode": 0, "eof": True}, "command": ["test-host"],
-                     "framework": native.assess_output(log, swift_testing_runs=int(swift), xctest_runs=0 if swift else 2)}
-            if swift:
-                phase["events"] = events
-            else:
-                phase["testCaseExecutions"] = count
-            files[name + "/console.log"] = console.encode()
-            phases.append(phase)
-        host = {"sourceSHA": native.SOURCE, "pid": 99, "recordingError": None, "error": None,
-                **dict.fromkeys(("mainThread", "applicationRunningAtStart", "started", "completed",
-                                 "abiSucceeded", "runReturnedAfterCompletion"), True)}
-        phases[2].update(pid=99, originalHostReceipt=host)
-        files["app-swift-testing/host-receipt.json"] = json.dumps(host).encode()
-        files["app-swift-testing/watchdog/owned.json"] = json.dumps({"processID": 99,
-            "operatingSystem": "Version 27.0 (Build 26A428)"}).encode()
-        suite = {"schema": 1, "sourceSHA": native.SOURCE, "configuration": "release", "scope": "all",
-                 "filter": "", "completed": True, "scratchPath": "/temporary/release-tests", "testExecutions": 4607,
-                 "phases": phases, "combinedFrameworks": {"passed": True}}
-        return suite, files
-
-    def suite_zip(self, root, suite, files):
-        path = root / "suite.zip"
-        with zipfile.ZipFile(path, "w") as archive:
-            archive.writestr("evidence/suite.json", json.dumps(suite))
-            for name, data in files.items():
-                archive.writestr("evidence/" + name, data)
-        return path
-
     def artifact(self, run, name, path, identity=123):
         return {"id": identity, "name": name, "digest": "sha256:" + checkpoint.checksum(path),
                 "size_in_bytes": path.stat().st_size, "expired": False,
@@ -290,7 +165,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 "created_at": "2026-11-02T11:00:00Z", "updated_at": "2026-11-02T11:00:01Z",
                 "expires_at": "2100-01-01T00:00:00Z"}
 
-    def signed(self, root, proof_log_bytes=0):
+    def signed(self, root):
         app = root / "original/NexGenVideo.app"
         (app / "Contents/MacOS").mkdir(parents=True)
         executable = app / "Contents/MacOS/NexGenVideo"
@@ -314,18 +189,21 @@ class ReleaseRecoveryTests(unittest.TestCase):
         manifest = {"schema": "release-signed-input/v1", "repository": checkpoint.REPOSITORY,
                     "sourceSHA": SOURCE, "runID": 123, "attempt": 1,
                     "identity": checkpoint.identity(payload), "appTreeSHA256": checkpoint.tree_digest(app),
-                    "nativeEvidence": {"schema": "fresh-release-tests/v1", "suite": {"sourceSHA": SOURCE,
-                        "completed": True, "scope": "all", "configuration": "release", "filter": ""}},
+                    "nativeEvidence": {"schema": checkpoint.SEALED_TESTS, "sourceSHA": SOURCE, "runID": 123},
+                    "notaryMode": "dmg-only",
                     "files": {name: {"bytes": (payload / name).stat().st_size,
                                      "sha256": checkpoint.checksum(payload / name)} for name in checkpoint.FILES}}
-        if proof_log_bytes:
-            manifest["nativeEvidence"]["suite"]["capturedOutput"] = "e" * proof_log_bytes
         checkpoint.write_signed_manifest(payload / "manifest.json", manifest)
         archive_path = root / "signed.zip"
         with zipfile.ZipFile(archive_path, "w") as archive:
             for name in (*checkpoint.FILES, "manifest.json"):
                 archive.write(payload / name, name)
         return manifest, archive_path
+
+    def signer(self, steps=checkpoint.SIGNING_STEPS):
+        return {"name": "release", "head_sha": SOURCE, "run_attempt": 1, "status": "completed", "conclusion": "failure",
+                "labels": ["macrunner"], "started_at": "2026-11-02T10:00:00Z", "completed_at": "2026-11-02T12:00:00Z",
+                "steps": [{"name": name, "conclusion": "success"} for name in steps]}
 
     def restore_fixture(self, root, manifest, archive):
         binding = root / "binding"
@@ -381,151 +259,26 @@ class ReleaseRecoveryTests(unittest.TestCase):
         sources = {state_item["id"]: state, dmg_item["id"]: payload}
         return responses, sources, job
 
-    def test_native_reuse_accepts_exact_completed_release_evidence(self):
-        run, jobs = self.original()
-        self.assertEqual(native.verify_original(run, jobs)["id"], native.JOB)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            suite, files = self.suite(root)
-            archive_path = self.suite_zip(root, suite, files)
-            with zipfile.ZipFile(archive_path) as archive:
-                proof = native.verify_suite(archive, root)
-            self.assertEqual((proof["executions"], proof["skips"]), (4607, 22))
-            self.assertEqual([p["executions"] for p in proof["backends"]], [48, 896, 3663])
-
-    def test_native_reuse_rejects_wrong_run_or_artifact(self):
-        run, jobs = self.original()
-        for field, value in (("id", 1), ("head_sha", SOURCE), ("run_attempt", 2),
-                             ("actor", {"login": "someone"}), ("conclusion", "success")):
-            with self.subTest(field=field):
-                changed = dict(run, **{field: value})
-                with self.assertRaises(ValueError):
-                    native.verify_original(changed, jobs)
-        for key, value in (("labels", ["macos-latest"]), ("head_sha", SOURCE), ("run_attempt", 2)):
-            changed = copy.deepcopy(jobs)
-            changed["jobs"][0][key] = value
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                native.verify_original(run, changed)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "payload"
-            path.write_bytes(b"original")
-            item = self.artifact(run, "release-test-evidence", path, native.ARTIFACT)
-            digest = checkpoint.checksum(path)
-            native.verify_artifact(item, run, jobs["jobs"][0], native.ARTIFACT, digest, item["name"])
-            for key, value in (("expired", True), ("digest", "sha256:" + "0" * 64), ("id", 3),
-                               ("workflow_run", {"id": 1, "head_sha": native.SOURCE})):
-                with self.subTest(key=key), self.assertRaises(ValueError):
-                    native.verify_artifact(dict(item, **{key: value}), run, jobs["jobs"][0],
-                                           native.ARTIFACT, digest, item["name"])
-
-    def test_native_reuse_rejects_failed_filtered_or_incomplete_suite(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            suite, files = self.suite(root)
-            mutations = []
-            for key, value in (("completed", False), ("filter", "only-one"), ("scope", "app-swift-testing"),
-                               ("configuration", "debug"), ("testExecutions", 4606)):
-                changed = copy.deepcopy(suite)
-                changed[key] = value
-                mutations.append((key, changed, files))
-            for backend in range(3):
-                for key, value in (("exitCode", 1), ("status", "reused")):
-                    changed = copy.deepcopy(suite)
-                    changed["phases"][backend][key] = value
-                    mutations.append((f"{backend}-{key}", changed, files))
-                changed = copy.deepcopy(suite)
-                changed["phases"][backend]["outputCapture"]["eof"] = False
-                mutations.append((f"{backend}-eof", changed, files))
-            changed_files = dict(files)
-            changed_files["app-swift-testing/events.jsonl"] = files["app-swift-testing/events.jsonl"].rsplit(b"\n", 2)[0] + b"\n"
-            mutations.append(("missing-native-completion", suite, changed_files))
-            for index, (name, changed, data) in enumerate(mutations):
-                target = root / str(index)
-                target.mkdir()
-                archive_path = self.suite_zip(target, changed, data)
-                with self.subTest(name=name), zipfile.ZipFile(archive_path) as archive, self.assertRaises((ValueError, VerificationError)):
-                    native.verify_suite(archive, target)
-
-    def test_native_reuse_rejects_changed_native_inputs(self):
-        text = WORKFLOW.read_text()
-        for path in ("Sources/NexGenVideo/App.swift", "Tests/NexGenVideoTests/Test.swift", "Package.resolved",
-                     "Package.swift", "plugins/musicvideo.json", "scripts/run_macos_tests.py", ".bpy-runtime.lock.json"):
-            def command(*args):
-                if args[1] == "rev-parse": return SOURCE
-                if args[1] == "diff": return path
-                if args[1] == "status": return ""
-                return text
-            with self.subTest(path=path), patch.object(native, "command", side_effect=command), \
-                    patch.object(native.subprocess, "run"), self.assertRaises(ValueError):
-                native.verify_sources(SOURCE)
-        def unchanged(*args):
-            return {"rev-parse": SOURCE, "diff": "scripts/notarize.sh", "status": "", "show": text}[args[1]]
-        with patch.object(native, "command", side_effect=unchanged), patch.object(native.subprocess, "run"):
-            self.assertEqual(native.verify_sources(SOURCE), ["scripts/notarize.sh"])
-
-    def test_native_reuse_requires_matching_environment(self):
-        expected = {"os": "Version 27.0 (Build 26A428)", "xcode": "Xcode 27.0\nBuild version 27A266a", "python": "3.13.17"}
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "original.zip").write_bytes(b"pinned-original")
-            digest = checkpoint.checksum(root / "original.zip")
-            checkpoint.write(root / "receipt.json", {"schema": "release-native-reuse/v1", "sourceSHA": SOURCE,
-                "artifactSHA256": digest, "proof": expected})
-            outputs = {("sw_vers", "-productVersion"): "27.0", ("sw_vers", "-buildVersion"): "26A428",
-                       ("xcodebuild", "-version"): expected["xcode"]}
-            with patch.dict(os.environ, GITHUB_SHA=SOURCE), patch.object(native, "DIGEST", digest), \
-                    patch.object(native.platform, "machine", return_value="arm64"), \
-                    patch.object(native.platform, "python_version", return_value=expected["python"]), \
-                    patch.object(native, "command", side_effect=lambda *args: outputs[args]):
-                native.environment(root)
-                for key in outputs:
-                    old = outputs[key]
-                    outputs[key] = "changed"
-                    with self.subTest(key=key), self.assertRaises(ValueError): native.environment(root)
-                    outputs[key] = old
-                with patch.object(native.platform, "python_version", return_value="3.14.0"), self.assertRaises(ValueError):
-                    native.environment(root)
-                with patch.object(native.platform, "machine", return_value="x86_64"), self.assertRaises(ValueError):
-                    native.environment(root)
-
-    def test_workflow_fixture_projection_rejects_changed_publication_guards(self):
-        text = WORKFLOW.read_text()
-        original = native.workflow_observations(text)
-        for name in ("Reject open release blockers", "Inspect or resume release publication"):
-            start = text.index("name: " + name + "\n")
-            end = text.index("\n      - ", start)
-            step = text[start:end]
-            changed = step.replace("inputs.artifact_only == false", "true")
-            self.assertNotEqual(native.workflow_observations(text[:start] + changed + text[end:]), original)
-        for word in ("gh label list", "gh label view", "--repo iret77/nexgenvideo", "scripts/publish_release_metadata.sh",
-                     "python3 scripts/update_appcast.py"):
-            changed = text.replace(word, "changed") if word in text else text + "\n# " + word + "\n"
-            self.assertNotEqual(native.workflow_observations(changed), original)
-
     def test_signed_input_roundtrips_exact_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            manifest, archive = self.signed(root, proof_log_bytes=9 * 1024**2)
+            manifest, archive = self.signed(root)
             manifest_path = root / "original/manifest.json"
-            self.assertGreater(manifest_path.stat().st_size, 8 * 1024**2)
-            self.assertLess(manifest_path.stat().st_size, 16 * 1024**2)
             proof = root / "proof.zip"
             with zipfile.ZipFile(proof, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
                 zipped.write(manifest_path, "manifest.json")
             producer = {"id": 123, "head_sha": SOURCE, "repository": {"full_name": checkpoint.REPOSITORY},
                         "path": ".github/workflows/release.yml", "event": "workflow_dispatch", "run_attempt": 1,
-                        "actor": {"login": "iret77"}, "status": "in_progress"}
+                        "actor": {"login": "iret77"}, "status": "completed"}
             prefix = "release-signed-input-" + SOURCE
             payload_item = self.artifact(producer, prefix, archive, 100)
             proof_item = self.artifact(producer, prefix + "-proof", proof, 101)
-            builder = {"name": "release-build", "head_sha": SOURCE, "conclusion": "success", "labels": ["macrunner"],
-                       "started_at": "2026-11-02T10:00:00Z", "completed_at": "2026-11-02T12:00:00Z"}
             responses = {"actions/runs/123": producer,
-                "actions/runs/123/attempts/1/jobs?per_page=100": {"total_count": 1, "jobs": [builder]},
+                "actions/runs/123/attempts/1/jobs?per_page=100": {"total_count": 1, "jobs": [self.signer()]},
                 "actions/runs/123/artifacts?per_page=100": {"total_count": 2, "artifacts": [payload_item, proof_item]},
                 "actions/artifacts/100": payload_item, "actions/artifacts/101": proof_item}
             binding = root / "binding"
-            with patch.dict(os.environ, GITHUB_SHA=SOURCE, GITHUB_REPOSITORY=checkpoint.REPOSITORY, GITHUB_RUN_ID="123"), \
+            with patch.dict(os.environ, GITHUB_SHA=SOURCE, GITHUB_REPOSITORY=checkpoint.REPOSITORY, GITHUB_RUN_ID="456"), \
                     patch.object(checkpoint, "api", side_effect=responses.__getitem__), \
                     patch.object(checkpoint, "download", side_effect=lambda item, destination: shutil.copyfile(proof, destination)):
                 checkpoint.prepare(123, binding)
@@ -562,61 +315,6 @@ class ReleaseRecoveryTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             checkpoint.signed_manifest_bytes(archive)
 
-    def test_complete_retained_core_survives_signed_checkpoint_restore_without_original_files(self):
-        import compiled_app_release as release
-        import compiled_core_reuse as core
-        import native_xctest_host as xhost
-        from test_compiled_core_reuse import retained_fixture
-        fixture, receipt, expected = retained_fixture(original='c' * 40, current=SOURCE)
-        receipt['runID'] = 123
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory); self.signed(root)
-            build = root / '.build'; build.mkdir()
-            shutil.copytree(root / 'original/NexGenVideo.app', build / 'NexGenVideo.app')
-            (build / 'bpy-source').mkdir()
-            shutil.copyfile(root / 'original/bpy-source-receipt.json', build / 'bpy-source/bpy-source-receipt.json')
-            evidence = root / 'native-evidence'; evidence.mkdir()
-            checkpoint.write(evidence / 'receipt.json', receipt)
-            checkpoint.write(evidence / 'assembled.json', {'sourceSHA': SOURCE, 'runID': 123,
-                'appTreeSHA256': checkpoint.tree_digest(build / 'NexGenVideo.app'), 'identity': checkpoint.identity(build)})
-            originals = evidence / 'retained-core'; originals.mkdir(); (originals / 'marker').write_bytes(b'old records')
-            originals.rename(root / 'parked-original-records')
-            def archive(label, argv, timeout):
-                name = 'NexGenVideo.zip' if label == 'archive-new-signed-app' else label.removeprefix('checkpoint-')
-                destination = argv[-1] if name.endswith('.zip') else argv[2]
-                shutil.copyfile(root / 'original' / name, destination)
-            environment = dict(GITHUB_REPOSITORY=checkpoint.REPOSITORY, GITHUB_SHA=SOURCE, GITHUB_RUN_ID='123',
-                GITHUB_RUN_ATTEMPT='1', REL_VERSION='1.8.0', GITHUB_ENV=str(root / 'env'),
-                PLUGIN_CATALOG_URL='https://example.test/catalog.json')
-            output = root / 'signed-retained'
-            with chdir(root), patch.dict(os.environ, environment), patch.object(release, 'native_guard'), \
-                    patch.object(release, 'CRITERIA', ROOT / release.CRITERIA), patch.object(core, 'origin', return_value=fixture), \
-                    patch.object(release, 'criteria', return_value=expected), \
-                    patch.object(release, 'source_objects', return_value=fixture['nativeSourceObjects']), \
-                    patch.object(xhost, 'inputs', return_value=fixture['hostInputs']), patch.object(xhost, 'verify_proof'), \
-                    patch.object(core, 'api', side_effect=AssertionError('Original network forbidden')), \
-                    patch.object(core, 'download', side_effect=AssertionError('Original downloads forbidden')), \
-                    patch.object(release.targets, 'logged', side_effect=lambda folder, label, argv, timeout: archive(label, argv, timeout)):
-                release.create_signed_input(evidence, output)
-                manifest = json.loads((output / 'manifest.json').read_text())
-                checkpoint.verify_manifest(manifest, SOURCE, 123)
-                signed_zip = root / 'retained-signed.zip'
-                with zipfile.ZipFile(signed_zip, 'w') as archive_file:
-                    for name in (*checkpoint.FILES, 'manifest.json'): archive_file.write(output / name, name)
-                binding = self.restore_fixture(root, manifest, signed_zip)
-                evidence.rename(root / 'parked-evidence'); build.rename(root / 'parked-build')
-                with patch.dict(os.environ, GITHUB_RUN_ID='456'), \
-                        patch.object(checkpoint, 'run', side_effect=self.fake_mac) as commands, \
-                        patch.object(checkpoint, 'download', side_effect=lambda item, target: shutil.copyfile(signed_zip, target)):
-                    checkpoint.restore(binding)
-                self.assertEqual(manifest['nativeEvidence']['retainedNative']['app']['hostReceipt']['sourceSHA'], 'c' * 40)
-                self.assertEqual(manifest['nativeEvidence']['counts']['freshApp'], 0)
-                self.assertIn('NGV_COMPILED_APP_RELEASE=true\n', (root / 'env').read_text())
-                self.assertFalse(any(call.args[0] in {'swift', 'xctest'} for call in commands.call_args_list))
-                broken = copy.deepcopy(manifest)
-                broken['nativeEvidence']['retainedNative']['app']['hostReceipt']['sourceSHA'] = SOURCE
-                with self.assertRaises(ValueError): checkpoint.verify_manifest(broken, SOURCE, 123)
-
     def test_signed_input_rejects_foreign_source_or_producer(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -639,8 +337,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
                     zipped.writestr("manifest.json", json.dumps(manifest))
                 payload_item = self.artifact(run, prefix, archive, 100)
                 proof_item = self.artifact(run, prefix + "-proof", proof, 101)
-                job = {"name": "release-build", "head_sha": SOURCE, "conclusion": "success", "labels": ["macrunner"],
-                       "started_at": "2026-11-02T10:00:00Z", "completed_at": "2026-11-02T12:00:00Z"}
+                job = self.signer()
                 responses = {"actions/runs/123": run, "actions/runs/123/attempts/1/jobs?per_page=100": {"total_count": 1, "jobs": [job]},
                     "actions/runs/123/artifacts?per_page=100": {"total_count": 2, "artifacts": [payload_item, proof_item]},
                     "actions/artifacts/100": payload_item, "actions/artifacts/101": proof_item}
@@ -650,11 +347,9 @@ class ReleaseRecoveryTests(unittest.TestCase):
                     recorded = json.loads((root / "prepared/binding.json").read_text())
                     self.assertEqual(recorded["artifact"], payload_item)
                     self.assertEqual(recorded["manifest"], manifest)
-                    job["conclusion"] = "failure"
-                    with self.assertRaises(ValueError): checkpoint.prepare(123, root / "failed-builder")
-                job["conclusion"] = "success"
-                packaging = dict(job, name="release")
-                responses["actions/runs/123/attempts/1/jobs?per_page=100"] = {"total_count": 2, "jobs": [job, packaging]}
+                    job["steps"][0]["conclusion"] = "failure"
+                    with self.assertRaises(ValueError): checkpoint.prepare(123, root / "failed-signing")
+                    job["steps"][0]["conclusion"] = "success"
                 state = root / "notary-state.zip"
                 context = {"schema": "release-notary-context/v1", "repository": checkpoint.REPOSITORY,
                            "sourceSHA": SOURCE, "runID": 123, "buildRunID": 123}
@@ -674,8 +369,6 @@ class ReleaseRecoveryTests(unittest.TestCase):
                         if with_journal:
                             with self.assertRaisesRegex(ValueError, "notary_progress_run_id"): checkpoint.prepare(123, target)
                             self.assertFalse((target / "binding.json").exists())
-                            with patch.dict(os.environ, GITHUB_RUN_ID="123"):
-                                checkpoint.prepare(123, root / "same-run")
                             saved = root / "saved-notary"
                             saved.mkdir()
                             shutil.copyfile(state, saved / "state.zip")
@@ -686,10 +379,10 @@ class ReleaseRecoveryTests(unittest.TestCase):
                         else:
                             checkpoint.prepare(123, target)
                             self.assertTrue((target / "binding.json").exists())
-                            packaging["steps"] = [{"name": "Submit App notarization exactly once", "conclusion": "cancelled"}]
+                            job["steps"].append({"name": "Submit App notarization exactly once", "conclusion": "cancelled"})
                             with self.assertRaisesRegex(ValueError, "outcome is unknown"):
                                 checkpoint.prepare(123, root / "unresolved-context-only")
-                            packaging.pop("steps")
+                            job["steps"].pop()
 
     def test_signed_input_rejects_modified_or_escaping_payload(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -732,17 +425,20 @@ class ReleaseRecoveryTests(unittest.TestCase):
     def test_resume_keeps_completed_build_and_tests(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())
         jobs = workflow["jobs"]
-        self.assertEqual(jobs["release"]["needs"], ["release-gate", "release-build"])
-        for name in ("release-build", "bpy-source"):
-            condition = jobs[name]["if"]
-            self.assertIn("inputs.signed_build_run_id == ''", condition)
-            self.assertIn("inputs.notary_progress_run_id == ''", condition)
-        steps = {step.get("name"): step for step in jobs["release-build"]["steps"]}
-        fresh = "inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''"
-        self.assertEqual(steps["Build the exact release test configuration"]["if"],
-                         fresh + " && inputs.compiler_checkpoint_run_id == ''")
-        for name in ("Stage release test runtime inputs", "Test the exact release configuration"):
-            self.assertEqual(steps[name]["if"], fresh)
+        self.assertEqual(jobs["release"]["needs"], "release-gate")
+        self.assertIn("needs.release-gate.outputs.pipeline == 'parallel'", jobs["release-tests"]["if"])
+        gate = {step.get("name"): step for step in jobs["release-gate"]["steps"]}["Select the candidate pipeline"]
+        for signed, notary, pipeline in (("", "", "parallel"), ("12", "", "legacy"), ("", "34", "legacy")):
+            with self.subTest(signed=signed, notary=notary), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                subprocess.run(["bash", "-euo", "pipefail", "-c", gate["run"]], check=True, stdin=subprocess.DEVNULL,
+                               timeout=10, env=dict(os.environ, SIGNED_BUILD_RUN=signed, NOTARY_PROGRESS_RUN=notary, NOTARIZE_APP_SEPARATELY="false",
+                                                    GITHUB_OUTPUT=str(output)))
+                self.assertEqual(output.read_text(), "pipeline=" + pipeline + "\n")
+        steps = {step.get("name"): step for step in jobs["release-tests"]["steps"]}
+        for name in ("Build the exact release test configuration", "Stage release test runtime inputs",
+                     "Test the exact release configuration"):
+            self.assertNotIn("if", steps[name])
         self.assertNotIn("notarize", "\n".join(step.get("run", "") for step in steps.values()).lower())
         packaging = "\n".join(step.get("run", "") for step in jobs["release"]["steps"])
         self.assertNotIn("swift build", packaging)
@@ -878,7 +574,6 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 checkpoint.notary_state_entry([final, dmg, app, dict(duplicate)], SOURCE)
 
     def test_missing_remote_submission_checkpoint_cannot_authorize_another_upload(self):
-        import retained_packaging
         for name in ("Submit App notarization exactly once", "Submit DMG notarization exactly once",
                      "Notarize and staple app", "Notarize and staple DMG",
                      "Notarize and staple downloadable format packs"):
@@ -886,8 +581,6 @@ class ReleaseRecoveryTests(unittest.TestCase):
             with self.subTest(name=name), patch.dict(os.environ, GITHUB_RUN_ID="999"):
                 with self.assertRaisesRegex(ValueError, "outcome is unknown"):
                     checkpoint.require_saved_notary({"id": 123, "head_sha": SOURCE}, [job], [], Path("unused"))
-                with self.assertRaisesRegex(ValueError, "outcome is unknown"):
-                    retained_packaging.original_journals({"id": 123}, SOURCE, {"jobs": [job]}, {"artifacts": []})
             for result in ("skipped", None):
                 job["steps"][0]["conclusion"] = result
                 checkpoint.require_notary_checkpoint([], SOURCE, job)
@@ -923,22 +616,20 @@ class ReleaseRecoveryTests(unittest.TestCase):
         inventory.pop()
         with self.assertRaisesRegex(ValueError, "intent is missing"): verify()
 
-    def sealed(self, manifest, run_id=123, mode="dmg-only"):
-        return dict(manifest, notaryMode=mode,
-                    nativeEvidence={"schema": checkpoint.SEALED_TESTS, "sourceSHA": SOURCE, "runID": run_id})
+    def embedded(self, manifest):
+        return dict(manifest, nativeEvidence={"schema": "fresh-release-tests/v1", "suite": {"sourceSHA": SOURCE}})
 
     def test_sealed_manifest_binds_its_own_run_and_notarization_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest, _ = self.signed(Path(directory))
             for mode in checkpoint.NOTARY_MODES:
-                checkpoint.verify_manifest(self.sealed(manifest, mode=mode), SOURCE, 123)
-            sealed = self.sealed(manifest)
-            broken = {"other-run": dict(sealed, nativeEvidence=dict(sealed["nativeEvidence"], runID=124)),
-                      "other-source": dict(sealed, nativeEvidence=dict(sealed["nativeEvidence"], sourceSHA="b" * 40)),
-                      "extra-evidence": dict(sealed, nativeEvidence=dict(sealed["nativeEvidence"], suite={})),
-                      "no-mode": {key: value for key, value in sealed.items() if key != "notaryMode"},
-                      "unknown-mode": dict(sealed, notaryMode="app-only"),
-                      "mode-on-embedded-tests": dict(manifest, notaryMode="dmg-only")}
+                checkpoint.verify_manifest(dict(manifest, notaryMode=mode), SOURCE, 123)
+            broken = {"other-run": dict(manifest, nativeEvidence=dict(manifest["nativeEvidence"], runID=124)),
+                      "other-source": dict(manifest, nativeEvidence=dict(manifest["nativeEvidence"], sourceSHA="b" * 40)),
+                      "extra-evidence": dict(manifest, nativeEvidence=dict(manifest["nativeEvidence"], suite={})),
+                      "no-mode": {key: value for key, value in manifest.items() if key != "notaryMode"},
+                      "unknown-mode": dict(manifest, notaryMode="app-only"),
+                      "embedded-tests": self.embedded(manifest)}
             for name, value in broken.items():
                 with self.subTest(name), self.assertRaises(ValueError):
                     checkpoint.verify_manifest(value, SOURCE, 123)
@@ -950,25 +641,19 @@ class ReleaseRecoveryTests(unittest.TestCase):
             run = {"id": 123, "head_sha": SOURCE, "repository": {"full_name": checkpoint.REPOSITORY},
                    "path": ".github/workflows/release.yml", "event": "workflow_dispatch", "run_attempt": 1,
                    "actor": {"login": "iret77"}, "status": "completed"}
-            def jobs(signer_steps, legacy="skipped"):
-                window = {"head_sha": SOURCE, "labels": ["macrunner"], "status": "completed", "run_attempt": 1,
-                          "started_at": "2026-11-02T10:00:00Z", "completed_at": "2026-11-02T12:00:00Z"}
-                return {"total_count": 3, "jobs": [dict(window, name="release-build", conclusion=legacy),
-                    dict(window, name="release-tests", conclusion="success"),
-                    dict(window, name="release", conclusion="failure",
-                         steps=[{"name": name, "conclusion": "success"} for name in signer_steps])]}
-            for name, value, signer_steps, legacy, accepted in (
-                    ("parallel", self.sealed(manifest), checkpoint.SIGNING_STEPS, "skipped", True),
-                    ("unrecorded", self.sealed(manifest), checkpoint.SIGNING_STEPS[:2], "skipped", False),
-                    ("embedded-from-signer", manifest, checkpoint.SIGNING_STEPS, "skipped", False),
-                    ("sealed-from-builder", self.sealed(manifest), (), "success", False)):
+            tests = {"name": "release-tests", "head_sha": SOURCE, "conclusion": "success", "labels": ["macrunner"]}
+            for name, value, jobs, accepted in (
+                    ("recorded", manifest, [tests, self.signer()], True),
+                    ("unrecorded", manifest, [tests, self.signer(checkpoint.SIGNING_STEPS[:2])], False),
+                    ("embedded-tests", self.embedded(manifest), [tests, self.signer()], False),
+                    ("no-signer", manifest, [tests], False)):
                 with self.subTest(name):
                     proof = root / (name + "-proof.zip")
                     with zipfile.ZipFile(proof, "w") as zipped:
                         zipped.writestr("manifest.json", json.dumps(value))
                     prefix = "release-signed-input-" + SOURCE
                     payload_item, proof_item = self.artifact(run, prefix, archive, 100), self.artifact(run, prefix + "-proof", proof, 101)
-                    responses = {"actions/runs/123": run, "actions/runs/123/attempts/1/jobs?per_page=100": jobs(signer_steps, legacy),
+                    responses = {"actions/runs/123": run, "actions/runs/123/attempts/1/jobs?per_page=100": {"total_count": len(jobs), "jobs": jobs},
                         "actions/runs/123/artifacts?per_page=100": {"total_count": 2, "artifacts": [payload_item, proof_item]},
                         "actions/artifacts/100": payload_item, "actions/artifacts/101": proof_item}
                     with patch.dict(os.environ, GITHUB_SHA=SOURCE, GITHUB_REPOSITORY=checkpoint.REPOSITORY, GITHUB_RUN_ID="456"), \
@@ -1003,7 +688,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
         environment = dict(GITHUB_REPOSITORY=checkpoint.REPOSITORY, GITHUB_SHA=SOURCE, GITHUB_RUN_ID="777",
             GITHUB_RUN_ATTEMPT="1", GITHUB_JOB="release", GITHUB_EVENT_PATH=str(event), REL_VERSION=APP_VERSION,
             BUILD_NUMBER="142", PLUGIN_CATALOG_URL="https://example.test/catalog.json", NGV_NOTARY_MODE="dmg-only",
-            RELEASE_TESTS_SEALED="true", GITHUB_ENV=str(root / "env"), NOTARY_STATE_DIR=str(root / "notary"))
+            GITHUB_ENV=str(root / "env"), NOTARY_STATE_DIR=str(root / "notary"))
         return app, event, tools, environment
 
     def test_parallel_signed_record_names_sealed_tests_and_is_adopted_in_place(self):
@@ -1033,10 +718,9 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 checkpoint.adopt(root / "signed")
 
     def test_sealed_tests_are_exclusive_to_a_fresh_parallel_release_job(self):
-        for name, change, inputs in (("legacy-input", {}, {"signed_build_run_id": "1"}),
-                                     ("other-job", {"GITHUB_JOB": "release-build"}, {}),
-                                     ("no-mode", {"NGV_NOTARY_MODE": ""}, {}),
-                                     ("native-proof", {"RELEASE_NATIVE_PROOF": "/proof.json"}, {})):
+        for name, change, inputs in (("continuation", {}, {"signed_build_run_id": "1"}),
+                                     ("other-job", {"GITHUB_JOB": "release-tests"}, {}),
+                                     ("no-mode", {"NGV_NOTARY_MODE": ""}, {})):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 app, event, tools, environment = self.parallel_build(root)
@@ -1068,7 +752,8 @@ class ReleaseRecoveryTests(unittest.TestCase):
         mounted.update(schema='nexgenvideo/release-workspace-producer/1', app=app, packOrigin='mounted-dmg',
                        sourceSHA=SOURCE, runID='12', runAttempt='1', notarization=summary(sample_proof('a' * 64)))
         variants = ('valid', 'seal-on-macrunner', 'embedded-tests', 'tests-from-other-run', 'other-dmg',
-                    'other-mode', 'no-diagnostic-tree', 'no-notarization', 'full-proof', 'other-manifest', 'failed-seal')
+                    'other-mode', 'no-diagnostic-tree', 'no-notarization', 'full-proof', 'other-manifest', 'failed-seal',
+                    'foreign-builder', 'wrong-attempt', 'different-pack', 'wrong-digest')
         for variant in variants:
             seal_record, mounted_record = copy.deepcopy(seal), copy.deepcopy(mounted)
             if variant == 'embedded-tests': seal_record['tests'] = {'schema': 'fresh-release-tests/v1', 'embedded': True}
@@ -1077,6 +762,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
             if variant == 'other-mode': mounted_record['notarization']['mode'] = 'app-and-dmg'
             if variant == 'no-diagnostic-tree': mounted_record.pop('diagnosticAppTreeSHA256')
             if variant == 'no-notarization': mounted_record.pop('notarization')
+            if variant == 'different-pack': mounted_record['mountedPackTreeSHA256'] = 'b' * 64
             if variant == 'full-proof': mounted_record['notarization'] = sample_proof('a' * 64)
             signed = dict(manifest, identity={'build': '140', 'version': '1.8.0'}) if variant == 'other-manifest' else manifest
             jobs, artifacts, data = [], [], {}
@@ -1098,7 +784,9 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 artifacts.append(dict(id=number, name=name, size_in_bytes=len(data[number]), expired=False,
                     workflow_run={'id': 12, 'head_sha': SOURCE}, digest='sha256:' + hashlib.sha256(data[number]).hexdigest(),
                     created_at='2025-01-01T00:01:00Z', updated_at='2025-01-01T00:02:00Z', expires_at='2099-01-01T00:00:00Z'))
-            jobs.append(dict(id=3, name='release-build', conclusion='skipped', labels=['macrunner']))
+            if variant == 'foreign-builder': jobs[1]['head_sha'] = 'b' * 40
+            if variant == 'wrong-attempt': jobs[1]['run_attempt'] = 2
+            if variant == 'wrong-digest': artifacts[1]['digest'] = 'sha256:' + 'f' * 64
             with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temp, \
                     patch.dict(os.environ, RUNNER_TEMP=temp, GITHUB_SHA=SOURCE), \
                     patch.object(checkpoint.subprocess, 'check_output', side_effect=[SOURCE, b'']), \
@@ -1123,13 +811,9 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 self.assertEqual(job["runs-on"], "macrunner")
             for key in ("env", "if", "runs-on", "timeout-minutes", "concurrency"):
                 self.assertNotRegex(json.dumps(job.get(key)), r"\$\{\{[^}]*\b(?:runner|env|steps|job)\.", key)
-        build = {step.get("name"): step for step in jobs["release-build"]["steps"]}
         package = {step.get("name"): step for step in jobs["release"]["steps"]}
-        self.assertEqual(build['Record signed build before notarization']['if'], "inputs.compiled_app_targets_json == ''")
-        self.assertEqual(build['Record compiled App signed input without invoking a build']['if'],
-            "inputs.compiled_app_targets_json != ''")
-        for name in ("Retain signed build input", "Retain signed build proof"):
-            self.assertNotIn("if", build[name])
+        for name in checkpoint.SIGNING_STEPS:
+            self.assertEqual(package[name]["if"], "env.NGV_PARALLEL_CANDIDATE == 'true'")
         names = [step.get("name") for step in jobs["release"]["steps"]]
         self.assertLess(names.index("Resolve version + mode"), names.index("Restore exact signed build"))
         self.assertIn('echo "NOTARY_STATE_DIR=$RUNNER_TEMP/release-notary-state" >> "$GITHUB_ENV"',

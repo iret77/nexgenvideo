@@ -1,4 +1,4 @@
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import hashlib
 import json
 import os
@@ -14,281 +14,22 @@ import zipfile
 import yaml
 
 from hang_diagnostic_acceptance import capture_helper_failure, verify_helper_recovery, verify_retained_key
-from verify_diagnostic_candidate import APP_DIAGNOSTIC_PATHS, BPY_DIAGNOSTIC_PATHS, CAPTURE_HARNESS_PATHS, CI_HARNESS_PATHS, HARNESS_PATHS, verify, verify_app_crash_archive, verify_app_diagnostic, verify_bpy_diagnostic, verify_ci
+from verify_diagnostic_candidate import CAPTURE_HARNESS_PATHS, HARNESS_PATHS, verify
 from verify_diagnostic_candidate import SIGNED_BPY_HARNESS_PATHS, SIGNED_JOURNEY_HARNESS_PATHS, verify_signed_bpy, verify_signed_journey
 from verify_diagnostic_candidate import SIGNED_DESKTOP_HARNESS_PATHS, SIGNED_WORKSPACE_HARNESS_PATHS, verify_signed_desktop, verify_signed_workspace
 
 
-class NativeAppTargetWorkflowTests(unittest.TestCase):
-    def test_failed_diagnostic_can_supply_only_its_bound_successful_dialog_client(self):
+class FileDialogClientProducerTests(unittest.TestCase):
+    def test_only_the_exact_successful_mac_build_can_supply_the_dialog_client(self):
         from file_dialog_products import client_producer_job
-        origin = dict(jobID=321, attempt=1)
-        job = dict(id=321, name='rc130-track-confirmation', status='completed', conclusion='failure', labels=['macrunner'],
+        job = dict(id=321, name='build', status='completed', conclusion='success', labels=['macrunner'],
                    head_sha='a' * 40, run_id=123, run_attempt=1,
                    steps=[dict(name='Build file dialog XCTest', conclusion='success')])
-        def select(row, binding=origin):
-            return client_producer_job([row], job['head_sha'], job['run_id'], 1, binding)
-        self.assertEqual(select(job), job)
-        with self.assertRaises(ValueError):
-            select(job, None)
-        for difference in [dict(id=322), dict(name='other'), dict(status='in_progress'), dict(run_attempt=2),
-                           dict(head_sha='b' * 40), dict(run_id=124), dict(labels=['other']),
-                           dict(steps=[dict(name='Build file dialog XCTest', conclusion='failure')])]:
+        self.assertEqual(client_producer_job([job], job['head_sha'], 123, 1), job)
+        for difference in [dict(conclusion='failure'), dict(run_attempt=2), dict(head_sha='b' * 40), dict(run_id=124),
+                           dict(labels=['other']), dict(steps=[dict(name='Build file dialog XCTest', conclusion='failure')])]:
             with self.subTest(difference=difference), self.assertRaises(ValueError):
-                select(job | difference)
-
-    def test_cross_source_dialog_reuse_requires_the_original_receipt_and_full_project_tree(self):
-        from file_dialog_products import QUALIFIED_CLIENT, bound_client_source
-        product = 'a' * 40
-        with patch('file_dialog_products.project_tree', return_value=QUALIFIED_CLIENT['tree']):
-            self.assertTrue(bound_client_source(QUALIFIED_CLIENT, product))
-            for key in ('artifactID', 'artifactDigest', 'source', 'run', 'products', 'sha256'):
-                with self.subTest(key=key):
-                    self.assertFalse(bound_client_source(QUALIFIED_CLIENT | {key: None}, product))
-        with patch('file_dialog_products.project_tree', return_value='f' * 40):
-            self.assertFalse(bound_client_source(QUALIFIED_CLIENT, product))
-
-    def test_release_file_dialog_transfer_records_original_client_and_release_separately(self):
-        from file_dialog_products import transfer_native_client
-        head = 'a' * 40
-        metadata = dict(artifactID=23, artifactSHA256='b' * 64, runID=17, sourceSHA=head)
-        client = dict(run=17, source=head, artifactID=27, artifactDigest='sha256:' + 'c' * 64)
-        with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
-            products = work / 'build/Build/Products'
-            event = work / 'event.json'
-            event.write_text(json.dumps({'inputs': {'compiled_app_targets_json': 'selectors'}}))
-            env = dict(GITHUB_JOB='release-build', GITHUB_SHA=head, GITHUB_RUN_ID='31',
-                       GITHUB_RUN_ATTEMPT='1', GITHUB_EVENT_PATH=str(event))
-            with patch.dict(os.environ, env), patch('compiled_app_release.selectors', return_value={'metadata': metadata}), \
-                    patch('file_dialog_products.restore_native_client', return_value=client) as restore:
-                with self.assertRaises(ValueError):
-                    transfer_native_client(work, products, 'd' * 40)
-                transfer_native_client(work, products, head)
-            restore.assert_called_once_with(work, products, head, metadata)
-            self.assertEqual(json.loads((work / 'transfer/native-client-origin.json').read_bytes()),
-                             dict(schema='nexgenvideo/native-file-dialog-transfer/1', releaseRun=31,
-                                  releaseAttempt=1, metadata=metadata, client=client))
-
-    @staticmethod
-    def steps():
-        workflow = Path(__file__).resolve().parent.parent / '.github/workflows/diagnostic-acceptance.yml'
-        return yaml.safe_load(workflow.read_text())['jobs']['app-target-build']['steps']
-
-    @staticmethod
-    def guard(expression, steps):
-        class Context(SimpleNamespace):
-            def __getattr__(self, name):
-                return ''
-
-        def context(value):
-            return Context(**{key: context(item) for key, item in value.items()}) if isinstance(value, dict) else value
-
-        expression = expression.strip()
-        if expression.startswith('${{'):
-            expression = expression[3:-2].strip()
-        return bool(eval(expression.replace('&&', ' and ').replace('||', ' or '),
-            {'__builtins__': {}}, {'always': lambda: True, 'steps': context(steps)}))
-
-    @staticmethod
-    def fallback_fixture(root, phase):
-        def record(raw):
-            return {'kind': 'file', 'sha256': hashlib.sha256(raw).hexdigest(), 'bytes': len(raw), 'mode': 0o644}
-
-        def write(relative, raw):
-            path = root / relative; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(raw)
-
-        retained = {}
-        for index, role in enumerate(('production', 'testable')):
-            raw = ('old-' + role).encode()
-            selected = {'runID': 101, 'sourceSHA': 'a' * 40, 'artifactID': 202 + index,
-                        'artifactSHA256': 'b' * 64, 'receiptSHA256': 'c' * 64}
-            retained[role] = {'receipt': {'state': {'compileComplete': True, 'linkComplete': True},
-                'files': {'Objects/Old.o': record(raw)}}, 'origin': {'selected': selected}}
-            write('app-build-plan-evidence/' + role + '/derived-data/Objects/Old.o', raw)
-            write('app-target-build/' + role + '/tmp/consumed-inputs/old-image', raw)
-        retained['testable']['receipt']['files']['SDK/changed.pcm'] = record(b'previous-cache')
-        write('app-build-plan-evidence/testable/derived-data/SDK/changed.pcm', b'new-cache')
-        write('app-build-plan-evidence/testable/derived-data/Objects/NewTests.o', b'new-tests')
-        write('app-build-plan-evidence/testable/driver.json', b'{"target":"tests"}')
-        write('app-build-plan-evidence/testable/derived-data/Products/Engine.dylib', b'old-engine')
-        write('app-target-build/' + phase + '/tmp/nested/raw.log', b'new-error-log')
-        write('app-target-build/' + phase + '-products.zip', b'exact-current-product-archive')
-        write('app-target-build/prepared.json', json.dumps({'resumedProducts': retained}).encode())
-        write('app-target-source-binding/bank-runtime-manifest.json', json.dumps({'files': {
-            'Engine.dylib': record(b'old-engine')}}).encode())
-        write('app-target-source-binding/binding.json', json.dumps({'retainedBank': {'runtimeArtifact': {
-            'id': 303, 'digest': 'sha256:' + 'd' * 64,
-            'workflow_run': {'id': 404, 'head_sha': 'e' * 40}}}}).encode())
-        link = root / 'app-target-build' / phase / 'tmp/native-link'
-        link.symlink_to('nested/raw.log')
-
-    def test_registered_target_builder_uses_exact_source_binding_and_preserves_each_new_product_before_the_next(self):
-        workflow = yaml.safe_load((Path(__file__).resolve().parent.parent / '.github/workflows/diagnostic-acceptance.yml').read_text())
-        source = workflow['jobs']['source']
-        job = workflow['jobs']['app-target-build']
-        self.assertEqual(job['runs-on'], 'macrunner')
-        self.assertEqual(job['needs'], 'source')
-        self.assertEqual(job['if'], "inputs.candidate_kind == 'native-app-targets'")
-        self.assertEqual(job['env']['TARGET_BINDING_ARTIFACT_ID'], '${{ needs.source.outputs.target-binding-id }}')
-        self.assertEqual(job['env']['TARGET_BINDING_DIGEST'], '${{ needs.source.outputs.target-binding-digest }}')
-        steps = job['steps']; indexes = {step['id']: index for index, step in enumerate(steps) if 'id' in step}
-        self.assertLess(indexes['tests_upload'], indexes['camera_focus'])
-        self.assertLess(indexes['track_client'], indexes['production'])
-        self.assertLess(indexes['production_upload'], indexes['track_intake'])
-        self.assertLess(indexes['track_intake'], indexes['testable'])
-        for phase, next_phase in [('production', 'track_intake'), ('testable', 'tests'), ('tests', 'camera_focus')]:
-            compiled, uploaded = indexes[phase], indexes[phase + '_upload']
-            self.assertLess(compiled, uploaded)
-            if next_phase: self.assertLess(uploaded, indexes[next_phase])
-            self.assertEqual(steps[uploaded]['with']['name'], 'app-target-' + phase + '-products')
-            self.assertIn('always()', steps[uploaded]['if'])
-            self.assertEqual(steps[uploaded]['with']['if-no-files-found'], 'error')
-        self.assertFalse(any(step.get('continue-on-error') for step in steps))
-        self.assertTrue(any(step.get('with', {}).get('name') == 'app-target-retention-fallback' for step in steps))
-        for artifact in ('app-target-retention-fallback', 'app-target-build-evidence'):
-            upload = next(step for step in steps if step.get('with', {}).get('name') == artifact)
-            self.assertIn('always()', upload['if'])
-            expected = 'steps.fallback_selection.outputs.paths' if artifact.endswith('fallback') else '${{ runner.temp }}/app-target-build/tests-driver-plan/'
-            self.assertIn(expected, upload['with']['path'])
-            self.assertTrue(upload['with']['include-hidden-files'])
-        self.assertEqual(source['outputs']['target-binding-id'], '${{ steps.target-binding-upload.outputs.artifact-id }}')
-        metadata = next(step for step in steps if step.get('with', {}).get('name') == 'app-target-build-evidence')
-        with tempfile.TemporaryDirectory() as directory:
-            roots = []
-            for pattern in metadata['with']['path'].splitlines():
-                path = pattern.strip().replace('${{ runner.temp }}', directory)
-                if not path or path.startswith('!'):
-                    continue
-                wildcard = min((path.index(char) for char in '*?[' if char in path), default=None)
-                if wildcard is not None:
-                    roots.append(path[:wildcard].rsplit('/', 1)[0])
-                else:
-                    roots.append(path.rstrip('/') if path.endswith('/') else str(PurePosixPath(path).parent))
-            ancestor = PurePosixPath(os.path.commonpath(roots))
-            target = PurePosixPath(directory) / 'app-target-build'
-            self.assertEqual(ancestor, target, 'binding.json and prepared.json must remain at the archive root')
-
-    def test_retained_selection_preserves_original_selectors_and_requires_complete_products(self):
-        selection = next(step['run'] for step in self.steps() if step.get('id') == 'retained_products')
-        script = selection.split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
-        original = {'runID': 101, 'sourceSHA': 'a' * 40, 'artifactID': 202,
-                    'artifactSHA256': 'b' * 64, 'receiptSHA256': 'c' * 64}
-        originals = {phase: dict(original, artifactID=202 + index)
-                     for index, phase in enumerate(('production', 'testable', 'tests'))}
-        records = [
-            ({'production': (True, True), 'testable': (True, True)},
-             {'production': 'true', 'testable': 'true', 'tests': 'false'}),
-            ({'production': (True, False), 'testable': (True, False), 'tests': (True, True)},
-             {'production': 'false', 'testable': 'false', 'tests': 'true'}),
-            ({},
-             {'production': 'false', 'testable': 'false', 'tests': 'false'}),
-        ]
-        for states, expected in records:
-            with self.subTest(states=states), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory); stage = root / 'app-target-build'; stage.mkdir()
-                resumed = {phase: {'receipt': {'state': {'compileComplete': flags[0], 'linkComplete': flags[1]}},
-                    'origin': {'selected': dict(originals[phase])}} for phase, flags in states.items()}
-                (stage / 'prepared.json').write_text(json.dumps({'resumedProducts': resumed}))
-                output = root / 'outputs'
-                with patch.dict(os.environ, {'RUNNER_TEMP': str(root), 'GITHUB_OUTPUT': str(output)}):
-                    exec(compile(script, 'workflow-retained-selection', 'exec'), {})
-                self.assertEqual(dict(line.split('=', 1) for line in output.read_text().splitlines()), expected)
-                receipt = json.loads((stage / 'upload-selection.json').read_bytes())
-                self.assertEqual(receipt['schema'], 'native-app-target-upload-selection/v1')
-                self.assertEqual(set(receipt['roles']), {'production', 'testable', 'tests'})
-                for phase, value in expected.items():
-                    self.assertIs(receipt['roles'][phase]['retained'], value == 'true')
-                    self.assertEqual(receipt['roles'][phase]['selector'], originals[phase] if value == 'true' else None)
-
-    def test_actual_upload_and_fallback_guards_preserve_every_required_product(self):
-        steps = self.steps()
-        uploads = {step['id']: step for step in steps if step.get('id', '').endswith('_upload')}
-        fallback = next(step for step in steps if step.get('with', {}).get('name') == 'app-target-retention-fallback')
-        selection = next(step for step in steps if step.get('id') == 'fallback_selection')
-        script = selection['run'].split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
-        cases = [
-            ('true', 'success', 'skipped', False, False),
-            ('true', 'failure', 'failure', True, True),
-            ('true', 'cancelled', 'skipped', True, True),
-            ('true', '', 'success', True, False),
-            ('false', 'success', 'success', True, False),
-            ('false', 'success', 'failure', True, True),
-            (None, 'success', 'skipped', True, True),
-            ('true', 'skipped', 'failure', False, False),
-        ]
-        for phase in ('production', 'testable', 'tests'):
-            upload = uploads[phase + '_upload']
-            self.assertEqual(upload['with']['compression-level'], 0)
-            for retained, outcome, uploaded, required, preserve in cases:
-                with self.subTest(phase=phase, retained=retained, outcome=outcome, uploaded=uploaded):
-                    context = {role: {'outcome': 'skipped'} for role in ('production', 'testable', 'tests')}
-                    context.update({role + '_upload': {'outcome': 'skipped'} for role in ('production', 'testable', 'tests')})
-                    context[phase] = {'outcome': outcome}
-                    context[phase + '_upload'] = {'outcome': uploaded}
-                    context['retained_products'] = {'outputs': {phase: retained} if retained is not None else {}}
-                    self.assertIs(self.guard(upload['if'], context), required)
-                    flags = {role.upper() + '_FALLBACK': str(self.guard(selection['env'][role.upper() + '_FALLBACK'], context)).lower()
-                             for role in ('production', 'testable', 'tests')}
-                    self.assertEqual(flags, {role.upper() + '_FALLBACK': str(role == phase and preserve).lower()
-                                            for role in ('production', 'testable', 'tests')})
-                    with tempfile.TemporaryDirectory() as directory:
-                        root = Path(directory); output = root / 'outputs'
-                        self.fallback_fixture(root, phase)
-                        with patch.dict(os.environ, dict(flags, RUNNER_TEMP=str(root), GITHUB_OUTPUT=str(output))):
-                            exec(compile(script, 'workflow-fallback-selection', 'exec'), {})
-                        receipt = json.loads((root / 'app-target-build/fallback-selection.json').read_bytes())
-                        self.assertEqual(receipt['roles'], [phase] if preserve else [])
-                        staging = root / 'app-target-fallback-stage'
-                        self.assertEqual(receipt['paths'], [str(staging)] if preserve else [])
-                        if preserve:
-                            index = json.loads((staging / 'fallback-index.json').read_bytes())
-                            self.assertEqual(index['schema'], 'native-app-target-differential-fallback/v1')
-                            self.assertEqual((root / 'app-target-build/fallback-index.json').read_bytes(),
-                                             (staging / 'fallback-index.json').read_bytes())
-                            for role in ('production', 'testable'):
-                                relative = 'app-build-plan-evidence/' + role + '/derived-data/Objects/Old.o'
-                                self.assertFalse((staging / relative).exists())
-                                reference = index['retainedReferences'][relative]['original']
-                                self.assertEqual(reference['selector']['artifactID'], 202 if role == 'production' else 203)
-                                self.assertEqual(reference['member'], role + '-products.zip!/outputs/Objects/Old.o')
-                            engine = 'app-build-plan-evidence/testable/derived-data/Products/Engine.dylib'
-                            self.assertFalse((staging / engine).exists())
-                            self.assertEqual(index['retainedReferences'][engine]['original']['artifactID'], 303)
-                            self.assertEqual((staging / 'app-build-plan-evidence/testable/derived-data/Objects/NewTests.o').read_bytes(), b'new-tests')
-                            self.assertEqual((staging / 'app-build-plan-evidence/testable/derived-data/SDK/changed.pcm').read_bytes(), b'new-cache')
-                            self.assertEqual((staging / 'app-target-build' / phase / 'tmp/nested/raw.log').read_bytes(), b'new-error-log')
-                            self.assertEqual((staging / 'app-target-build' / (phase + '-products.zip')).read_bytes(), b'exact-current-product-archive')
-                            self.assertEqual(index['symlinks']['app-target-build/' + phase + '/tmp/native-link']['target'], 'nested/raw.log')
-                        else:
-                            self.assertFalse(staging.exists())
-                        result = output.read_text().splitlines()[0].split('=', 1)[1]
-                        self.assertEqual(result, str(preserve).lower())
-                    context['artifact_probe'] = {'outcome': 'success'}
-                    context['fallback_selection'] = {'outputs': {'required': result}}
-                    self.assertIs(self.guard(fallback['if'], context), preserve)
-        self.assertTrue(self.guard(fallback['if'], {'artifact_probe': {'outcome': 'success'},
-            'fallback_selection': {'outputs': {}}}))
-
-    def test_artifact_service_failure_stops_before_native_work_without_repeating_failed_uploads(self):
-        steps = self.steps(); probe = next(step for step in steps if step.get('id') == 'artifact_probe')
-        probe_index = steps.index(probe)
-        setup = next(index for index, step in enumerate(steps) if step.get('uses') == './.github/actions/setup-xcode-27')
-        self.assertLess(probe_index, setup)
-        self.assertEqual(probe['timeout-minutes'], 3)
-        self.assertEqual(probe['with']['if-no-files-found'], 'error')
-        self.assertEqual(probe['with']['compression-level'], 0)
-        metadata = next(step for step in steps if step.get('with', {}).get('name') == 'app-target-build-evidence')
-        fallback_selection = next(step for step in steps if step.get('id') == 'fallback_selection')
-        fallback = next(step for step in steps if step.get('with', {}).get('name') == 'app-target-retention-fallback')
-        for phase in ('production', 'testable', 'tests'):
-            self.assertNotIn('if', next(step for step in steps if step.get('id') == phase))
-        for outcome in ('success', 'failure', 'cancelled', 'skipped'):
-            with self.subTest(probe=outcome):
-                context = {'artifact_probe': {'outcome': outcome}, 'fallback_selection': {'outputs': {'required': 'true'}}}
-                self.assertIs(self.guard(metadata['if'], context), outcome == 'success')
-                self.assertIs(self.guard(fallback_selection['if'], context), outcome == 'success')
-                self.assertIs(self.guard(fallback['if'], context), outcome == 'success')
+                client_producer_job([job | difference], job['head_sha'], 123, 1)
 
 
 class CaptureOriginalRetentionTests(unittest.TestCase):
@@ -536,47 +277,12 @@ class CaptureOriginalRetentionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "application or build inputs"):
             verify(run, jobs, artifact, 12, source, 34, digest, [*HARNESS_PATHS, "Sources/NexGenVideo/App/AppDelegate.swift"])
 
-    def test_retained_rc_capture_requires_exact_product_and_successful_owned_release(self):
-        from copy import deepcopy
-        import retained_packaging as packaging
-        source, producer, checksum = 'a' * 40, 'b' * 40, 'c' * 64
-        record = {'producerSourceSHA': producer}
-        run = {'id': 12, 'head_sha': producer, 'head_branch': 'iret77/rc-delivery-base',
-               'path': '.github/workflows/release.yml', 'event': 'workflow_dispatch', 'run_attempt': 1,
-               'status': 'completed', 'conclusion': 'failure', 'repository': {'full_name': packaging.REPOSITORY},
-               'actor': {'login': 'iret77'}}
-        job = {'name': 'release', 'run_id': 12, 'head_sha': producer, 'run_attempt': 1, 'labels': ['macrunner'],
-               'status': 'completed', 'conclusion': 'success', 'started_at': '2026-11-10T00:00:00Z',
-               'completed_at': '2026-11-10T00:10:00Z'}
-        artifact = {'id': 34, 'name': 'diagnostic-release-evidence', 'expired': False, 'digest': 'sha256:' + checksum,
-                    'workflow_run': {'id': 12, 'head_sha': producer}, 'created_at': '2026-11-10T00:05:00Z',
-                    'updated_at': '2026-11-10T00:05:01Z', 'expires_at': '2099-01-01T00:00:00Z'}
-        for variant in ('valid', 'foreign', 'failed-release', 'native-input', 'main'):
-            actual, release = deepcopy(run), deepcopy(job)
-            paths = ['scripts/retained_packaging.py']
-            if variant == 'foreign': actual['actor']['login'] = 'foreign'
-            if variant == 'failed-release': release['conclusion'] = 'failure'
-            if variant == 'native-input': paths += ['Sources/NexGenVideo/App/AppDelegate.swift']
-            if variant == 'main': actual['head_branch'] = 'main'
-            with self.subTest(variant=variant), patch.object(packaging, 'load_provenance', return_value={'record': record}), \
-                    patch.object(packaging, 'component_consumer_repair_paths', return_value={'scripts/retained_packaging.py'}):
-                args = (actual, {'total_count': 1, 'jobs': [release]}, artifact, 12, source, 34, checksum, paths)
-                if variant == 'valid': verify(*args, packaging={'exact': 'selectors'})
-                else:
-                    with self.assertRaises(ValueError): verify(*args, packaging={'exact': 'selectors'})
-
-    def test_retained_capture_rebinds_current_product_before_execution_and_keeps_all_release_cases(self):
+    def test_registered_capture_keeps_all_release_cases(self):
         root = Path(__file__).resolve().parents[1]
         workflow = yaml.safe_load((root / '.github/workflows/diagnostic-acceptance.yml').read_text())
         steps = workflow['jobs']['acceptance']['steps']
         checkout = next(step for step in steps if step.get('uses', '').startswith('actions/checkout@'))
         self.assertEqual(checkout['with']['fetch-depth'], 0)
-        positions = {step.get('name'): index for index, step in enumerate(steps)}
-        bind = next(step for step in steps if step.get('name') == 'Rebind retained packaging before diagnostic app execution')
-        self.assertLess(positions[bind['name']], positions['Retrieve the exact signed candidate'])
-        self.assertIn('consumer_harness(bound', bind['run'])
-        self.assertIn('packaging=selected', bind['run'])
-        self.assertEqual(bind['if'], "inputs.packaging_producer_source_sha != ''")
         recovery = next(step for step in steps if step.get('name') == 'Verify generation batch pricing recovery')
         self.assertIn('NGV_SELFTEST_GENERATION_BATCH_RECOVERY=1', recovery['run'])
         self.assertIn("grep -qx 'SELFTEST_GENERATION_BATCH_RECOVERY_OK'", recovery['run'])
@@ -585,7 +291,6 @@ class CaptureOriginalRetentionTests(unittest.TestCase):
         self.assertIn('--product-source "$CANDIDATE_SOURCE"', termination['run'])
         upload = next(step for step in steps if step.get('with', {}).get('name') == 'diagnostic-runtime-acceptance')
         self.assertIn('evidence/termination/', upload['with']['path'].splitlines())
-        self.assertIn('evidence/packaging-provenance/', upload['with']['path'].splitlines())
 
     def test_both_registered_capture_callers_retain_all_logs_and_original_recordings(self):
         root = Path(__file__).resolve().parents[1]
@@ -737,7 +442,7 @@ class DiagnosticLocalMusicvideoRouteTests(unittest.TestCase):
         self.assertEqual(job['uses'], './.github/workflows/external-gui-acceptance.yml')
         self.assertEqual(job['with']['scenario'], "${{ inputs.journey_scenario || 'journey' }}")
         self.assertEqual(job['with']['expected_catalog_sha256'], '${{ inputs.expected_catalog_sha256 }}')
-        self.assertEqual(job['with']['expected_pack_sha256'], "${{ inputs.journey_scenario == 'normal-fresh-local-musicvideo' && (needs.source.outputs.mounted-pack-sha256 || '37fcee05d1ac334b20eb392c61cc3b7a94af165dc3b967c61602bc79d6dc4388') || '' }}")
+        self.assertEqual(job['with']['expected_pack_sha256'], "${{ inputs.journey_scenario == 'normal-fresh-local-musicvideo' && needs.source.outputs.mounted-pack-sha256 || '' }}")
         for field in ('test_bundle_run_id', 'test_bundle_artifact_id', 'test_bundle_artifact_sha256', 'verified_pr_run_id'):
             self.assertEqual(job['with'][field], '${{ inputs.' + field + ' }}')
         proof = next(row for row in self.steps if row.get('name') == 'Reuse complete current merged PR source proof')
@@ -756,145 +461,6 @@ class DiagnosticLocalMusicvideoRouteTests(unittest.TestCase):
                 with self.subTest(kind=kind), self.assertRaises(ValueError): self.guard(KIND=kind)
         for scenario in ('journey', '', 'transport', 'unknown'):
             with self.subTest(scenario=scenario), self.assertRaises(ValueError): self.guard(JOURNEY_SCENARIO=scenario)
-
-
-class AppCrashCandidateTests(unittest.TestCase):
-    def setUp(self):
-        self.source = "a" * 40
-        self.digest = "b" * 64
-        self.run = dict(id=12, head_sha=self.source, path=".github/workflows/ci-batch.yml",
-                        event="workflow_dispatch", status="completed", conclusion="failure", run_attempt=1,
-                        repository=dict(full_name="iret77/nexgenvideo"))
-        prefix = "Compile, unit tests, app and native bpy acceptance / "
-        self.jobs = dict(jobs=[dict(name=prefix + name, status="completed", conclusion="success",
-                                   run_id=12, run_attempt=1, head_sha=self.source)
-                              for name in ("Light Checks", "Agent UI Evidence", "bpy-source / source")])
-        self.jobs["jobs"].append(dict(name=prefix + "Build & Test", status="completed", conclusion="failure",
-                                     run_id=12, run_attempt=1, head_sha=self.source,
-                                     started_at="2026-10-24T00:17:15Z", completed_at="2026-10-24T00:26:52Z",
-                                     steps=[dict(name=name, status="completed", conclusion=result) for name, result in (
-                                         ("Build", "success"), ("Verify build did not mutate tracked source", "success"),
-                                         ("Stage test runtime inputs", "success"), ("Test", "failure"),
-                                         ("Upload render review test diagnosis", "success"), ("Upload .app artifact", "skipped"))]))
-        self.jobs["total_count"] = len(self.jobs["jobs"])
-        self.artifact = dict(id=34, name="render-review-test-diagnostic-12", expired=False,
-                             digest="sha256:" + self.digest, workflow_run=dict(id=12, head_sha=self.source),
-                             created_at="2026-10-24T00:26:45Z", updated_at="2026-10-24T00:26:46Z",
-                             expires_at="2099-01-01T00:00:00Z")
-
-    def check(self, paths=APP_DIAGNOSTIC_PATHS):
-        verify_app_diagnostic(self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest, paths)
-
-    def test_accepts_exact_failed_test_producer_with_successful_build(self):
-        self.check()
-
-    def test_rejects_foreign_or_nonfailed_producer(self):
-        for key, bad in (("head_sha", "c" * 40), ("id", 13), ("conclusion", "success"),
-                         ("status", "in_progress"), ("event", "push"), ("run_attempt", 0),
-                         ("path", ".github/workflows/ci.yml"), ("repository", dict(full_name="other/repo"))):
-            old = self.run[key]
-            self.run[key] = bad
-            with self.subTest(field=key), self.assertRaises(ValueError):
-                self.check()
-            self.run[key] = old
-
-    def test_every_prerequisite_must_belong_to_this_source_and_attempt(self):
-        for job in self.jobs["jobs"]:
-            for key, bad in (("run_attempt", 2), ("head_sha", "c" * 40), ("run_id", 13), ("status", "in_progress")):
-                old = job[key]
-                job[key] = bad
-                with self.subTest(job=job["name"], field=key), self.assertRaises(ValueError):
-                    self.check()
-                job[key] = old
-
-    def test_missing_duplicate_or_failed_prerequisites_cannot_be_hidden(self):
-        from copy import deepcopy
-        original = deepcopy(self.jobs)
-        for change in ("missing", "duplicate", "truncated", "failed"):
-            self.jobs = deepcopy(original)
-            if change == "missing": self.jobs["jobs"].pop(0)
-            elif change == "duplicate": self.jobs["jobs"].append(self.jobs["jobs"][0])
-            elif change == "failed": self.jobs["jobs"][0]["conclusion"] = "failure"
-            if change != "truncated": self.jobs["total_count"] = len(self.jobs["jobs"])
-            else: self.jobs["total_count"] += 1
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                self.check()
-
-    def test_a_failed_build_or_additional_failure_cannot_be_reclassified(self):
-        steps = self.jobs["jobs"][-1]["steps"]
-        for step in steps:
-            old = step["conclusion"]
-            step["conclusion"] = "success" if old != "success" else "failure"
-            with self.subTest(step=step["name"]), self.assertRaises(ValueError):
-                self.check()
-            step["conclusion"] = old
-        steps.append(dict(name="another failure", status="completed", conclusion="failure"))
-        with self.assertRaises(ValueError):
-            self.check()
-
-    def test_artifact_cannot_come_from_another_attempt_or_be_substituted(self):
-        for key, bad in (("created_at", "2026-10-24T00:00:00Z"), ("updated_at", "2026-10-24T00:27:00Z"),
-                         ("expires_at", "2020-01-01T00:00:00Z"), ("digest", "sha256:" + "c" * 64),
-                         ("expired", True), ("id", 35), ("name", "NexGenVideo-app"),
-                         ("workflow_run", dict(id=13, head_sha=self.source))):
-            old = self.artifact[key]
-            self.artifact[key] = bad
-            with self.subTest(field=key), self.assertRaises(ValueError):
-                self.check()
-            self.artifact[key] = old
-
-    def test_original_product_tests_and_capture_code_must_remain_identical(self):
-        for path in ("Tests/NexGenVideoTests/Rendering/GlowKernelTests.swift", "Metal/Glow.metal", "Package.swift",
-                     "Sources/NexGenVideo/Compositing/Kernels/GlowKernel.swift", "Tests/AppKitTestHost/AppKitTestHost.swift",
-                     "scripts/stage_test_runtime.sh", ".github/workflows/ci.yml"):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                self.check([*APP_DIAGNOSTIC_PATHS, path])
-
-    def test_original_archive_must_prove_successful_prior_phases_and_owned_signal(self):
-        from copy import deepcopy
-        import hashlib
-        base = {
-            "run.json": dict(runID="12", sourceSHA=self.source, testExitCode=139, effectiveExitCode=139),
-            "hosted-suite/suite.json": dict(sourceSHA=self.source, completed=False, scope="all", filter="", phases=[
-                dict(name=name, exitCode=0, status="verified-execution", framework=dict(passed=True))
-                for name in ("xctest", "engine-swift-testing")] + [
-                    dict(name="app-swift-testing", exitCode=-11, status="failed", pid=123)]),
-            "hosted-suite/app-swift-testing/post-mortem/receipt.json": dict(
-                status="bound-report-captured", originalExitCode=-11, ownedChild=dict(pid=123),
-                reports=[dict(file="owned-host-0.ips")]),
-        }
-        changes = ("valid", "wrong-digest", "wrong-run", "wrong-source", "hidden-exit", "filtered", "engine-failed",
-                   "missing-phase", "completed", "wrong-signal", "foreign-pid", "unbound-report", "duplicate")
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "original.zip"
-            for change in changes:
-                records = deepcopy(base)
-                original = records["run.json"]
-                suite = records["hosted-suite/suite.json"]
-                receipt = records["hosted-suite/app-swift-testing/post-mortem/receipt.json"]
-                if change == "wrong-run": original["runID"] = "13"
-                elif change == "wrong-source": suite["sourceSHA"] = "c" * 40
-                elif change == "hidden-exit": original["effectiveExitCode"] = 0
-                elif change == "filtered": suite["filter"] = "GlowKernelTests"
-                elif change == "engine-failed": suite["phases"][1]["framework"]["passed"] = False
-                elif change == "missing-phase": suite["phases"].pop(0)
-                elif change == "completed": suite["completed"] = True
-                elif change == "wrong-signal": suite["phases"][-1]["exitCode"] = -6
-                elif change == "foreign-pid": receipt["ownedChild"]["pid"] = 999
-                elif change == "unbound-report": receipt["reports"] = []
-                with zipfile.ZipFile(path, "w") as archive:
-                    for name, value in records.items(): archive.writestr(name, json.dumps(value))
-                    if change == "duplicate":
-                        import warnings
-                        with warnings.catch_warnings():
-                            warnings.simplefilter("ignore", UserWarning)
-                            archive.writestr("run.json", json.dumps(original))
-                digest = hashlib.sha256(path.read_bytes()).hexdigest() if change != "wrong-digest" else "0" * 64
-                with self.subTest(change=change):
-                    if change == "valid": verify_app_crash_archive(path, 12, self.source, digest)
-                    else:
-                        with self.assertRaises(ValueError):
-                            verify_app_crash_archive(path, 12, self.source, digest)
 
 
 class CandidateProvenanceTests(unittest.TestCase):
@@ -1082,271 +648,6 @@ class SignedBpyCandidateTests(unittest.TestCase):
                         'spctl -a -vvv -t exec "$APP"', 'codesign --verify --strict --verbose=2 "$APP"'):
             self.assertIn(command, relocate)
 
-    def test_signed_retry_is_source_gated_and_runs_distribution_acceptance(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/diagnostic-acceptance.yml").read_text()
-        job = workflow.split("  signed-bpy:\n", 1)[1].split("\n  ci-bpy-resource-diagnostic:", 1)[0]
-        for binding in ('needs: source', "if: inputs.candidate_kind == 'signed-bpy'",
-                        'uses: ./.github/workflows/bpy-runtime-acceptance.yml',
-                        'artifact: diagnostic-release-evidence', 'app_zip: diagnostic-app.zip', 'distribution: true',
-                        'runtime_run_id: ${{ inputs.run_id }}', 'expected_source_sha: ${{ inputs.source_sha }}',
-                        'app_artifact_id: ${{ inputs.artifact_id }}', 'app_artifact_sha256: ${{ inputs.artifact_sha256 }}'):
-            self.assertIn(binding, job)
-        self.assertNotIn('continue-on-error', job)
-        self.assertNotIn('bundle.sh', job)
-
-    def test_signed_journey_requires_its_own_immutable_release_dmg_artifact(self):
-        self.artifact['name'] = 'release-user-journey-input'
-        arguments = [self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest]
-        verify_signed_journey(*arguments, SIGNED_JOURNEY_HARNESS_PATHS)
-        for name in ('diagnostic-release-evidence', 'workspace-ui-app'):
-            self.artifact['name'] = name
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                verify_signed_journey(*arguments, SIGNED_JOURNEY_HARNESS_PATHS)
-        self.artifact['name'] = 'release-user-journey-input'
-        for path in ('Sources/NexGenVideo/App/NexGenVideoApp.swift', 'Package.resolved', 'scripts/bundle.sh'):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                verify_signed_journey(*arguments, [*SIGNED_JOURNEY_HARNESS_PATHS, path])
-
-    def test_internal_image_accepts_only_its_scope_harness_without_cohort_widening(self):
-        import app_cohort_v2
-        import release_checkpoint
-        self.artifact['name'] = 'release-user-journey-input'
-        self.jobs = dict(total_count=2, jobs=[*self.jobs['jobs'], dict(name='acceptance-pending', conclusion='failure')])
-        arguments = [self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest]
-        mounted = dict(sourceSHA=self.source, dmgSHA256='d' * 64)
-        tooling = ['scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift', 'scripts/release_checkpoint.py']
-        for paths, packaging, accepted in (([], None, True), (tooling, None, True),
-                                           (tooling + ['Sources/NexGenVideo/App/NexGenVideoApp.swift'], None, False),
-                                           (['Package.resolved'], None, False), (['scripts/app_cohort_v2.py'], None, False),
-                                           ([], dict(producerSourceSHA=self.source), False)):
-            with self.subTest(paths=paths, packaging=packaging), \
-                    patch.object(release_checkpoint, 'internal_image_evidence', return_value=mounted) as evidence, \
-                    patch.object(app_cohort_v2, 'has_manifest', return_value=True), \
-                    patch.object(app_cohort_v2, 'consumer_paths', return_value={'scripts/app_cohort_v2.py'}) as cohort:
-                options = {} if packaging is None else {'packaging': packaging}
-                if accepted:
-                    self.assertEqual(verify_signed_journey(*arguments, paths, **options), mounted)
-                    evidence.assert_called_once_with(self.run, self.jobs, self.source,
-                                                     harness_paths=SIGNED_JOURNEY_HARNESS_PATHS)
-                else:
-                    with self.assertRaises(ValueError):
-                        verify_signed_journey(*arguments, paths, **options)
-                    evidence.assert_not_called()
-                cohort.assert_not_called()
-
-    def test_internal_image_checkout_gate_binds_a_clean_descendant_harness(self):
-        import release_checkpoint as checkpoint
-        source, harness = 'a' * 40, 'c' * 40
-        run = dict(id=12, run_attempt=1, actor=dict(login='iret77'), head_branch='iret77/rc-delivery-base-795',
-                   head_sha=source)
-        tooling = ['scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift', 'scripts/release_checkpoint.py']
-        for variant, head, environment, scope, changed, error in (
-                ('exact', source, source, None, [], RuntimeError),
-                ('exact-scoped', source, source, SIGNED_JOURNEY_HARNESS_PATHS, [], RuntimeError),
-                ('descendant', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling, RuntimeError),
-                ('unscoped-descendant', harness, harness, None, tooling, ValueError),
-                ('product', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling + ['Package.resolved'], ValueError),
-                ('other-scope', harness, harness, SIGNED_BPY_HARNESS_PATHS, tooling, ValueError),
-                ('foreign-checkout', source, harness, SIGNED_JOURNEY_HARNESS_PATHS, [], ValueError),
-                ('dirty', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling, ValueError),
-                ('unrelated', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling, subprocess.CalledProcessError)):
-            def check_output(arguments, **options):
-                if 'rev-parse' in arguments: return head
-                if 'status' in arguments: return b' M Package.swift' if variant == 'dirty' else b''
-                self.assertEqual(arguments[-2:], [source, harness])
-                return '\0'.join(changed).encode()
-            def run_git(arguments, **options):
-                self.assertEqual(arguments[-2:], [source, harness])
-                if variant == 'unrelated': raise subprocess.CalledProcessError(1, arguments)
-                return subprocess.CompletedProcess(arguments, 0)
-            with self.subTest(variant=variant), patch.dict(os.environ, GITHUB_SHA=environment), \
-                    patch.object(checkpoint.subprocess, 'check_output', side_effect=check_output), \
-                    patch.object(checkpoint.subprocess, 'run', side_effect=run_git), \
-                    patch.object(checkpoint, 'api', side_effect=RuntimeError('checkout accepted')), \
-                    self.assertRaises(error):
-                checkpoint.internal_image_evidence(run, dict(jobs=[]), source, harness_paths=scope)
-
-
-class BpyOpenCandidateTests(unittest.TestCase):
-    def setUp(self):
-        self.source = "a" * 40
-        self.digest = "b" * 64
-        self.run = dict(id=12, head_sha=self.source, path=".github/workflows/ci-batch.yml",
-                        event="workflow_dispatch", status="completed", conclusion="failure", run_attempt=2,
-                        repository=dict(full_name="iret77/nexgenvideo"))
-        prefix = "Compile, unit tests, app and native bpy acceptance / "
-        self.jobs = dict(jobs=[dict(name=prefix + name, status="completed", conclusion="success",
-                                   run_id=12, run_attempt=2, head_sha=self.source)
-                              for name in ("Light Checks", "Agent UI Evidence", "bpy-source / source",
-                                           "diagnostic-startup", "Build & Test")])
-        self.jobs["jobs"][-1].update(started_at="2026-10-23T19:59:07Z", completed_at="2026-10-23T20:38:40Z")
-        self.jobs["jobs"].append(dict(name=prefix + "bpy-runtime / runtime", status="completed",
-                                     conclusion="failure", run_id=12, run_attempt=2, head_sha=self.source,
-                                     steps=[dict(name=name, status="completed", conclusion=result) for name, result in (
-                                         ("Relocate the exact app and prepare denied resources", "success"),
-                                         ("Prove pre-lease and post-exec host-crash cleanup", "failure"),
-                                         ("Prepare the independent retained Bible YAML parser", "skipped"),
-                                         ("Run real bpy acceptance without ambient Blender or Python", "skipped"))]))
-        self.jobs["total_count"] = len(self.jobs["jobs"])
-        self.artifact = dict(id=34, name="NexGenVideo-app", expired=False, digest="sha256:" + self.digest,
-                             workflow_run=dict(id=12, head_sha=self.source), created_at="2026-10-23T20:37:27Z",
-                             updated_at="2026-10-23T20:38:00Z", expires_at="2099-01-01T00:00:00Z")
-
-    def check(self, paths=BPY_DIAGNOSTIC_PATHS):
-        verify_bpy_diagnostic(self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest, paths)
-
-    def test_second_attempt_app_has_successful_core_prerequisites_and_exact_failure(self):
-        self.check()
-
-    def test_other_attempt_or_source_cannot_supply_any_prerequisite(self):
-        for job in self.jobs["jobs"]:
-            for key, bad in (("run_attempt", 1), ("head_sha", "c" * 40), ("run_id", 13)):
-                old = job[key]
-                job[key] = bad
-                with self.subTest(job=job["name"], field=key), self.assertRaises(ValueError):
-                    self.check()
-                job[key] = old
-
-    def test_artifact_must_be_produced_in_this_attempt_and_unexpired(self):
-        for key, bad in (("created_at", "2026-10-23T19:00:00Z"), ("updated_at", "2026-10-23T21:00:00Z"),
-                         ("expires_at", "2020-01-01T00:00:00Z"), ("digest", "sha256:" + "c" * 64),
-                         ("expired", True), ("id", 35)):
-            old = self.artifact[key]
-            self.artifact[key] = bad
-            with self.subTest(field=key), self.assertRaises(ValueError):
-                self.check()
-            self.artifact[key] = old
-
-    def test_duplicate_missing_or_failed_prerequisite_is_rejected(self):
-        original = list(self.jobs["jobs"])
-        for altered in (original[:-1], original + [original[0]]):
-            self.jobs = dict(jobs=altered, total_count=len(altered))
-            with self.assertRaises(ValueError):
-                self.check()
-        self.jobs = dict(jobs=original, total_count=len(original))
-        self.jobs["jobs"][3]["conclusion"] = "failure"
-        with self.assertRaises(ValueError):
-            self.check()
-
-    def test_failure_cannot_be_reclassified_or_hidden_by_another_failure(self):
-        steps = self.jobs["jobs"][-1]["steps"]
-        for step in steps:
-            old = step["conclusion"]
-            step["conclusion"] = "success" if old != "success" else "failure"
-            with self.assertRaises(ValueError):
-                self.check()
-            step["conclusion"] = old
-        steps.append(dict(name="another failure", status="completed", conclusion="failure"))
-        with self.assertRaises(ValueError):
-            self.check()
-
-    def test_product_or_runtime_harness_changes_cannot_reuse_the_original_app(self):
-        for path in ("Sources/BpyRuntimeProtocol/BpyRuntimeStorage.swift", "Runtime/bpy/runtime-lock.json",
-                     "scripts/bpy_runtime_acceptance.py", ".github/workflows/bpy-runtime-acceptance.yml",
-                     "scripts/verify_bpy_bundle.sh", "Package.swift"):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                self.check([*BPY_DIAGNOSTIC_PATHS, path])
-
-    def test_old_runtime_mode_retains_its_original_attempt_requirement(self):
-        with self.assertRaisesRegex(ValueError, "completed CI batch"):
-            verify_ci(self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest, CI_HARNESS_PATHS)
-
-
-class CICandidateProvenanceTests(unittest.TestCase):
-    def setUp(self):
-        self.source = "a" * 40
-        self.digest = "b" * 64
-        self.run = dict(id=12, head_sha=self.source, path=".github/workflows/ci-batch.yml",
-                        event="workflow_dispatch", status="completed", run_attempt=1,
-                        repository=dict(full_name="iret77/nexgenvideo"), conclusion="failure")
-        self.jobs = dict(total_count=4, jobs=[
-            dict(name="Compile, unit tests, app and native bpy acceptance / " + name,
-                 conclusion="success", status="completed", run_id=12, run_attempt=1, head_sha=self.source)
-            for name in ("Light Checks", "Build & Test", "bpy-source / source", "Agent UI Evidence")])
-        self.jobs["jobs"].append(dict(
-            name="Compile, unit tests, app and native bpy acceptance / diagnostic-startup",
-            conclusion="failure", status="completed", run_id=12, run_attempt=1, head_sha=self.source,
-            steps=[dict(name=name, status="completed", conclusion="failure" if index == 4 else "success")
-                   for index, name in enumerate([
-                       "Prove shipped build 97 misses normal recorder startup",
-                       "Verify normal startup and disabled preference",
-                       "Exercise native Export Cancel, Retry and Reveal actions",
-                       "Verify generation batch pricing recovery on macOS 26",
-                       "Verify helper recovery during active work"])]))
-        self.jobs["total_count"] = len(self.jobs["jobs"])
-        self.artifact = dict(id=34, name="NexGenVideo-app", expired=False,
-                             digest=f"sha256:{self.digest}", workflow_run=dict(id=12, head_sha=self.source))
-
-    def check(self, paths=CI_HARNESS_PATHS):
-        verify_ci(self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest, paths)
-
-    def test_failed_runtime_batch_can_reuse_successful_exact_build(self):
-        self.check()
-
-    def test_rejects_failed_missing_duplicate_or_other_attempt_build(self):
-        from copy import deepcopy
-        original = deepcopy(self.jobs)
-        for field, value in (("conclusion", "failure"), ("run_id", 13),
-                             ("run_attempt", 2), ("head_sha", "c" * 40)):
-            self.jobs = deepcopy(original)
-            self.jobs["jobs"][1][field] = value
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                self.check()
-        self.jobs = deepcopy(original)
-        self.jobs["jobs"].append(self.jobs["jobs"][1])
-        self.jobs["total_count"] = len(self.jobs["jobs"])
-        with self.assertRaises(ValueError):
-            self.check()
-        self.jobs = deepcopy(original)
-        self.jobs["jobs"].pop()
-        with self.assertRaises(ValueError):
-            self.check()
-
-    def test_rejects_other_producer_expired_or_substituted_archive(self):
-        for field, value in (("path", ".github/workflows/release.yml"), ("status", "in_progress"),
-                             ("head_sha", "c" * 40), ("event", "pull_request"), ("run_attempt", 0), ("run_attempt", 2),
-                             ("repository", {"full_name": "other/repo"})):
-            original = self.run
-            self.run = {**original, field: value}
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                self.check()
-            self.run = original
-        for field, value in (("expired", True), ("digest", "sha256:" + "c" * 64),
-                             ("id", 35), ("name", "workspace-ui-app"),
-                             ("workflow_run", {"id": 13, "head_sha": self.source})):
-            original = self.artifact
-            self.artifact = {**original, field: value}
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                self.check()
-            self.artifact = original
-
-    def test_product_pack_runtime_and_build_input_changes_require_new_build(self):
-        for path in ("Sources/NexGenVideo/App/AppDelegate.swift", "Package.swift", "Package.resolved",
-                     "Runtime/bpy/runtime-lock.json", "scripts/bundle.sh", "scripts/stage_bpy_runtime.sh",
-                     "Info.plist", "musicvideo/manifest.json", ".github/workflows/release.yml"):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                self.check([*CI_HARNESS_PATHS, path])
-
-    def test_helper_continuation_cannot_hide_another_diagnostic_failure(self):
-        from copy import deepcopy
-        original = deepcopy(self.jobs)
-        for index in range(4):
-            for conclusion in ("failure", "skipped", "cancelled"):
-                self.jobs = deepcopy(original)
-                self.jobs["jobs"][-1]["steps"][index]["conclusion"] = conclusion
-                with self.subTest(index=index, conclusion=conclusion), self.assertRaises(ValueError):
-                    self.check()
-        for change in ("missing", "duplicate", "passed", "missing-prior", "reordered"):
-            self.jobs = deepcopy(original)
-            steps = self.jobs["jobs"][-1]["steps"]
-            if change == "missing": steps.pop()
-            elif change == "duplicate": steps.append(deepcopy(steps[-1]))
-            elif change == "passed": steps[-1]["conclusion"] = "success"
-            elif change == "missing-prior": steps.pop(0)
-            elif change == "reordered": steps[0], steps[1] = steps[1], steps[0]
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                self.check()
-
     def test_runtime_selectors_require_complete_retained_identity(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/bpy-runtime-acceptance.yml").read_text()
         step = workflow.split("      - name: Validate original app selectors\n", 1)[1].split("\n      - ", 1)[0]
@@ -1433,6 +734,84 @@ class CICandidateProvenanceTests(unittest.TestCase):
                              "--receipt", str(root / "download/bpy-source/bpy-source-receipt.json")])
         normal = workflow.split("      - uses: ./.github/actions/prepare-bpy-source\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: inputs.runtime_run_id == '' && !inputs.distribution", normal)
+
+    def test_signed_retry_is_source_gated_and_runs_distribution_acceptance(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/diagnostic-acceptance.yml").read_text()
+        job = workflow.split("  signed-bpy:\n", 1)[1].split("\n  signed-journey:", 1)[0]
+        for binding in ('needs: source', "if: inputs.candidate_kind == 'signed-bpy'",
+                        'uses: ./.github/workflows/bpy-runtime-acceptance.yml',
+                        'artifact: diagnostic-release-evidence', 'app_zip: diagnostic-app.zip', 'distribution: true',
+                        'runtime_run_id: ${{ inputs.run_id }}', 'expected_source_sha: ${{ inputs.source_sha }}',
+                        'app_artifact_id: ${{ inputs.artifact_id }}', 'app_artifact_sha256: ${{ inputs.artifact_sha256 }}'):
+            self.assertIn(binding, job)
+        self.assertNotIn('continue-on-error', job)
+        self.assertNotIn('bundle.sh', job)
+
+    def test_signed_journey_requires_its_own_immutable_release_dmg_artifact(self):
+        self.artifact['name'] = 'release-user-journey-input'
+        arguments = [self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest]
+        verify_signed_journey(*arguments, SIGNED_JOURNEY_HARNESS_PATHS)
+        for name in ('diagnostic-release-evidence', 'workspace-ui-app'):
+            self.artifact['name'] = name
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                verify_signed_journey(*arguments, SIGNED_JOURNEY_HARNESS_PATHS)
+        self.artifact['name'] = 'release-user-journey-input'
+        for path in ('Sources/NexGenVideo/App/NexGenVideoApp.swift', 'Package.resolved', 'scripts/bundle.sh'):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                verify_signed_journey(*arguments, [*SIGNED_JOURNEY_HARNESS_PATHS, path])
+
+    def test_internal_image_accepts_only_its_scope_harness_and_application(self):
+        import release_checkpoint
+        self.artifact['name'] = 'release-user-journey-input'
+        self.jobs = dict(total_count=2, jobs=[*self.jobs['jobs'], dict(name='acceptance-pending', conclusion='failure')])
+        arguments = [self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest]
+        mounted = dict(sourceSHA=self.source, dmgSHA256='d' * 64)
+        tooling = ['scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift', 'scripts/release_checkpoint.py']
+        for paths, accepted in (([], True), (tooling, True), (['Package.resolved'], False),
+                                (tooling + ['Sources/NexGenVideo/App/NexGenVideoApp.swift'], False),
+                                (['scripts/release_preflight.py'], False)):
+            with self.subTest(paths=paths), \
+                    patch.object(release_checkpoint, 'internal_image_evidence', return_value=mounted) as evidence:
+                if accepted:
+                    self.assertEqual(verify_signed_journey(*arguments, paths), mounted)
+                    evidence.assert_called_once_with(self.run, self.jobs, self.source,
+                                                     harness_paths=SIGNED_JOURNEY_HARNESS_PATHS)
+                else:
+                    with self.assertRaises(ValueError):
+                        verify_signed_journey(*arguments, paths)
+                    evidence.assert_not_called()
+
+    def test_internal_image_checkout_gate_binds_a_clean_descendant_harness(self):
+        import release_checkpoint as checkpoint
+        source, harness = 'a' * 40, 'c' * 40
+        run = dict(id=12, run_attempt=1, actor=dict(login='iret77'), head_branch='iret77/rc-delivery-base-795',
+                   head_sha=source)
+        tooling = ['scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift', 'scripts/release_checkpoint.py']
+        for variant, head, environment, scope, changed, error in (
+                ('exact', source, source, None, [], RuntimeError),
+                ('exact-scoped', source, source, SIGNED_JOURNEY_HARNESS_PATHS, [], RuntimeError),
+                ('descendant', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling, RuntimeError),
+                ('unscoped-descendant', harness, harness, None, tooling, ValueError),
+                ('product', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling + ['Package.resolved'], ValueError),
+                ('other-scope', harness, harness, SIGNED_BPY_HARNESS_PATHS, tooling, ValueError),
+                ('foreign-checkout', source, harness, SIGNED_JOURNEY_HARNESS_PATHS, [], ValueError),
+                ('dirty', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling, ValueError),
+                ('unrelated', harness, harness, SIGNED_JOURNEY_HARNESS_PATHS, tooling, subprocess.CalledProcessError)):
+            def check_output(arguments, **options):
+                if 'rev-parse' in arguments: return head
+                if 'status' in arguments: return b' M Package.swift' if variant == 'dirty' else b''
+                self.assertEqual(arguments[-2:], [source, harness])
+                return '\0'.join(changed).encode()
+            def run_git(arguments, **options):
+                self.assertEqual(arguments[-2:], [source, harness])
+                if variant == 'unrelated': raise subprocess.CalledProcessError(1, arguments)
+                return subprocess.CompletedProcess(arguments, 0)
+            with self.subTest(variant=variant), patch.dict(os.environ, GITHUB_SHA=environment), \
+                    patch.object(checkpoint.subprocess, 'check_output', side_effect=check_output), \
+                    patch.object(checkpoint.subprocess, 'run', side_effect=run_git), \
+                    patch.object(checkpoint, 'api', side_effect=RuntimeError('checkout accepted')), \
+                    self.assertRaises(error):
+                checkpoint.internal_image_evidence(run, dict(jobs=[]), source, harness_paths=scope)
 
 
 class HelperRecoveryEvidenceTests(unittest.TestCase):

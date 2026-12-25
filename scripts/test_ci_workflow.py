@@ -166,7 +166,7 @@ class CIWorkflowTests(unittest.TestCase):
                     """))
                 (root / "scripts").mkdir()
                 shutil.copyfile(ROOT / "scripts/bpy_runtime_acceptance.py", root / "scripts/bpy_runtime_acceptance_impl.py")
-                for name in ("run_macos_tests.py", "isolated_test_home.py", "file_dialog_ui.py", "app_host_zombie_diagnostic.py", "verify_swift_test_output.py"):
+                for name in ("run_macos_tests.py", "isolated_test_home.py", "file_dialog_ui.py", "verify_swift_test_output.py"):
                     shutil.copyfile(ROOT / "scripts" / name, root / "scripts" / name)
                 (root / "scripts/bpy_runtime_acceptance.py").write_text(textwrap.dedent("""\
                     from contextlib import contextmanager
@@ -568,7 +568,6 @@ class CIWorkflowTests(unittest.TestCase):
                     "NGV_SOURCE_RUN": "", "NGV_VERIFIED_PR": "", "NGV_RELEASE_BINDING": ""}
         valid = [({}, "initial"),
                  ({"NGV_VERIFIED_PR": "123"}, "initial"),
-                 ({"NGV_VERIFIED_PR": "123", "NGV_COMPLETED_BACKENDS": "456", "NGV_APP_INVENTORY": "789"}, "initial"),
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "externalgui",
                    "NGV_RUNTIME_RUN": "123", "NGV_INTERFACE_SCALE": "1.25"}, "followup"),
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "settings",
@@ -591,14 +590,11 @@ class CIWorkflowTests(unittest.TestCase):
                            "NGV_RELEASE_BINDING": json.dumps({"runID": 123})}
         valid.append((signed_settings, "followup"))
         invalid = [{"NGV_MODE": ""}, {"NGV_MODE": "unknown"}, {"NGV_MODE": "followup"},
-                   {"NGV_VERIFIED_PR": "123", "NGV_COMPLETED_BACKENDS": "456", "NGV_APP_INVENTORY": "789",
-                    "NGV_SOURCE_CHECKS": "321"},
                    *[{"NGV_VERIFIED_PR": value} for value in ("0", "-1", " 123", "abc", "1.5")],
                    {**followup, "NGV_VERIFIED_PR": "123"},
                    {"NGV_MODE": "qualification", "NGV_VERIFIED_PR": "123"},
                    *[{"NGV_VERIFIED_PR": "123", key: "456"} for key in
-                     ("NGV_COMPLETED_FULL", "NGV_COMPLETED_BACKENDS", "NGV_APP_INVENTORY", "NGV_SOURCE_CHECKS",
-                      "NGV_APP_ASSERTIONS", "NGV_QUALIFICATION_RUN", "NGV_SOURCE_RUN")],
+                     ("NGV_QUALIFICATION_RUN", "NGV_SOURCE_RUN")],
                    {"NGV_RUNTIME_RUN": "123"}, {"NGV_FOLLOWUP": "settings"},
                    {"NGV_SETTINGS_SCOPE": "settings125"}, {"NGV_INTERFACE_SCALE": "1"},
                    *[{**followup, "NGV_RUNTIME_RUN": value} for value in ("", "0", "-1", " 123", "abc", "1.5")],
@@ -624,8 +620,7 @@ class CIWorkflowTests(unittest.TestCase):
         invalid += [signed_settings | {key: value} for key, value in
                     (("NGV_MODE", "initial"), ("NGV_FOLLOWUP", "externalgui"), ("NGV_RUNTIME_RUN", "124"),
                      ("NGV_VERIFIED_PR", ""), ("NGV_RELEASE_BINDING", "[]"),
-                     ("NGV_RELEASE_BINDING", json.dumps({"runID": "123"})), ("NGV_COMPLETED_BACKENDS", "789"),
-                     ("NGV_SOURCE_CHECKS", "789"))]
+                     ("NGV_RELEASE_BINDING", json.dumps({"runID": "123"})))]
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "outputs"
             for values, mode in valid:

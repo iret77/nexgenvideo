@@ -3,15 +3,6 @@ name: Installed App User Journey
 on:
   workflow_dispatch:
     inputs:
-      packaging_producer_source_sha:
-        type: string
-        default: ''
-      packaging_provenance_artifact_id:
-        type: string
-        default: ''
-      packaging_provenance_artifact_sha256:
-        type: string
-        default: ''
       runtime_run_id:
         description: Run containing the already built workspace-ui-app artifact
         required: true
@@ -78,15 +69,6 @@ on:
         default: ''
   workflow_call:
     inputs:
-      packaging_producer_source_sha:
-        type: string
-        default: ''
-      packaging_provenance_artifact_id:
-        type: string
-        default: ''
-      packaging_provenance_artifact_sha256:
-        type: string
-        default: ''
       runtime_run_id:
         type: string
         default: ''
@@ -146,9 +128,6 @@ permissions:
 
 env:
   GH_TOKEN: ${{ github.token }}
-  PACKAGING_PRODUCER_SOURCE: ${{ inputs.packaging_producer_source_sha }}
-  PACKAGING_PROVENANCE_ARTIFACT_ID: ${{ inputs.packaging_provenance_artifact_id }}
-  PACKAGING_PROVENANCE_ARTIFACT_SHA256: ${{ inputs.packaging_provenance_artifact_sha256 }}
   PRODUCT_SOURCE: ${{ inputs.product_source_sha || github.sha }}
 
 concurrency:
@@ -190,15 +169,10 @@ jobs:
           python3 - <<'PY'
           import json, os, re, sys
           sys.path.insert(0, 'scripts')
-          from retained_packaging import environment_selectors
           sys.path.insert(0, 'scripts/external-gui')
           from test_bundle import validate_client_source
           validate_client_source(os.environ['TEST_BUNDLE_RUN_ID'], os.environ['TEST_BUNDLE_ARTIFACT_ID'],
               os.environ['TEST_BUNDLE_ARTIFACT_SHA256'], os.environ['GITHUB_SHA'])
-          packaging = environment_selectors()
-          if packaging is not None and (not os.environ['RETAINED_SOURCE']
-                  or not re.fullmatch('[1-9][0-9]*', os.environ['VERIFIED_PR_RUN'])):
-              raise ValueError('Packaging selectors require explicit retained product inputs')
           scale = os.environ['INTERFACE_SCALE']
           if scale not in {'all', '1', '1.25', '1.5'}:
               raise SystemExit('Unknown interface text size')
@@ -214,8 +188,7 @@ jobs:
                   raise SystemExit('Fresh Musicvideo requires the exact retained DMG, 150% size, source and published catalog/pack bytes')
           elif os.environ.get('EXPECTED_CATALOG_SHA256') or os.environ.get('EXPECTED_PACK_SHA256'):
               raise SystemExit('Normal catalog and pack selectors cannot be ignored by another scenario')
-          if (scenario == 'normal-fresh-local-musicvideo' and os.environ.get('EXPECTED_PACK_SHA256')
-              != '37fcee05d1ac334b20eb392c61cc3b7a94af165dc3b967c61602bc79d6dc4388'
+          if (scenario == 'normal-fresh-local-musicvideo'
               and os.environ['RETAINED_SOURCE'] != os.environ['GITHUB_SHA']):
               import subprocess
               from verify_diagnostic_candidate import SIGNED_JOURNEY_HARNESS_PATHS
@@ -287,16 +260,13 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGINAL_RUN/attempts/$ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/retained-dmg/jobs.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ORIGINAL_ARTIFACT" > "$RUNNER_TEMP/retained-dmg/artifact.json"
           python3 scripts/verify_diagnostic_candidate.py "$ORIGINAL_RUN" "$PRODUCT_SOURCE" \
-            "$ORIGINAL_ARTIFACT" "$ORIGINAL_DIGEST" "$RUNNER_TEMP/retained-dmg" --candidate-kind "$CANDIDATE_KIND" \
-            --packaging-producer-source "$PACKAGING_PRODUCER_SOURCE" --packaging-provenance-artifact-id "$PACKAGING_PROVENANCE_ARTIFACT_ID" --packaging-provenance-artifact-sha256 "$PACKAGING_PROVENANCE_ARTIFACT_SHA256"
+            "$ORIGINAL_ARTIFACT" "$ORIGINAL_DIGEST" "$RUNNER_TEMP/retained-dmg" --candidate-kind "$CANDIDATE_KIND"
           if jq -e '.mountedInternalImage' "$RUNNER_TEMP/retained-dmg/harness.json" >/dev/null; then
             [ "$(jq -r '.mountedInternalImage.dmgSHA256' "$RUNNER_TEMP/retained-dmg/harness.json")" = "$EXPECTED_DMG_SHA256" ]
           fi
           if [ "$LOCAL_SCENARIO" = normal-fresh-local-musicvideo ]; then
-            jq -e --arg pack "$EXPECTED_PACK_SHA256" '
-              if .mountedInternalImage then .mountedInternalImage.packArchiveSHA256 == $pack
-              else $pack == "37fcee05d1ac334b20eb392c61cc3b7a94af165dc3b967c61602bc79d6dc4388" end
-            ' "$RUNNER_TEMP/retained-dmg/harness.json" >/dev/null
+            jq -e --arg pack "$EXPECTED_PACK_SHA256" '.mountedInternalImage.packArchiveSHA256 == $pack' \
+              "$RUNNER_TEMP/retained-dmg/harness.json" >/dev/null
           fi
       - uses: actions/upload-artifact@v4
         if: inputs.product_source_sha != ''
@@ -304,14 +274,6 @@ jobs:
           name: retained-dmg-producer
           path: ${{ runner.temp }}/retained-dmg/*.json
           if-no-files-found: error
-          retention-days: 90
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-external-gui-acceptance-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
           retention-days: 90
 
   test-build:
@@ -382,14 +344,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-external-gui-acceptance-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90
 
   acceptance:
     needs: [cases, test-runtime]
@@ -458,18 +412,12 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, str(Path('scripts').resolve()))
           from reuse_bpy_binary_evidence import api, download
-          from retained_packaging import environment_selectors, consumer_binding, consumer_source, encoded
-          binding = consumer_binding(int(os.environ['ORIGINAL_RUN']), os.environ['PRODUCT_SOURCE'], environment_selectors(),
-              archive_root=Path(os.environ['RUNNER_TEMP']) / 'external-packaging')
-          producer_source = consumer_source(os.environ['PRODUCT_SOURCE'], binding)
-          if binding is not None:
-              (Path(os.environ['RUNNER_TEMP']) / 'external-packaging/consumer.json').write_bytes(encoded(binding))
           artifact = api('/actions/artifacts/' + os.environ['ORIGINAL_ARTIFACT'])
           if (artifact.get('id') != int(os.environ['ORIGINAL_ARTIFACT'])
               or artifact.get('name') != 'release-user-journey-input' or artifact.get('expired') is not False
               or artifact.get('digest') != 'sha256:' + os.environ['ORIGINAL_DIGEST']
               or artifact.get('workflow_run', {}).get('id') != int(os.environ['ORIGINAL_RUN'])
-              or artifact.get('workflow_run', {}).get('head_sha') != producer_source):
+              or artifact.get('workflow_run', {}).get('head_sha') != os.environ['PRODUCT_SOURCE']):
               raise ValueError('Retained signed DMG artifact identity changed')
           download(artifact, Path(os.environ['RUNNER_TEMP']) / 'retained-dmg.zip')
           PY
@@ -527,9 +475,7 @@ jobs:
           INTERFACE_SCALE: ${{ matrix.scale }}
           TEST_PRODUCER_SHA256: ${{ needs.test-runtime.outputs.producer_sha256 }}
         run: |
-          set --
-          if [ -n "$PACKAGING_PRODUCER_SOURCE" ]; then set -- --packaging-binding "$RUNNER_TEMP/external-packaging/consumer.json"; fi
-          python3 scripts/external-gui/acceptance.py run "$@" \
+          python3 scripts/external-gui/acceptance.py run \
             --dmg "$RUNNER_TEMP/external-runtime/NexGenVideo.dmg" \
             --dmg-sha256 "$EXPECTED_DMG_SHA256" --source-sha "$PRODUCT_SOURCE" \
             --scale "$INTERFACE_SCALE" --evidence "$RUNNER_TEMP/external-gui" \
@@ -542,9 +488,7 @@ jobs:
           EXPECTED_PACK_SHA256: ${{ inputs.expected_pack_sha256 }}
           TEST_PRODUCER_SHA256: ${{ needs.test-runtime.outputs.producer_sha256 }}
         run: |
-          set --
-          if [ -n "$PACKAGING_PRODUCER_SOURCE" ]; then set -- --packaging-binding "$RUNNER_TEMP/external-packaging/consumer.json"; fi
-          python3 scripts/external-gui/acceptance.py run "$@" --scenario normal-fresh-musicvideo \
+          python3 scripts/external-gui/acceptance.py run --scenario normal-fresh-musicvideo \
             --dmg "$RUNNER_TEMP/external-runtime/NexGenVideo.dmg" --dmg-sha256 "$EXPECTED_DMG_SHA256" \
             --source-sha "$PRODUCT_SOURCE" --scale 1.5 --evidence "$RUNNER_TEMP/external-gui" \
             --expected-catalog-sha256 "$EXPECTED_CATALOG_SHA256" --expected-pack-sha256 "$EXPECTED_PACK_SHA256" \
@@ -557,9 +501,7 @@ jobs:
           EXPECTED_PACK_SHA256: ${{ inputs.expected_pack_sha256 }}
           TEST_PRODUCER_SHA256: ${{ needs.test-runtime.outputs.producer_sha256 }}
         run: |
-          set --
-          if [ -n "$PACKAGING_PRODUCER_SOURCE" ]; then set -- --packaging-binding "$RUNNER_TEMP/external-packaging/consumer.json"; fi
-          python3 scripts/external-gui/acceptance.py run "$@" --scenario normal-fresh-local-musicvideo \
+          python3 scripts/external-gui/acceptance.py run --scenario normal-fresh-local-musicvideo \
             --dmg "$RUNNER_TEMP/external-runtime/NexGenVideo.dmg" --dmg-sha256 "$EXPECTED_DMG_SHA256" \
             --source-sha "$PRODUCT_SOURCE" --scale 1.5 --evidence "$RUNNER_TEMP/external-gui" \
             --expected-catalog-sha256 "$EXPECTED_CATALOG_SHA256" --expected-pack-sha256 "$EXPECTED_PACK_SHA256" \
@@ -577,9 +519,7 @@ jobs:
           FIXTURE_SHA256: ${{ inputs.fixture_sha256 }}
           TEST_PRODUCER_SHA256: ${{ needs.test-runtime.outputs.producer_sha256 }}
         run: |
-          set --
-          if [ -n "$PACKAGING_PRODUCER_SOURCE" ]; then set -- --packaging-binding "$RUNNER_TEMP/external-packaging/consumer.json"; fi
-          python3 scripts/external-gui/transport.py run "$@" --dmg "$RUNNER_TEMP/external-runtime/NexGenVideo.dmg" \
+          python3 scripts/external-gui/transport.py run --dmg "$RUNNER_TEMP/external-runtime/NexGenVideo.dmg" \
             --dmg-sha256 "$EXPECTED_DMG_SHA256" --source-sha "$PRODUCT_SOURCE" \
             --fixture "$RUNNER_TEMP/transport-fixture" --fixture-sha256 "$FIXTURE_SHA256" \
             --scale 1.5 --evidence "$RUNNER_TEMP/external-gui" \
@@ -593,9 +533,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$ARTIFACT_MODE" = dmg ]; then
-            set --
-            if [ -n "$PACKAGING_PRODUCER_SOURCE" ]; then set -- --packaging-binding "$RUNNER_TEMP/external-packaging/consumer.json"; fi
-            python3 scripts/external-gui/acceptance.py validate "$@" \
+            python3 scripts/external-gui/acceptance.py validate \
               --evidence "$RUNNER_TEMP/external-gui" --source-sha "$PRODUCT_SOURCE" \
               --scale "$INTERFACE_SCALE" \
               --dmg-sha256 "$EXPECTED_DMG_SHA256"
@@ -611,9 +549,7 @@ jobs:
           EXPECTED_CATALOG_SHA256: ${{ inputs.expected_catalog_sha256 }}
           EXPECTED_PACK_SHA256: ${{ inputs.expected_pack_sha256 }}
         run: |
-          set --
-          if [ -n "$PACKAGING_PRODUCER_SOURCE" ]; then set -- --packaging-binding "$RUNNER_TEMP/external-packaging/consumer.json"; fi
-          python3 scripts/external-gui/acceptance.py validate "$@" --scenario normal-fresh-musicvideo \
+          python3 scripts/external-gui/acceptance.py validate --scenario normal-fresh-musicvideo \
             --evidence "$RUNNER_TEMP/external-gui" --source-sha "$PRODUCT_SOURCE" --scale 1.5 \
             --dmg-sha256 "$EXPECTED_DMG_SHA256" --expected-catalog-sha256 "$EXPECTED_CATALOG_SHA256" \
             --expected-pack-sha256 "$EXPECTED_PACK_SHA256"
@@ -624,9 +560,7 @@ jobs:
           EXPECTED_CATALOG_SHA256: ${{ inputs.expected_catalog_sha256 }}
           EXPECTED_PACK_SHA256: ${{ inputs.expected_pack_sha256 }}
         run: |
-          set --
-          if [ -n "$PACKAGING_PRODUCER_SOURCE" ]; then set -- --packaging-binding "$RUNNER_TEMP/external-packaging/consumer.json"; fi
-          python3 scripts/external-gui/acceptance.py validate "$@" --scenario normal-fresh-local-musicvideo \
+          python3 scripts/external-gui/acceptance.py validate --scenario normal-fresh-local-musicvideo \
             --evidence "$RUNNER_TEMP/external-gui" --source-sha "$PRODUCT_SOURCE" --scale 1.5 \
             --dmg-sha256 "$EXPECTED_DMG_SHA256" --expected-catalog-sha256 "$EXPECTED_CATALOG_SHA256" \
             --expected-pack-sha256 "$EXPECTED_PACK_SHA256"
@@ -635,9 +569,7 @@ jobs:
         env:
           EXPECTED_DMG_SHA256: ${{ inputs.expected_dmg_sha256 }}
         run: |
-          set --
-          if [ -n "$PACKAGING_PRODUCER_SOURCE" ]; then set -- --packaging-binding "$RUNNER_TEMP/external-packaging/consumer.json"; fi
-          python3 scripts/external-gui/transport.py validate "$@" --source-sha "$PRODUCT_SOURCE" \
+          python3 scripts/external-gui/transport.py validate --source-sha "$PRODUCT_SOURCE" \
             --dmg-sha256 "$EXPECTED_DMG_SHA256" --scale 1.5 --evidence "$RUNNER_TEMP/external-gui"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -646,11 +578,3 @@ jobs:
           path: ${{ runner.temp }}/external-gui
           if-no-files-found: warn
           retention-days: 14
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-external-gui-acceptance-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90

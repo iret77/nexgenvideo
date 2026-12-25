@@ -29,14 +29,12 @@ ROOT = Path(__file__).resolve().parent
 REPOSITORY = ROOT.parents[1]
 sys.path.insert(0, str(REPOSITORY / 'scripts'))
 from verify_diagnostic_candidate import SIGNED_JOURNEY_HARNESS_PATHS
-import retained_packaging
 import notarization_proof
 from isolated_test_home import environment as isolated_environment
 TEST_INPUTS = ('acceptance.py', 'test_bundle.py', 'transport.py', 'project.yml', 'NexGenVideoExternalUITests/UserJourneyTests.swift')
 COLOR_HELPER = 'scripts/export_color_diagnostic.swift'
-PACKAGING_INPUTS = retained_packaging.VERIFIER_INPUTS
-SHARED_INPUTS = tuple(name for name in dict.fromkeys(('scripts/verify_diagnostic_candidate.py', 'scripts/isolated_test_home.py', COLOR_HELPER) + PACKAGING_INPUTS)
-                      if name not in {'scripts/external-gui/' + value for value in TEST_INPUTS})
+SHARED_INPUTS = ('scripts/verify_diagnostic_candidate.py', 'scripts/isolated_test_home.py',
+                 'scripts/notarization_proof.py', COLOR_HELPER)
 CONFIG = Path('/tmp/nexgenvideo-external-gui-config.json')
 # ProjectScaffold drops an empty placeholder into every pipeline directory; the product ignores it as content.
 SCAFFOLD_PLACEHOLDERS = frozenset({'.gitkeep'})
@@ -125,28 +123,17 @@ def metadata(app, source_sha):
                 'executableSHA256': sha256(executable), 'treeSHA256': tree_sha256(app)}
 
 
-def test_source_identity(source_sha, input_root=ROOT, *, allowed_paths=None, packaging=None):
+def test_source_identity(source_sha, input_root=ROOT, *, allowed_paths=None):
     revision = output(['git', '-C', REPOSITORY, 'rev-parse', 'HEAD']).decode().strip()
     require(re.fullmatch('[a-f0-9]{40}', source_sha) and re.fullmatch('[a-f0-9]{40}', revision),
             'Invalid product or test source SHA')
-    record = retained_packaging.consumer_record(packaging, source_sha) if packaging is not None else None
-    producer_source = record['producerSourceSHA'] if record is not None else source_sha
-    allowed = SIGNED_JOURNEY_HARNESS_PATHS if allowed_paths is None else allowed_paths
-    if record is not None:
-        allowed = allowed | retained_packaging.component_consumer_repair_paths(record)
-    import app_cohort_v2
-    if app_cohort_v2.has_manifest(source_sha):
-        if (record is None
-                and app_cohort_v2.objects(source_sha, app_cohort_v2.NATIVE_OBJECTS)
-                != app_cohort_v2.manifest(source_sha)['nativeSourceObjects']):
-            require(revision == os.environ.get('GITHUB_SHA') and not output(
-                ['git', '-C', REPOSITORY, 'status', '--porcelain', '--untracked-files=no']).strip(),
-                'Dirty or foreign runtime harness')
-        else:
-            allowed = allowed | app_cohort_v2.consumer_paths(source_sha, revision)
-    if revision != producer_source:
-        output(['git', '-C', REPOSITORY, 'merge-base', '--is-ancestor', producer_source, revision])
-        changed = output(['git', '-C', REPOSITORY, 'diff', '--no-renames', '--name-only', '-z', producer_source, revision])
+    require(revision == os.environ.get('GITHUB_SHA') and not output(
+        ['git', '-C', REPOSITORY, 'status', '--porcelain', '--untracked-files=no']).strip(),
+        'Dirty or foreign runtime harness')
+    if revision != source_sha:
+        output(['git', '-C', REPOSITORY, 'merge-base', '--is-ancestor', source_sha, revision])
+        changed = output(['git', '-C', REPOSITORY, 'diff', '--no-renames', '--name-only', '-z', source_sha, revision])
+        allowed = SIGNED_JOURNEY_HARNESS_PATHS if allowed_paths is None else allowed_paths
         require(not set(filter(None, changed.decode().split('\0'))) - allowed,
                 'Product inputs changed since the retained signed App')
     fingerprints = {}
@@ -171,21 +158,12 @@ def test_source_identity(source_sha, input_root=ROOT, *, allowed_paths=None, pac
 def install(args, evidence, *, allowed_paths=None):
     installed = Path('/Applications/NexGenVideo.app')
     require(not installed.exists(), 'Refusing to replace an already installed app')
-    packaging = retained_packaging.file_binding(args)
-    test_revision, test_files = test_source_identity(args.source_sha, allowed_paths=allowed_paths, packaging=packaging)
+    test_revision, test_files = test_source_identity(args.source_sha, allowed_paths=allowed_paths)
     identity = {'schema': 'nexgenvideo/external-gui-input/1', 'sourceSHA': args.source_sha,
                 'testSourceSHA': test_revision, 'testFiles': test_files,
                 'scale': args.scale, 'runID': os.environ.get('GITHUB_RUN_ID'),
                 'runAttempt': os.environ.get('GITHUB_RUN_ATTEMPT'),
                 'osVersion': output(['sw_vers', '-productVersion']).decode().strip()}
-    if packaging is not None:
-        require(args.dmg, 'Packaging acceptance requires the exact final DMG')
-        final = retained_packaging.consumer_record(packaging, args.source_sha)['final']
-        require(args.dmg_sha256 == final['dmgSHA256'], 'DMG differs from canonical packaging proof')
-        require(retained_packaging.consumer_binding(packaging['producerRunID'], args.source_sha, packaging['selectors'],
-                archive_root=evidence / 'packaging-provenance') == packaging, 'GUI packaging evidence changed')
-        identity.update(schema='nexgenvideo/external-gui-input/2', packaging=packaging)
-        write_json(evidence / 'packaging-consumer.json', packaging)
     if args.dmg:
         dmg = Path(args.dmg).resolve(strict=True)
         require(re.fullmatch('[a-f0-9]{64}', args.dmg_sha256 or ''), 'DMG mode requires its expected SHA-256')
@@ -206,7 +184,7 @@ def install(args, evidence, *, allowed_paths=None):
             command(['ditto', source, installed], evidence / 'install.log', timeout=120)
             if getattr(args, 'scenario', None) == LOCAL_MUSICVIDEO:
                 mounted = qualified_local_pack(args.source_sha, args.dmg_sha256, args.expected_pack_sha256)
-                expected_tree = mounted['mountedPackTreeSHA256'] if mounted is not None else LOCAL_PACK_TREE
+                expected_tree = mounted['mountedPackTreeSHA256']
                 packs = list(mount.glob('*.ngvpack'))
                 require(len(packs) == 1 and packs[0].name == 'musicvideo.ngvpack'
                         and not packs[0].is_symlink() and tree_sha256(packs[0]) == expected_tree,
@@ -218,12 +196,10 @@ def install(args, evidence, *, allowed_paths=None):
                 external = evidence / 'musicvideo.ngvpack'
                 command(['ditto', packs[0], external], evidence / 'install.log', timeout=120)
                 require(tree_sha256(external) == expected_tree, 'DMG pack copy changed')
-                from compiled_core_reuse import persist
-                pack_reuse = check_local_pack(external, 'local-dmg', dmg=dmg, evidence=evidence,
+                pack_reuse = check_local_pack(external, 'local-dmg', evidence=evidence,
                     binding={'sourceSHA': args.source_sha, 'dmgSHA256': args.dmg_sha256,
-                        'appTreeSHA256': identity['app']['treeSHA256'], 'guideSHA256': sha256(guide),
-                        **({'packaging': identity['packaging']} if 'packaging' in identity else {})}, mounted=mounted)
-                persist(evidence / 'pack-source-signature.log', pack_reuse)
+                        'appTreeSHA256': identity['app']['treeSHA256'], 'guideSHA256': sha256(guide)}, mounted=mounted)
+                write_json(evidence / 'pack-source-signature.log', pack_reuse)
                 identity['externalPack'] = {'origin': 'mounted-dmg', 'filename': external.name,
                     'treeSHA256': expected_tree, 'dmgSHA256': args.dmg_sha256, 'guideSHA256': sha256(guide),
                     'verificationReuseSHA256': sha256(evidence / 'pack-source-signature.log')}
@@ -468,8 +444,6 @@ def validate_runtime(evidence):
 
 FRESH_MUSICVIDEO = 'normal-fresh-musicvideo'
 LOCAL_MUSICVIDEO = 'normal-fresh-local-musicvideo'
-LOCAL_PACK_ZIP_SHA = '37fcee05d1ac334b20eb392c61cc3b7a94af165dc3b967c61602bc79d6dc4388'
-LOCAL_PACK_TREE = '365e9a75174191359bb36b02b429a4bfea55f0b764caa81184228bd3072c402e'
 LOCAL_STAGES = ['fresh-profile', 'home', 'settings', 'local-pack-panel', 'installed-and-activated',
                 'new-musicvideo-project', 'track-intake']
 CATALOG_URL = 'https://github.com/iret77/nexgenvideo/releases/download/plugins/catalog.json'
@@ -499,9 +473,7 @@ def qualified_local_pack(source, dmg_sha, pack_sha):
     require(binding.get('candidateKind') == 'signed-journey' and binding.get('buildSourceSHA') == source
             and binding.get('harnessSourceSHA') == os.environ['GITHUB_SHA'], 'Local pack source receipt differs')
     mounted = binding.get('mountedInternalImage')
-    if mounted is None:
-        require(pack_sha == LOCAL_PACK_ZIP_SHA, 'Missing original local pack lineage')
-        return None
+    require(type(mounted) is dict, 'Missing original local pack lineage')
     changed = binding.get('changedPaths')
     require(type(changed) is list and all(type(path) is str for path in changed)
             and not set(changed) - SIGNED_JOURNEY_HARNESS_PATHS, 'Local pack harness changed product inputs')
@@ -515,10 +487,7 @@ def qualified_local_pack(source, dmg_sha, pack_sha):
     return mounted
 
 
-def check_local_pack(bundle, context, dmg, evidence, binding, mounted):
-    if mounted is None:
-        from compiled_app_release import verify_pack_copy
-        return verify_pack_copy(bundle, context, dmg=dmg, evidence=evidence, binding=binding)
+def check_local_pack(bundle, context, evidence, binding, mounted):
     require(binding['dmgSHA256'] == mounted['dmgSHA256'] and binding['appTreeSHA256'] == mounted['mountedAppTreeSHA256']
             and sha256(REPOSITORY / 'scripts/Install NexGenVideo.txt') == binding['guideSHA256']
             and tree_sha256(bundle) == mounted['mountedPackTreeSHA256'] and stat.S_IMODE(bundle.stat().st_mode) == 0o755,
@@ -531,8 +500,8 @@ def check_local_pack(bundle, context, dmg, evidence, binding, mounted):
                 packTreeSHA256=mounted['mountedPackTreeSHA256'], runID=os.environ['GITHUB_RUN_ID'], nativeLogSHA256=sha256(log))
 
 
-def local_catalog(raw, expected_catalog, expected_pack, *, mounted=None):
-    expected_zip = mounted['packArchiveSHA256'] if mounted is not None else LOCAL_PACK_ZIP_SHA
+def local_catalog(raw, expected_catalog, expected_pack, *, mounted):
+    expected_zip = mounted['packArchiveSHA256']
     require(re.fullmatch('[a-f0-9]{64}', expected_catalog or '') and expected_pack == expected_zip
             and hashlib.sha256(raw).hexdigest() == expected_catalog, 'Local-DMG catalog or original ZIP lineage differs')
     value = json.loads(raw)
@@ -779,7 +748,7 @@ def run_local_musicvideo(args):
         runtime_environment(evidence)
         app, identity = install(args, evidence)
         mounted = qualified_local_pack(args.source_sha, args.dmg_sha256, args.expected_pack_sha256)
-        expected_tree = mounted['mountedPackTreeSHA256'] if mounted is not None else LOCAL_PACK_TREE
+        expected_tree = mounted['mountedPackTreeSHA256']
         with (app / 'Contents/Info.plist').open('rb') as stream: info = plistlib.load(stream)
         require(info.get('NGVPluginCatalogURL') == CATALOG_URL, 'The installed app overrides the stable catalog')
         before = fetch_public_bytes(CATALOG_URL, 1024 * 1024)
@@ -824,12 +793,10 @@ def run_local_musicvideo(args):
                 'Installed local pack differs from the actual mounted DMG payload')
         command(['ditto', bundle, evidence / 'installed-pack'], evidence / 'install.log', timeout=120)
         require(tree_sha256(evidence / 'installed-pack') == pack_tree, 'Installed local pack evidence changed')
-        from compiled_core_reuse import persist
-        pack_reuse = check_local_pack(bundle, 'local-installed', dmg=Path(args.dmg), evidence=evidence,
+        pack_reuse = check_local_pack(bundle, 'local-installed', evidence=evidence,
             binding={'sourceSHA': args.source_sha, 'dmgSHA256': args.dmg_sha256,
-                'appTreeSHA256': identity['app']['treeSHA256'], 'guideSHA256': identity['externalPack']['guideSHA256'],
-                **({'packaging': identity['packaging']} if 'packaging' in identity else {})}, mounted=mounted)
-        persist(evidence / 'pack-signature.log', pack_reuse)
+                'appTreeSHA256': identity['app']['treeSHA256'], 'guideSHA256': identity['externalPack']['guideSHA256']}, mounted=mounted)
+        write_json(evidence / 'pack-signature.log', pack_reuse)
         require(metadata(app, args.source_sha) == identity['app'], 'The normal app changed during installation')
         result.update(completed=True, identitySHA256=sha256(evidence / 'identity.json'), runtimeSHA256=sha256(evidence / 'runtime.json'),
                       journeySHA256=sha256(evidence / 'journey.json'), mode=identity['mode'], dmgSHA256=identity['dmgSHA256'],
@@ -853,8 +820,7 @@ def validate_fresh_musicvideo(args):
     require(args.scale == '1.5' and args.dmg_sha256, 'Fresh Musicvideo needs the exact DMG at150%')
     validate_app_identity(evidence, result, identity, args.source_sha, args.scale, args.dmg_sha256)
     validate_runtime(evidence)
-    require(retained_packaging.file_binding(args) == identity.get('packaging'), 'Fresh Musicvideo packaging identity changed')
-    revision, files = test_source_identity(args.source_sha, packaging=identity.get('packaging'))
+    revision, files = test_source_identity(args.source_sha)
     require(identity['testSourceSHA'] == revision and identity['testFiles'] == files, 'Fresh Musicvideo client source changed')
     tests = test_bundle.verify_input(evidence, revision, files)
     expected = {key: tests[key] for key in ('runID', 'attempt', 'archiveSHA256', 'productsSHA256', 'xctestrun', 'xcode')}
@@ -882,55 +848,26 @@ def validate_fresh_musicvideo(args):
                       'catalogSHA256': result['catalogSHA256'], 'packSHA256': result['packSHA256']}))
 
 
-def validate_local_pack_reuse(evidence, identity, revision, source_sha, dmg_sha256, *, mounted=None):
-    from compiled_app_release import original_pack_proof, local_pack_runtime_origin
+def validate_local_pack_reuse(evidence, identity, revision, source_sha, dmg_sha256, *, mounted):
     require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_REPOSITORY') == 'iret77/nexgenvideo'
             and os.environ.get('GITHUB_JOB') == 'acceptance' and os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
             and identity.get('runID') == os.environ.get('GITHUB_RUN_ID') and identity.get('runAttempt') == '1'
             and revision == os.environ.get('GITHUB_SHA'), 'Local pack validator belongs to another current execution')
     binding = {'sourceSHA': source_sha, 'dmgSHA256': dmg_sha256,
-        'appTreeSHA256': identity.get('app', {}).get('treeSHA256'), 'guideSHA256': identity.get('externalPack', {}).get('guideSHA256'),
-        **({'packaging': identity['packaging']} if 'packaging' in identity else {})}
-    if mounted is not None:
-        require(identity['externalPack']['verificationReuseSHA256'] == sha256(evidence / 'pack-source-signature.log'),
-                'Mounted pack verification changed')
-        for context, name, bundle in [('local-dmg', 'pack-source-signature.log', 'musicvideo.ngvpack'),
-                                      ('local-installed', 'pack-signature.log', 'installed-pack')]:
-            proof = read_json(evidence / name)
-            require(proof == dict(schema='verified-internal-pack/v1', context=context, sourceSHA=source_sha,
-                    dmgSHA256=dmg_sha256, packArchiveSHA256=mounted['packArchiveSHA256'], packTreeSHA256=mounted['mountedPackTreeSHA256'],
-                    runID=identity['runID'], nativeLogSHA256=sha256(evidence / (context + '-native.log'))),
-                    'Native verification evidence differs')
-            with tempfile.TemporaryDirectory(prefix='ngv-inspect-installed-pack-') as temporary:
-                copy = Path(temporary) / 'musicvideo.ngvpack'
-                command(['ditto', evidence / bundle, copy], evidence / 'validation-copy.log', timeout=120)
-                check_local_pack(copy, context + '-validation', None, evidence, binding, mounted)
-        return
-    expected_producer = local_pack_runtime_origin(binding, expected_dmg_sha256=dmg_sha256)
-    require(identity.get('externalPack', {}).get('verificationReuseSHA256') == sha256(evidence / 'pack-source-signature.log'),
-            'Mounted-DMG pack admission bytes changed')
-    for context, name in [('local-dmg', 'pack-source-signature.log'), ('local-installed', 'pack-signature.log')]:
+        'appTreeSHA256': identity.get('app', {}).get('treeSHA256'), 'guideSHA256': identity.get('externalPack', {}).get('guideSHA256')}
+    require(identity['externalPack']['verificationReuseSHA256'] == sha256(evidence / 'pack-source-signature.log'),
+            'Mounted pack verification changed')
+    for context, name, bundle in [('local-dmg', 'pack-source-signature.log', 'musicvideo.ngvpack'),
+                                  ('local-installed', 'pack-signature.log', 'installed-pack')]:
         proof = read_json(evidence / name)
-        producer = proof.get('runtimeProducer', {})
-        require(proof.get('schema') == 'retained-pack-copy-reuse/v1' and proof.get('state') == 'REUSED'
-                and proof.get('context') == context and proof.get('original') == original_pack_proof()
-                and proof.get('currentSourceSHA') == revision and proof.get('currentRunID') == int(identity['runID'])
-                and proof.get('currentAttempt') == 1 and proof.get('currentJob') == 'acceptance'
-                and proof.get('packTreeSHA256') == LOCAL_PACK_TREE and proof.get('rootMode') == 0o755
-                and proof.get('currentDMGSHA256') == dmg_sha256
-                and producer.get('sourceSHA') == source_sha
-                and producer == expected_producer
-                and type(producer.get('runID')) is int and producer['runID'] > 0
-                and type(producer.get('artifactID')) is int and producer['artifactID'] > 0
-                and re.fullmatch('[a-f0-9]{64}', producer.get('artifactSHA256', ''))
-                and producer.get('intakeBinding', {}).get('dmgSHA256') == dmg_sha256
-                and proof.get('currentNativeCodesignOrStaplerPerformed') is False
-                and proof.get('currentPackNotarizationPerformed') is False
-                and proof.get('freshTrustStoreOrRevocationClaimed') is False
-                and proof.get('newAppPackLoadQualified') is False,
-                'Local pack proof is not its exact qualified reuse admission')
-        require(read_json(evidence / 'pack-reuse' / (context + '.json')) == proof,
-                'Local pack reuse record differs from its durable admission')
+        require(proof == dict(schema='verified-internal-pack/v1', context=context, sourceSHA=source_sha,
+                dmgSHA256=dmg_sha256, packArchiveSHA256=mounted['packArchiveSHA256'], packTreeSHA256=mounted['mountedPackTreeSHA256'],
+                runID=identity['runID'], nativeLogSHA256=sha256(evidence / (context + '-native.log'))),
+                'Native verification evidence differs')
+        with tempfile.TemporaryDirectory(prefix='ngv-inspect-installed-pack-') as temporary:
+            copy = Path(temporary) / 'musicvideo.ngvpack'
+            command(['ditto', evidence / bundle, copy], evidence / 'validation-copy.log', timeout=120)
+            check_local_pack(copy, context + '-validation', evidence, binding, mounted)
 
 
 def validate_local_musicvideo(args):
@@ -943,8 +880,7 @@ def validate_local_musicvideo(args):
     require(args.scale == '1.5' and args.dmg_sha256, 'Fresh Musicvideo needs the exact DMG at150%')
     validate_app_identity(evidence, result, identity, args.source_sha, args.scale, args.dmg_sha256)
     validate_runtime(evidence)
-    require(retained_packaging.file_binding(args) == identity.get('packaging'), 'Fresh Musicvideo packaging identity changed')
-    revision, files = test_source_identity(args.source_sha, packaging=identity.get('packaging'))
+    revision, files = test_source_identity(args.source_sha)
     require(identity['testSourceSHA'] == revision and identity['testFiles'] == files, 'Fresh Musicvideo client source changed')
     tests = test_bundle.verify_input(evidence, revision, files)
     expected = {key: tests[key] for key in ('runID', 'attempt', 'archiveSHA256', 'productsSHA256', 'xctestrun', 'xcode')}
@@ -958,8 +894,8 @@ def validate_local_musicvideo(args):
                       ('packSignatureLogSHA256', 'pack-signature.log')]:
         require(result.get(key) == sha256(evidence / name), 'Normal Musicvideo proof bytes changed: ' + name)
     mounted = qualified_local_pack(args.source_sha, args.dmg_sha256, args.expected_pack_sha256)
-    expected_tree = mounted['mountedPackTreeSHA256'] if mounted is not None else LOCAL_PACK_TREE
-    expected_zip = mounted['packArchiveSHA256'] if mounted is not None else LOCAL_PACK_ZIP_SHA
+    expected_tree = mounted['mountedPackTreeSHA256']
+    expected_zip = mounted['packArchiveSHA256']
     validate_local_pack_reuse(evidence, identity, revision, args.source_sha, args.dmg_sha256, mounted=mounted)
     local_catalog((evidence / 'catalog-before.json').read_bytes(), args.expected_catalog_sha256, args.expected_pack_sha256, mounted=mounted)
     local_catalog((evidence / 'catalog-after.json').read_bytes(), args.expected_catalog_sha256, args.expected_pack_sha256, mounted=mounted)
@@ -1058,15 +994,7 @@ def run(args):
 
 
 def validate_app_identity(evidence, result, identity, source_sha, scale, dmg_sha256):
-    schema = 'nexgenvideo/external-gui-input/1'
-    if identity.get('schema') == 'nexgenvideo/external-gui-input/2':
-        record = retained_packaging.consumer_record(identity.get('packaging'), source_sha)
-        require(dmg_sha256 == record['final']['dmgSHA256']
-                and identity.get('app') == record['final']['app'], 'GUI identity differs from canonical packaging proof')
-        schema = 'nexgenvideo/external-gui-input/2'
-    else:
-        require('packaging' not in identity, 'Packaging GUI identity requires its explicit schema')
-    require(identity.get('schema') == schema
+    require(identity.get('schema') == 'nexgenvideo/external-gui-input/1'
             and identity.get('app', {}).get('NGVSourceCommit') == source_sha
             and result.get('mode') == identity.get('mode'), 'Qualified app identity changed')
     require(scale in SCALES and identity.get('scale') == scale, 'Evidence belongs to another interface scale')
@@ -1107,9 +1035,7 @@ def validate(args):
             and result['journeySHA256'] == sha256(evidence / 'journey.json'), 'Evidence bytes changed')
     require(result.get('runtimeSHA256') == sha256(evidence / 'runtime.json'), 'Runtime evidence changed')
     validate_runtime(evidence)
-    supplied = retained_packaging.file_binding(args)
-    require(supplied == identity.get('packaging'), 'GUI packaging selectors changed after execution')
-    test_revision, source_files = test_source_identity(args.source_sha, packaging=supplied)
+    test_revision, source_files = test_source_identity(args.source_sha)
     require(identity.get('testSourceSHA') == test_revision and identity.get('testFiles') == source_files,
             'Qualified test source identity changed')
     tests = test_bundle.verify_input(evidence, test_revision, source_files)
@@ -1159,7 +1085,6 @@ def main():
         command.add_argument('--scenario', choices=('journey', FRESH_MUSICVIDEO, LOCAL_MUSICVIDEO), default='journey')
         command.add_argument('--expected-catalog-sha256')
         command.add_argument('--expected-pack-sha256')
-        command.add_argument('--packaging-binding', type=Path)
     tree = commands.add_parser('tree-sha256')
     tree.add_argument('--app', required=True)
     args = parser.parse_args()

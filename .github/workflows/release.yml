@@ -66,48 +66,12 @@ on:
         description: SHA-256 of that exact original client archive
         type: string
         default: ''
-      compiler_checkpoint_run_id:
-        description: Original test compiler run for private Build 141 recovery
-        type: string
-        default: ''
-      completed_release_tests_run_id:
-        description: Pinned completed Release tests for unchanged native inputs
-        type: string
-        default: ''
-      completed_engine_tests_run_id:
-        description: Pinned successful Engine backend from the failed Release test suite
-        type: string
-        default: ''
       signed_build_run_id:
         description: Same-source successful signed build to package without rebuilding
         type: string
         default: ''
       notary_progress_run_id:
         description: Same-source failed notarization to continue from its saved payload and Apple IDs
-        type: string
-        default: ''
-      retained_product_source_sha:
-        description: Original signed product commit for an artifact-only packaging correction
-        type: string
-        default: ''
-      retained_product_source_pr_run_id:
-        description: Complete original product PR source proof
-        type: string
-        default: ''
-      prior_packaging_producer_source_sha:
-        description: Actual harness commit of a previous retained packaging execution
-        type: string
-        default: ''
-      prior_packaging_provenance_artifact_id:
-        description: Exact previous retained packaging provenance artifact
-        type: string
-        default: ''
-      prior_packaging_provenance_artifact_sha256:
-        description: SHA256 of the complete previous packaging provenance ZIP
-        type: string
-        default: ''
-      compiled_app_targets_json:
-        description: Exact reviewed compiled App target products for artifact-only RC assembly
         type: string
         default: ''
       verified_pr_run_id:
@@ -143,7 +107,6 @@ jobs:
       expected-build: ${{ steps.expected-build.outputs.build }}
       test-proof: ${{ steps.internal-proof.outputs.artifact-digest }}
       restored-build-run: ${{ steps.prior-notary.outputs.build_run_id }}
-      product-source-sha: ${{ steps.retained-product.outputs.product_source_sha || github.sha }}
     permissions:
       actions: write
       contents: write
@@ -155,24 +118,14 @@ jobs:
           REL_VERSION: ${{ inputs.version }}
           ARTIFACT_ONLY: ${{ inputs.artifact_only }}
           DRY_RUN: ${{ inputs.dry_run }}
-          COMPILED_APP_TARGETS: ${{ inputs.compiled_app_targets_json }}
-          COMPILER_CHECKPOINT_RUN: ${{ inputs.compiler_checkpoint_run_id }}
           INTERNAL_IMAGE_ONLY: ${{ inputs.internal_image_only }}
           INTERNAL_TEST_RUN: ${{ inputs.internal_release_tests_run_id }}
           INTERNAL_TEST_BASELINE: ${{ inputs.internal_test_baseline_id }}
           DEFER_PRIVATE_AUDIO: ${{ inputs.defer_private_audio }}
-          RELEASE_TEST_RUN: ${{ inputs.completed_release_tests_run_id }}
-          RELEASE_ENGINE_RUN: ${{ inputs.completed_engine_tests_run_id }}
           SIGNED_BUILD_RUN: ${{ inputs.signed_build_run_id }}
           NOTARY_PROGRESS_RUN: ${{ inputs.notary_progress_run_id }}
-          RETAINED_PRODUCT_SOURCE: ${{ inputs.retained_product_source_sha }}
-          RETAINED_PRODUCT_SOURCE_RUN: ${{ inputs.retained_product_source_pr_run_id }}
           VERIFIED_PR_RUN: ${{ inputs.verified_pr_run_id }}
           VERIFIED_UI_RUNS: ${{ inputs.verified_ui_run_ids }}
-          TEST_BUNDLE_RUN: ${{ inputs.test_bundle_run_id }}
-          PRIOR_PACKAGING_SOURCE: ${{ inputs.prior_packaging_producer_source_sha }}
-          PRIOR_PACKAGING_ARTIFACT: ${{ inputs.prior_packaging_provenance_artifact_id }}
-          PRIOR_PACKAGING_DIGEST: ${{ inputs.prior_packaging_provenance_artifact_sha256 }}
         run: |
           set -euo pipefail
           if [ -n "${INTERNAL_TEST_BASELINE:-}" ]; then
@@ -181,21 +134,13 @@ jobs:
           fi
           echo "$REL_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' \
             || { echo "::error::version must be X.Y.Z"; exit 1; }
-          if [ -n "${COMPILER_CHECKPOINT_RUN:-}" ] && { [ "$COMPILER_CHECKPOINT_RUN" != 45207102608 ] || [ "${INTERNAL_IMAGE_ONLY:-false}" != true ] || [ -n "${SIGNED_BUILD_RUN:-}${NOTARY_PROGRESS_RUN:-}" ]; }; then
-            echo "::error::Compiler recovery requires its original producer and an internal build"
-            exit 1
-          fi
           if [ -n "${INTERNAL_TEST_RUN:-}" ]; then
-            if [ "${INTERNAL_IMAGE_ONLY:-false}" != true ] || ! [[ "$INTERNAL_TEST_RUN" =~ ^[1-9][0-9]*$ ]] || [ -n "${COMPILER_CHECKPOINT_RUN:-}${SIGNED_BUILD_RUN:-}${NOTARY_PROGRESS_RUN:-}" ]; then
+            if [ "${INTERNAL_IMAGE_ONLY:-false}" != true ] || ! [[ "$INTERNAL_TEST_RUN" =~ ^[1-9][0-9]*$ ]] || [ -n "${SIGNED_BUILD_RUN:-}${NOTARY_PROGRESS_RUN:-}" ]; then
               echo "::error::Retained internal tests require a new internal image and an original test run"
               exit 1
             fi
           fi
           if [ "${INTERNAL_IMAGE_ONLY:-false}" = true ]; then
-            if [ -n "${COMPILED_APP_TARGETS:-}${RETAINED_PRODUCT_SOURCE:-}${RELEASE_TEST_RUN:-}${RELEASE_ENGINE_RUN:-}" ]; then
-              echo "::error::Internal images require fresh product sources and the full Release suite"
-              exit 1
-            fi
             if [ "$ARTIFACT_ONLY" != true ] || [ "$DRY_RUN" != true ] || [ "$DEFER_PRIVATE_AUDIO" = true ] || [ -z "$VERIFIED_PR_RUN" ] || [ "$GITHUB_REF_NAME" != iret77/rc-delivery-base-795 ]; then
               echo "::error::Internal images require the reviewed RC branch and artifact-only dry-run mode"
               exit 1
@@ -207,14 +152,6 @@ jobs:
             fi
           elif [ -n "${VERIFIED_UI_RUNS:-}" ]; then
             echo "::error::verified_ui_run_ids applies only to an internal image"
-            exit 1
-          fi
-          if [ -n "${RELEASE_ENGINE_RUN:-}" ] && { [ "$ARTIFACT_ONLY" != "true" ] || [ "$DRY_RUN" != "true" ] || [ -n "${RELEASE_TEST_RUN:-}" ] || [ -n "${SIGNED_BUILD_RUN:-}" ] || [ -n "${NOTARY_PROGRESS_RUN:-}" ]; }; then
-            echo "::error::Engine backend continuation requires artifact_only and fresh App tests"
-            exit 1
-          fi
-          if [ -n "${RELEASE_TEST_RUN:-}" ] && { [ -n "${SIGNED_BUILD_RUN:-}" ] || [ -n "${NOTARY_PROGRESS_RUN:-}" ]; }; then
-            echo "::error::Select completed native tests or an existing signed build, never both"
             exit 1
           fi
           if [ -n "${SIGNED_BUILD_RUN:-}" ] && [ -n "${NOTARY_PROGRESS_RUN:-}" ]; then
@@ -237,17 +174,12 @@ jobs:
       - name: Select the candidate pipeline
         id: pipeline
         env:
-          COMPILED_APP_TARGETS: ${{ inputs.compiled_app_targets_json }}
-          RETAINED_PRODUCT_SOURCE: ${{ inputs.retained_product_source_sha }}
-          RELEASE_TEST_RUN: ${{ inputs.completed_release_tests_run_id }}
-          RELEASE_ENGINE_RUN: ${{ inputs.completed_engine_tests_run_id }}
-          COMPILER_CHECKPOINT_RUN: ${{ inputs.compiler_checkpoint_run_id }}
           SIGNED_BUILD_RUN: ${{ inputs.signed_build_run_id }}
           NOTARY_PROGRESS_RUN: ${{ inputs.notary_progress_run_id }}
           NOTARIZE_APP_SEPARATELY: ${{ inputs.notarize_app_separately }}
         run: |
           set -euo pipefail
-          if [ -z "${COMPILED_APP_TARGETS}${RETAINED_PRODUCT_SOURCE}${RELEASE_TEST_RUN}${RELEASE_ENGINE_RUN}${COMPILER_CHECKPOINT_RUN}${SIGNED_BUILD_RUN}${NOTARY_PROGRESS_RUN}" ]; then
+          if [ -z "${SIGNED_BUILD_RUN}${NOTARY_PROGRESS_RUN}" ]; then
             PIPELINE=parallel
           else
             PIPELINE=legacy
@@ -281,25 +213,6 @@ jobs:
           current = int(plistlib.loads(Path('Sources/NexGenVideo/Resources/Info.plist').read_bytes())['CFBundleVersion'])
           print(f'build={current + 1}')
           PY
-
-      - name: Validate every retained product selector before publication or runner allocation
-        run: python3 scripts/retained_packaging.py validate-inputs
-
-      - name: Validate exact compiled App product selectors
-        run: python3 scripts/compiled_app_release.py validate-inputs
-
-      - name: Validate transitive compiled App acquisition inputs
-        if: inputs.compiled_app_targets_json != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PYCODE'
-          import json, pathlib, sys, os
-          sys.path.insert(0, 'scripts')
-          from compiled_app_release import retained_engine_carrier
-          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'release-acquisition-inputs.json'
-          path.write_text(json.dumps(retained_engine_carrier(), sort_keys=True) + '\n')
-          PYCODE
 
       - name: Validate exact external XCTest client selectors
         env:
@@ -391,45 +304,6 @@ jobs:
           path: ${{ runner.temp }}/internal-tests.json
           if-no-files-found: error
           retention-days: 90
-
-      - name: Bind retained product packaging
-        id: retained-product
-        if: inputs.retained_product_source_sha != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/retained_packaging.py bind --root "$RUNNER_TEMP/retained-packaging"
-
-      - name: Bind completed Release tests
-        if: inputs.completed_release_tests_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TEST_RUN: ${{ inputs.completed_release_tests_run_id }}
-        run: python3 scripts/release_native_proof.py prepare --run-id "$RELEASE_TEST_RUN" --root "$RUNNER_TEMP/release-native"
-
-      - name: Retain completed Release test proof
-        if: always() && inputs.completed_release_tests_run_id != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-native-proof-${{ github.run_id }}
-          path: ${{ runner.temp }}/release-native
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Bind completed Release Engine tests
-        if: inputs.completed_engine_tests_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_ENGINE_RUN: ${{ inputs.completed_engine_tests_run_id }}
-        run: python3 scripts/release_engine_resume.py prepare --run-id "$RELEASE_ENGINE_RUN" --root "$RUNNER_TEMP/release-engine"
-
-      - name: Retain completed Release Engine proof
-        if: always() && inputs.completed_engine_tests_run_id != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-engine-proof-${{ github.run_id }}
-          path: ${{ runner.temp }}/release-engine
-          if-no-files-found: error
-          retention-days: 7
 
       - name: Validate prior signed build
         if: inputs.signed_build_run_id != ''
@@ -677,564 +551,6 @@ jobs:
             printf '%s\n' '{"schema":"plugins/v2","plugins":[]}' > "$CATALOG_DIR/catalog.json"
           fi
           python3 scripts/release_preflight.py "$REL_VERSION" "$CATALOG_DIR/catalog.json"
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-release-${{ github.job }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90
-
-  bpy-source:
-    permissions:
-      contents: read
-      actions: read
-    needs: release-gate
-    if: ${{ needs.release-gate.outputs.publication-resumed != 'true' && needs.release-gate.outputs.pipeline != 'parallel' && inputs.signed_build_run_id == '' && inputs.notary_progress_run_id == '' && inputs.compiled_app_targets_json == '' }}
-    uses: ./.github/workflows/bpy-qualified-source.yml
-
-  release-build:
-    needs: [release-gate, bpy-source]
-    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.release-gate.outputs.pipeline != 'parallel' && (inputs.compiled_app_targets_json != '' || needs.bpy-source.result == 'success') && needs.release-gate.outputs.publication-resumed != 'true' && inputs.signed_build_run_id == '' && inputs.notary_progress_run_id == '' }}
-    runs-on: macrunner
-    timeout-minutes: 120
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-
-      - uses: ./.github/actions/setup-native-test-python
-      - uses: ./.github/actions/setup-xcode-27
-
-      - name: Build file dialog XCTest
-        if: inputs.compiled_app_targets_json == '' || fromJSON(inputs.compiled_app_targets_json).metadata.sourceSHA != github.sha
-        uses: ./.github/actions/file-dialog-products
-        with:
-          mode: build
-      - name: Use qualified native file dialog XCTest
-        if: inputs.compiled_app_targets_json != '' && fromJSON(inputs.compiled_app_targets_json).metadata.sourceSHA == github.sha
-        uses: ./.github/actions/file-dialog-products
-        with:
-          mode: native-transfer
-
-      - name: Resolve version + mode
-        env:
-          ARTIFACT_ONLY: ${{ inputs.artifact_only }}
-        run: |
-          set -euo pipefail
-          V="${{ inputs.version }}"
-          echo "$V" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version must be X.Y.Z (got '$V')"; exit 1; }
-          DRY="${{ inputs.dry_run }}"
-          {
-            echo "REL_VERSION=$V"
-            echo "REL_DRY=$DRY"
-          } >> "$GITHUB_ENV"
-          if [ "$DRY" = "true" ] && [ "$ARTIFACT_ONLY" != "true" ]; then
-            PREVIEW_TAG="preview-${{ github.run_id }}"
-            {
-              echo "PLUGIN_CHANNEL_TAG=$PREVIEW_TAG"
-              echo "PLUGIN_CATALOG_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$PREVIEW_TAG/catalog.json"
-            } >> "$GITHUB_ENV"
-          else
-            {
-              echo "PLUGIN_CHANNEL_TAG=plugins"
-              echo "PLUGIN_CATALOG_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/plugins/catalog.json"
-            } >> "$GITHUB_ENV"
-          fi
-          echo "Building $V (dry=${{ inputs.dry_run }})"
-
-      - uses: ./.github/actions/cache-swiftpm-dependencies
-
-      - name: Resolve the locked release dependencies
-        if: inputs.internal_image_only
-        timeout-minutes: 10
-        run: |
-          swift package --cache-path "$NGV_SWIFTPM_CACHE_PATH" --scratch-path "$RUNNER_TEMP/release-tests" --force-resolved-versions resolve
-          git diff --exit-code -- Package.swift Package.resolved
-
-      - name: Import Developer ID cert into a temporary keychain
-        env:
-          CERT_B64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
-          CERT_PW: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-        run: bash scripts/release_signing_environment.sh import
-
-      - name: Prepare notary + Sparkle keys
-        env:
-          NOTARY_KEY_B64: ${{ secrets.MACOS_NOTARY_KEY_P8_BASE64 }}
-          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-          SPARKLE_PRIV_B64: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-        run: bash scripts/release_signing_environment.sh keys
-
-      - name: Validate release credentials and DMG tooling
-        run: bash scripts/release_signing_environment.sh validate
-
-      - name: Restore verified Release test proof
-        if: inputs.completed_release_tests_run_id != ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-native-proof-${{ github.run_id }}
-          path: ${{ runner.temp }}/release-native
-
-      - name: Validate reused Release test environment
-        if: inputs.completed_release_tests_run_id != '' && inputs.completed_release_tests_run_id != '42500881402' && inputs.completed_release_tests_run_id != '42518096376'
-        run: python3 scripts/release_native_proof.py environment --root "$RUNNER_TEMP/release-native"
-
-      - name: Prepare the changed App test module using retained products
-        if: inputs.completed_release_tests_run_id == '42500881402' || inputs.completed_release_tests_run_id == '42518096376'
-        timeout-minutes: 15
-        run: python3 scripts/release_test_repair.py build --root "$RUNNER_TEMP/release-native"
-
-      - name: Upload repaired test products before execution
-        if: inputs.completed_release_tests_run_id == '42500881402' || inputs.completed_release_tests_run_id == '42518096376'
-        id: repaired_test_products
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-scoped-test-products-${{ github.run_id }}-a1
-          path: |
-            ${{ runner.temp }}/release-native/repaired-test-products.zip
-            ${{ runner.temp }}/release-native/built.json
-            ${{ runner.temp }}/release-native/clang-inputs.json
-            ${{ runner.temp }}/release-native/repair-evidence/
-            ${{ runner.temp }}/release-native/linked-compiler-producer.json
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Confirm repaired test product upload
-        if: inputs.completed_release_tests_run_id == '42500881402' || inputs.completed_release_tests_run_id == '42518096376'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPAIR_ARTIFACT: ${{ steps.repaired_test_products.outputs.artifact-id }}
-          REPAIR_DIGEST: ${{ steps.repaired_test_products.outputs.artifact-digest }}
-        run: |
-          python3 scripts/release_test_repair.py confirm --root "$RUNNER_TEMP/release-native" \
-            --artifact-id "$REPAIR_ARTIFACT" --artifact-digest "$REPAIR_DIGEST"
-
-      - name: Prepare the job-local temporary test home
-        run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
-      - name: Verify the complete changed GenerationBatch test scope
-        if: inputs.completed_release_tests_run_id == '42500881402' || inputs.completed_release_tests_run_id == '42518096376'
-        timeout-minutes: 10
-        env:
-          HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-        run: python3 scripts/release_test_repair.py run --root "$RUNNER_TEMP/release-native"
-
-      - name: Preserve every scoped test product and original execution record
-        if: always() && (inputs.completed_release_tests_run_id == '42500881402' || inputs.completed_release_tests_run_id == '42518096376')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-scoped-test-evidence-${{ github.run_id }}-a1
-          path: |
-            ${{ runner.temp }}/release-native/repair-evidence/
-            ${{ runner.temp }}/release-native/linked-compiler-producer.json
-            ${{ runner.temp }}/release-native/repaired/
-            ${{ runner.temp }}/release-native/*.json
-            ${{ runner.temp }}/release-native/*.modulemap
-            ${{ runner.temp }}/release-native/repaired-test-products.zip
-            ${{ runner.temp }}/native-test-python.json
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Restore completed Release Engine proof
-        if: inputs.completed_engine_tests_run_id != ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-engine-proof-${{ github.run_id }}
-          path: ${{ runner.temp }}/release-engine
-
-      - name: Validate completed Release Engine environment
-        if: inputs.completed_engine_tests_run_id != ''
-        run: python3 scripts/release_engine_resume.py verify --root "$RUNNER_TEMP/release-engine"
-
-      - name: Bump version
-        if: inputs.compiled_app_targets_json == ''
-        run: |
-          set -euo pipefail
-          PLIST="Sources/NexGenVideo/Resources/Info.plist"
-          CUR="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST")"
-          NEW=$((CUR + 1))
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $REL_VERSION" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $NEW" "$PLIST"
-          CHANGED_PATHS="$(git diff --no-renames --name-only | LC_ALL=C sort)"
-          [ "$CHANGED_PATHS" = "$PLIST" ] \
-            || { echo "::error::Release build mutated tracked files beyond $PLIST"; exit 1; }
-          echo "BUILD_NUMBER=$NEW" >> "$GITHUB_ENV"
-
-      - name: Record release compiler configuration
-        run: |
-          swift --version
-          xcodebuild -version
-          sw_vers
-          sysctl -n hw.memsize hw.logicalcpu
-          echo "Release SwiftPM scheduler jobs: 1"
-
-      - name: Require pristine source before compiled product restoration
-        if: inputs.compiled_app_targets_json != ''
-        run: |
-          set -euo pipefail
-          CHANGES="$(git status --porcelain --untracked-files=no)"
-          [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-
-      - name: Restore the exact new App compiler products
-        if: inputs.compiled_app_targets_json != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMPILED_APP_TARGETS: ${{ inputs.compiled_app_targets_json }}
-        run: python3 scripts/compiled_app_release.py acquire --root "$RUNNER_TEMP/compiled-app-release"
-
-      - name: Verify native Track assignment on the restored production app
-        if: inputs.compiled_app_targets_json != ''
-        timeout-minutes: 15
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/file_dialog_presign.py "$RUNNER_TEMP/compiled-app-release"
-
-      - name: Prepare the qualified Engine evidence for complete native testing
-        if: inputs.compiled_app_targets_json != ''
-        timeout-minutes: 35
-        env:
-          HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/compiled_app_engine_preparation.py "$RUNNER_TEMP/compiled-app-release"
-
-      - name: Verify the complete new App and XCTest scope
-        if: inputs.compiled_app_targets_json != ''
-        timeout-minutes: 20
-        env:
-          HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          GH_TOKEN: ${{ github.token }}
-          COMPILED_APP_ENGINE_PREPARED: '1'
-        run: python3 scripts/compiled_app_release.py test --root "$RUNNER_TEMP/compiled-app-release"
-
-      - name: Preserve all original compiled inputs and native execution evidence
-        if: always() && inputs.compiled_app_targets_json != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: release-compiled-app-evidence-${{ github.run_id }}-a1
-          path: |
-            ${{ runner.temp }}/compiled-app-release/*.json
-            ${{ runner.temp }}/compiled-app-release/*.stdout
-            ${{ runner.temp }}/compiled-app-release/*.stderr
-            ${{ runner.temp }}/compiled-app-release/metadata-original.zip
-            ${{ runner.temp }}/compiled-app-release/production/original.zip
-            ${{ runner.temp }}/compiled-app-release/testable/original.zip
-            ${{ runner.temp }}/compiled-app-release/tests/original.zip
-            ${{ runner.temp }}/compiled-app-release/xctest/
-            ${{ runner.temp }}/compiled-app-release/app-swift-testing/
-            ${{ runner.temp }}/compiled-app-release/retained-engine/
-            ${{ runner.temp }}/compiled-app-release/retained-current-xctest/
-            ${{ runner.temp }}/compiled-app-release/retained-core/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Record native test product paths before compilation
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        run: |
-          python3 scripts/release_checkpoint.py native-test-products --phase plan \
-            --root "$RUNNER_TEMP/release-test-product-checkpoints" --scratch-path "$RUNNER_TEMP/release-tests" \
-            --cache-path "$NGV_SWIFTPM_CACHE_PATH"
-
-      - name: Build the exact release test configuration
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == '' && inputs.compiler_checkpoint_run_id == ''
-        # Testable release objects stay isolated from the production bundle build.
-        run: swift build --jobs 1 --cache-path "$NGV_SWIFTPM_CACHE_PATH" -c release --scratch-path "$RUNNER_TEMP/release-tests" --build-tests -Xswiftc -enable-testing
-
-      - name: Restore the original release test compiler products
-        if: inputs.compiler_checkpoint_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release_compiler_restore.py
-
-      - name: Verify release build did not mutate tracked source
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        run: scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
-
-      - name: Checkpoint successful native compiler products before staging
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == '' && inputs.compiler_checkpoint_run_id == ''
-        run: |
-          python3 scripts/release_checkpoint.py native-test-products --phase compiler \
-            --root "$RUNNER_TEMP/release-test-product-checkpoints" --scratch-path "$RUNNER_TEMP/release-tests" \
-            --cache-path "$NGV_SWIFTPM_CACHE_PATH"
-
-      - name: Upload native compiler products before staging
-        id: native_compiler_products
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == '' && inputs.compiler_checkpoint_run_id == ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-test-compiler-products-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/release-test-product-checkpoints/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Confirm compiler product upload before staging
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == '' && inputs.compiler_checkpoint_run_id == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHECKPOINT_ID: ${{ steps.native_compiler_products.outputs.artifact-id }}
-          CHECKPOINT_DIGEST: ${{ steps.native_compiler_products.outputs.artifact-digest }}
-        run: |
-          python3 scripts/release_checkpoint.py confirm-native-test-products \
-            --root "$RUNNER_TEMP/release-test-product-checkpoints" \
-            --artifact-id "$CHECKPOINT_ID" --artifact-digest "$CHECKPOINT_DIGEST"
-
-      - name: Stage release test runtime inputs
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        run: scripts/stage_test_runtime.sh release "$RUNNER_TEMP/release-tests"
-
-      - name: Retain staged runtime products before native tests
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        env:
-          HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-        run: |
-          python3 scripts/release_checkpoint.py native-test-products --phase runtime \
-            --root "$RUNNER_TEMP/release-test-product-checkpoints" --scratch-path "$RUNNER_TEMP/release-tests" \
-            --cache-path "$NGV_SWIFTPM_CACHE_PATH"
-
-      - name: Upload staged runtime products before native tests
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-test-runtime-products-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/release-test-product-checkpoints/runtime-*
-            ${{ runner.temp }}/release-test-product-checkpoints/compiler-upload.json
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Test the exact release configuration
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        shell: bash
-        env:
-          HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          RELEASE_ENGINE_RUN: ${{ inputs.completed_engine_tests_run_id }}
-        run: |
-          set -euo pipefail
-          export SWIFT_BACKTRACE=enable=yes,interactive=no,demangle=yes,cache=no
-          TEST_COMMAND=(python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
-            -c release --scratch-path "$RUNNER_TEMP/release-tests" --swiftc-flag=-enable-testing \
-            --serialize-app-tests \
-            --evidence "$RUNNER_TEMP/release-test-evidence")
-          if [ -n "${RELEASE_ENGINE_RUN:-}" ]; then
-            TEST_COMMAND+=(--retained-release-engine "$RUNNER_TEMP/release-engine")
-          fi
-          "${TEST_COMMAND[@]}" 2>&1 | tee release-test.log
-          python3 scripts/verify_swift_test_output.py --log release-test.log --swift-testing-runs 2 --xctest-runs 2
-
-      - name: Record every available native product after success or failure
-        if: always() && inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        run: |
-          python3 scripts/release_checkpoint.py native-test-products --phase available \
-            --root "$RUNNER_TEMP/release-test-product-checkpoints" --scratch-path "$RUNNER_TEMP/release-tests" \
-            --cache-path "$NGV_SWIFTPM_CACHE_PATH"
-
-      - name: Preserve native checkpoint records after success or failure
-        if: always() && inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-test-product-evidence-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/release-test-product-checkpoints/*.json
-            ${{ runner.temp }}/native-test-python.json
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Preserve every available native product after failure
-        if: always() && (failure() || cancelled()) && inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == '' && env.NGV_RELEASE_TEST_PRODUCTS_ROOT != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-test-partial-products-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ env.NGV_RELEASE_TEST_PRODUCTS_ROOT }}/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Upload release test evidence
-        if: always() && inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-test-evidence
-          path: |
-            ${{ runner.temp }}/release-test-evidence
-            release-test.log
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Verify release tests did not mutate tracked source
-        if: inputs.completed_release_tests_run_id == '' && inputs.compiled_app_targets_json == ''
-        run: scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: inputs.compiled_app_targets_json == ''
-        with:
-          name: managed-bpy-source-receipt-${{ github.sha }}
-          path: .build/bpy-source
-      - uses: ./.github/actions/prepare-bpy-source
-        if: inputs.compiled_app_targets_json == ''
-        with:
-          directory: .build/bpy-source
-          receipt: .build/bpy-source/bpy-source-receipt.json
-
-      - name: Stage the exact distributable bpy runtime
-        if: inputs.compiled_app_targets_json == ''
-        run: |
-          set -euo pipefail
-          python3 scripts/verify_bpy_distributable_source.py \
-            .build/bpy-source/NexGenVideo-bpy-5.2.2-corresponding-source.tar \
-            .build/bpy-source/NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json
-          scripts/stage_bpy_runtime.sh .build/bpy-runtime
-
-      - name: Build and sign app
-        if: inputs.compiled_app_targets_json == ''
-        run: |
-          scripts/bundle.sh release --sign
-          scripts/verify_bpy_bundle.sh .build/NexGenVideo.app --distribution
-
-      - name: Verify app bundling did not mutate tracked source
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.compiled_app_targets_json != '' }}" = "true" ]; then
-            CHANGES="$(git status --porcelain --untracked-files=no)"
-            [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-          else
-            scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
-          fi
-
-      - name: Assemble format packs (.ngvpack + catalog entry)
-        if: inputs.compiled_app_targets_json == ''
-        run: |
-          set -euo pipefail
-          # Developer ID when the signing identity is present (it is on same-repo
-          # runs); the assemble script falls back to ad-hoc otherwise.
-          scripts/assemble_ngvpack.sh plugins/musicvideo.json release .build/plugins "${SIGN_IDENTITY:-}"
-          ls -la .build/plugins
-
-      - name: Verify signed input assembly did not mutate tracked source
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.compiled_app_targets_json != '' }}" = "true" ]; then
-            CHANGES="$(git status --porcelain --untracked-files=no)"
-            [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-          else
-            scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
-          fi
-
-      - name: Assemble and sign the new App with unchanged retained components
-        if: inputs.compiled_app_targets_json != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/compiled_app_release.py assemble --root "$RUNNER_TEMP/compiled-app-release"
-
-      - name: Retain the native file dialog result before signing
-        if: always() && inputs.compiled_app_targets_json != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: file-dialog-intake-evidence
-          path: ${{ runner.temp }}/file-dialog-intake/evidence/
-          if-no-files-found: ignore
-          retention-days: 90
-
-      - name: Record compiled App signed input without invoking a build
-        if: inputs.compiled_app_targets_json != ''
-        run: |
-          python3 scripts/compiled_app_release.py create-signed-input \
-            --root "$RUNNER_TEMP/compiled-app-release" --output "$RUNNER_TEMP/release-signed-input"
-
-      - name: Require pristine source after compiled signed input
-        if: inputs.compiled_app_targets_json != ''
-        run: |
-          set -euo pipefail
-          CHANGES="$(git status --porcelain --untracked-files=no)"
-          [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-
-      - name: Record all available compiled App assembly outputs without qualifying partial products
-        if: always() && inputs.compiled_app_targets_json != ''
-        run: |
-          python3 scripts/compiled_app_release.py retain-assembly \
-            --root "$RUNNER_TEMP/compiled-app-release" --output "$RUNNER_TEMP/release-signed-input" \
-            --job-status '${{ job.status }}'
-
-      - name: Preserve original signing inputs and the complete new App assembly receipt
-        if: always() && inputs.compiled_app_targets_json != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: release-compiled-app-assembly-${{ github.run_id }}-a1
-          path: |
-            ${{ runner.temp }}/release-signed-input/
-            ${{ runner.temp }}/compiled-app-release/*.json
-            ${{ runner.temp }}/compiled-app-release/*.stdout
-            ${{ runner.temp }}/compiled-app-release/*.stderr
-            ${{ runner.temp }}/compiled-app-release/metadata-original.zip
-            ${{ runner.temp }}/compiled-app-release/production/original.zip
-            ${{ runner.temp }}/compiled-app-release/testable/original.zip
-            ${{ runner.temp }}/compiled-app-release/tests/original.zip
-            ${{ runner.temp }}/compiled-app-release/xctest/
-            ${{ runner.temp }}/compiled-app-release/app-swift-testing/
-            ${{ runner.temp }}/compiled-app-release/retained-engine/
-            ${{ runner.temp }}/compiled-app-release/retained-current-xctest/
-            ${{ runner.temp }}/compiled-app-release/retained-core/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Preserve complete new App and symbols plus every partial signed archive after failure
-        if: always() && (failure() || cancelled()) && inputs.compiled_app_targets_json != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: release-compiled-app-partial-assembly-${{ github.run_id }}-a1
-          path: |
-            ${{ runner.temp }}/compiled-app-release/unqualified-app-products.tar
-            ${{ runner.temp }}/compiled-app-release/assembly-retention.json
-            ${{ runner.temp }}/compiled-app-release/*.stdout
-            ${{ runner.temp }}/compiled-app-release/*.stderr
-            ${{ runner.temp }}/release-signed-input/
-            .build/NexGenVideo.app/
-            .build/NexGenVideo.dSYM/
-          include-hidden-files: true
-          if-no-files-found: warn
-          retention-days: 90
-
-      - name: Record signed build before notarization
-        if: inputs.compiled_app_targets_json == ''
-        env:
-          RELEASE_NATIVE_PROOF: ${{ inputs.completed_release_tests_run_id != '' && format('{0}/release-native/receipt.json', runner.temp) || '' }}
-          RELEASE_TEST_EVIDENCE: ${{ runner.temp }}/release-test-evidence
-        run: python3 scripts/release_checkpoint.py create --root "$RUNNER_TEMP/release-signed-input"
-
-      - name: Retain signed build input
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-signed-input-${{ github.sha }}
-          path: ${{ runner.temp }}/release-signed-input/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Retain signed build proof
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-signed-input-${{ github.sha }}-proof
-          path: ${{ runner.temp }}/release-signed-input/manifest.json
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Clean up keychain
-        if: always()
-        run: security delete-keychain "${SIGN_KEYCHAIN:-}" 2>/dev/null || true
 
   release-tests:
     needs: release-gate
@@ -1451,23 +767,15 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       NGV_PARALLEL_CANDIDATE: ${{ needs.release-gate.outputs.pipeline == 'parallel' }}
-    needs: [release-gate, release-build]
-    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.release-gate.outputs.publication-resumed != 'true' && (needs.release-build.result == 'success' || (needs.release-build.result == 'skipped' && (inputs.signed_build_run_id != '' || inputs.notary_progress_run_id != '' || needs.release-gate.outputs.pipeline == 'parallel'))) }}
+    needs: release-gate
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.release-gate.outputs.publication-resumed != 'true' }}
     # Xcode 27 is required to compile, sign, notarize, staple, and package the app.
     runs-on: macrunner
     timeout-minutes: 240
     outputs:
       dmg_sha256: ${{ steps.gui-input.outputs.dmg_sha256 }}
-      product_source_sha: ${{ needs.release-gate.outputs.product-source-sha }}
-      packaging_producer_source_sha: ${{ inputs.retained_product_source_sha != '' && github.sha || '' }}
-      packaging_provenance_artifact_id: ${{ steps.packaging-proof.outputs.artifact-id }}
-      packaging_provenance_artifact_sha256: ${{ steps.packaging-proof.outputs.artifact-digest }}
       workspace_artifact_id: ${{ steps.workspace-artifact.outputs.artifact-id }}
       workspace_artifact_sha256: ${{ steps.workspace-artifact.outputs.artifact-digest }}
-      journey_artifact_id: ${{ steps.journey-artifact.outputs.artifact-id }}
-      journey_artifact_sha256: ${{ steps.journey-artifact.outputs.artifact-digest }}
-      diagnostic_artifact_id: ${{ steps.diagnostic-artifact.outputs.artifact-id }}
-      diagnostic_artifact_sha256: ${{ steps.diagnostic-artifact.outputs.artifact-digest }}
     permissions:
       contents: write
       actions: read
@@ -1485,12 +793,6 @@ jobs:
         uses: ./.github/actions/file-dialog-products
         with:
           mode: build
-
-      - name: Bind retained product before signing credentials
-        if: inputs.retained_product_source_sha != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/retained_packaging.py bind --root "$RUNNER_TEMP/retained-packaging"
 
       - name: Resolve version + mode
         env:
@@ -1569,7 +871,6 @@ jobs:
         run: bash scripts/release_signing_environment.sh validate
 
       - name: Bump version
-        if: inputs.compiled_app_targets_json == ''
         run: |
           set -euo pipefail
           PLIST="Sources/NexGenVideo/Resources/Info.plist"
@@ -1603,14 +904,7 @@ jobs:
 
       - name: Verify app bundling did not mutate tracked source
         if: env.NGV_PARALLEL_CANDIDATE == 'true'
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.compiled_app_targets_json != '' }}" = "true" ]; then
-            CHANGES="$(git status --porcelain --untracked-files=no)"
-            [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-          else
-            scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
-          fi
+        run: scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
 
       - name: Assemble format packs (.ngvpack + catalog entry)
         if: env.NGV_PARALLEL_CANDIDATE == 'true'
@@ -1639,8 +933,6 @@ jobs:
 
       - name: Record signed build before notarization
         if: env.NGV_PARALLEL_CANDIDATE == 'true'
-        env:
-          RELEASE_TESTS_SEALED: 'true'
         run: python3 scripts/release_checkpoint.py create --root "$RUNNER_TEMP/release-signed-input"
 
       - name: Retain signed build input
@@ -1674,18 +966,11 @@ jobs:
           NOTARY_PROGRESS_RUN: ${{ inputs.notary_progress_run_id }}
         run: python3 scripts/release_checkpoint.py prepare-notary --run-id "$NOTARY_PROGRESS_RUN" --root "$RUNNER_TEMP/release-notary-binding"
 
-      - name: Require pristine source before compiled signed input binding
-        if: inputs.compiled_app_targets_json != ''
-        run: |
-          set -euo pipefail
-          CHANGES="$(git status --porcelain --untracked-files=no)"
-          [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-
       - name: Bind signed build input
         if: env.NGV_PARALLEL_CANDIDATE != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNED_BUILD_RUN: ${{ needs.release-gate.outputs.restored-build-run || inputs.signed_build_run_id || github.run_id }}
+          SIGNED_BUILD_RUN: ${{ needs.release-gate.outputs.restored-build-run || inputs.signed_build_run_id }}
           RELEASE_NOTARY_BINDING: ${{ inputs.notary_progress_run_id != '' && format('{0}/release-notary-binding', runner.temp) || '' }}
         run: python3 scripts/release_checkpoint.py prepare --run-id "$SIGNED_BUILD_RUN" --root "$RUNNER_TEMP/release-signed-binding"
 
@@ -1695,37 +980,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release_checkpoint.py restore --root "$RUNNER_TEMP/release-signed-binding"
-
-      - name: Require pristine source after compiled signed input restoration
-        if: inputs.compiled_app_targets_json != ''
-        run: |
-          set -euo pipefail
-          CHANGES="$(git status --porcelain --untracked-files=no)"
-          [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-
-      - name: Record immutable original-product restore
-        if: inputs.retained_product_source_sha != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/retained_packaging.py restored --root "$RUNNER_TEMP/retained-packaging" --signed-root "$RUNNER_TEMP/release-signed-binding"
-
-      - name: Retain original-product restore proof
-        if: always() && inputs.retained_product_source_sha != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-packaging-restored-proof
-          path: ${{ runner.temp }}/retained-packaging/restored
-          if-no-files-found: ignore
-          retention-days: 90
-
-      - name: Retain complete original parent proof archives
-        if: always() && inputs.retained_product_source_sha != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-packaging-parent-archives
-          path: ${{ runner.temp }}/retained-packaging/parents
-          if-no-files-found: ignore
-          retention-days: 90
 
       - name: Restore saved notarization and DMG
         id: restore-notary
@@ -1740,27 +994,8 @@ jobs:
           directory: .build/bpy-source
           receipt: .build/bpy-source/bpy-source-receipt.json
 
-      - name: Preserve compiled source handoff and signature reuse evidence
-        if: always() && (inputs.compiled_app_targets_json != '' || inputs.retained_product_source_sha == '58644c62e3a01c03ffcc46a1969e3f69bd296942' || inputs.retained_product_source_sha == 'a1375966dbe6d2dd7b918c726f09ac5d1f4f16fb')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-compiled-source-handoff-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: |
-            .build/bpy-source/bpy-source-original-receipt.json
-            .build/bpy-source/bpy-source-receipt.json
-            .build/bpy-source/bpy-source-reuse.json
-            .build/bpy-source/bpy-source-consumer-reused.json
-            ${{ runner.temp }}/release-signed-binding/current-app-signature.reused.json
-            ${{ runner.temp }}/release-signed-binding/component-native-checks.reused.json
-          if-no-files-found: ignore
-          retention-days: 90
-
-      - name: Verify the exact retained stapled format pack
-        if: env.NGV_COMPILED_APP_RELEASE == 'true'
-        run: python3 scripts/compiled_app_release.py verify-pack --root .build/plugins
-
       - name: Notarize and staple downloadable format packs
-        if: steps.restore-notary.outputs.dmg_present != 'true' && env.NGV_COMPILED_APP_RELEASE != 'true'
+        if: steps.restore-notary.outputs.dmg_present != 'true'
         timeout-minutes: 70
         run: |
           set -euo pipefail
@@ -1802,7 +1037,6 @@ jobs:
           done
 
       - name: Verify pack links the SHARED engine (guards the PackEntry-cast regression)
-        if: env.NGV_COMPONENT_NOTARY_CONTINUATION != 'true' && env.NGV_COHORT_PACK_CHECKS_REUSED != 'true'
         run: |
           set -euo pipefail
           # Same Mach-O invariant ci.yml asserts on the ad-hoc pack, now on the SIGNED release pack:
@@ -1825,7 +1059,6 @@ jobs:
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
       - name: Load-test — the SIGNED app actually loads the SIGNED pack from an EXTERNAL dir
-        if: env.NGV_COMPONENT_NOTARY_CONTINUATION != 'true' && env.NGV_COHORT_PACK_CHECKS_REUSED != 'true'
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
@@ -1850,12 +1083,8 @@ jobs:
           PACK_BUNDLE="$(ls -d "$PACK_EXTRACT"/*.ngvpack 2>/dev/null | head -1 || true)"
           [ -n "$PACK_BUNDLE" ] \
             || { echo "::error::published pack ZIP does not contain an .ngvpack bundle"; exit 1; }
-          if [ "${NGV_COMPILED_APP_RELEASE:-}" = true ]; then
-            python3 scripts/compiled_app_release.py verify-pack-copy --root "$PACK_BUNDLE" --copy-context external-load --archive "$PACK_ZIP"
-          else
-            codesign --verify --strict --verbose=2 "$PACK_BUNDLE"
-            xcrun stapler validate "$PACK_BUNDLE"
-          fi
+          codesign --verify --strict --verbose=2 "$PACK_BUNDLE"
+          xcrun stapler validate "$PACK_BUNDLE"
           PACK_BIN="$(ls "$PACK_BUNDLE"/Contents/MacOS/* 2>/dev/null | head -1 || true)"
           [ -n "$PACK_BIN" ] \
             || { echo "::error::published pack ZIP has no executable"; exit 1; }
@@ -1868,47 +1097,28 @@ jobs:
           NGV_SELFTEST_PACK="$PACK_BUNDLE" .build/NexGenVideo.app/Contents/MacOS/NexGenVideo
           echo "OK: the signed app loaded the notarized pack under download quarantine"
 
-      - name: Verify retained signature, shared links and actual external pack load evidence
-        if: env.NGV_COMPONENT_NOTARY_CONTINUATION == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/compiled_component_reuse.py verify-native
-
-      - name: Bind the original cohort pack checks to these exact restored bytes
-        if: env.NGV_COHORT_PACK_CHECKS_REUSED == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/retained_packaging.py verify-cohort-pack-checks
-
       - name: Verify pack assembly did not mutate tracked source
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.compiled_app_targets_json != '' }}" = "true" ]; then
-            CHANGES="$(git status --porcelain --untracked-files=no)"
-            [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-          else
-            scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
-          fi
+        run: scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
 
       - name: Prepare App notarization intent
-        if: steps.restore-notary.outputs.dmg_present != 'true' && env.NGV_COMPONENT_NOTARY_CONTINUATION != 'true' && env.NGV_NOTARY_MODE != 'dmg-only'
+        if: steps.restore-notary.outputs.dmg_present != 'true' && env.NGV_NOTARY_MODE != 'dmg-only'
         env:
           NOTARY_PREPARE_ONLY: 'true'
           NOTARY_INTENT_ROOT: ${{ runner.temp }}/notary-app-intent
         run: scripts/notarize.sh .build/NexGenVideo.zip
 
       - name: Retain App notarization intent before upload
-        if: steps.restore-notary.outputs.dmg_present != 'true' && env.NGV_COMPONENT_NOTARY_CONTINUATION != 'true' && env.NGV_NOTARY_MODE != 'dmg-only'
+        if: steps.restore-notary.outputs.dmg_present != 'true' && env.NGV_NOTARY_MODE != 'dmg-only'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-app-notary-intent-${{ needs.release-gate.outputs.product-source-sha }}
+          name: release-app-notary-intent-${{ github.sha }}
           path: ${{ runner.temp }}/notary-app-intent/intent.json
           if-no-files-found: error
           retention-days: 7
 
       - name: Submit App notarization exactly once
         id: submit-app
-        if: steps.restore-notary.outputs.dmg_present != 'true' && env.NGV_COMPONENT_NOTARY_CONTINUATION != 'true' && env.NGV_NOTARY_MODE != 'dmg-only'
+        if: steps.restore-notary.outputs.dmg_present != 'true' && env.NGV_NOTARY_MODE != 'dmg-only'
         env:
           NOTARY_SUBMIT_ONLY: 'true'
           NOTARY_INTENT_ROOT: ${{ runner.temp }}/notary-app-intent
@@ -1918,7 +1128,7 @@ jobs:
         if: always() && (steps.submit-app.outcome == 'success' || steps.submit-app.outcome == 'failure')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-app-notary-submission-${{ needs.release-gate.outputs.product-source-sha }}
+          name: release-app-notary-submission-${{ github.sha }}
           path: ${{ runner.temp }}/release-notary-state/*.json
           if-no-files-found: error
           retention-days: 7
@@ -1936,31 +1146,13 @@ jobs:
         run: python3 scripts/release_checkpoint.py create-dmg --root "$RUNNER_TEMP/release-dmg-input"
 
       - name: Retain DMG before notarization
-        id: saved-dmg
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-dmg-input-${{ needs.release-gate.outputs.product-source-sha }}
+          name: release-dmg-input-${{ github.sha }}
           path: ${{ runner.temp }}/release-dmg-input/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-
-      - name: Bind uploaded DMG checkpoint proof
-        if: inputs.retained_product_source_sha != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DMG_PAYLOAD_ARTIFACT: ${{ steps.saved-dmg.outputs.artifact-id }}
-          DMG_PAYLOAD_DIGEST: ${{ steps.saved-dmg.outputs.artifact-digest }}
-        run: python3 scripts/retained_packaging.py dmg-proof --root "$RUNNER_TEMP/retained-packaging" --artifact-id "$DMG_PAYLOAD_ARTIFACT" --artifact-sha256 "$DMG_PAYLOAD_DIGEST"
-
-      - name: Retain exact DMG checkpoint proof
-        if: inputs.retained_product_source_sha != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-dmg-proof-${{ needs.release-gate.outputs.product-source-sha }}
-          path: ${{ runner.temp }}/retained-packaging/dmg-proof
-          if-no-files-found: error
-          retention-days: 90
 
       - name: Prepare DMG notarization intent
         env:
@@ -1971,7 +1163,7 @@ jobs:
       - name: Retain DMG notarization intent before upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-dmg-notary-intent-${{ needs.release-gate.outputs.product-source-sha }}
+          name: release-dmg-notary-intent-${{ github.sha }}
           path: ${{ runner.temp }}/notary-dmg-intent/intent.json
           if-no-files-found: error
           retention-days: 7
@@ -1987,7 +1179,7 @@ jobs:
         if: always() && (steps.submit-dmg.outcome == 'success' || steps.submit-dmg.outcome == 'failure')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-dmg-notary-submission-${{ needs.release-gate.outputs.product-source-sha }}
+          name: release-dmg-notary-submission-${{ github.sha }}
           path: ${{ runner.temp }}/release-notary-state/*.json
           if-no-files-found: error
           retention-days: 7
@@ -2000,19 +1192,10 @@ jobs:
         if: always() && (steps.signed-input.outcome == 'success' || steps.adopt-signed.outcome == 'success')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-notary-state-${{ needs.release-gate.outputs.product-source-sha }}
+          name: release-notary-state-${{ github.sha }}
           path: ${{ runner.temp }}/release-notary-state/*.json
           if-no-files-found: error
           retention-days: 7
-
-      - name: Retain existing App notarization observations
-        if: always() && env.NGV_COMPONENT_NOTARY_CONTINUATION == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-existing-app-notary-observations-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/release-notary-state/observations
-          if-no-files-found: error
-          retention-days: 90
 
       - name: Retain notarization status observations
         if: always()
@@ -2024,7 +1207,6 @@ jobs:
           retention-days: 90
 
       - name: Prove the DMG ticket covers the exact app and pack
-        if: inputs.retained_product_source_sha == '' && inputs.compiled_app_targets_json == ''
         run: |
           python3 scripts/notarization_proof.py record --dmg .build/NexGenVideo.dmg \
             --uploaded-dmg "$RUNNER_TEMP/release-dmg-input/NexGenVideo.dmg" --app .build/NexGenVideo.app \
@@ -2083,15 +1265,10 @@ jobs:
           trap - EXIT
           codesign --verify --strict --verbose=2 "$INSTALL_APP"
           codesign --verify --strict --verbose=2 "$INSTALL_APP/Contents/Frameworks/libNexGenEngine.dylib"
-          if [ -f .build/notarization-proof.json ]; then
-            python3 scripts/notarization_proof.py verify-installed --app "$INSTALL_APP" \
-              --dmg .build/NexGenVideo.dmg --proof .build/notarization-proof.json
-            NGV_RELEASE_DIAGNOSTIC_APP_TREE_SHA256="$(python3 scripts/notarization_proof.py verify-diagnostic \
-              --installed "$INSTALL_APP" --diagnostic .build/NexGenVideo.app --proof .build/notarization-proof.json)"
-          else
-            xcrun stapler validate "$INSTALL_APP"
-            NGV_RELEASE_DIAGNOSTIC_APP_TREE_SHA256="$(python3 scripts/external-gui/acceptance.py tree-sha256 --app .build/NexGenVideo.app)"
-          fi
+          python3 scripts/notarization_proof.py verify-installed --app "$INSTALL_APP" \
+            --dmg .build/NexGenVideo.dmg --proof .build/notarization-proof.json
+          NGV_RELEASE_DIAGNOSTIC_APP_TREE_SHA256="$(python3 scripts/notarization_proof.py verify-diagnostic \
+            --installed "$INSTALL_APP" --diagnostic .build/NexGenVideo.app --proof .build/notarization-proof.json)"
           scripts/verify_app_slice.sh "$INSTALL_APP"
           scripts/verify_bpy_bundle.sh "$INSTALL_APP" --distribution
           INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INSTALL_APP/Contents/Info.plist")"
@@ -2111,11 +1288,7 @@ jobs:
           [ "$(python3 scripts/external-gui/acceptance.py tree-sha256 --app "$PACK_ZIP_BUNDLE")" = "$NGV_RELEASE_MOUNTED_PACK_TREE_SHA256" ]
           PACK_BUNDLE="$INSTALL_CHECK/plugins/musicvideo.ngvpack"
           NGV_RELEASE_PACK_TREE_SHA256="$(python3 scripts/external-gui/acceptance.py tree-sha256 --app "$PACK_BUNDLE")"
-          if [ "${NGV_COMPILED_APP_RELEASE:-}" = true ]; then
-            python3 scripts/compiled_app_release.py verify-pack-copy --root "$PACK_BUNDLE" --copy-context installed-dmg --archive "$PACK_ZIP" --dmg .build/NexGenVideo.dmg
-          else
-            xcrun stapler validate "$PACK_BUNDLE"
-          fi
+          xcrun stapler validate "$PACK_BUNDLE"
           QUARANTINE="0083;$(printf '%x' "$(date +%s)");GitHub Actions;${{ github.server_url }}"
           /usr/bin/xattr -r -w com.apple.quarantine "$QUARANTINE" "$PACK_BUNDLE"
           NGV_SELFTEST_PACK="$PACK_BUNDLE" \
@@ -2141,7 +1314,7 @@ jobs:
             "$INSTALL_APP" \
             "$PREVIOUS_PACK" \
             "$PACK_BUNDLE"
-          NGV_CHECKED_PRODUCT_SOURCE="$(python3 scripts/retained_packaging.py source)"
+          NGV_CHECKED_PRODUCT_SOURCE="$GITHUB_SHA"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :NGVSourceCommit' "$INSTALL_APP/Contents/Info.plist")" = "$NGV_CHECKED_PRODUCT_SOURCE" ]
           [ "$(basename "$PACK_BUNDLE")" = musicvideo.ngvpack ]
           [ "$(python3 scripts/external-gui/acceptance.py tree-sha256 --app "$PACK_BUNDLE")" = "$NGV_RELEASE_PACK_TREE_SHA256" ]
@@ -2161,7 +1334,6 @@ jobs:
           echo "OK: mounted DMG layout, copied app, DMG-ticket notarization proof, and quarantined pack load"
 
       - name: Check the installed image against fixed release expectations
-        if: inputs.retained_product_source_sha == '' && inputs.compiled_app_targets_json == ''
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
@@ -2177,14 +1349,7 @@ jobs:
             --dmg-sha256 "$(jq -r .dmgSHA256 .build/notarization-proof.json)"
 
       - name: Verify DMG checks did not mutate tracked source
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.compiled_app_targets_json != '' }}" = "true" ]; then
-            CHANGES="$(git status --porcelain --untracked-files=no)"
-            [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-          else
-            scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
-          fi
+        run: scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
 
       - name: Transfer the verified installed DMG app for workspace acceptance
         run: |
@@ -2198,11 +1363,10 @@ jobs:
           sys.path.insert(0, str(pathlib.Path('scripts').resolve()))
           sys.path.insert(0, str(pathlib.Path('scripts/external-gui').resolve()))
           from acceptance import metadata, sha256, tree_sha256
-          from release_checkpoint import product_source
 
           root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'release-workspace-transfer'
           installed = pathlib.Path(os.environ['NGV_RELEASE_INSTALL_CHECK'])
-          product = product_source()
+          product = os.environ['GITHUB_SHA']
           app = metadata(installed / 'NexGenVideo.app', product)
           dmg = pathlib.Path('.build/NexGenVideo.dmg')
           pack_zip = pathlib.Path(os.environ['NGV_RELEASE_PACK_ZIP'])
@@ -2221,13 +1385,6 @@ jobs:
                      'sourceSHA': product,
                      'archiveSHA256': sha256(root / 'workspace-ui.tar.gz'),
                      'appTreeSHA256': app['treeSHA256']}
-          provenance = None
-          if os.environ.get('RETAINED_PACKAGING_ROOT'):
-              from retained_packaging import record_complete
-              provenance = record_complete(pathlib.Path(os.environ['RETAINED_PACKAGING_ROOT']), app,
-                  receipt['archiveSHA256'], sha256(root / 'bpy-source-receipt.json'), pack_zip)
-              receipt.update(schema='nexgenvideo/workspace-ui-input/2', producerSourceSHA=os.environ['GITHUB_SHA'],
-                             packagingProvenanceSHA256=provenance)
           runtime_input = root / 'workspace-ui-input.json'
           runtime_input.write_text(json.dumps(receipt, sort_keys=True) + '\n')
           proof = {'schema': 'nexgenvideo/release-workspace-producer/1',
@@ -2241,26 +1398,12 @@ jobs:
                    'packArchive': pack_zip.name, 'packArchiveSHA256': sha256(pack_zip),
                    'packTreeSHA256': pack_tree,
                    'packOrigin': 'mounted-dmg', 'mountedPackTreeSHA256': pack_tree}
-          if provenance is not None:
-              proof.update(schema='nexgenvideo/release-workspace-producer/2', producerSourceSHA=os.environ['GITHUB_SHA'],
-                           packagingProvenanceSHA256=provenance)
-          notarization = pathlib.Path('.build/notarization-proof.json')
-          if notarization.is_file():
-              from notarization_proof import load, summary
-              proof['notarization'] = summary(load(notarization))
-              if proof['notarization']['dmgSHA256'] != proof['dmgSHA256']:
-                  raise SystemExit('Notarization proof differs from the transferred DMG')
+          from notarization_proof import load, summary
+          proof['notarization'] = summary(load(pathlib.Path('.build/notarization-proof.json')))
+          if proof['notarization']['dmgSHA256'] != proof['dmgSHA256']:
+              raise SystemExit('Notarization proof differs from the transferred DMG')
           pathlib.Path('.build/release-workspace-producer.json').write_text(json.dumps(proof, indent=2) + '\n')
           PY
-      - name: Retain complete packaging provenance
-        id: packaging-proof
-        if: inputs.retained_product_source_sha != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-packaging-provenance
-          path: ${{ runner.temp }}/retained-packaging/complete
-          if-no-files-found: error
-          retention-days: 90
       - name: Upload final DMG app for selected workspace acceptance
         id: workspace-artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -2289,7 +1432,6 @@ jobs:
           [ "$(jq -r .dmgSHA256 .build/release-workspace-producer.json)" = "$DMG_SHA256" ]
           echo "dmg_sha256=$DMG_SHA256" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        id: journey-artifact
         with:
           name: release-user-journey-input
           path: |
@@ -2344,12 +1486,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.compiled_app_targets_json != '' }}" = "true" ]; then
-            CHANGES="$(git status --porcelain --untracked-files=no)"
-            [ -z "$CHANGES" ] || { printf '%s\n' "$CHANGES"; exit 1; }
-          else
-            scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
-          fi
+          scripts/verify_tracked_source_state.sh Sources/NexGenVideo/Resources/Info.plist
           BASE="${{ github.server_url }}/${{ github.repository }}/releases/download/plugins"
           PUBLICATION_DIR=".build/publication"
           PENDING_ASSET="catalog-${REL_VERSION}.pending.json"
@@ -2472,10 +1609,7 @@ jobs:
           import hashlib
           import json
           import os
-          import sys
           from pathlib import Path
-          sys.path.insert(0, str(Path('scripts').resolve()))
-          from release_checkpoint import product_source
 
           root = Path(".build")
           paths = [root / "NexGenVideo.dmg", root / "bpy-source/bpy-source-receipt.json",
@@ -2515,7 +1649,7 @@ jobs:
               raise SystemExit("candidate DMG differs from the checked workspace producer")
           receipt = {
               "schema": "nexgenvideo/artifact-only-candidate/1",
-              "sourceSHA": product_source(),
+              "sourceSHA": os.environ["GITHUB_SHA"],
               "runID": os.environ["GITHUB_RUN_ID"],
               "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "version": os.environ["REL_VERSION"],
@@ -2525,9 +1659,6 @@ jobs:
               "assets": assets,
               "correspondingSource": source_pair,
           }
-          if os.environ.get('RETAINED_PACKAGING_ROOT'):
-              receipt.update(schema='nexgenvideo/artifact-only-candidate/2', producerSourceSHA=os.environ['GITHUB_SHA'],
-                             packagingProvenanceSHA256=os.environ['RETAINED_PACKAGING_COMPLETE_SHA256'])
           (root / "artifact-only-candidate.json").write_text(json.dumps(receipt, indent=2) + "\n")
           PY
 
@@ -2562,7 +1693,6 @@ jobs:
           dwarfdump --uuid .build/NexGenVideo.dSYM
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        id: diagnostic-artifact
         with:
           name: diagnostic-release-evidence
           path: |
@@ -2582,10 +1712,7 @@ jobs:
           else
             cp "$RUNNER_TEMP/release-signed-input/manifest.json" "$BINDING/manifest.json"
           fi
-          cp .build/release-workspace-producer.json "$BINDING/"
-          for EVIDENCE in notarization-proof.json release-image-check.json; do
-            if [ -f ".build/$EVIDENCE" ]; then cp ".build/$EVIDENCE" "$BINDING/"; fi
-          done
+          cp .build/release-workspace-producer.json .build/notarization-proof.json .build/release-image-check.json "$BINDING/"
           ls -la "$BINDING"
 
       - name: Retain the candidate binding for the seal
@@ -2629,14 +1756,6 @@ jobs:
       - name: Clean up keychain
         if: always()
         run: security delete-keychain "${SIGN_KEYCHAIN:-}" 2>/dev/null || true
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-release-${{ github.job }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90
 
   candidate-seal:
     needs: [release-gate, release-tests, release]
@@ -2680,32 +1799,6 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: diagnostic-release-evidence
-      - name: Rebind retained packaging before diagnostic app execution
-        if: inputs.retained_product_source_sha != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PRODUCT_SOURCE: ${{ needs.release.outputs.product_source_sha }}
-          PROVENANCE_ID: ${{ needs.release.outputs.packaging_provenance_artifact_id }}
-          PROVENANCE_SHA: ${{ needs.release.outputs.packaging_provenance_artifact_sha256 }}
-          ARTIFACT_ID: ${{ needs.release.outputs.diagnostic_artifact_id }}
-          ARTIFACT_SHA: ${{ needs.release.outputs.diagnostic_artifact_sha256 }}
-        run: |
-          python3 - <<'PYCODE'
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          from retained_packaging import selectors, consumer_binding
-          from retained_app_test_products import api
-          from verify_diagnostic_candidate import verify_signed_bpy
-          run_id = int(os.environ['GITHUB_RUN_ID'])
-          selected = selectors(os.environ['GITHUB_SHA'], os.environ['PROVENANCE_ID'], os.environ['PROVENANCE_SHA'])
-          consumer_binding(run_id, os.environ['PRODUCT_SOURCE'], selected, archive_root=Path('evidence/packaging-provenance'))
-          run = api('actions/runs/' + str(run_id))
-          jobs = api('actions/runs/' + str(run_id) + '/attempts/1/jobs?per_page=100')
-          artifact = api('actions/artifacts/' + os.environ['ARTIFACT_ID'])
-          verify_signed_bpy(run, jobs, artifact, run_id, os.environ['PRODUCT_SOURCE'], int(os.environ['ARTIFACT_ID']),
-              os.environ['ARTIFACT_SHA'], [], packaging=selected)
-          PYCODE
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
       - name: Verify signed production capture and exact symbolization
@@ -2738,7 +1831,7 @@ jobs:
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          PRODUCT_SOURCE: ${{ needs.release.outputs.product_source_sha }}
+          PRODUCT_SOURCE: ${{ github.sha }}
         run: python3 scripts/app_termination_acceptance.py NexGenVideo.app --output evidence/termination --product-source "$PRODUCT_SOURCE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -2752,14 +1845,6 @@ jobs:
             evidence/helper-recovery-recordings.zip
             evidence/termination/
           retention-days: 90
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-release-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90
 
   bpy-runtime:
     permissions:
@@ -2770,13 +1855,6 @@ jobs:
     if: ${{ inputs.internal_image_only == false && !cancelled() && needs.release.result == 'success' && needs.candidate-seal.result == 'success' }}
     uses: ./.github/workflows/bpy-runtime-acceptance.yml
     with:
-      packaging_producer_source_sha: ${{ needs.release.outputs.packaging_producer_source_sha }}
-      packaging_provenance_artifact_id: ${{ needs.release.outputs.packaging_provenance_artifact_id }}
-      packaging_provenance_artifact_sha256: ${{ needs.release.outputs.packaging_provenance_artifact_sha256 }}
-      runtime_run_id: ${{ inputs.retained_product_source_sha != '' && github.run_id || '' }}
-      expected_source_sha: ${{ inputs.retained_product_source_sha != '' && needs.release.outputs.product_source_sha || '' }}
-      app_artifact_id: ${{ inputs.retained_product_source_sha != '' && needs.release.outputs.diagnostic_artifact_id || '' }}
-      app_artifact_sha256: ${{ inputs.retained_product_source_sha != '' && needs.release.outputs.diagnostic_artifact_sha256 || '' }}
       artifact: diagnostic-release-evidence
       app_zip: diagnostic-app.zip
       distribution: true
@@ -2790,14 +1868,6 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/external-gui-acceptance.yml
     with:
-      packaging_producer_source_sha: ${{ needs.release.outputs.packaging_producer_source_sha }}
-      packaging_provenance_artifact_id: ${{ needs.release.outputs.packaging_provenance_artifact_id }}
-      packaging_provenance_artifact_sha256: ${{ needs.release.outputs.packaging_provenance_artifact_sha256 }}
-      runtime_run_id: ${{ inputs.retained_product_source_sha != '' && github.run_id || '' }}
-      product_source_sha: ${{ inputs.retained_product_source_sha != '' && needs.release.outputs.product_source_sha || '' }}
-      runtime_artifact_id: ${{ inputs.retained_product_source_sha != '' && needs.release.outputs.journey_artifact_id || '' }}
-      runtime_artifact_sha256: ${{ inputs.retained_product_source_sha != '' && needs.release.outputs.journey_artifact_sha256 || '' }}
-      verified_pr_run_id: ${{ inputs.retained_product_source_sha != '' && inputs.verified_pr_run_id || '' }}
       runtime_artifact: release-user-journey-input
       artifact_mode: dmg
       expected_dmg_sha256: ${{ needs.release.outputs.dmg_sha256 }}
@@ -2815,14 +1885,6 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/chat-hang-replay.yml
     with:
-      packaging_producer_source_sha: ${{ needs.release.outputs.packaging_producer_source_sha }}
-      packaging_provenance_artifact_id: ${{ needs.release.outputs.packaging_provenance_artifact_id }}
-      packaging_provenance_artifact_sha256: ${{ needs.release.outputs.packaging_provenance_artifact_sha256 }}
-      runtime_run_id: ${{ inputs.retained_product_source_sha != '' && github.run_id || '' }}
-      runtime_source_sha: ${{ inputs.retained_product_source_sha != '' && needs.release.outputs.product_source_sha || '' }}
-      runtime_artifact_id: ${{ inputs.retained_product_source_sha != '' && needs.release.outputs.workspace_artifact_id || '' }}
-      runtime_artifact_sha256: ${{ inputs.retained_product_source_sha != '' && needs.release.outputs.workspace_artifact_sha256 || '' }}
-      verified_pr_run_id: ${{ inputs.retained_product_source_sha != '' && inputs.verified_pr_run_id || '' }}
       runtime_artifact: workspace-ui-app
 
   musicvideo-analysis-acceptance:
@@ -2834,11 +1896,8 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/private-example-analysis.yml
     with:
-      packaging_producer_source_sha: ${{ needs.release.outputs.packaging_producer_source_sha }}
-      packaging_provenance_artifact_id: ${{ needs.release.outputs.packaging_provenance_artifact_id }}
-      packaging_provenance_artifact_sha256: ${{ needs.release.outputs.packaging_provenance_artifact_sha256 }}
       runtime_run_id: ${{ github.run_id }}
-      runtime_source_sha: ${{ needs.release.outputs.product_source_sha }}
+      runtime_source_sha: ${{ github.sha }}
       runtime_artifact_id: ${{ needs.release.outputs.workspace_artifact_id }}
       runtime_artifact_sha256: ${{ needs.release.outputs.workspace_artifact_sha256 }}
       runtime_artifact: workspace-ui-app
@@ -2860,13 +1919,10 @@ jobs:
           RELEASE_RESULT: ${{ needs.release.result }}
           SEAL_RESULT: ${{ needs.candidate-seal.result }}
           VERIFIED_PR_RUN: ${{ inputs.verified_pr_run_id }}
-          PRODUCT_SOURCE: ${{ needs.release.outputs.product_source_sha }}
+          PRODUCT_SOURCE: ${{ github.sha }}
           RUNTIME_ARTIFACT: ${{ needs.release.outputs.workspace_artifact_id }}
           RUNTIME_DIGEST: ${{ needs.release.outputs.workspace_artifact_sha256 }}
           DMG_DIGEST: ${{ needs.release.outputs.dmg_sha256 }}
-          PACKAGING_SOURCE: ${{ needs.release.outputs.packaging_producer_source_sha }}
-          PACKAGING_ARTIFACT: ${{ needs.release.outputs.packaging_provenance_artifact_id }}
-          PACKAGING_DIGEST: ${{ needs.release.outputs.packaging_provenance_artifact_sha256 }}
         run: |
           python3 - <<'PY'
           import json, os, re
@@ -2876,14 +1932,11 @@ jobs:
           source = os.environ['GITHUB_SHA']
           assert sha(source, 40) and positive(os.environ['GITHUB_RUN_ID']) and positive(os.environ['GITHUB_RUN_ATTEMPT'])
           ready = os.environ['RELEASE_RESULT'] == 'success' and os.environ['SEAL_RESULT'] == 'success'
-          selected = {name: os.environ.get(name, '') for name in ('PRODUCT_SOURCE', 'RUNTIME_ARTIFACT', 'RUNTIME_DIGEST', 'DMG_DIGEST', 'PACKAGING_SOURCE', 'PACKAGING_ARTIFACT', 'PACKAGING_DIGEST')}
-          for name in ('RUNTIME_DIGEST', 'PACKAGING_DIGEST'):
-              selected[name] = selected[name].removeprefix('sha256:')
+          selected = {name: os.environ.get(name, '') for name in ('PRODUCT_SOURCE', 'RUNTIME_ARTIFACT', 'RUNTIME_DIGEST', 'DMG_DIGEST')}
+          selected['RUNTIME_DIGEST'] = selected['RUNTIME_DIGEST'].removeprefix('sha256:')
           if ready:
               assert sha(selected['PRODUCT_SOURCE'], 40) and positive(selected['RUNTIME_ARTIFACT'])
               assert sha(selected['RUNTIME_DIGEST'], 64) and sha(selected['DMG_DIGEST'], 64)
-              packaging = [selected[name] for name in ('PACKAGING_SOURCE', 'PACKAGING_ARTIFACT', 'PACKAGING_DIGEST')]
-              assert not any(packaging) or (sha(packaging[0], 40) and positive(packaging[1]) and sha(packaging[2], 64))
               assert not os.environ.get('VERIFIED_PR_RUN', '') or positive(os.environ['VERIFIED_PR_RUN'])
           value = {'schema': 'private-audio-deferred/v1', 'status': 'PENDING_PACKAGE_ACCESS',
               'scope': 'private-audio', 'scopeAccepted': False, 'allFiveRuntimeScopesAccepted': False,
@@ -2893,10 +1946,7 @@ jobs:
               'runtimeInputs': {'runtime_run_id': os.environ['GITHUB_RUN_ID'],
                   'dataset': 'claude_mouse', 'verified_pr_run_id': os.environ.get('VERIFIED_PR_RUN', ''),
                   'runtime_source_sha': selected['PRODUCT_SOURCE'], 'runtime_artifact_id': selected['RUNTIME_ARTIFACT'],
-                  'runtime_artifact_sha256': selected['RUNTIME_DIGEST'],
-                  'packaging_producer_source_sha': selected['PACKAGING_SOURCE'],
-                  'packaging_provenance_artifact_id': selected['PACKAGING_ARTIFACT'],
-                  'packaging_provenance_artifact_sha256': selected['PACKAGING_DIGEST']} if ready else None,
+                  'runtime_artifact_sha256': selected['RUNTIME_DIGEST']} if ready else None,
               'dmgSHA256': selected['DMG_DIGEST'] if ready else None}
           target = Path(os.environ['RUNNER_TEMP']) / 'private-audio-pending.json'
           with target.open('x') as stream: json.dump(value, stream, indent=2, sort_keys=True); stream.write('\n')
@@ -2929,7 +1979,7 @@ jobs:
 
   ci-time-budget:
     # Reports an internal image run over its stage budget or slower than its recorded baseline.
-    needs: [release-gate, bpy-source, release-build, release-tests, release, candidate-seal]
+    needs: [release-gate, release-tests, release, candidate-seal]
     if: ${{ always() && inputs.internal_image_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

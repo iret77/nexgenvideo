@@ -149,7 +149,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git diff --exit-code --quiet "$BASE_SHA" HEAD -- Sources Engine plugins Tests Metal Vendor Package.swift Package.resolved \
-            scripts/run_macos_tests.py scripts/verify_swift_test_output.py scripts/isolated_test_home.py scripts/app_host_zombie_diagnostic.py \
+            scripts/run_macos_tests.py scripts/verify_swift_test_output.py scripts/isolated_test_home.py \
             scripts/stage_test_runtime.sh scripts/stage_runtime_dependencies.sh scripts/compile_metal_resources.sh \
             .github/workflows/pr-checks.yml .github/actions/setup-native-test-python .github/actions/setup-xcode-27 \
             .github/actions/cache-swiftpm-dependencies || {

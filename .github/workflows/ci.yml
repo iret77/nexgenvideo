@@ -10,21 +10,6 @@ on:
         default: ''
   workflow_call:
     inputs:
-      completed_app_tests_run_id:
-        type: string
-        default: ''
-      completed_backends_run_id:
-        type: string
-        default: ''
-      completed_full_core_run_id:
-        type: string
-        default: ''
-      app_inventory_run_id:
-        type: string
-        default: ''
-      completed_source_checks_run_id:
-        type: string
-        default: ''
       verified_pr_run_id:
         type: string
         default: ''
@@ -78,67 +63,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ORIGINAL_PR_RUN: ${{ inputs.verified_pr_run_id }}
-          OTHER_SOURCE_REUSE: ${{ inputs.completed_source_checks_run_id != '' || inputs.completed_full_core_run_id != '' || inputs.completed_app_tests_run_id != '' }}
         run: |
-          test "$OTHER_SOURCE_REUSE" = false
           python3 scripts/verified_pr_source_checks.py prepare --run-id "$ORIGINAL_PR_RUN" \
             --output "$RUNNER_TEMP/core-pr-source"
-
-      - name: Bind successful source checks from the original full Linux run
-        if: inputs.completed_source_checks_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ORIGINAL_SOURCE_RUN: ${{ inputs.completed_source_checks_run_id }}
-        run: |
-          python3 scripts/resume_core_source_checks.py prepare --run-id "$ORIGINAL_SOURCE_RUN" \
-            --evidence "$RUNNER_TEMP/core-source-resume"
-
-      - name: Bind original full Core before reconstructing its bundle
-        if: inputs.completed_full_core_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ORIGINAL_FULL_CORE_RUN: ${{ inputs.completed_full_core_run_id }}
-        run: |
-          python3 scripts/resume_core_bundle.py prepare --run-id "$ORIGINAL_FULL_CORE_RUN" \
-            --evidence "$RUNNER_TEMP/core-full-resume"
-
-      - name: Bind completed Core backends before allocating Mac jobs
-        if: inputs.completed_backends_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ORIGINAL_CORE_RUN: ${{ inputs.completed_backends_run_id }}
-          APP_INVENTORY_RUN: ${{ inputs.app_inventory_run_id }}
-        run: |
-          python3 scripts/resume_core_tests.py prepare --run-id "$ORIGINAL_CORE_RUN" \
-            --inventory-run-id "$APP_INVENTORY_RUN" \
-            --evidence "$RUNNER_TEMP/core-backend-resume"
-
-      - name: Transfer original completed backend evidence
-        if: inputs.completed_backends_run_id != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: core-backend-resume-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-backend-resume
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Bind completed backends from the pinned App assertion failure
-        if: inputs.completed_app_tests_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ORIGINAL_ASSERTION_RUN: ${{ inputs.completed_app_tests_run_id }}
-        run: |
-          python3 scripts/resume_core_app_assertions.py prepare --run-id "$ORIGINAL_ASSERTION_RUN" \
-            --evidence "$RUNNER_TEMP/core-app-assertion-resume"
-
-      - name: Transfer original App assertion evidence
-        if: inputs.completed_app_tests_run_id != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: core-app-assertion-resume-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-app-assertion-resume
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Classify changes
         id: classify
@@ -149,15 +76,15 @@ jobs:
         run: python3 scripts/ci_changes.py --base "$BASE_SHA" --head "$HEAD_SHA" --metadata-verified "$METADATA_VERIFIED"
 
       - name: Require distributable bpy before app transfer
-        if: steps.classify.outputs.bundle_required == 'true' && inputs.completed_source_checks_run_id == '' && inputs.completed_full_core_run_id == ''
+        if: steps.classify.outputs.bundle_required == 'true'
         run: python3 scripts/verify_bpy_runtime.py --distribution
 
       - name: Enforce AppTheme
-        if: steps.classify.outputs.build_required == 'true' && inputs.completed_source_checks_run_id == '' && inputs.completed_full_core_run_id == '' && steps.pr_source.outputs.verified != 'true'
+        if: steps.classify.outputs.build_required == 'true' && steps.pr_source.outputs.verified != 'true'
         run: python3 scripts/lint_app_theme.py
 
       - name: Validate pack pipeline contracts
-        if: steps.classify.outputs.build_required == 'true' && inputs.completed_source_checks_run_id == '' && inputs.completed_full_core_run_id == '' && steps.pr_source.outputs.verified != 'true'
+        if: steps.classify.outputs.build_required == 'true' && steps.pr_source.outputs.verified != 'true'
         run: |
           for manifest in plugins/*.json; do
             python3 scripts/validate_pipeline_contract.py "$manifest"
@@ -166,7 +93,7 @@ jobs:
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
       - name: Verify CI and fixture tooling
-        if: (steps.classify.outputs.build_required == 'true' || steps.classify.outputs.ui_required == 'true') && inputs.completed_source_checks_run_id == '' && steps.pr_source.outputs.verified != 'true'
+        if: (steps.classify.outputs.build_required == 'true' || steps.classify.outputs.ui_required == 'true') && steps.pr_source.outputs.verified != 'true'
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
@@ -181,41 +108,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Verify all Core branches remain required
-        if: inputs.completed_full_core_run_id != ''
-        env:
-          BUILD_REQUIRED: ${{ steps.classify.outputs.build_required }}
-          BUNDLE_REQUIRED: ${{ steps.classify.outputs.bundle_required }}
-          UI_REQUIRED: ${{ steps.classify.outputs.ui_required }}
-        run: |
-          python3 scripts/resume_core_bundle.py verify --evidence "$RUNNER_TEMP/core-full-resume" \
-            --plan "$BUILD_REQUIRED" "$BUNDLE_REQUIRED" "$UI_REQUIRED"
-
-      - name: Transfer original full Core proofs
-        if: inputs.completed_full_core_run_id != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: core-full-resume-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-full-resume
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Complete changed source and workflow checks
-        if: (steps.classify.outputs.build_required == 'true' || steps.classify.outputs.ui_required == 'true') && inputs.completed_source_checks_run_id != ''
-        env:
-          HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-        run: python3 scripts/resume_core_source_checks.py run --evidence "$RUNNER_TEMP/core-source-resume"
-
-      - name: Upload source check composition
-        if: always() && inputs.completed_source_checks_run_id != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: core-source-completion-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-source-resume
-          if-no-files-found: error
-          retention-days: 14
-
   ui_render:
     name: Agent UI Evidence
     needs: source_gate
@@ -226,22 +118,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        if: inputs.completed_full_core_run_id != ''
-        with:
-          name: core-full-resume-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-full-resume
-      - name: Verify original unchanged Agent UI evidence
-        if: inputs.completed_full_core_run_id != ''
-        run: python3 scripts/resume_core_bundle.py verify --evidence "$RUNNER_TEMP/core-full-resume"
       - name: Render Agent UI specification
-        if: inputs.completed_full_core_run_id == ''
         run: |
           python3 scripts/render_agent_chat_spec.py --output "$RUNNER_TEMP/agent-chat-spec"
           python3 scripts/render_generation_batch_review_spec.py --output "$RUNNER_TEMP/agent-chat-spec"
           python3 scripts/render_workbench_reference.py --output "$RUNNER_TEMP/workbench-reference"
       - name: Upload Agent UI render evidence
-        if: inputs.completed_full_core_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: agent-chat-spec-${{ github.run_id }}
@@ -253,7 +135,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Agent UI renderer diagnostics
-        if: always() && inputs.completed_full_core_run_id == ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: agent-ui-render-diagnostics-${{ github.run_id }}-a${{ github.run_attempt }}
@@ -291,36 +173,6 @@ jobs:
 
       - uses: ./.github/actions/setup-xcode-27
 
-      - uses: actions/download-artifact@v4
-        if: inputs.completed_full_core_run_id != ''
-        with:
-          name: core-full-resume-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-full-resume
-
-      - name: Verify original full tests and exact reconstruction toolchain
-        if: inputs.completed_full_core_run_id != ''
-        run: python3 scripts/resume_core_bundle.py verify --native --evidence "$RUNNER_TEMP/core-full-resume"
-
-      - uses: actions/download-artifact@v4
-        if: inputs.completed_backends_run_id != ''
-        with:
-          name: core-backend-resume-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-backend-resume
-
-      - name: Verify retained backends against this checkout and native toolchain
-        if: inputs.completed_backends_run_id != ''
-        run: python3 scripts/resume_core_tests.py verify --evidence "$RUNNER_TEMP/core-backend-resume"
-
-      - uses: actions/download-artifact@v4
-        if: inputs.completed_app_tests_run_id != ''
-        with:
-          name: core-app-assertion-resume-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-app-assertion-resume
-
-      - name: Verify assertion continuation source and platform
-        if: inputs.completed_app_tests_run_id != ''
-        run: python3 scripts/resume_core_app_assertions.py verify --evidence "$RUNNER_TEMP/core-app-assertion-resume"
-
       - uses: ./.github/actions/cache-swiftpm-dependencies
         id: swiftpm_dependencies
         with:
@@ -329,7 +181,6 @@ jobs:
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
       - name: Verify native app signing with nested runtime content
-        if: inputs.completed_backends_run_id == '' && inputs.completed_full_core_run_id == '' && inputs.completed_app_tests_run_id == ''
         timeout-minutes: 5
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
@@ -377,72 +228,26 @@ jobs:
           receipt: .build/bpy-source/bpy-source-receipt.json
 
       - name: Stage test runtime inputs
-        if: inputs.completed_full_core_run_id == '' || inputs.completed_full_core_run_id == '40265902971'
         run: scripts/stage_test_runtime.sh debug
 
       - name: Test
-        if: inputs.completed_full_core_run_id == ''
         timeout-minutes: 30
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
           NGV_BLOCKOUT_ORIENTATION_EVIDENCE_DIR: ${{ runner.temp }}/blockout-orientation-evidence
-          NGV_COMPLETED_BACKENDS: ${{ inputs.completed_backends_run_id }}
-          NGV_APP_ASSERTIONS: ${{ inputs.completed_app_tests_run_id }}
         shell: bash
         run: |
           set -euo pipefail
           export SWIFT_BACKTRACE=enable=yes,interactive=no,demangle=yes,cache=no
-          if [ -n "${NGV_APP_ASSERTIONS:-}" ]; then
-            python3 scripts/capture_render_review_test_diagnostic.py \
-              --evidence "$RUNNER_TEMP/render-review-test-diagnostic" --log test.log \
-              --swift-testing-runs 1 --xctest-runs 0 --without-runloop-probe \
-              --app-assertion-resume "$RUNNER_TEMP/core-app-assertion-resume" -- \
-              python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
-                --scope app-swift-testing --evidence "$RUNNER_TEMP/render-review-test-diagnostic/hosted-suite"
-            python3 scripts/resume_core_app_assertions.py finish --evidence "$RUNNER_TEMP/core-app-assertion-resume" \
-              --suite "$RUNNER_TEMP/render-review-test-diagnostic/hosted-suite" \
-              --capture "$RUNNER_TEMP/render-review-test-diagnostic"
-            exit 0
-          fi
-          if [ -n "${NGV_COMPLETED_BACKENDS:-}" ]; then
-            python3 scripts/capture_render_review_test_diagnostic.py \
-              --evidence "$RUNNER_TEMP/render-review-test-diagnostic" --log test.log \
-              --swift-testing-runs 1 --xctest-runs 0 --without-runloop-probe \
-              --core-resume "$RUNNER_TEMP/core-backend-resume" -- \
-              python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
-                --scope app-swift-testing --evidence "$RUNNER_TEMP/render-review-test-diagnostic/hosted-suite"
-            python3 scripts/resume_core_tests.py finish --evidence "$RUNNER_TEMP/core-backend-resume" \
-              --suite "$RUNNER_TEMP/render-review-test-diagnostic/hosted-suite" \
-              --capture "$RUNNER_TEMP/render-review-test-diagnostic"
-            exit 0
-          fi
           python3 scripts/capture_render_review_test_diagnostic.py \
             --evidence "$RUNNER_TEMP/render-review-test-diagnostic" --log test.log \
             --swift-testing-runs 2 --xctest-runs 2 --without-runloop-probe -- \
             python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
               --evidence "$RUNNER_TEMP/render-review-test-diagnostic/hosted-suite"
 
-      - name: Upload App assertion continuation proof
-        if: always() && inputs.completed_app_tests_run_id != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: core-app-assertion-completion-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-app-assertion-resume
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload Core backend composition
-        if: always() && inputs.completed_backends_run_id != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: core-backend-completion-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-backend-resume
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Upload render review test diagnosis
-        if: always() && inputs.completed_full_core_run_id == ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: render-review-test-diagnostic-${{ github.run_id }}
@@ -451,7 +256,7 @@ jobs:
           retention-days: 7
 
       - name: Upload blockout orientation evidence
-        if: always() && inputs.completed_full_core_run_id == ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: blockout-orientation-evidence
@@ -460,7 +265,6 @@ jobs:
           retention-days: 7
 
       - name: HDR export QC
-        if: inputs.completed_full_core_run_id == '' || inputs.completed_full_core_run_id == '40265902971'
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
@@ -472,7 +276,7 @@ jobs:
             --evidence "$RUNNER_TEMP/hdr-export-qc/hosted-suite"
 
       - name: Upload HDR export QC evidence
-        if: always() && (inputs.completed_full_core_run_id == '' || inputs.completed_full_core_run_id == '40265902971')
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: hdr-export-qc
@@ -481,7 +285,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Lottie export evidence
-        if: always() && inputs.completed_full_core_run_id == ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lottie-export-evidence
@@ -689,21 +493,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-
-      - name: Bind reconstructed app to original full Core proofs
-        if: inputs.completed_full_core_run_id != ''
-        run: |
-          python3 scripts/resume_core_bundle.py finish --evidence "$RUNNER_TEMP/core-full-resume" \
-            --app .build/NexGenVideo.app
-
-      - name: Upload full Core continuation composition
-        if: always() && inputs.completed_full_core_run_id != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: core-full-completion-${{ github.run_id }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/core-full-resume
-          if-no-files-found: error
-          retention-days: 14
 
   diagnostic-startup:
     needs: [source_gate, build_test]
