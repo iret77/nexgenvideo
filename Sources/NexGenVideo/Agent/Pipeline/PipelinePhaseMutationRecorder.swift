@@ -62,6 +62,7 @@ enum PipelinePhaseMutationRecorder {
         // A pending gate carries no approval to invalidate.
         if affected.contains(where: { gates.get($0).state != .pending }) {
             do {
+                let approved = gates
                 _ = try GatesOperations.rewindTo(
                     &gates,
                     target: phase,
@@ -73,6 +74,8 @@ enum PipelinePhaseMutationRecorder {
                     declaredBinding: declaredBinding,
                     declaredProductionContract: declaredProductionContract
                 )
+                // A Bible write has already kept the anchors it replaced.
+                if phase != "bible" { try BibleImageVerdictGate.keepApproved(before: approved, after: gates, dataRoot: dataRoot) }
                 try store.save(gates, to: PipelineLayout.gatesFile)
             } catch {
                 throw ToolError(

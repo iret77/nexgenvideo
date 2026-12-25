@@ -22,16 +22,36 @@ struct GenerationSheetSubject: Codable, Equatable, Sendable {
 }
 
 struct GeneratedImageQuestion: Codable, Equatable, Sendable {
+    /// What the recorded look found; nil for an image without a verdict that is not a requested sheet.
+    enum Verdict: Codable, Equatable, Sendable {
+        case missing, match
+        /// `answered` is true once the user has decided with this line shown.
+        case mismatch(line: String, answered: Bool)
+    }
     struct Output: Codable, Equatable, Sendable, Identifiable {
         let image: ProductionImage
         let subject: GenerationSheetSubject?
+        var verdict: Verdict? = nil
         var id: String { image.id }
+
+        func keptAsMismatch(_ selected: Set<String>) -> Bool {
+            guard case .mismatch = verdict else { return false }
+            return !selected.contains(id)
+        }
     }
     let batchID: String
     let projectKey: String
     let phase: String?
     let outputs: [Output]
     static let selectionKey = "host-generated-image-selection"
+
+    /// Mismatching images start selected for Regenerate, once: after an answer the user's own choice stands.
+    var preselected: Set<String> {
+        Set(outputs.filter {
+            guard case .mismatch(line: _, answered: false) = $0.verdict else { return false }
+            return true
+        }.map(\.id))
+    }
 
     @MainActor
     static func latest(editor: EditorViewModel, batchID: String? = nil) throws -> Self? {
@@ -61,6 +81,16 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
             }
         }
         guard !outputs.isEmpty else { return nil }
+        if let root = DataRootResolver.dataRoot(of: home) {
+            let review = try ImageVerdictReview.load(dataRoot: root)
+            for index in outputs.indices {
+                let verdicts = try outputs[index].image.sha256.map(review.currentVerdicts) ?? []
+                if verdicts.contains(where: \.matches) { outputs[index].verdict = .match }
+                else if let verdict = verdicts.last, let line = verdict.mismatch {
+                    outputs[index].verdict = .mismatch(line: line, answered: verdict.answered == true)
+                } else if phase == "bible", outputs[index].subject != nil { outputs[index].verdict = .missing }
+            }
+        }
         return .init(batchID: snapshot.batch.id, projectKey: key, phase: phase, outputs: outputs)
     }
 
@@ -68,8 +98,22 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         .init(batchID: batchID, projectKey: projectKey, phase: phase, outputs: outputs.map { output in
             .init(image: .init(id: output.id, home: home, root: home, path: output.image.path,
                 title: output.image.title, group: output.image.group, sha256: output.image.sha256,
-                object: .mediaAsset(output.id)), subject: output.subject)
+                object: .mediaAsset(output.id)), subject: output.subject, verdict: output.verdict)
         })
+    }
+
+    /// Remembers that the user decided with the mismatches shown, so a later look cannot turn them into matches.
+    func recordAnswered(dataRoot: URL) throws {
+        let shown = Set(outputs.compactMap { output -> String? in
+            guard case .mismatch = output.verdict else { return nil }
+            return output.image.sha256
+        })
+        guard !shown.isEmpty else { return }
+        var document = try ImageVerdictDocument.load(dataRoot: dataRoot)
+        for index in document.verdicts.indices where shown.contains(document.verdicts[index].sha256) && !document.verdicts[index].matches {
+            document.verdicts[index].answered = true
+        }
+        try document.save(dataRoot: dataRoot)
     }
 
     @MainActor
@@ -92,6 +136,7 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         let action = selected.isEmpty ? "Keep all these exact images" : "Regenerate only the selected images; keep every unselected image"
         let images = outputs.map { output in
             "\(output.image.title): asset=\(output.id), sha256=\(output.image.sha256 ?? ""), action=\(selected.contains(output.id) ? "regenerate" : "keep")"
+                + (output.keptAsMismatch(selected) ? ", stays in the library, does not become a reference" : "")
         }.joined(separator: "\n")
         return "Host image decision for batch \(batchID): \(action). No generation was submitted by this answer; further paid work uses the normal approval.\n" + images
     }

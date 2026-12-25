@@ -88,6 +88,7 @@ enum ProductionStoryboardGenerationAcceptance {
             guard rejected.isError, !staleError.isEmpty, unchanged == before else {
                 throw failed("A stale generated-sketch assignment changed the canonical Storyboard.")
             }
+            try await ImageVerdictFixture.recordMatches([(assetID, .init(kind: .sketch, entityID: moment.id, name: moment.id))], in: context)
             _ = try await result("assign_storyboard_sketch", args: ["media_ref": assetID,
                 "compilation_receipt": compilation, "expected_fingerprint": before.fingerprint], context: context, session: session)
             let after = try await Task.detached { try PlanningWriterIO.sketchedStoryboard(dataRoot: root) }.value

@@ -552,6 +552,9 @@ final class AgentService {
         dialogActivities[dialog.id] = taskActivity(from: origin)
         suspendToolCalls(from: origin)
         pendingDialog = dialog
+        if let preselected = dialog.generatedImageQuestion?.preselected, !preselected.isEmpty {
+            dialogChoiceSelections[GeneratedImageQuestion.selectionKey] = preselected
+        }
         if let intakeKey, let saved, saved.intakeKey == intakeKey,
            saved.dialog.hasSameControls(as: dialog), origin == .direct {
             dialogDraft = saved.draft
@@ -862,6 +865,10 @@ final class AgentService {
                 var answered = result
                 answered.selectedOptionIDs = selectedOptionIDs
                 try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
+                if let question = dialog.generatedImageQuestion,
+                   let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+                    try question.recordAnswered(dataRoot: root)
+                }
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return

@@ -1613,6 +1613,7 @@ extension ToolExecutor {
                 declaredProductionContract: declaredProductionContract
             )
             var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+            let before = gates
             try body(&gates)
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: FrameInventory.projectHome(of: dataRoot),
@@ -1620,6 +1621,7 @@ extension ToolExecutor {
                 declaredBinding: declaredBinding,
                 declaredProductionContract: declaredProductionContract
             )
+            try BibleImageVerdictGate.keepApproved(before: before, after: gates, dataRoot: dataRoot)
             try store.save(gates, to: PipelineLayout.gatesFile)
             return gates
         } catch {

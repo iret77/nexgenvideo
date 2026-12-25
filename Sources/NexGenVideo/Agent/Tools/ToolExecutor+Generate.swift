@@ -2793,6 +2793,11 @@ extension ToolExecutor {
            let images = try GeneratedImageQuestion.latest(editor: editor) {
             throw ToolError("Review the completed images in batch \(images.batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
         }
+        if let batchID = dialog.imageBatchID, let question = try GeneratedImageQuestion.latest(editor: editor, batchID: batchID),
+           case let unchecked = question.outputs.filter({ $0.verdict == .missing }), !unchecked.isEmpty {
+            throw ToolError("Look at these images with inspect_media and record all results in one record_image_verdict call before asking the user: "
+                + unchecked.map { $0.image.title + " (media \($0.id))" }.joined(separator: "; ") + ".")
+        }
         try validateDialogMediaChoices(dialog, editor: editor)
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
         try editor.agentService.presentDialog(dialog, origin: origin)

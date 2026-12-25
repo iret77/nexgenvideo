@@ -1073,6 +1073,9 @@ struct WorkflowToolsTests {
         #expect(invalid.isError && ToolHarness.textOf(invalid).contains("reverse"))
         h.executor.resetPipelineRepairAttempts()
         args["locations"] = locations
+        try ImageVerdictFixture.saveMatches(path: "bible/yard-wide.png", subjects: ids.flatMap { id in
+            views.map { ImageVerdictV1.Subject(kind: .location, entityID: id, name: id, view: $0) }
+        }, dataRoot: root)
         _ = try await h.runOK("write_bible", args: args)
         let mapped = try #require(try loadBible(dataRoot: root))
         #expect(mapped.locations.map { $0.attributes[StoryboardLocationMapping.attribute]?.components(separatedBy: "\n").count } == [9, 9, 8])
@@ -2409,6 +2412,27 @@ struct WorkflowToolsTests {
         #expect(reason.contains(PipelineProductionAssetEvidence.stagedPathHint))
         #expect((try? Data(contentsOf: bibleURL)) == bibleBefore)
 
+        let unchecked = await h.runRaw("write_bible", args: bibleArgs(returned))
+        #expect(unchecked.isError)
+        #expect(ToolHarness.textOf(unchecked).contains("(media street-media, character walker, view front) has no recorded visual check"))
+        #expect((try? Data(contentsOf: bibleURL)) == bibleBefore)
+
+        let walker = ImageVerdictV1.Subject(kind: .character, entityID: "walker", name: "Walker", view: "front")
+        try await ImageVerdictFixture.recordMatches([("street-media", walker)], in: context)
+        let look = try await ProductionPlanningAcceptanceFixture.run("inspect_media", args: ["mediaRef": "street-media"], in: context)
+        let observed = try #require(try JSONSerialization.jsonObject(with: Data(look.utf8)) as? [String: Any])
+        let receipt = try #require(observed["observationReceipt"] as? String)
+        #expect(observed["expected"] as? String == "street-media")
+        let several = try #require(try await h.runOK("record_image_verdict", args: ["verdicts": [
+            ImageVerdictFixture.arguments(media: "street-media", receipt: receipt,
+                subject: .init(kind: .character, entityID: "walker", name: "Walker", view: "side"), mismatch: "The satchel hangs on the wrong side."),
+            ImageVerdictFixture.arguments(media: "street-media", receipt: "unknown",
+                subject: .init(kind: .character, entityID: "walker", name: "Walker", view: "back")),
+        ]]) as? [String: Any])
+        #expect((several["recorded"] as? [[String: Any]])?.map { $0["result"] as? String } == ["mismatch"])
+        #expect((several["refused"] as? [Any])?.count == 1)
+        #expect(try ImageVerdictDocument.load(dataRoot: dataRoot).verdicts.map(\.subject.view) == ["front", "side"])
+        h.executor.resetPipelineRepairAttempts()
         _ = try await h.runOK("write_bible", args: bibleArgs(returned))
         #expect(try loadBible(dataRoot: dataRoot)?.characters.first?.sheets["front"] == returned)
     }
@@ -3474,6 +3498,8 @@ struct WorkflowToolsTests {
             ),
             dataRoot: dataRoot
         )
+        try ImageVerdictFixture.saveMatches(path: "bible/yard-wide.png",
+            subjects: [.init(kind: .location, entityID: "yard", name: "Schoolyard", view: "wide")], dataRoot: dataRoot)
         let location: [String: Any] = [
             "id": "yard",
             "name": "Schoolyard",
@@ -4073,6 +4099,11 @@ struct WorkflowToolsTests {
             PipelineAssetProof(project: "demo", scope: "bible", entries: proofEntries),
             dataRoot: dataRoot
         )
+        for (entity, kind) in [("mouse", ImageVerdictV1.Kind.character), ("cheese", .prop), ("street", .location)] {
+            let sheet = Self.referenceSheets[entity]!
+            try ImageVerdictFixture.saveMatches(path: sheet.path,
+                subjects: [.init(kind: kind, entityID: entity, name: entity, view: sheet.view)], dataRoot: dataRoot)
+        }
         func entity(_ id: String, name: String, prompt: String) -> [String: Any] {
             let sheet = Self.referenceSheets[id]!
             return [

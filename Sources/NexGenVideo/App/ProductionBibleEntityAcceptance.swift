@@ -6,6 +6,8 @@ enum ProductionBibleEntityAcceptance {
     static let performerID = "owner_performer"
     static let ensembleID = "owner_ensemble"
     static let propID = "owner_prop"
+    private static let locationNames = ["Western main street", "Sheriff's office interior", "Desert cliff at dusk"]
+    private static func locationID(_ index: Int) -> String { "owner_viewer_location_\(index)" }
 
     static func prepareAndInspect(context: ProductionPlanningAcceptanceFixture.Context,
                                   generation: ProductionV2GenerationAcceptance,
@@ -28,7 +30,7 @@ enum ProductionBibleEntityAcceptance {
         }
         var candidate = try OwnerFlowData.typedEntities(adding: assigned.mapValues(\.path), to: original)
         if let question = editor.generatedImageQuestion {
-            for (index, name) in ["Western main street", "Sheriff's office interior", "Desert cliff at dusk"].enumerated() {
+            for (index, name) in locationNames.enumerated() {
                 var sheets: [String: String] = [:]
                 for output in question.outputs where output.subject?.name == name {
                     guard let view = output.subject?.view else { throw failed("The generated sheet lost its typed view.") }
@@ -36,10 +38,14 @@ enum ProductionBibleEntityAcceptance {
                     try await ProductionPlanningAcceptanceFixture.run("copy_project_file", args: ["media": output.id, "to": path], in: context)
                     sheets[view] = path
                 }
-                candidate.locations.append(try Location(id: "owner_viewer_location_\(index)", name: name,
+                candidate.locations.append(try Location(id: locationID(index), name: name,
                     visualPrompt: "Controlled location-sheet navigation fixture.", referenceImages: sheets.keys.sorted().compactMap { sheets[$0] }, sheets: sheets))
             }
         }
+        try await ImageVerdictFixture.recordMatches([
+            (sheet.id, .init(kind: .character, entityID: performerID, name: "Reference performer", view: "front")),
+            (sheet.id, .init(kind: .ensemble, entityID: ensembleID, name: "Reference ensemble", view: "group_wide")),
+            (sheet.id, .init(kind: .prop, entityID: propID, name: "Reference prop", view: "front"))], in: context)
         try await ProductionPlanningAcceptanceFixture.run("write_bible", args: ProductionBibleToolFixture.arguments(candidate), in: context)
         let stored = try await Task.detached {
             let value = try decodedBible(Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.bibleFile, dataRoot: root)))
@@ -200,6 +206,12 @@ enum ProductionBibleEntityAcceptance {
         try driver.record("actual generated Bible reference", fields: ["assetID": id, "batchID": batch.id,
             "packageID": receipt.package.id, "imageSHA256": receipt.output.sha256, "path": path,
             "hostFollowUpMessageID": followUpMessageID?.uuidString ?? "", "liveProvider": false])
+        try await ImageVerdictFixture.recordMatches(try zip(subjects, loaded.journal.executions).map { subject, execution -> (media: String, subject: ImageVerdictV1.Subject) in
+            guard let media = execution.outputAssetIDs.first, let index = locationNames.firstIndex(of: subject.0) else {
+                throw failed("A requested location sheet has no output.")
+            }
+            return (media, ImageVerdictV1.Subject(kind: .location, entityID: locationID(index), name: subject.0, view: subject.1))
+        }, in: context)
         try await ProductionGeneratedImagesAcceptance.inspectQuestion(batchID: batch.id, context: context,
             driver: driver, session: session)
         return .init(id: id, role: "bible.reference", path: path, sha256: receipt.output.sha256)

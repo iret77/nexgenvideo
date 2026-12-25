@@ -1050,6 +1050,7 @@ final class ToolExecutor {
         case .showBlocks: return try showBlocks(args)
         case .showResultSummary: return try showResultSummary(args)
         case .recordPromptTechnique: return try await recordPromptTechnique(editor, args, turn: hostTurnReference)
+        case .recordImageVerdict: return try await recordImageVerdictTool(editor, args)
         case .recordStoryVariants: return try await recordStoryVariantsTool(editor, args)
         case .compilePrompt: return try await compilePrompt(editor, args)
         case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args, origin: origin)

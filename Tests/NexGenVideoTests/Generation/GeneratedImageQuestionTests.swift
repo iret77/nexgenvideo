@@ -76,4 +76,52 @@ struct GeneratedImageQuestionTests {
         let legacy = Data(#"{"selections":[],"attachmentNames":[],"confirmed":true}"#.utf8)
         #expect(try JSONDecoder().decode(AgentChoiceRecord.self, from: legacy).generatedImageDecision == nil)
     }
+
+    private func judgedQuestion() -> GeneratedImageQuestion {
+        let plain = question()
+        let verdicts: [GeneratedImageQuestion.Verdict] = [.match, .mismatch(line: "The scar is on the wrong side.", answered: false),
+                                                          .mismatch(line: "The door is missing.", answered: true)]
+        return .init(batchID: plain.batchID, projectKey: plain.projectKey, phase: plain.phase, outputs: zip(plain.outputs, verdicts).map {
+            .init(image: $0.image, subject: $0.subject, verdict: $1)
+        })
+    }
+
+    @Test func onlyAnUnansweredMismatchStartsSelectedAndAKeptOneIsNoReference() {
+        let question = judgedQuestion()
+        #expect(question.preselected == ["image-2"])
+        #expect(question.rebased(to: URL(fileURLWithPath: "/fixture/reopened")).preselected == ["image-2"])
+        let kept = question.answerContext(selected: []).components(separatedBy: "\n").map { $0.contains("does not become a reference") }
+        #expect(kept == [false, false, true, true])
+        #expect(!question.answerContext(selected: ["image-2"]).contains("asset=image-2, sha256=" + String(repeating: "2", count: 64)
+            + ", action=regenerate, stays"))
+    }
+
+    @Test func theUsersChangeToThePreselectionSurvivesReopening() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let chat = home.appendingPathComponent(ChatSessionStore.dirName)
+        try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let service = AgentService(refreshBackendStatusOnInit: false)
+        service.loadSessions(from: nil)
+        let id = try #require(service.currentSessionId)
+        var dialog = AgentDialog(id: "dialog", title: "Review sheets", symbol: "photo", intro: nil, costHint: nil,
+            confirmLabel: "Continue", textField: nil, sections: [])
+        dialog.generatedImageQuestion = judgedQuestion()
+        try service.presentDialog(dialog, origin: .inAppChat(sessionID: id))
+        #expect(service.dialogChoiceSelections == [GeneratedImageQuestion.selectionKey: ["image-2"]])
+        service.dialogChoiceSelections = [GeneratedImageQuestion.selectionKey: ["image-1"]]
+        let saved = try #require(service.sessions.first { $0.id == id })
+        try #require(ChatSessionStore.encodeSession(saved)).write(to: chat.appendingPathComponent("\(id.uuidString).json"))
+        let restored = AgentService(refreshBackendStatusOnInit: false)
+        restored.loadSessions(from: home)
+        #expect(restored.pendingDialog?.generatedImageQuestion?.outputs.map(\.verdict) == judgedQuestion().outputs.map(\.verdict))
+        #expect(restored.dialogChoiceSelections == [GeneratedImageQuestion.selectionKey: ["image-1"]])
+    }
+
+    @Test func aQuestionSavedBeforeVerdictsStillOpens() throws {
+        let saved = try JSONEncoder().encode(question())
+        #expect(!String(decoding: saved, as: UTF8.self).contains("verdict"))
+        let decoded = try JSONDecoder().decode(GeneratedImageQuestion.self, from: saved)
+        #expect(decoded.outputs.allSatisfy { $0.verdict == nil } && decoded.preselected.isEmpty)
+    }
 }

@@ -30,6 +30,7 @@ enum ToolName: String, CaseIterable, Sendable {
     case showResultSummary = "show_result_summary"
     case recordPromptTechnique = "record_prompt_technique"
     case recordStoryVariants = "record_story_variants"
+    case recordImageVerdict = "record_image_verdict"
     case compilePrompt = "compile_prompt"
     case compileStoryboardSketch = "compile_storyboard_sketch"
     case assignStoryboardSketch = "assign_storyboard_sketch"
@@ -124,7 +125,7 @@ enum ToolName: String, CaseIterable, Sendable {
              .writeProductionDesign, .writeTreatment, .writeStoryboard, .writeBible,
              .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview,
              .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
-             .recordStoryVariants, .recordPromptTechnique:
+             .recordStoryVariants, .recordPromptTechnique, .recordImageVerdict:
             return true
         case .nextRenderShot:
             return true
@@ -301,7 +302,7 @@ enum ToolDefinitions {
             description: "Present a native structured dialog in the current task interaction dock for an enumerable user decision instead of asking with an option list in prose. It is the one input surface while open. Keep it focused: at most 3 sections; split larger decisions. Write every option from the user's point of view: first person always means the user, different actors must be named, and each outcome must be clear without its icon (for example, 'Create sequences for me' versus 'I'll provide sequences'). Every question is its own section with the question as its label and its own answer control: 'choices' when the answers can be listed, 'text' for a written answer, 'toggle' for on/off. Never put two questions in one section or a question into the intro. Set offersProposals on a text section when the user may prefer suggestions. Phrase an assumption as a suggestion the user can confirm or change; internal markers such as ASSUMED, phrases to type, and question counts in the title or intro are rejected. Use everyday words instead of editing jargon: ask about 'extra footage before and after each shot', never 'handles' or 'back to back', and never mix story and technical questions in one card. At most one section per card sets allowsCustom, for a non-exhaustive choice set. Use costHint when confirmation spends money. When the decision is between concrete image assets, call get_media and give every option its exact mediaRef plus a descriptive shortLabel; the card shows clickable thumbnails and the library filename, so never use bare labels such as v1/v2. Format-pack inputs such as the track, lyrics, scripts, prepared identities, and style references are host-owned hard steps: never ask for, combine, replace, or duplicate them with this tool. During Audio Analysis, workflowDecision is mandatory and the host accepts only its three bounded decisions; story, identity, style, and later-phase questions are rejected. At the start of Treatment, workflowDecision=treatment_path is mandatory and must offer agent_proposal before user_supplied; never require the user to bring a treatment. To let the user pick between story variants, first record them with record_story_variants so they appear as cards in the Treatment workspace, then ask with workflowDecision=treatment_variant whose options are exactly those variants; never offer content candidates as bare labels. Use fileIntake only for ad-hoc media-library input the workflow did not declare. The sole recovery exception is replacing a track after run_phase(\"analysis\") proved it undecodable: collect one audio file as ordinary media, then call attach_song(media, replace:true). Only one decision may be pending; after calling, STOP and wait for the user's answer. Use projection.timelineRanges for visible timeline spans and projection.reviewShot for generated-frame choices.",
             inputSchema: objectSchema(
                 properties: [
-                    "imageBatchID": ["type": "string", "description": "For a question about generated images, the exact completed batch ID from get_generation_batches. The host attaches and verifies every completed image and provides Keep all / Regenerate selected controls. Do not duplicate those controls in sections."],
+                    "imageBatchID": ["type": "string", "description": "For a question about generated images, the exact completed batch ID from get_generation_batches. The host attaches and verifies every completed image and provides Keep all / Regenerate selected controls. In the Bible phase, record every image's verdict with record_image_verdict first. Do not duplicate those controls in sections."],
                     "title": ["type": "string", "description": "Short imperative title, e.g. 'Shape the B-roll'."],
                     "symbol": ["type": "string", "description": "SF Symbol for the dialog, e.g. 'film'."],
                     "intro": ["type": "string", "description": "One short sentence of context (optional). No questions and no count of the questions; the card shows them."],
@@ -451,6 +452,14 @@ enum ToolDefinitions {
                 "reason": ["type": "string", "minLength": 1, "maxLength": 180, "description": "One plain sentence explaining the visual choice for Decisions."],
                 "userDirection": ["type": "string", "minLength": 1, "description": "Only for a later change. Copy the user's current instruction verbatim."],
             ], required: ["technique", "reason"])
+        ),
+        AgentTool(
+            name: .recordImageVerdict,
+            description: "Record what you see in generated images before they become references: look images in Production Design and Bible, character, ensemble, prop and location images in Bible, Storyboard sketches in Shot List. WRITES. Generated frames use save_frame_audit instead. First look at each exact image with inspect_media; for a generated image it also returns expected and, when stored, referenceShotID and obligationID. Compare the picture with expected and with the requirement of the approved Shot Planning obligation, not with the prompt or the file name. Check every panel, above all details that belong to one side of the body. Send all looked-at images in one call. One verdict covers one image for one target: a Bible entity and view, a look, or the moment of a sketch; an image used for several views or entities needs one verdict each. write_bible and Bible approval refuse a generated sheet or reference image without a current match, and assign_storyboard_sketch refuses such a sketch. A mismatch is preselected for Regenerate in the image question, so record verdicts before show_dialog with imageBatchID. Never regenerate a paid image without the user's decision. Refused entries come back with their reason; the others are saved.",
+            inputSchema: objectSchema(properties: [
+                "project_dir": projectDirProperty,
+                "verdicts": ["type": "array", "minItems": 1, "maxItems": 50, "items": imageVerdictSchema],
+            ], required: ["verdicts"])
         ),
         AgentTool(
             name: .recordStoryVariants,
@@ -1545,7 +1554,7 @@ enum ToolDefinitions {
                 "expected_fingerprint": ["type": "string", "pattern": "^[a-f0-9]{64}$"]],
                 required: ["shot_id", "moment_id", "expected_fingerprint"])),
         AgentTool(name: .assignStoryboardSketch,
-            description: "Assign the exact completed generated image to its compiled Storyboard moment. The host verifies actual compiler IR, generation package, provider/spend evidence and decoded output bytes, then publishes the sketch and its proof. The approved Storyboard, Shot Planning, Bible and the Storyboard fingerprint stay unchanged. This cannot adopt an arbitrary uploaded or unrelated generated image.",
+            description: "Assign the exact completed generated image to its compiled Storyboard moment. The host verifies actual compiler IR, generation package, provider/spend evidence and decoded output bytes, then publishes the sketch and its proof. It refuses a sketch without a current matching record_image_verdict entry. The approved Storyboard, Shot Planning, Bible and the Storyboard fingerprint stay unchanged. This cannot adopt an arbitrary uploaded or unrelated generated image.",
             inputSchema: objectSchema(properties: ["project_dir": projectDirProperty,
                 "media_ref": ["type": "string"], "compilation_receipt": ["type": "string"],
                 "expected_fingerprint": ["type": "string", "pattern": "^[a-f0-9]{64}$"]],
@@ -2185,6 +2194,27 @@ enum ToolDefinitions {
             ),
         ]
         return schema
+    }
+
+    private static var imageVerdictSchema: [String: Any] {
+        var checks: [String: [String: Any]] = [:]
+        for check in ImageVerdictV1.Check.allCases {
+            let outcomes = ImageVerdictV1.Outcome.allCases.filter { check != .subject || $0 != .notApplicable }
+            checks[check.rawValue] = ["type": "string", "enum": outcomes.map(\.rawValue)]
+        }
+        return objectSchema(properties: [
+            "media": ["type": "string", "description": "Asset ID of the generated image."],
+            "observationReceipt": ["type": "string", "description": "Receipt returned by inspect_media for this exact image."],
+            "kind": ["type": "string", "enum": ImageVerdictV1.Kind.allCases.map(\.rawValue)],
+            "entityID": ["type": "string", "minLength": 1, "maxLength": 160, "description": "Character, ensemble, prop or location: the Bible entity ID you bind it to in write_bible. A state is its own entity. Omit for a look or sketch."],
+            "name": ["type": "string", "minLength": 1, "maxLength": 160, "description": "The entity's Bible name, or what a look image sets, for example Night street light. Omit for a sketch; the host knows its moment."],
+            "view": ["type": "string", "minLength": 1, "maxLength": 80, "description": "Character, ensemble, prop or location: the sheet view key you bind it to in write_bible, panorama for a location panorama, or the view a plain reference image shows. Omit for a look or sketch."],
+            "referenceShotID": ["type": "string", "description": "Shot whose approved obligation this image serves. Omit only when no obligation names the entity."],
+            "obligationID": ["type": "string", "description": "That shot's obligation ID."],
+            "checks": objectSchema(properties: checks, required: ImageVerdictV1.Check.allCases.map(\.rawValue)),
+            "observation": ["type": "string", "minLength": 1, "maxLength": 1_000, "description": "What the picture shows: subject and state, view, each panel, and on which side every one-sided detail sits."],
+            "mismatch": ["type": "string", "minLength": 1, "maxLength": ImageVerdictV1.maximumMismatchLength, "description": "Exactly when a check is a mismatch: one short plain line for the user in the interface language, naming what differs."],
+        ], required: ["media", "observationReceipt", "kind", "checks", "observation"])
     }
 
     private static func objectSchema(

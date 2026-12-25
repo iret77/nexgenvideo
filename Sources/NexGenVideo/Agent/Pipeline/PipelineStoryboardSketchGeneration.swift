@@ -310,6 +310,8 @@ enum PipelineStoryboardSketchGeneration {
         let source = try ProjectLocalFile.requireHash(completed.output.sha256, at: completed.output.path, dataRoot: home)
         guard source.standardizedFileURL == media.url.standardizedFileURL else { throw changed() }
         _ = try FrameRasterizer.loadImage(at: source)
+        try ImageVerdictReview.load(dataRoot: root).requireSketch(sha256: completed.output.sha256, mediaID: media.id,
+            shotID: selection.shotID, momentID: selection.momentID)
         let imageBytes = try Data(contentsOf: source)
         let imagePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
             leaf: UUID().uuidString.lowercased() + "." + source.pathExtension.lowercased(), dataRoot: root)
