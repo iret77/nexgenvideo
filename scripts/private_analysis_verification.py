@@ -294,9 +294,12 @@ def numeric_expectations(analysis, expected):
         check(isinstance(values, list) and values and all(finite(x) and 0 <= x <= analysis['duration_s'] for x in values)
             and values == sorted(set(values)), 'ANALYSIS')
     resolution = analysis.get('structure_resolution', {})
-    check(resolution.get('status') == 'resolved' and (resolution.get('method'), resolution.get('hierarchy') is None)
-        in (('per_boundary_evidence', True), ('music_understanding_hierarchy', False))
-        and resolution.get('accepted_boundary_count') == len(boundaries), 'ANALYSIS')
+    check(resolution.get('status') == 'resolved' and resolution.get('accepted_boundary_count') == len(boundaries), 'ANALYSIS')
+    hierarchy = resolution.get('hierarchy')
+    if resolution.get('method') == 'music_understanding_hierarchy':
+        check(isinstance(hierarchy, dict) and all(isinstance(hierarchy.get(key), list) and hierarchy[key]
+            for key in ('sections', 'segments', 'phrases')) and len(hierarchy['sections']) == len(sections), 'ANALYSIS')
+    else:check(resolution.get('method') == 'per_boundary_evidence' and hierarchy is None, 'ANALYSIS')
     if expected['expect_boundary_reduction']:
         check(type(resolution.get('candidate_boundary_count')) is int
             and resolution['candidate_boundary_count'] > len(boundaries) > 0, 'EXPECTATIONS')

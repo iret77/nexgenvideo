@@ -120,10 +120,14 @@ class PrivateAnalysisVerificationTests(unittest.TestCase):
             'expect_boundary_reduction': True}
         verify.numeric_expectations(analysis, expected)
         system = copy.deepcopy(analysis)
-        system['structure_resolution'].update(method='music_understanding_hierarchy', hierarchy={'segments': [], 'phrases': []})
+        ranges = [{'start': 0, 'end': 4}, {'start': 4, 'end': 8}]
+        system['structure_resolution'].update(method='music_understanding_hierarchy',
+            hierarchy={'sections': ranges, 'segments': ranges, 'phrases': ranges})
         verify.numeric_expectations(system, expected)
-        del system['structure_resolution']['hierarchy']
-        with self.assertRaises(ValueError):verify.numeric_expectations(system, expected)
+        for hierarchy in (None, False, {}, {'sections': ranges, 'segments': ranges, 'phrases': []},
+                          {'sections': ranges[:1], 'segments': ranges, 'phrases': ranges}):
+            system['structure_resolution']['hierarchy'] = hierarchy
+            with self.subTest(hierarchy=hierarchy), self.assertRaises(ValueError):verify.numeric_expectations(system, expected)
         for changed in ('bpm', 'section-time', 'duplicate-beat', 'fake-resolution'):
             candidate = copy.deepcopy(analysis)
             if changed == 'bpm':candidate['bpm'] = 90

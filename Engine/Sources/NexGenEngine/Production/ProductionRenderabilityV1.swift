@@ -227,7 +227,9 @@ public enum ProductionRenderabilityAuditV1 {
                 out.append(.init(level: .info, code: "IN_FRAME_TEXT_IMAGE_REPAIR", shotId: shot.id, message:
                     "If generated text comes out misspelled, supply the exact text as an image reference (exception d) as a repair; "
                     + "the default stays post-compositing."))
-            case .minimaxH3, .other:
+            case .minimaxH3:
+                break
+            case .other:
                 out.append(.init(level: .info, code: "IN_FRAME_TEXT_POST", shotId: shot.id, message:
                     "Exact on-screen text goes to post-compositing on this model."))
             }
