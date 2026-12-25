@@ -1226,16 +1226,7 @@ final class EditorViewModel {
         didSet { if cockpitTab != oldValue, hasShotInspector { inspectProductionShot() } }
     }
     var storyboardPlanningSelection: StoryboardPlanningSelection?
-    var productionPlanSelection: ProductionPlanSelection? {
-        didSet {
-            guard let shot = productionPlanSelection?.shotID else { return }
-            // A reload of the plan puts the same shot back; only a selection by the user leaves the media item.
-            let restored = shot == lastProductionPlanShotID && productionPlanSelection != oldValue
-            lastProductionPlanShotID = shot
-            if !restored { inspectProductionShot() }
-        }
-    }
-    @ObservationIgnored private var lastProductionPlanShotID: String?
+    var productionPlanSelection: ProductionPlanSelection?
     var acknowledgedReviewRequests: Set<String> = []
     @ObservationIgnored private var decisionDraftsByProject: [URL: [String: DecisionNoteDraft]] = [:]
     func decisionNoteDraft(phase: String, action: DecisionNoteDraft.Action) -> DecisionNoteDraft {

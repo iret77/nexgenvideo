@@ -352,6 +352,14 @@ struct MediaInspectorTests {
         #expect(!editor.productionInspectsMedia)
     }
 
+    @Test("closing the viewer keeps an item selected beside it, and leaves a paged image for the opening one")
+    func closingTheViewer() {
+        let a = InspectedObject.mediaAsset("a"), b = InspectedObject.mediaAsset("b")
+        #expect(ProductionImagePresentation.keepsInspection(opening: a, selected: b, inspected: b))
+        #expect(!ProductionImagePresentation.keepsInspection(opening: a, selected: a, inspected: b))
+        #expect(!ProductionImagePresentation.keepsInspection(opening: a, selected: a, inspected: a))
+    }
+
     @Test("a relinked output is no longer the generated one")
     func relinkedOutput() async throws {
         let project = try Project()

@@ -35,6 +35,11 @@ struct ProductionImagePresentation: Identifiable, Equatable {
     func isCurrent(_ editor: EditorViewModel) -> Bool {
         home == editor.workingRoot && generation == editor.openWorkingCopyGeneration
     }
+
+    /// An item selected beside the open viewer stays inspected when it closes; paging inside the viewer returns to the opening image.
+    static func keepsInspection(opening: InspectedObject?, selected: InspectedObject?, inspected: InspectedObject?) -> Bool {
+        selected != opening && inspected == selected
+    }
 }
 
 private struct ProductionImagePresenterKey: EnvironmentKey {
@@ -71,6 +76,7 @@ struct ProductionImageViewerHost: ViewModifier {
     @Environment(EditorViewModel.self) private var editor
     @Binding var presentation: ProductionImagePresentation?
     @State private var hiddenContentHeight: CGFloat?
+    @State private var openingSelection: InspectedObject?
 
     func body(content: Content) -> some View {
         let current = presentation.flatMap { $0.isCurrent(editor) ? $0 : nil }
@@ -84,7 +90,8 @@ struct ProductionImageViewerHost: ViewModifier {
                 .allowsHitTesting(current == nil).accessibilityHidden(current != nil)
             if let current {
                 ProductionImageViewer(presentation: current) {
-                    if !leavesInspection(current) {
+                    if !ProductionImagePresentation.keepsInspection(opening: openingSelection,
+                        selected: editor.selectionInspectedObject, inspected: editor.inspectedObject) {
                         editor.followProductionImage(current.images.first { $0.id == current.selectedID })
                     }
                     editor.requestedImageThumbnailFocus = current.returnFocusID
@@ -107,12 +114,7 @@ struct ProductionImageViewerHost: ViewModifier {
         .onChange(of: editor.cockpitTab) { _, _ in presentation = nil }
         .onChange(of: editor.cockpitPackSurfaceID) { _, _ in presentation = nil }
         .onChange(of: editor.workspaceFocus) { _, _ in presentation = nil }
-    }
-
-    /// A media item selected beside the open viewer stays inspected when the viewer closes.
-    private func leavesInspection(_ current: ProductionImagePresentation) -> Bool {
-        guard editor.productionInspectsMedia else { return false }
-        return !current.images.contains { $0.object == editor.inspectedObject }
+        .onChange(of: presentation?.id, initial: true) { _, _ in openingSelection = editor.selectionInspectedObject }
     }
 }
 
