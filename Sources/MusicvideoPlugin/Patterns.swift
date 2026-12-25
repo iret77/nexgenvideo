@@ -59,23 +59,6 @@ public enum PatternPipelineLever: String, Codable, Sendable, CaseIterable {
     case bibleLighting = "bible_lighting"
 }
 
-/// Coarse BPM bands (parallel to the pack's tempo classification). Port of
-/// `patterns_schema.py::TempoBand`.
-public enum PatternTempoBand: String, Codable, Sendable, CaseIterable {
-    case slow      // < 80 BPM
-    case medium    // 80-110 BPM
-    case uptempo   // 110-140 BPM
-    case fast      // > 140 BPM
-}
-
-/// Port of `patterns_schema.py::_tempo_band`.
-func patternTempoBand(_ perceivedBPM: Double) -> PatternTempoBand {
-    if perceivedBPM < 80 { return .slow }
-    if perceivedBPM < 110 { return .medium }
-    if perceivedBPM < 140 { return .uptempo }
-    return .fast
-}
-
 /// A verifiable source for a pattern reference. Port of
 /// `patterns_schema.py::ReferenceSource`.
 public struct ReferenceSource: Codable, Sendable, Equatable {
@@ -651,5 +634,11 @@ public enum Patterns {
             out.append(try loadPattern(yaml: text, fileName: url.lastPathComponent))
         }
         return out
+    }
+
+    static func pattern(withId id: String, in library: [Pattern]) -> Pattern? {
+        let id = id.trimmingCharacters(in: .whitespaces)
+        guard !id.isEmpty else { return nil }
+        return library.first { $0.id == id }
     }
 }
