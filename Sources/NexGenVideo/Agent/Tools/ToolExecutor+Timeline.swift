@@ -488,8 +488,7 @@ extension ToolExecutor {
             let receipt = try imageObservations.observe(project: home, sourceSHA256: before, image: imageBytes, mediaID: asset.id)
             meta["observationReceipt"] = receipt.id
             meta["observationNote"] = "This receipt identifies the image supplied in this tool result; it is not a visual verdict."
-            if asset.generationInput != nil, !ImageVerdictV1.Kind.judged(in: editor.projectState?.nextPhaseName).isEmpty,
-               let root = DataRootResolver.dataRoot(of: home),
+            if asset.generationInput != nil, let root = DataRootResolver.dataRoot(of: home),
                let request = try? ImageVerdictBasis.current(of: asset, editor: editor, dataRoot: root).request {
                 meta["expected"] = request.expected
                 meta["referenceShotID"] = request.referenceShotID

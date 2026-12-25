@@ -57,11 +57,7 @@ extension ToolExecutor {
         let prepared = try PipelinePhaseAccess.prepare(dataRoot: root, declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract)
         let openPhase = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: prepared.order).nextPhase
-        let kinds = ImageVerdictV1.Kind.judged(in: openPhase)
-        guard let phase = openPhase, !kinds.isEmpty else {
-            throw ToolError("Generated images are judged in Production Design, Bible and Shot List. A generated frame is judged with save_frame_audit.")
-        }
-        try PipelinePhaseAccess.requireCurrentPhaseAndIntake(phase, dataRoot: root, prepared: prepared)
+        if let openPhase { try PipelinePhaseAccess.requireCurrentPhaseAndIntake(openPhase, dataRoot: root, prepared: prepared) }
         let review = try ImageVerdictReview.load(dataRoot: root)
         var document = review.document
         var recorded: [[String: Any]] = []
@@ -69,7 +65,7 @@ extension ToolExecutor {
         for entry in entries {
             let media = entry.string("media") ?? ""
             do {
-                let verdict = try imageVerdict(entry, media: media, sha256: hashes[media], kinds: kinds, review: review, home: home, dataRoot: root, editor: editor)
+                let verdict = try imageVerdict(entry, media: media, sha256: hashes[media], phase: openPhase, review: review, home: home, dataRoot: root, editor: editor)
                 try document.record(verdict)
                 var line: [String: Any] = ["media": media, "kind": verdict.subject.kind.rawValue, "entityID": verdict.subject.entityID,
                     "result": verdict.matches ? "match" : "mismatch", "expected": verdict.expected]
@@ -89,7 +85,7 @@ extension ToolExecutor {
         return try jsonResult(["recorded": recorded, "refused": refused])
     }
 
-    private func imageVerdict(_ args: [String: Any], media: String, sha256: String?, kinds: [ImageVerdictV1.Kind], review: ImageVerdictReview,
+    private func imageVerdict(_ args: [String: Any], media: String, sha256: String?, phase: String?, review: ImageVerdictReview,
                               home: URL, dataRoot: URL, editor: EditorViewModel) throws -> ImageVerdictV1 {
         try validateUnknownKeys(args, allowed: ["media", "observationReceipt", "kind", "entityID", "name", "view",
             "referenceShotID", "obligationID", "checks", "observation", "mismatch"], path: "verdict")
@@ -101,6 +97,7 @@ extension ToolExecutor {
             guard !value.isEmpty, value.count <= limit else { throw ToolError("\(key) needs 1 to \(limit) characters.") }
             return value
         }
+        let kinds = ImageVerdictV1.Kind.judged(in: phase)
         guard let kind = ImageVerdictV1.Kind(rawValue: try args.requireString("kind")), kinds.contains(kind) else {
             throw ToolError("In this phase kind is " + kinds.map(\.rawValue).joined(separator: ", ") + ".")
         }
@@ -112,6 +109,22 @@ extension ToolExecutor {
                 throw ToolError("A sketch verdict is for a generated Storyboard sketch and names no entity; the host reads its shot and moment from the request.")
             }
             subject = .init(kind: .sketch, entityID: moment.momentID, name: moment.momentID)
+        case .image:
+            guard ["entityID", "name", "view", "referenceShotID", "obligationID"].allSatisfy({ args[$0] == nil }) else {
+                throw ToolError("An image verdict names no entity, view or obligation; the image is judged against its own request.")
+            }
+            guard phase != "shotlist" || basis.moment == nil else { throw ToolError("This is a Storyboard sketch; its kind is sketch.") }
+            guard phase != "frames" || image.generationInput?.promptShotId.map({ ["", "none"].contains($0) }) != false else {
+                throw ToolError("This is a generated frame. While Frames is open, judge it with save_frame_audit.")
+            }
+            guard try GeneratedImageGate.frameAudits(sha256: sha256, dataRoot: dataRoot).isEmpty else {
+                throw ToolError("This frame has its audit, and that decides whether it may be sent as a reference.")
+            }
+            if let earlier = try review.deciding(review.document.verdicts.filter { $0.sha256 == sha256 && $0.subject.kind != .image }), !earlier.matches {
+                throw ToolError("This image was already judged as \(earlier.subject.kind.rawValue) \(earlier.subject.name) and does not match: "
+                    + "\(earlier.mismatch ?? "its checks are incomplete"). That stands; use another image.")
+            }
+            subject = .init(kind: .image, entityID: image.id, name: image.name)
         case .look:
             let name = try text("name", limit: 160)
             subject = .init(kind: .look, entityID: name, name: name)
@@ -146,6 +159,8 @@ extension ToolExecutor {
         let digest: String?
         if let moment = basis.moment, kind == .sketch {
             digest = moment.intentSHA256
+        } else if kind == .image {
+            digest = nil
         } else if let shotID, let obligationID {
             guard let obligation = serving.first(where: { $0.shotID == shotID && $0.obligation.id == obligationID })?.obligation else {
                 throw ToolError("Shot \(shotID) has no approved obligation \(obligationID) for \(subject.name)." + Self.choices(serving))

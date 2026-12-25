@@ -4,6 +4,8 @@ Use run_phase, next_render_shot, record_render and assemble_timeline for the exa
 
 The budget is a display, never a limit. Show proven money, provider credits and runs without known prices; missing prices or an exceeded display amount never stop this phase. Actual paid requests still require the existing native batch or whole-phase consent.
 
+A generated image that you send as a reference with a free image or video request needs a current matching look: look at it with inspect_media and record it with record_image_verdict, kind image. An audited frame needs no second look.
+
 ## Takes, cut and finished film
 
 Before you order several videos, order one first: the hardest one, usually a shot with several figures. next_render_shot follows Shot List order; for another shot, call compile_prompt with its shot UUID. If it is refused, change the shot and do not order the batch. If a figure looks wrong in a video, check the start frame first; it is usually the cause.
