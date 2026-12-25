@@ -99,7 +99,7 @@ enum ProductionPlanningToolContract {
                     required: ["source", "timebase", "startTicks", "durationTicks"]),
             "camera": object([
                 "framing": framing, "movement": enumeration(CameraMovement.allCases.map(\.rawValue)),
-                "movementDetail": text, "blocking": array(text), "sceneReference": reference,
+                "movementDetail": movementDetail, "blocking": array(text), "sceneReference": reference,
                 "spatialState": reference, "spatialCameraID": text, "spatialDerivation": reference, "blockingReference": reference,
             ], required: ["framing", "movement", "blocking"]),
             "obligations": array(object([
@@ -111,6 +111,12 @@ enum ProductionPlanningToolContract {
         "continuity": continuity(target: "planned shot", shot: true),
         "storyEvidence": storyEvidence,
     ], required: ["origin"]) }
+
+    private static var movementDetail: [String: Any] {
+        var detail = text
+        detail["description"] = "How the shot's one camera movement runs; never add a second camera movement."
+        return detail
+    }
 
     private static var storyEvidence: [String: Any] {
         var rows = array(object(["shotID": text, "obligationID": text, "quote": text], required: ["shotID", "obligationID"]))

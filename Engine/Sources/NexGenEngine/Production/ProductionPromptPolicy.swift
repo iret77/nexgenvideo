@@ -60,7 +60,7 @@ public enum ProductionPromptPolicy {
         MovementPattern(
             category: "orbit",
             expression: Rx.compile(
-                #"\b(?:controlled\s+orbit|orbit(?:s|ed|ing)?\s+around|camera\s+(?:orbits|circles|rotates\s+around)|(?:camera|lens|view|shot|frame)\s+(?:slowly\s+|gently\s+|smoothly\s+)?arc(?:s|ed|ing)?)\b"#,
+                #"\b(?:controlled\s+orbit|orbit(?:s|ed|ing)?\s+around|camera\s+(?:orbits|circles|rotates\s+around))\b"#,
                 caseInsensitive: true
             )
         ),
@@ -74,14 +74,14 @@ public enum ProductionPromptPolicy {
         MovementPattern(
             category: "pedestal",
             expression: Rx.compile(
-                #"\b(?:pedestal(?:\s+(?:up|down|rise|drop))?|camera\s+(?:lowers|elevates)\s+vertically|(?:camera|lens|view|shot|frame)\s+(?:slowly\s+|gently\s+|smoothly\s+)?(?:(?:is|was)\s+)?(?:ris(?:e|es|en|ing)|rose|descend(?:s|ed|ing)?))\b"#,
+                #"\b(?:pedestal(?:\s+(?:up|down|rise|drop))?|camera\s+(?:rises|lowers|elevates|descends)\s+vertically)\b"#,
                 caseInsensitive: true
             )
         ),
         MovementPattern(
             category: "generic",
             expression: Rx.compile(
-                #"\b(?:(?:camera|lens|view|shot|frame)\s+(?:slowly\s+|gently\s+|smoothly\s+)?(?:(?:is|was)\s+)?(?:mov(?:e|es|ed|ing)|travel(?:s|ed|ing)?|glid(?:e|es|ed|ing)|slid(?:e|es|ing)|advanc(?:e|es|ed|ing)|retreat(?:s|ed|ing)?|sweep(?:s|ing)?|swept|doll(?:y|ies|ied|ying)|drift(?:s|ed|ing)?|creep(?:s|ing)?|crept|eas(?:e|es|ed|ing)|float(?:s|ed|ing)?|crawl(?:s|ed|ing)?|swoop(?:s|ed|ing)?)|(?:moving|gliding|sliding|dollying|drifting|floating)\s+camera|controlled\s+camera\s+movement)\b"#,
+                #"\b(?:(?:camera|lens|view|shot|frame)\s+(?:slowly\s+|gently\s+|smoothly\s+)?(?:(?:is|was)\s+)?(?:mov(?:e|es|ed|ing)|travel(?:s|ed|ing)?|glid(?:e|es|ed|ing)|slid(?:e|es|ing)|advanc(?:e|es|ed|ing)|retreat(?:s|ed|ing)?|sweep(?:s|ing)?|swept|arc(?:s|ed|ing)?|doll(?:y|ies|ied|ying)|drift(?:s|ed|ing)?|creep(?:s|ing)?|crept|eas(?:e|es|ed|ing)|float(?:s|ed|ing)?|crawl(?:s|ed|ing)?|swoop(?:s|ed|ing)?|ris(?:e|es|en|ing)|rose|descend(?:s|ed|ing)?)|(?:moving|gliding|sliding|dollying|drifting|floating)\s+camera|controlled\s+camera\s+movement)\b"#,
                 caseInsensitive: true
             )
         ),
@@ -135,14 +135,6 @@ public enum ProductionPromptPolicy {
         expectedMovementDetail: String?
     ) -> [String] {
         guard let expectedMovement else { return [] }
-        let second = secondMovements(in: expectedMovementDetail ?? "", beside: expectedMovement)
-        guard second.isEmpty else {
-            return [
-                "the planned camera detail names a second camera movement beside \(expectedMovement.rawValue): "
-                    + second.joined(separator: ", ")
-                    + ". A shot has one camera movement; change it in the Shot Planning",
-            ]
-        }
         let approvedDirective = expectedMovement.promptProse(detail: expectedMovementDetail)
         let approvedExpression = Rx.compile(
             Rx.escape(approvedDirective),
@@ -168,26 +160,6 @@ public enum ProductionPromptPolicy {
             ]
         }
         return []
-    }
-
-    /// Movements a planned detail names beyond its own; a phrase that only says the camera moves names none.
-    private static func secondMovements(in detail: String, beside movement: CameraMovement) -> [String] {
-        let named = detectedMovementOccurrences(in: detail)
-        let own: Set<String>
-        switch movement {
-        case .static: return named.map(\.category)
-        case .other: return named.count > 1 || named.contains { $0.count > 1 } ? named.map(\.category) : []
-        case .pan: own = ["pan"]
-        case .tilt: own = ["tilt"]
-        case .dollyIn: own = ["dolly_in"]
-        case .dollyOut: own = ["dolly_out"]
-        case .tracking: own = ["tracking"]
-        case .handheld: own = ["handheld"]
-        case .crane: own = ["crane", "pedestal"]
-        case .orbit: own = ["orbit"]
-        case .zoom: own = ["zoom"]
-        }
-        return named.filter { $0.category != "generic" && (!own.contains($0.category) || $0.count > 1) }.map(\.category)
     }
 
     private static func detectedMovementOccurrences(
