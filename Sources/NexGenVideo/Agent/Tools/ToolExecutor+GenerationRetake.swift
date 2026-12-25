@@ -32,7 +32,8 @@ extension ToolExecutor {
         }
         var isRepeat = false
         if let history, let target {
-            isRepeat = await Task.detached(priority: .utility) { history.newestResults(for: target) != nil }.value
+            let checked = (args["retake"] as? [String: Any])?["media"] as? String
+            isRepeat = await Task.detached(priority: .utility) { history.newestResults(for: target, checked: checked) != nil }.value
         }
         guard let raw = args["retake"] else { return .init(retake: nil, isRepeat: isRepeat) }
         guard let history, let target else {

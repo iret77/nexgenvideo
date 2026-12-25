@@ -109,11 +109,13 @@ The sketch pass relies on the approved Bible. `ApprovedBibleCheck` runs its full
 actor, and holds until a file it read changes. Every later step of a batch, including the one right before a
 request is sent, only confirms by file stamps that nothing changed; after a change the full check runs again.
 
-From the second run on for the same storyboard moment, shot frame, Production Design look, reference
-obligation and view, or shot video, a request carries `retake`: the newest result, the finding, one cause
-(wording, reference, model or chance) and, except for chance, one line that names what changes. A look is
-its name: every image request in Production Design states it in `look`, and a number or a word such as "new"
-makes no other look. `TakeRepairPlan.requireForGeneration` checks `retake` before the approval, before
+From the second run on for the same storyboard moment, shot frame, reference obligation and view, or shot
+video, a request carries `retake`: the newest result, the finding, one cause (wording, reference, model or
+chance) and, except for chance, one line that names what changes. A look image fulfils no obligation and its
+name is only a label, so its checks decide: after a look that was rejected or never checked, the next look
+request repeats it, whatever its name is, until a look matches or the user answers the image question about
+it. Several looks of one batch are no repeats of each other. Looks derived in Bible count per approved
+Production Design image they come from. `TakeRepairPlan.requireForGeneration` checks `retake` before the approval, before
 submission and before dispatch, for single and batch requests alike. It rests on the image verdict, the
 frame audit, or for a video the user's take review or the `inspect_media` receipt. A sketch is judged
 against the moment it was compiled for. A run without a result and the variants of one order are no repeats.
@@ -125,7 +127,7 @@ which results can still be looked at: removing one leaves its run in the count.
 
 Under a phase approval or an automatic amount, at most two repeats of a frame, a look or a reference with
 an open finding start on their own, counted by the runs actually started. After that the user decides on the card of
-the next run, as for a frame or reference that passed its check, a frame the user chose or whose deviation
+the next run, as for a frame, look or reference that passed its check, a frame the user chose or whose deviation
 the user accepted, every repeat of a Storyboard sketch, and any request, videos included, whose previous result
 is no longer in the library; that one carries no `retake`. "Rerun" on such a result starts an agent task;
 free library media reruns directly.

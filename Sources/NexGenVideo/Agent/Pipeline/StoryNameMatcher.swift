@@ -40,11 +40,6 @@ enum StoryNameMatcher {
         return words.map { singular($0) }.joined(separator: " ")
     }
 
-    /// Identifies a look by its name. A number or a word for another try, as in "New lighting anchor 2", names no other look.
-    static func lookKey(_ name: String) -> String {
-        normalized(name).split(separator: " ").map(String.init).filter { !attempts.contains($0) && Int($0) == nil }.joined(separator: " ")
-    }
-
     /// Words that carry content, without articles, prepositions, painting or colour terms, and "one ... seen" or "visible".
     static func contentWords(_ text: String) -> [String] {
         rawWords(text).map(\.folded).filter {
@@ -262,11 +257,6 @@ enum StoryNameMatcher {
     /// Only for picture contents: in a name, "One" tells two things apart.
     private static let presentations: Set<String> = ["one", "single", "seen", "visible", "einzeln", "einzelne", "einzelner", "einzelnes",
         "gesehen", "sichtbar"]
-    /// Words that only count tries of one image, in the singular form `normalized` gives them.
-    private static let attempts: Set<String> = ["look", "image", "picture", "version", "ver", "variant", "variation", "take", "try", "attempt",
-        "retry", "repeat", "option", "draft", "test", "copy", "new", "another", "second", "third", "final", "revised", "updated", "improved", "better",
-        "fixed", "corrected", "alternative", "alternate", "alt", "bild", "variante", "versuch", "entwurf", "kopie", "neu", "neue", "neuer", "neues",
-        "zweite", "zweiter", "zweites", "dritte", "dritter", "drittes", "besser", "korrigiert"]
     private static let directions: [String: String] = ["front": "front", "vor": "front", "vorn": "front", "vorne": "front",
         "behind": "back", "back": "back", "rear": "back", "hinter": "back", "hinten": "back", "side": "side", "profile": "side", "seite": "side",
         "above": "above", "over": "above", "uber": "above", "oben": "above", "below": "below", "under": "below", "unter": "below", "unten": "below"]

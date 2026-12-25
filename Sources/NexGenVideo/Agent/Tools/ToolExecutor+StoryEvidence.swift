@@ -34,11 +34,10 @@ extension ToolExecutor {
         return .asked(try presentStoryDecision(.init(context: context, phase: phase, questions: questions), editor: editor, origin: origin))
     }
 
-    /// A Production Design image names the look it sets, so that another run for the same look is recognised.
+    /// A Production Design image names the look it sets, for the user.
     private func designRequest(_ input: StoryImageRequestInput) throws -> StoryImageRequestV1 {
-        guard let look = input.look, look.count <= StoryImageRequestInput.maximumLookLength, !StoryNameMatcher.lookKey(look).isEmpty else {
-            throw ToolError("look: name the look this image sets in at most \(StoryImageRequestInput.maximumLookLength) characters, for example Night street light. "
-                + "Another try keeps the name; a number or a word such as new makes no other look.")
+        guard let look = input.look, look.count <= StoryImageRequestInput.maximumLookLength else {
+            throw ToolError("look: name the look this image sets in at most \(StoryImageRequestInput.maximumLookLength) characters, for example Night street light.")
         }
         return .init(expected: input.expected, look: look)
     }

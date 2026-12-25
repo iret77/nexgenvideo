@@ -403,12 +403,9 @@ struct StoryEvidenceTests {
         let context = try await Fixture.makeScript(presentation: .editorSession, beforeDesignStart: { context in
             let executor = makeExecutor(context.editor)
             var image: [String: Any] = ["prompt": "Unsent.", "shotId": "none", "expected": "A wet street under lamps."]
-            for look in [nil, "Version 2"] as [String?] {
-                image["look"] = look
-                for (tool, args) in [("generate_image", image), ("prepare_generation_batch", batch([image]))] {
-                    let result = await executor.execute(name: tool, args: args)
-                    #expect(result.isError && ToolHarness.textOf(result).contains("look: name the look"), "\(tool): \(ToolHarness.textOf(result))")
-                }
+            for (tool, args) in [("generate_image", image), ("prepare_generation_batch", batch([image]))] {
+                let result = await executor.execute(name: tool, args: args)
+                #expect(result.isError && ToolHarness.textOf(result).contains("look: name the look"), "\(tool): \(ToolHarness.textOf(result))")
             }
             image["look"] = "Night street light"
             guard case .ready(let records) = try await executor.checkStoryRequests([image], editor: context.editor, origin: .direct) else {
@@ -430,11 +427,15 @@ struct StoryEvidenceTests {
             let sha256 = try FileDigest.sha256(of: url)
             var made = GenerationInput(prompt: "A wet street.", model: model, duration: 0, aspectRatio: "16:9")
             made.generationPackageID = "package-night"
-            made.createdAt = Date(timeIntervalSince1970: 60)
             try StoryEvidenceStore.save(.init(expected: "A wet street under lamps.", look: "Night street light"), id: "package-night", dataRoot: root)
             let rejected = MediaAsset(id: "night", url: url, type: .image, name: "Night", generationInput: made)
             editor.mediaAssets.append(rejected)
-            defer { editor.mediaAssets.removeAll { $0.id == rejected.id } }
+            let log = editor.generationLog
+            editor.recordFixtureRun(of: rejected)
+            defer {
+                editor.mediaAssets.removeAll { $0.id == rejected.id }
+                editor.generationLog = log
+            }
             try JSONArtifactStore(dataRoot: root).save(PipelineAssetProof(project: project, scope: "production_design", entries: [
                 staged: PipelineAssetProofEntry(path: staged, sha256: sha256, providerPrompt: "A wet street.", generationModel: model,
                     sourceMediaId: rejected.id)]), to: PipelineLayout.assetProofFile(scope: "production_design"))
@@ -468,15 +469,18 @@ struct StoryEvidenceTests {
             #expect(unreadable.isError && ToolHarness.textOf(unreadable).contains(broken), "\(ToolHarness.textOf(unreadable))")
             try FileManager.default.removeItem(at: root.appendingPathComponent(broken))
 
-            // The rejected look itself is sent only to correct it for the same look.
+            // The rejected look itself is sent only by the repeat that corrects it, whatever that is called.
             let edit = try compiled(await compile(["referenceMediaRefs": [rejected.id]]))
             #expect(edit.references == [rejected.id])
-            for (look, isRefused) in [("Dawn haze", true), ("Night street light", false)] {
-                let result = await executor.execute(name: "generate_image", args: ["prompt": edit.prompt, "compileToken": edit.token,
-                    "shotId": "none", "model": model, "aspectRatio": "16:9", "numImages": 1, "expected": "A wet street under lamps.", "look": look,
-                    "referenceMediaRefs": [rejected.id], "retake": ["media": rejected.id, "cause": "wording", "finding": "The light is wrong.",
-                        "change": "Warmer light"]])
-                #expect(ToolHarness.textOf(result).contains(finding) == isRefused, "\(look): \(ToolHarness.textOf(result))")
+            for isChecked in [false, true] {
+                var args: [String: Any] = ["prompt": edit.prompt, "compileToken": edit.token,
+                    "shotId": "none", "model": model, "aspectRatio": "16:9", "numImages": 1, "expected": "A wet street under lamps.",
+                    "look": "Night street light, fourth try", "referenceMediaRefs": [rejected.id]]
+                if isChecked {
+                    args["retake"] = ["media": rejected.id, "cause": "wording", "finding": "The light is wrong.", "change": "Warmer light"]
+                }
+                let result = await executor.execute(name: "generate_image", args: args)
+                #expect(ToolHarness.textOf(result).contains(finding) != isChecked, "\(ToolHarness.textOf(result))")
                 if editor.agentService.pendingSpendApproval != nil { editor.agentService.declineSpend() }
             }
         }, stopBeforeTreatment: true)
