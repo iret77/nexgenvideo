@@ -214,17 +214,30 @@ enum OwnerFlowData {
     static func writeShotPlanning(in context: Context, lookOnFirstShot: Bool,
                                   continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1]) async throws -> ShotPlanningDraftV1 {
         let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: context, continuity: continuity)
-        guard lookOnFirstShot else { return draft }
-        // The draft's own look obligation; continuity obligations are derived from the rows and stay.
+        guard lookOnFirstShot else {
+            try ProductionPlanningAcceptanceFixture.keepUnnamedSubjects(in: context)
+            return draft
+        }
+        // The draft's own look and optional place obligations; continuity obligations are derived from the rows and stay.
         let proposal = draft.shots.enumerated().map { index, shot in
             ShotPlanningDraftV1.ShotIntent(shotID: shot.shotID, sourceMode: shot.sourceMode, camera: shot.camera,
                 obligations: index == 0 ? [.init(id: "look", kind: .look, subject: "Approved side lighting",
-                    requirement: "Use the actual approved Production Design reference.", required: true)] : [])
+                    requirement: "Use the actual approved Production Design reference.", required: true)] + locationObligations : [])
         }
         try await ProductionPlanningAcceptanceFixture.run("write_shot_planning_draft", args: [
             "origin": "agentRevision", "shots": try ProductionPlanningAcceptanceFixture.object(proposal)], in: context)
+        try ProductionPlanningAcceptanceFixture.keepUnnamedSubjects(in: context)
         let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
         return try ProductionPlanningStoreV1.readShotPlanning(dataRoot: context.dataRoot, storyboard: board)
+    }
+
+    /// The places the controlled location sheets show; the finished shot does without them.
+    static let locationNames = ["Western main street", "Sheriff's office interior", "Desert cliff at dusk"]
+    static var locationObligations: [ShotPlanningDraftV1.Obligation] {
+        locationNames.enumerated().map { index, name in
+            .init(id: "location-\(index)", kind: .locationAppearance, subject: name, requirement: "Show the place in its controlled sheet.",
+                required: false, allowedSkipReason: "The abstract composition shows no place.")
+        }
     }
 
     /// The native source picker and range fields call these editor functions.
@@ -348,9 +361,15 @@ enum OwnerFlowData {
         let root = context.dataRoot
         let snapshot = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root)
         for shot in snapshot.draft.shots where shot.sourceMode == .generated {
-            for obligation in shot.obligations where obligation.required && (includingLook || obligation.id != "look") {
+            for obligation in shot.obligations where includingLook || obligation.id != "look" {
                 let current = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root)
                 guard !current.resolutions.contains(where: { $0.shotID == shot.shotID && $0.obligationID == obligation.id }) else { continue }
+                if let skipReason = obligation.allowedSkipReason {
+                    try await PipelineShotPlanningPromotionStore.recordResolution(shotID: shot.shotID, obligationID: obligation.id,
+                        assetID: nil, skipReason: skipReason, expectedDraftFingerprint: current.preparation.draft.sha256,
+                        expectedPreparationFingerprint: current.fingerprint, editor: context.editor)
+                    continue
+                }
                 let expected: String?
                 if obligation.id == "look" {
                     expected = try YAMLArtifactStore(dataRoot: root).load(ProductionDesign.self, at: PipelineLayout.productionDesignFile).refs.first?.path
