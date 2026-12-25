@@ -18,22 +18,22 @@ struct TakeRepairPlanTests {
         var changed = parent
         changed.model = "second-model"
         changed.prompt = "Camera: wide. Action: mouse turning left."
-        try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .changeModel, revision: .v3_1_1)
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .cleanRewriteWithModel, revision: .v3_1_1) }
+        try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .changeModel)
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .cleanRewriteWithModel) }
         changed.compileRecipe = .init(intent: "One clear left turn, body fully visible.", setting: "", lighting: "", style: "", preserveComposition: false, styleFingerprint: "style")
-        try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .cleanRewriteWithModel, revision: .v3_1_1)
+        try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .cleanRewriteWithModel)
     }
 
     @Test func aSurgicalChangeCannotHideAnotherVariableOrBypassStop() throws {
         let parent = input()
         var changed = parent
         changed.referenceImageAssetIds = ["reference-two"]
-        try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .changeReference, revision: .v3_1_1)
+        try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .changeReference)
         changed.duration = 8
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .changeReference, revision: .v3_1_1) }
-        try TakeRepairPlan.validateChange(from: parent, to: parent, operation: .reroll, revision: .v3_1_1)
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .changeReference) }
+        try TakeRepairPlan.validateChange(from: parent, to: parent, operation: .reroll)
         for operation in [TakeRepairPlan.Operation.stop, .simplifyShot, .rescueRange] {
-            #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: parent, operation: operation, revision: .v3_1_1) }
+            #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: parent, operation: operation) }
         }
     }
 
@@ -66,7 +66,7 @@ struct TakeRepairPlanTests {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let parent = try fixture.take(input())
         var rewritten = input()
-        rewritten.prompt = "A stable wide camera. The mouse makes one visible left turn."
+        rewritten.prompt = "Stable wide view. Mouse turns left."
         rewritten.model = "second-model"
         rewritten.compileRecipe = .init(intent: "One visible left turn.", setting: "", lighting: "", style: "", preserveComposition: false, styleFingerprint: "style")
         rewritten.takeRepairPlanID = try fixture.decision(take: parent, operation: .cleanRewriteWithModel)
@@ -82,30 +82,27 @@ struct TakeRepairPlanTests {
         #expect(throws: (any Error).self) { try TakeRepairPlan.iterationEvidence(take: mismatched, dataRoot: fixture.root) }
     }
 
-    @Test func aKnowledge360RepairMayRemoveALineButNeverRaisesTheWordCount() throws {
+    @Test func aRepairMayRemoveALineButNeverRaisesTheWordCount() throws {
         let parent = input()
         var removed = parent
         removed.prompt = "The mouse turns left."
-        try TakeRepairPlan.validateChange(from: parent, to: removed, operation: .revisePrompt, revision: .v3_6_0)
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: removed, operation: .revisePrompt, revision: .v3_1_1) }
+        try TakeRepairPlan.validateChange(from: parent, to: removed, operation: .revisePrompt)
         var grown = parent
         grown.prompt = "Wide view.\nThe small grey mouse turns left."
-        try TakeRepairPlan.validateChange(from: parent, to: grown, operation: .revisePrompt, revision: .v3_1_1)
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: grown, operation: .revisePrompt, revision: .v3_6_0) }
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: grown, operation: .revisePrompt) }
         var changed = parent
         changed.prompt = "Wide view.\nThe mouse turns right."
-        try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .revisePrompt, revision: .v3_6_0)
+        try TakeRepairPlan.validateChange(from: parent, to: changed, operation: .revisePrompt)
         var twoRemoved = parent
         twoRemoved.prompt = ""
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: twoRemoved, operation: .revisePrompt, revision: .v3_6_0) }
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: twoRemoved, operation: .revisePrompt) }
         var rewrite = parent
         rewrite.model = "second-model"
         rewrite.compileRecipe = .init(intent: "One clear left turn, body fully visible.", setting: "", lighting: "", style: "", preserveComposition: false, styleFingerprint: "style")
         rewrite.prompt = "Camera: wide. Action: mouse turning left."
-        try TakeRepairPlan.validateChange(from: parent, to: rewrite, operation: .cleanRewriteWithModel, revision: .v3_6_0)
+        try TakeRepairPlan.validateChange(from: parent, to: rewrite, operation: .cleanRewriteWithModel)
         rewrite.prompt = "Camera: wide and steady. Action: the mouse turning left."
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: rewrite, operation: .cleanRewriteWithModel, revision: .v3_6_0) }
-        try TakeRepairPlan.validateChange(from: parent, to: rewrite, operation: .cleanRewriteWithModel, revision: .v3_1_1)
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: rewrite, operation: .cleanRewriteWithModel) }
     }
 
     @Test func aSteeringChangeIsANewRecipeContextUnlessOneFailedBatchAxisKeepsTheWordBudget() throws {
@@ -119,17 +116,16 @@ struct TakeRepairPlanTests {
             return next
         }
         let canon = steered("Wide view.\nThe mouse turns right.", [.init(axis: .camera, reason: .canon, basis: "Canon: a locked-off camera.")])
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: canon, operation: .revisePrompt, revision: .v3_6_0) }
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: steered(parent.prompt, [camera]), operation: .reroll, revision: .v3_6_0) }
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: canon, operation: .revisePrompt) }
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: steered(parent.prompt, [camera]), operation: .reroll) }
         var reference = steered(parent.prompt, [camera])
         reference.referenceImageAssetIds = ["reference-two"]
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: reference, operation: .changeReference, revision: .v3_6_0) }
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: reference, operation: .changeReference) }
         let repaired = steered("The mouse turns left.\nCamera holds.", [camera])
-        try TakeRepairPlan.validateChange(from: parent, to: repaired, operation: .revisePrompt, revision: .v3_6_0)
+        try TakeRepairPlan.validateChange(from: parent, to: repaired, operation: .revisePrompt)
         #expect(TakeRepairPlan.failedBatchSteeringAxis(from: parent.compileRecipe, to: repaired.compileRecipe) == .camera)
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: repaired, operation: .revisePrompt, revision: .v3_1_1) }
         let longer = steered("The mouse turns left.\nThe camera holds perfectly still.", [camera])
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: longer, operation: .revisePrompt, revision: .v3_6_0) }
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: longer, operation: .revisePrompt) }
     }
 
     @Test func aRepeatedTakeQuotesTheUsersFindingOrRestsOnItsOwnLook() throws {

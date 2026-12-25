@@ -21,16 +21,12 @@ struct PromptEconomyComposeTests {
     }
 
     private static func project(
-        pinned: Bool,
         technique: ProductionTechniqueV1?,
         status: ProductionTechniqueStatusV1 = .confirmed
     ) throws -> URL {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("prompt-economy-\(UUID().uuidString)", isDirectory: true)
         let root = try ProjectScaffold.initProject(home: home, name: "economy-test")
-        if pinned {
-            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root, revision: .v3_6_0)
-        }
         if let technique {
             try ProductionTechniqueStoreV1.record(
                 technique: technique,
@@ -92,7 +88,7 @@ struct PromptEconomyComposeTests {
     @Test("an unsteered 3.6.0 prompt states the action and leaves the model-owned axes out")
     func unsteeredPromptStatesTheCore() async throws {
         let shot = try Self.shot()
-        let home = try Self.project(pinned: true, technique: .captionSpine)
+        let home = try Self.project(technique: .captionSpine)
         defer { try? FileManager.default.removeItem(at: home) }
 
         let composition = try await Self.compose(shot, home: home)
@@ -115,7 +111,6 @@ struct PromptEconomyComposeTests {
             text,
             expectedMovement: .dollyIn,
             expectedMovementDetail: nil,
-            revision: .v3_6_0,
             projectsCamera: false
         ).isEmpty)
     }
@@ -123,7 +118,7 @@ struct PromptEconomyComposeTests {
     @Test("a steered axis enters the 3.6.0 prompt verbatim from the plan")
     func steeredAxesEnterThePrompt() async throws {
         let shot = try Self.shot()
-        let home = try Self.project(pinned: true, technique: .blockStructure)
+        let home = try Self.project(technique: .blockStructure)
         defer { try? FileManager.default.removeItem(at: home) }
         let steering = [
             PromptSteeringV1(axis: .matchActionCue, reason: .canon, basis: "The edit cuts on the raised hand."),
@@ -143,23 +138,11 @@ struct PromptEconomyComposeTests {
         ).isEmpty)
     }
 
-    @Test("legacy projects reject steering, and a 3.6.0 project needs its technique first")
-    func steeringAndTechniqueAreGated() async throws {
+    @Test("a project without its technique compiles no video prompt")
+    func techniqueIsGated() async throws {
         let shot = try Self.shot()
-        let legacy = try Self.project(pinned: false, technique: nil)
-        defer { try? FileManager.default.removeItem(at: legacy) }
-        let undecided = try Self.project(pinned: true, technique: nil)
+        let undecided = try Self.project(technique: nil)
         defer { try? FileManager.default.removeItem(at: undecided) }
-        let camera = [PromptSteeringV1(axis: .camera, reason: .canon, basis: "The treatment names the push-in.")]
-
-        await #expect(throws: PromptEconomyErrorV1.steeringWithoutEconomy) {
-            _ = try await Self.compose(shot, home: legacy, steering: camera)
-        }
-        let plain = try await Self.compose(shot, home: legacy)
-        #expect(plain.text.contains("single controlled dolly-in"))
-        #expect(plain.text.contains("Match-action cue: raised hand reaches eye level"))
-        #expect(plain.text.contains("OUTPUT:"))
-        #expect(plain.projection == VideoPromptProjectionV1.legacy)
 
         await #expect(throws: GateBlocked.self) {
             _ = try await Self.compose(shot, home: undecided)
@@ -178,7 +161,7 @@ struct PromptEconomyComposeTests {
     @Test("a technique candidate compiles only while the technique is ASSUMED and never counts as a production compile")
     func techniqueCandidate() async throws {
         let shot = try Self.shot()
-        let home = try Self.project(pinned: true, technique: .blockStructure, status: .assumed)
+        let home = try Self.project(technique: .blockStructure, status: .assumed)
         defer { try? FileManager.default.removeItem(at: home) }
         let root = try #require(DataRootResolver.dataRoot(of: home))
 
@@ -204,7 +187,7 @@ struct PromptEconomyComposeTests {
         #expect(productionRecord.promptRevision == 1)
 
         // A confirmed technique admits no candidate.
-        let confirmed = try Self.project(pinned: true, technique: .blockStructure)
+        let confirmed = try Self.project(technique: .blockStructure)
         defer { try? FileManager.default.removeItem(at: confirmed) }
         do {
             _ = try await Self.compose(shot, home: confirmed, techniqueCandidate: .captionSpine)
@@ -217,7 +200,7 @@ struct PromptEconomyComposeTests {
     @Test("a candidate compile of the assumed technique and the production compile after confirming it are two records")
     func candidateThenConfirmedTechnique() async throws {
         let shot = try Self.shot()
-        let home = try Self.project(pinned: true, technique: .blockStructure, status: .assumed)
+        let home = try Self.project(technique: .blockStructure, status: .assumed)
         defer { try? FileManager.default.removeItem(at: home) }
         let root = try #require(DataRootResolver.dataRoot(of: home))
 
@@ -255,17 +238,17 @@ struct PromptEconomyComposeTests {
             binding: candidateRecord.binding, modelID: candidateRecord.modelID, text: candidateRecord.text, dataRoot: root)
         #expect(reloaded == candidateRecord)
 
-        // A legacy binding keeps its address and token bytes: no projection field.
-        let legacy = PromptBinding(projectKey: "economy-test", shotId: "none", shotFingerprint: "none")
-        let legacyData = try JSONEncoder().encode(legacy)
-        #expect(!String(decoding: legacyData, as: UTF8.self).contains("projectionSHA256"))
-        #expect(try ProductionCompiledPromptStore.projectionSHA256(VideoPromptProjectionV1.legacy) == nil)
+        // An image prompt has no projection: its binding carries no projection field.
+        #expect(try ProductionCompiledPromptStore.projectionSHA256(nil) == nil)
+        let image = PromptBinding(projectKey: "economy-test", shotId: "none", shotFingerprint: "none")
+        let imageData = try JSONEncoder().encode(image)
+        #expect(!String(decoding: imageData, as: UTF8.self).contains("projectionSHA256"))
     }
 
     @Test("Veo states the approved camera line in every 3.6.0 prompt and never invents one")
     func veoCameraLine() async throws {
         let shot = try Self.shot()
-        let home = try Self.project(pinned: true, technique: .blockStructure)
+        let home = try Self.project(technique: .blockStructure)
         defer { try? FileManager.default.removeItem(at: home) }
 
         let veo = try await Self.compose(shot, home: home, modelId: "fal-ai/veo3.1/fast")
@@ -279,7 +262,7 @@ struct PromptEconomyComposeTests {
         #expect(ComplianceLinter.lintLockedDirectives(veo.text, lockedDirectives: required).isEmpty)
         #expect(ProductionPromptPolicy.videoPromptViolations(
             veo.text, expectedMovement: .dollyIn, expectedMovementDetail: nil,
-            revision: .v3_6_0, projectsCamera: true
+            projectsCamera: true
         ).isEmpty)
         // The same prompt without its camera line fails the gate's camera-duty check.
         let withoutCamera = veo.text.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
@@ -303,7 +286,7 @@ struct PromptEconomyComposeTests {
 
     @Test("a free 3.6.0 compile states a camera only from one camera steering entry, recorded with the prompt")
     func freeCompileCameraSteering() async throws {
-        let home = try Self.project(pinned: true, technique: .blockStructure)
+        let home = try Self.project(technique: .blockStructure)
         defer { try? FileManager.default.removeItem(at: home) }
         let root = try #require(DataRootResolver.dataRoot(of: home))
         let veoModel = "fal-ai/veo3.1/fast"

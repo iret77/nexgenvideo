@@ -3,7 +3,7 @@ import NexGenEngine
 
 extension ToolExecutor {
     /// Serves the production knowledge of the open project's pinned revision. Without an open
-    /// project pipeline there is no pin, so the legacy revision applies unless `sourceVersion`
+    /// project pipeline there is no pin, so the current revision applies unless `sourceVersion`
     /// names another one.
     func getProductionKnowledge(_ args: [String: Any]) throws -> ToolResult {
         try getProductionKnowledge(args, dataRoot: productionKnowledgeDataRoot())
