@@ -92,7 +92,7 @@ def main():
             raise ValueError("Published filename and actual pack metadata disagree")
         require_baseline(args.baseline_profile, baseline, archive_sha256)
         if (minimum_contract <= baseline["engineContract"] <= target["engineContract"]
-                and baseline["projectSchema"] in target["migratesFrom"]):
+                and baseline["projectSchema"] in {target["projectSchema"], *target["migratesFrom"]}):
             evidence = {"schema": "actual-settings-pack-pair/v1", "baseline": baseline, "target": target,
                         "publishedBaselineSHA256": expected, "rewrittenBundleMetadata": False,
                         "baselineProfile": args.baseline_profile,
@@ -105,7 +105,7 @@ def main():
                 stream.write("baseline=" + str(archive) + "\n")
                 stream.write("target=" + str(target_zip) + "\n")
             return
-    raise ValueError("No actual published compatible baseline has a declared migration to the CI target; no substitute was generated")
+    raise ValueError("No actual published compatible baseline can upgrade to the CI target; no substitute was generated")
 
 
 if __name__ == "__main__":

@@ -263,22 +263,6 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
     /// A music video's genre is evident to the skill's loading map: Music Film / Musical.
     static let evidentGenre = [ProductionKnowledgeLoadingMapV1.genreValueKey: "music film"]
 
-    private static func migrateToMeasuredStructure(_ projectURL: URL) throws {
-        guard let dataRoot = DataRootResolver.dataRoot(of: projectURL) else {
-            throw GateBlocked(
-                "Can't upgrade the Music Video project: its pipeline data root is invalid."
-            )
-        }
-        let store = YAMLArtifactStore(dataRoot: dataRoot)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        _ = try GatesOperations.rewindTo(
-            &gates,
-            target: "analysis",
-            order: MusicvideoPipelineLineage.phases
-        )
-        try store.save(gates, to: PipelineLayout.gatesFile)
-    }
-
     /// Values mirror the retired `plugins/musicvideo/ngv-plugin.json`. The badge ships INSIDE the
     /// pack's resources (self-contained — cut from the owner's badge masters in
     /// `docs/design/plugin-badges/`, one per planned pack, uniform style).
@@ -356,43 +340,7 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
 
     public var packResourceRootURL: URL? { PackKnowledge.resourceRootURL() }
 
-    private func registerHardenedGate(
-        _ phase: String,
-        registry: EngineRegistry,
-        check: @escaping EngineRegistry.GateRequirement
-    ) {
-        registry.registerPhaseLineageProvider(phase) {
-            try MusicvideoPipelineLineage.snapshot(
-                phase: phase,
-                dataRoot: $0
-            )
-        }
-        if MusicvideoPipelineLineage.executionInputPhases.contains(phase) {
-            registry.registerPhaseArtifactProvider(phase) {
-                try MusicvideoPipelineLineage.artifactPaths(
-                    phase: phase,
-                    dataRoot: $0
-                )
-            }
-        }
-        registry.registerGateRequirement(phase) {
-            try check($0)
-            try MusicvideoPipelineLineage.requireCurrent(
-                phase: phase,
-                dataRoot: $0
-            )
-        }
-    }
-
     public func register(_ registry: EngineRegistry) {
-        for source in ["musicvideo/legacy", "musicvideo/1.0.0", "musicvideo/2.0.0"] {
-            registry.registerProjectSchemaMigration(from: source, to: "musicvideo/3.0.0") { projectURL in
-                let values = try projectURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                guard values.isDirectory == true, values.isSymbolicLink != true else {
-                    throw GateBlocked("Choose a regular Recovery working copy for this production upgrade.")
-                }
-            }
-        }
         registry.registerPhasePlacement("script", after: "treatment")
         registry.registerPhasePlacement("storyboard", after: "script")
         registry.registerPhasePlacement("shot_planning", after: "storyboard")

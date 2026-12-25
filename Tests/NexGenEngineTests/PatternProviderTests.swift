@@ -71,7 +71,21 @@ struct PatternProviderTests {
         #expect(obj["lighting_signature"] == nil)
         #expect(obj["fit_profile"] != nil, "the pilot carries its authored fit_profile")
 
+        #expect(try p.get(id: "  \(id)  ") == data)
         #expect(try p.get(id: "no-such-pattern-xyz") == nil)
         #expect(try p.get(id: "   ") == nil)
+    }
+
+    @Test("an excluded pattern id is part of the project profile")
+    func exclusionChangesTheProjectProfile() throws {
+        let brief = try Brief(
+            project: "proj", generated: "2026-01-01", mission: .demo, targetPlatform: "web",
+            aspectRatio: .landscape16x9, projectMode: "beat", conceptType: .abstract,
+            visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)
+        func profileHash(excluding ids: [String]) throws -> String {
+            try PatternFitLibrary.recommend(brief: brief, perceivedBpm: 92, excludedPatternIds: ids)
+                .set.projectProfileSha256
+        }
+        #expect(try profileHash(excluding: ["visual-album-kahlil-joseph"]) != profileHash(excluding: []))
     }
 }

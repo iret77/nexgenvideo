@@ -652,4 +652,10 @@ public enum Patterns {
         }
         return out
     }
+
+    static func pattern(withId id: String, in library: [Pattern]) -> Pattern? {
+        let id = id.trimmingCharacters(in: .whitespaces)
+        guard !id.isEmpty else { return nil }
+        return library.first { $0.id == id }
+    }
 }
