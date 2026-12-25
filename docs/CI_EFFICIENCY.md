@@ -77,9 +77,11 @@ The original-App `bpy` diagnostic below uses the current harness commit instead.
 
 For `externalgui`, `interface_scale` selects `all`, `1`, `1.25`, or `1.5`. For
 `settings`, `settings_scope` selects all cases or one existing case such as
-`settings125`. Every case uses the same app artifact and verifies the original Music
-Video 0.5.8 archive against its pinned hash. The preparer selects the newest compatible stable baseline when
-invoked without an explicit version. Smart Search keeps
+`settings125`. Every case uses the same app artifact. It updates from the newest published
+Music Video pack this engine contract accepts. When there is none, it updates from the pack the
+app producer built from the same source under a lower version, and `pack-pair.json` records
+`"baselineOrigin": "built from source"`. The newest published pack with an older contract must be
+refused. Smart Search keeps
 its existing cold-download and warm-layout sequence. Unrelated selectors must stay
 at `all`. Initial mode remains the default and keeps the existing checkbox behavior;
 it rejects supplied followup selectors or a producer run ID. Workspace cases retain

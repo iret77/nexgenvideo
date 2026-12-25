@@ -18,6 +18,7 @@ MINIMUM_CATALOG_ENTRIES = 1500
 MINIMUM_CATALOG_PUBLICATIONS = 3
 MAXIMUM_MAIN_THREAD_STALL_SECONDS = 1.0
 PROJECT_SETTINGS_CAPTURE = "project-preferred-model"
+OLDER_CONTRACT_SENTENCE = "Built for a different version of NexGenVideo — update the pack."
 # AppTheme.Acceptance.inspectorViewport: Project Settings belong to the project window, so the case hosts them at this size.
 INSPECTOR_VIEWPORT = [440, 650]
 from release_acceptance_identity import after_case, before_case, digest, installed_target
@@ -95,7 +96,31 @@ def screenshot_evidence(output, interactions, screenshots, scale):
             raise AssertionError("The actual native window was smaller than the acceptance viewport")
 
 
-def validate_result(output, isolated_home, baseline, target, scale, *, expected_tree=None):
+def refusal_evidence(interactions, isolated_home, refused):
+    """The published pack with an older engine contract was refused with the plain sentence and left nothing behind."""
+    records = [row.get("evidence") for row in interactions
+               if row.get("kind") == "verified-state" and row.get("label") == "older contract refused"]
+    if records != [{"version": refused["version"], "installed": False, "sentence": OLDER_CONTRACT_SENTENCE}]:
+        raise AssertionError("The pack with an older engine contract was not refused with its one plain sentence")
+    if list(isolated_home.rglob(refused["version"] + ".ngvpack")):
+        raise AssertionError("The refused pack was installed")
+    return {"version": refused["version"], "engineContract": refused["engineContract"], "sentence": OLDER_CONTRACT_SENTENCE}
+
+
+def restarted_update(executable, isolated_home, env, target):
+    """A fresh app process, as after the restart, loads the update the previous process installed."""
+    installs = list(isolated_home.rglob(target["version"] + ".ngvpack"))
+    if len(installs) != 1:
+        raise AssertionError("The installed update is missing or ambiguous after the restart")
+    result = subprocess.run([str(executable)], env={**env, "NGV_SELFTEST_PACK": str(installs[0])},
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    loaded = f"SELFTEST_PACK_OK loaded {target['id']} v{target['version']}"
+    if result.returncode or loaded not in result.stdout.splitlines():
+        raise AssertionError("The restarted app did not load the installed update: " + result.stderr.strip())
+    return loaded
+
+
+def validate_result(output, isolated_home, baseline, target, refused, scale, *, expected_tree=None):
     result = json.loads((output / "settings-owner-result.json").read_text())
     driver = result["driver"]
     progress = json.loads((output / driver["progress"]).read_text())
@@ -116,6 +141,7 @@ def validate_result(output, isolated_home, baseline, target, scale, *, expected_
         "settings.mcp.remove.renamed-fixture", "settings.storage.folder.choose", "settings.storage.folder.reset",
         "settings.toggle.Index imported media", "settings.storage.cache.clear", "settings.storage.index.clear",
         "settings.storage.model.remove", "settings.pack.update." + baseline["id"],
+        "settings.pack.apply." + baseline["id"],
         "settings.pack.remove." + baseline["id"] + "@" + baseline["version"],
         "settings.pack.removal.cancel", "settings.pack.removal.confirm",
     }
@@ -155,8 +181,9 @@ def validate_result(output, isolated_home, baseline, target, scale, *, expected_
     if result.get("scale") != scale or result.get("realCredentials") is not False or result.get("realNetworkRequests") != 0:
         raise AssertionError("The native result does not declare its isolation limits")
     catalog_publication = catalog_publication_evidence(result)
+    refusal = refusal_evidence(interactions, isolated_home, refused)
     return {"scale": scale, "pointerInputs": len(pointers), "screenshots": len(screenshots),
-            "actualPackInfoSHA256": target["infoSHA256"], "actualPackTree": installed,
+            "actualPackInfoSHA256": target["infoSHA256"], "actualPackTree": installed, "refusedPack": refusal,
             "recoveryUpgrade": "pending separate native project flow", "catalogPublication": catalog_publication}
 
 
@@ -166,15 +193,16 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--baseline-pack-zip", type=Path, required=True)
     parser.add_argument("--target-pack-zip", type=Path, required=True)
+    parser.add_argument("--refused-pack-zip", type=Path, required=True)
     parser.add_argument("--target-pack-root", type=Path)
     parser.add_argument("--runtime-identity", type=Path)
     parser.add_argument("--scale", type=float, choices=(1, 1.25, 1.5), action="append")
     args = parser.parse_args()
     if args.runtime_identity is not None and args.target_pack_root is None:
         parser.error("A retained release identity requires its exact target pack tree")
-    baseline, target = pack_metadata(args.baseline_pack_zip), pack_metadata(args.target_pack_zip)
-    if baseline["id"] != target["id"]:
-        raise ValueError("The two actual pack artifacts must share their ID")
+    baseline, target, refused = map(pack_metadata, (args.baseline_pack_zip, args.target_pack_zip, args.refused_pack_zip))
+    if not baseline["id"] == target["id"] == refused["id"]:
+        raise ValueError("The actual pack artifacts must share their ID")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     results = []
@@ -185,10 +213,12 @@ def main():
         home.mkdir()
         manifest = run / "pack-fixtures.json"
         manifest.write_text(json.dumps({"id": baseline["id"], "displayName": baseline["displayName"],
-                                       "baseline": baseline, "target": target}, indent=2))
+                                       "baseline": baseline, "target": target, "refused": refused}, indent=2))
         safe_keys = {"PATH", "TMPDIR", "LANG", "LC_ALL", "__CF_USER_TEXT_ENCODING", "DISPLAY", "TERM"}
         env = {key: value for key, value in os.environ.items() if key in safe_keys}
-        env.update({"HOME": str(home), "CFFIXED_USER_HOME": str(home), "NGV_SETTINGS_OWNER_ACCEPTANCE": "1",
+        env.update({"HOME": str(home), "CFFIXED_USER_HOME": str(home)})
+        restart_env = dict(env)
+        env.update({"NGV_SETTINGS_OWNER_ACCEPTANCE": "1",
                     "NGV_WORKSPACE_UI_ACCEPTANCE": "1", "NGV_SETTINGS_OWNER_EVIDENCE": str(run),
                     "NGV_SETTINGS_OWNER_SCALE": str(scale), "NGV_SETTINGS_PACK_FIXTURE": str(manifest)})
         before = before_case(args.executable, args.target_pack_root, args.runtime_identity) if args.target_pack_root else None
@@ -206,7 +236,9 @@ def main():
             if process.returncode:
                 raise RuntimeError("The native Settings process failed; inspect " + str(run / "settings.log"))
             expected_tree = before['before']['packTreeSHA256'] if before is not None else None
-            results.append(validate_result(run, home, baseline, target, scale, expected_tree=expected_tree))
+            validated = validate_result(run, home, baseline, target, refused, scale, expected_tree=expected_tree)
+            validated["restart"] = restarted_update(executable, home, restart_env, target)
+            results.append(validated)
         finally:
             if before is not None:
                 after = after_case(args.executable, args.target_pack_root, before, run / "byte-binding-after.json")

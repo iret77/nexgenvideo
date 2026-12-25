@@ -911,6 +911,8 @@ jobs:
         run: |
           set -euo pipefail
           scripts/assemble_ngvpack.sh plugins/musicvideo.json release .build/plugins "${SIGN_IDENTITY:-}"
+          # Settings acceptance only, never published: a Developer ID app accepts no other signature as its update baseline.
+          python3 scripts/settings_baseline_pack.py --config release --sign-identity "${SIGN_IDENTITY:-}"
           ls -la .build/plugins
 
       - name: Verify the qualified bpy corresponding source
@@ -1361,7 +1363,8 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/release-workspace-transfer"
           tar -czf "$RUNNER_TEMP/release-workspace-transfer/workspace-ui.tar.gz" \
-            -C "$NGV_RELEASE_INSTALL_CHECK" NexGenVideo.app plugins/musicvideo.ngvpack
+            -C "$NGV_RELEASE_INSTALL_CHECK" NexGenVideo.app plugins/musicvideo.ngvpack \
+            -C "$PWD/.build" plugins/acceptance-baseline/musicvideo.ngvpack
           cp .build/bpy-source/bpy-source-receipt.json "$RUNNER_TEMP/release-workspace-transfer/"
           python3 - <<'PY'
           import json, os, pathlib, sys

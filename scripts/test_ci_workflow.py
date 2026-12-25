@@ -664,8 +664,6 @@ class CIWorkflowTests(unittest.TestCase):
                     self.assertEqual(len(selected), len(expected))
                     for case in selected:
                         self.assertEqual(case["scale"], scales[case["id"]])
-                        self.assertEqual(case["baseline_version"], "0.5.8")
-                        self.assertEqual(case["baseline_profile"], "stable-compatible")
                         self.assertGreaterEqual(case["native_minutes"] * 60, settings_limit + 60)
                         # The slowest finished restore (runtime plus bpy corresponding source) took 1200 s on macrunner.
                         self.assertGreaterEqual(case["restore_minutes"] * 60, 2 * 1200)
@@ -677,6 +675,17 @@ class CIWorkflowTests(unittest.TestCase):
                 with self.subTest(invalid=scope):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(output.read_text(), "")
+
+    def test_ci_app_producers_transfer_the_settings_baseline_they_built(self):
+        for name in ("ci.yml", "workspace-ui-acceptance.yml"):
+            with self.subTest(workflow=name):
+                text = (WORKFLOWS / name).read_text()
+                build = text.index("python3 scripts/settings_baseline_pack.py --config debug\n")
+                transfer = text.index('tar -czf "$RUNNER_TEMP/workspace-transfer/workspace-ui.tar.gz"')
+                self.assertLess(build, transfer)
+                self.assertIn("plugins/acceptance-baseline/musicvideo.ngvpack\n", text[transfer:transfer + 250])
+        self.assertIn('--built-baseline "$RUNNER_TEMP/settings-runtime/plugins/acceptance-baseline/musicvideo.ngvpack"',
+                      (WORKFLOWS / "settings-owner-acceptance.yml").read_text())
 
     def test_settings_preflight_requires_all_identity_fields_and_exact_execution(self):
         text = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()

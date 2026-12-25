@@ -121,8 +121,6 @@ jobs:
           # the 1.94 GB bpy corresponding source; it took up to 1200 s on macrunner (Build 173), so its limit only catches a hang.
           native_minutes, restore_minutes, setup_minutes = 8, 45, 8
           for case in cases:
-              case["baseline_profile"] = "stable-compatible"
-              case["baseline_version"] = "0.5.8"
               case["native_minutes"] = native_minutes
               case["restore_minutes"] = restore_minutes
               case["timeout_minutes"] = restore_minutes + setup_minutes + native_minutes
@@ -198,22 +196,21 @@ jobs:
           app-source: ${{ inputs.release_binding != '' && fromJSON(inputs.release_binding).sourceSHA || github.sha }}
           app-run: ${{ inputs.release_binding != '' && fromJSON(inputs.release_binding).runID || inputs.runtime_run_id }}
 
-      - name: Prepare real published baseline and unchanged CI target ZIPs
+      - name: Prepare the baseline, the unchanged target and the refused published pack
         id: packs
         env:
           GH_TOKEN: ${{ github.token }}
-          NGV_BASELINE_PROFILE: ${{ matrix.baseline_profile }}
-          NGV_BASELINE_VERSION: ${{ matrix.baseline_version }}
         run: |
           python3 scripts/prepare_settings_pack_artifacts.py \
             --current-pack "$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" \
-            --baseline-profile "$NGV_BASELINE_PROFILE" --baseline-version "$NGV_BASELINE_VERSION" \
+            --built-baseline "$RUNNER_TEMP/settings-runtime/plugins/acceptance-baseline/musicvideo.ngvpack" \
             --output "$RUNNER_TEMP/settings-packs" --github-output "$GITHUB_OUTPUT"
       - name: Exercise Settings controls and exact pack update/removal
         timeout-minutes: ${{ matrix.native_minutes }}
         env:
           NGV_BASELINE_PACK: ${{ steps.packs.outputs.baseline }}
           NGV_TARGET_PACK: ${{ steps.packs.outputs.target }}
+          NGV_REFUSED_PACK: ${{ steps.packs.outputs.refused }}
           NGV_SCALE: ${{ matrix.scale }}
           NGV_RELEASE_BINDING: ${{ inputs.release_binding }}
         run: |
@@ -225,7 +222,7 @@ jobs:
           python3 scripts/settings_owner_acceptance.py \
             --executable "$RUNNER_TEMP/settings-runtime/NexGenVideo.app/Contents/MacOS/NexGenVideo" \
             --output "$RUNNER_TEMP/settings-evidence" --baseline-pack-zip "$NGV_BASELINE_PACK" \
-            --target-pack-zip "$NGV_TARGET_PACK" --scale "$NGV_SCALE" \
+            --target-pack-zip "$NGV_TARGET_PACK" --refused-pack-zip "$NGV_REFUSED_PACK" --scale "$NGV_SCALE" \
             --target-pack-root "$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" "${identity[@]}"
       - uses: actions/upload-artifact@v4
         if: always()

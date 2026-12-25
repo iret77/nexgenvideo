@@ -1013,14 +1013,15 @@ class ExternalTestBundleTests(unittest.TestCase):
                             journey.qualified_local_pack(source, dmg, selected)
 
     def test_local_dmg_case_keeps_the_old_catalog_case_distinct_and_binds_the_mounted_pack(self):
-        raw = json.dumps({'schema': 'plugins/v2', 'plugins': [{'id': 'musicvideo', 'version': '0.5.8'}]}).encode()
-        newer = raw.replace(b'0.5.8', b'0.7.4')
+        raw = json.dumps({'schema': 'plugins/v2', 'plugins': [{'id': 'musicvideo', 'version': '0.7.3'}]}).encode()
+        newer = raw.replace(b'0.7.3', b'0.7.4')
+        empty = json.dumps({'schema': 'plugins/v2', 'plugins': []}).encode()
         digest, pack = hashlib.sha256(raw).hexdigest(), '2' * 64
         mounted = {'packArchiveSHA256': pack}
-        self.assertEqual(journey.local_catalog(raw, digest, pack, mounted=mounted)['plugins'][0]['version'], '0.5.8')
+        self.assertEqual(journey.local_catalog(raw, digest, pack, mounted=mounted)['plugins'][0]['version'], '0.7.3')
         with self.assertRaises(ValueError): journey.fresh_catalog(raw, digest, pack)
         for value, expected, selected in [(raw, '0' * 64, pack), (raw, digest, 'f' * 64),
-                (newer, hashlib.sha256(newer).hexdigest(), pack)]:
+                (newer, hashlib.sha256(newer).hexdigest(), pack), (empty, hashlib.sha256(empty).hexdigest(), pack)]:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 journey.local_catalog(value, expected, selected, mounted=mounted)
 

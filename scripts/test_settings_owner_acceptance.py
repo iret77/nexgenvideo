@@ -4,7 +4,7 @@ import struct
 import tempfile
 import unittest
 
-from settings_owner_acceptance import catalog_publication_evidence, screenshot_evidence
+from settings_owner_acceptance import catalog_publication_evidence, refusal_evidence, restarted_update, screenshot_evidence
 
 
 def png(width, height):
@@ -93,6 +93,47 @@ class CatalogPublicationEvidenceTests(unittest.TestCase):
                        self.changed(publications=4, publishedVideoModels=[1600, 1600, 1600])):
             with self.assertRaises(AssertionError):
                 catalog_publication_evidence(result)
+
+
+
+class PackCaseEvidenceTests(unittest.TestCase):
+    refused = {"version": "0.7.2", "engineContract": 13}
+    sentence = "Built for a different version of NexGenVideo — update the pack."
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name) / "home"
+        self.home.mkdir()
+
+    def row(self, **changes):
+        evidence = {"version": "0.7.2", "installed": False, "sentence": self.sentence, **changes}
+        return {"kind": "verified-state", "label": "older contract refused", "evidence": evidence}
+
+    def test_an_older_contract_is_refused_with_its_sentence_and_not_installed(self):
+        self.assertEqual(refusal_evidence([self.row()], self.home, self.refused)["sentence"], self.sentence)
+        for rows in ([], [self.row(installed=True)], [self.row(version="0.7.3")], [self.row(sentence="Damaged pack.")]):
+            with self.subTest(rows=rows), self.assertRaises(AssertionError):
+                refusal_evidence(rows, self.home, self.refused)
+        (self.home / "Plugins/musicvideo/0.7.2.ngvpack").mkdir(parents=True)
+        with self.assertRaises(AssertionError):
+            refusal_evidence([self.row()], self.home, self.refused)
+
+    def test_the_restarted_app_must_load_the_installed_update(self):
+        target = {"id": "musicvideo", "version": "0.7.4"}
+        app = self.home.parent / "app"
+        app.write_text('#!/bin/sh\necho "SELFTEST_PACK_OK loaded musicvideo v$(basename "$NGV_SELFTEST_PACK" .ngvpack)"\nexit "$CODE"\n')
+        app.chmod(0o755)
+        environment = {"PATH": "/usr/bin:/bin", "CODE": "0"}
+        with self.assertRaises(AssertionError):
+            restarted_update(app, self.home, environment, target)
+        (self.home / "Plugins/musicvideo/0.7.4.ngvpack").mkdir(parents=True)
+        self.assertEqual(restarted_update(app, self.home, environment, target), "SELFTEST_PACK_OK loaded musicvideo v0.7.4")
+        with self.assertRaises(AssertionError):
+            restarted_update(app, self.home, {**environment, "CODE": "1"}, target)
+        app.write_text('#!/bin/sh\necho "SELFTEST_PACK_OK loaded musicvideo v0.7.3"\n')
+        with self.assertRaises(AssertionError):
+            restarted_update(app, self.home, environment, target)
 
 
 if __name__ == "__main__":

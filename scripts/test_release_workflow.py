@@ -695,6 +695,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         (build / 'notarization-proof.json').write_text(json.dumps(
             sample_proof(hashlib.sha256(b'exact-final-dmg').hexdigest())))
         (build / 'musicvideo.ngvpack.zip').write_bytes(b'exact-final-pack-zip')
+        baseline = build / 'plugins/acceptance-baseline/musicvideo.ngvpack'
+        baseline.mkdir(parents=True)
+        (baseline / 'pack').write_bytes(b'signed-lower-version-pack')
         stale = build / 'NexGenVideo.app/Contents/MacOS/NexGenVideo'
         stale.parent.mkdir(parents=True)
         stale.write_bytes(b'wrong-earlier-build')
@@ -764,6 +767,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(archive.getmember('NexGenVideo.app/Contents/MacOS/NexGenVideo').mode & 0o777, 0o755)
                 self.assertTrue(archive.getmember('NexGenVideo.app/Contents/Current').issym())
                 self.assertEqual(archive.extractfile('plugins/musicvideo.ngvpack/pack').read(), b'final-notarized-pack')
+                self.assertEqual(archive.extractfile('plugins/acceptance-baseline/musicvideo.ngvpack/pack').read(),
+                                 b'signed-lower-version-pack')
             proof = json.loads((root / '.build/release-workspace-producer.json').read_text())
             self.assertEqual(proof['dmgSHA256'], environment['NGV_RELEASE_DMG_SHA256'])
             self.assertEqual(proof['app']['treeSHA256'], receipt['appTreeSHA256'])
@@ -811,7 +816,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                                capture_output=True, text=True, timeout=15)
                 build = root / '.build'
                 plugins = build / 'plugins'
-                plugins.mkdir()
+                plugins.mkdir(exist_ok=True)
                 archive = plugins / 'musicvideo.ngvpack.zip'
                 archive.write_bytes((build / 'musicvideo.ngvpack.zip').read_bytes())
                 (plugins / 'musicvideo.entry.json').write_text(json.dumps({
@@ -913,6 +918,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(matching_shell_lines(bundle, "scripts/verify_bpy_bundle.sh "), [verification])
         self.assertLess(bundle.index("scripts/bundle.sh release --sign"), bundle.index(verification))
         self.assertEqual(len(matching_shell_lines(pack, "scripts/assemble_ngvpack.sh ")), 1)
+        # A Developer ID app accepts no other signature, so the update baseline carries the release identity as well.
+        self.assertEqual(matching_shell_lines(pack, "python3 scripts/settings_baseline_pack.py "),
+                         ['python3 scripts/settings_baseline_pack.py --config release --sign-identity "${SIGN_IDENTITY:-}"'])
         names = [name for name, _ in named_release_steps(text, ("release",))]
         self.assertLess(names.index("Build and sign app"), names.index("Assemble format packs (.ngvpack + catalog entry)"))
         self.assertNotIn("-enable-testing", BUNDLE.read_text())

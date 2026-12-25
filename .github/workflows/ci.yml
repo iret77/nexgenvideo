@@ -324,6 +324,7 @@ jobs:
           # Secret-free validation of the whole pack pipeline: assemble the ad-hoc-signed
           # .ngvpack, then merge it into a catalog the app decodes.
           scripts/assemble_ngvpack.sh plugins/musicvideo.json debug .build/plugins
+          python3 scripts/settings_baseline_pack.py --config debug
           swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --product FixtureFictionPlugin
           scripts/assemble_ngvpack.sh plugins/fixture-fiction.json debug .build/pack-fixtures
           # Merge against a channel that already carries an OLDER version: the append-only
@@ -475,7 +476,8 @@ jobs:
         if: needs.source_gate.outputs.bundle_required == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/workspace-transfer"
-          tar -czf "$RUNNER_TEMP/workspace-transfer/workspace-ui.tar.gz" -C .build NexGenVideo.app plugins/musicvideo.ngvpack
+          tar -czf "$RUNNER_TEMP/workspace-transfer/workspace-ui.tar.gz" -C .build NexGenVideo.app \
+            plugins/musicvideo.ngvpack plugins/acceptance-baseline/musicvideo.ngvpack
           NGV_WORKSPACE_APP_TREE_SHA256="$(python3 scripts/external-gui/acceptance.py tree-sha256 --app .build/NexGenVideo.app)"
           export NGV_WORKSPACE_APP_TREE_SHA256
           python3 - <<'PY'

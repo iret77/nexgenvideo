@@ -347,8 +347,10 @@ jobs:
         run: |
           scripts/bundle.sh debug
           scripts/assemble_ngvpack.sh plugins/musicvideo.json debug .build/plugins
+          python3 scripts/settings_baseline_pack.py --config debug
           mkdir -p "$RUNNER_TEMP/workspace-transfer"
-          tar -czf "$RUNNER_TEMP/workspace-transfer/workspace-ui.tar.gz" -C .build NexGenVideo.app plugins/musicvideo.ngvpack
+          tar -czf "$RUNNER_TEMP/workspace-transfer/workspace-ui.tar.gz" -C .build NexGenVideo.app \
+            plugins/musicvideo.ngvpack plugins/acceptance-baseline/musicvideo.ngvpack
           NGV_WORKSPACE_APP_TREE_SHA256="$(python3 scripts/external-gui/acceptance.py tree-sha256 --app .build/NexGenVideo.app)"
           export NGV_WORKSPACE_APP_TREE_SHA256
           python3 - <<'PY'
