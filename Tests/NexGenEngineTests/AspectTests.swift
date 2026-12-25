@@ -47,4 +47,17 @@ struct AspectTests {
         #expect(Aspect.order(nil, brief: "16:9", offered: []) == .ratio(nil))
         #expect(Aspect.order("1:1", brief: "16:9", offered: []) == .refused("The shot orders 1:1; the Brief asks for 16:9."))
     }
+
+    @Test("Ratios agree exactly, only a pixel size may be rounded")
+    func ratiosAgreeExactly() {
+        #expect(Aspect.order(nil, brief: "3:5", offered: ["16:9", "9:16"])
+            == .refused("The Brief asks for 3:5; the chosen model makes 16:9, 9:16."))
+        #expect(Aspect.order("9:16", brief: "3:5", offered: []) == .refused("The shot orders 9:16; the Brief asks for 3:5."))
+        #expect(Aspect.order(nil, brief: "239:100", offered: ["2.35:1", "2.39:1"]) == .ratio("2.39:1"))
+        #expect(Aspect.order(nil, brief: "239:100", offered: ["2.35:1"])
+            == .refused("The Brief asks for 239:100; the chosen model makes 2.35:1."))
+        #expect(Aspect.order(nil, brief: "16:9", offered: ["1344:768"]) == .ratio("1344:768"))
+        #expect(Aspect.order(nil, brief: "3:4", offered: ["864:1184"])
+            == .refused("The Brief asks for 3:4; the chosen model makes 864:1184."))
+    }
 }

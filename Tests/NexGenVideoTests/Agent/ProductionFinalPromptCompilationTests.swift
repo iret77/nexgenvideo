@@ -74,6 +74,17 @@ struct ProductionFinalPromptCompilationTests {
             #expect(try PipelineProductionCutHandles.current(shotID: shot.id, projection: projection, dataRoot: root)
                 == PipelineProductionCutHandles.Planned(pre: 1, post: 1))
         }
+        // The native editor takes a plan that spells the same format differently than the chosen model.
+        let current = try await PipelineProductionPlanWriter.readCandidateSnapshot(shotID: try #require(shots.first).execution.id,
+            editor: editor, candidateProvider: { candidates })
+        let spelled = try String(decoding: JSONEncoder().encode(current.proposal), as: UTF8.self)
+        #expect(spelled.contains("\"16:9\""))
+        let respelled = try JSONDecoder().decode(PipelineProductionPlanWriter.Proposal.self,
+            from: Data(spelled.replacingOccurrences(of: "\"16:9\"", with: "\"1280:720\"").utf8))
+        #expect(PipelineProductionPlanWriter.evaluateNative(current.currentChange, snapshot: .init(brief: current.brief,
+            projection: current.projection, shot: current.shot, proposal: respelled, candidates: current.candidates,
+            fingerprint: current.fingerprint, currentChange: current.currentChange, draft: current.draft, timing: current.timing,
+            assets: current.assets, promotion: current.promotion, preparationFingerprint: current.preparationFingerprint)).deficits == [])
         try await ProductionPlanningAcceptanceFixture.approve("shotlist", in: context)
         try await ProductionPlanningAcceptanceFixture.prepareImportedSanity(in: context)
         try await ProductionPlanningAcceptanceFixture.approve("sanity", in: context)

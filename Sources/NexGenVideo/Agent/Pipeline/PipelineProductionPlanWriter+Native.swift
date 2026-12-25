@@ -46,6 +46,7 @@ extension PipelineProductionPlanWriter {
     }
 
     struct CandidateSnapshot: Sendable {
+        let brief: Brief
         let projection: ProductionPlanProjectionV1
         let shot: ExecutionShotV1
         let proposal: Proposal
@@ -129,7 +130,9 @@ extension PipelineProductionPlanWriter {
         let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
             binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
         _ = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "shotlist")
-        let inputs = try await Task.detached(priority: .userInitiated) { try nativeInputs(dataRoot: root) }.value
+        let (inputs, brief) = try await Task.detached(priority: .userInitiated) {
+            (try nativeInputs(dataRoot: root), try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile))
+        }.value
         guard editor.workingRoot == home else { throw nativeChanged() }
         _ = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "shotlist")
         let candidates = try nativeCandidates(candidateProvider: candidatesProvider)
@@ -139,7 +142,7 @@ extension PipelineProductionPlanWriter {
         }
         let current = technicalChange(proposed, candidates: candidates)
         let fingerprint = FileDigest.sha256(of: Data((inputs.fingerprint + (try catalogFingerprint(candidates))).utf8))
-        let preliminary = CandidateSnapshot(projection: inputs.projection, shot: shot, proposal: inputs.proposal,
+        let preliminary = CandidateSnapshot(brief: brief, projection: inputs.projection, shot: shot, proposal: inputs.proposal,
             candidates: candidates, fingerprint: fingerprint, currentChange: current, draft: inputs.draft,
             timing: inputs.timing, assets: inputs.assets, promotion: inputs.promotion,
             preparationFingerprint: inputs.preparationFingerprint)
@@ -342,7 +345,7 @@ extension PipelineProductionPlanWriter {
 
     private nonisolated static func validateNativeRoutes(_ proposal: Proposal, snapshot: CandidateSnapshot) throws {
         for input in proposal.shots {
-            guard let requirement = input.execution.generationRequirement,
+            guard let planned = input.execution.generationRequirement,
                   ShotDeliveryModeResolverV1.resolve(input.execution) == .providerVideo else { continue }
             guard let intent = snapshot.draft.shots.first(where: { $0.shotID == input.execution.id }),
                   let timing = snapshot.projection.timing(for: input.execution.id),
@@ -350,6 +353,7 @@ extension PipelineProductionPlanWriter {
                   let modes = input.coreInputs else {
                 throw GateBlocked("Choose a currently available production route for every video shot before applying the edit.")
             }
+            let requirement = try orderingBriefFormat(planned, from: candidate.routeCandidate, brief: snapshot.brief)
             let template = ProductionInputTemplateV1(id: "input-template-" + input.execution.id,
                 projectID: snapshot.projection.header.projectID, shotID: input.execution.id, coreInputs: modes)
             try ProductionInputTemplateValidatorV1.validate(template, requirement: requirement,
