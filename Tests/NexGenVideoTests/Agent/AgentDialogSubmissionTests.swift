@@ -196,16 +196,7 @@ struct AgentDialogSubmissionTests {
         #expect(throws: ToolError.self) {
             try PipelineAgentHarness.guardStoryboardDecision(
                 dialog,
-                hasStoryboard: false,
                 creationPath: .agentCreated,
-                inputReceived: false
-            )
-        }
-        #expect(throws: ToolError.self) {
-            try PipelineAgentHarness.guardStoryboardDecision(
-                dialog,
-                hasStoryboard: true,
-                creationPath: nil,
                 inputReceived: false
             )
         }
@@ -219,7 +210,6 @@ struct AgentDialogSubmissionTests {
         ])
         try PipelineAgentHarness.guardStoryboardDecision(
             intake,
-            hasStoryboard: false,
             creationPath: .userSupplied,
             inputReceived: false
         )
@@ -227,7 +217,6 @@ struct AgentDialogSubmissionTests {
         #expect(throws: ToolError.self) {
             try PipelineAgentHarness.guardStoryboardDecision(
                 intake,
-                hasStoryboard: false,
                 creationPath: .userSupplied,
                 inputReceived: true
             )

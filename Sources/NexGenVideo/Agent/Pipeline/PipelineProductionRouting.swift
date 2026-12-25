@@ -546,8 +546,8 @@ enum PipelineProductionRouting {
         let route = proof.route
         let referencePlan = proof.referencePlan
         let materialization = try historicalMaterialization(proof, dataRoot: dataRoot)
-        let graphPath = materialization?.graph.path ?? PipelineLayout.assetGraphFile
-        let demandPath = materialization?.demands.path ?? PipelineLayout.referenceDemandSetFile(shotID: proof.shotID)
+        let graphPath = materialization.graph.path
+        let demandPath = materialization.demands.path
         let routeData = try ReferencePlanCanonicalCodecV2.encode(route)
         let planData = try ReferencePlanCanonicalCodecV2.encode(referencePlan)
         let requirementData = try ReferencePlanCanonicalCodecV2.encode(
@@ -638,50 +638,46 @@ enum PipelineProductionRouting {
                 "Historical route fingerprints are not reproducible."
             )
         }
-        switch (proof.historicalAssetGraph, proof.historicalDemandSet) {
-        case (let graph?, let demandSet?):
-            try AssetGraphValidatorV1.validate(demandSet, against: graph, assetGraphPath: graphPath)
-            try AssetGraphValidatorV1.validateProjectFiles(
-                graph,
-                dataRoot: dataRoot
-            )
-            try ProductionRequirementResolverV1.validateBindings(
-                proof.requirement,
-                demandSet: demandSet
-            )
-            let demandData = try AssetGraphCanonicalCodecV1.encode(demandSet)
-            guard graph.projectID == proof.projectID,
-                  demandSet.projectID == proof.projectID,
-                  demandSet.shotID == proof.shotID,
-                  referencePlan.demandSet.id == demandSet.id,
-                  referencePlan.demandSet.sha256
-                    == FileDigest.sha256(of: demandData) else {
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "Historical production-input provenance is inconsistent."
-                )
-            }
-            let rebuilt = try ReferencePlannerV2.plan(
-                id: referencePlan.id,
-                dataRoot: dataRoot,
-                route: route,
-                requirement: proof.requirement,
-                demandSet: demandSet,
-                graph: graph,
-                candidate: historicalCandidate,
-                assetGraphPath: graphPath,
-                demandSetPath: demandPath
-            )
-            guard case .plan(let expectedPlan) = rebuilt,
-                  expectedPlan == referencePlan else {
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "Historical ReferencePlan bytes are not reproducible."
-                )
-            }
-        case (nil, nil):
-            break
-        default:
+        guard let graph = proof.historicalAssetGraph, let demandSet = proof.historicalDemandSet else {
             throw PipelineProductionRoutingError.publicationInvalid(
                 "Historical production-input provenance is incomplete."
+            )
+        }
+        try AssetGraphValidatorV1.validate(demandSet, against: graph, assetGraphPath: graphPath)
+        try AssetGraphValidatorV1.validateProjectFiles(
+            graph,
+            dataRoot: dataRoot
+        )
+        try ProductionRequirementResolverV1.validateBindings(
+            proof.requirement,
+            demandSet: demandSet
+        )
+        let demandData = try AssetGraphCanonicalCodecV1.encode(demandSet)
+        guard graph.projectID == proof.projectID,
+              demandSet.projectID == proof.projectID,
+              demandSet.shotID == proof.shotID,
+              referencePlan.demandSet.id == demandSet.id,
+              referencePlan.demandSet.sha256
+                == FileDigest.sha256(of: demandData) else {
+            throw PipelineProductionRoutingError.publicationInvalid(
+                "Historical production-input provenance is inconsistent."
+            )
+        }
+        let rebuilt = try ReferencePlannerV2.plan(
+            id: referencePlan.id,
+            dataRoot: dataRoot,
+            route: route,
+            requirement: proof.requirement,
+            demandSet: demandSet,
+            graph: graph,
+            candidate: historicalCandidate,
+            assetGraphPath: graphPath,
+            demandSetPath: demandPath
+        )
+        guard case .plan(let expectedPlan) = rebuilt,
+              expectedPlan == referencePlan else {
+            throw PipelineProductionRoutingError.publicationInvalid(
+                "Historical ReferencePlan bytes are not reproducible."
             )
         }
         let inputSlots = route.capabilitySnapshot.inputSlots
@@ -959,8 +955,10 @@ enum PipelineProductionRouting {
     }
 
     nonisolated private static func historicalMaterialization(_ proof: ProductionGenerationRoutingProofV1,
-                                                             dataRoot: URL) throws -> PipelineProductionInputMaterializer.Receipt? {
-        guard let reference = proof.productionMaterialization else { return nil }
+                                                             dataRoot: URL) throws -> PipelineProductionInputMaterializer.Receipt {
+        guard let reference = proof.productionMaterialization else {
+            throw PipelineProductionRoutingError.publicationInvalid("The historical generation proof has no production materialization.")
+        }
         let parts = reference.path.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 5, parts[0] == "execution", parts[1] == "materialized", parts[2] == Substring(proof.shotID),
               validSHA256(String(parts[3])), parts[4] == "receipt.v1.json",
@@ -976,7 +974,6 @@ enum PipelineProductionRouting {
               receipt.demands.path == directory + "/demands.v1.json", receipt.route.path == directory + "/route.v1.json",
               receipt.referencePlan.path == directory + "/reference-plan.v1.json",
               receipt.route.sha256 == proof.routeArtifactSHA256, receipt.referencePlan.sha256 == proof.referencePlanSHA256,
-              proof.historicalAssetGraph != nil, proof.historicalDemandSet != nil,
               receipt.graph == proof.historicalDemandSet?.assetGraph,
               receipt.demands.sha256 == proof.referencePlan.demandSet.sha256 else {
             throw PipelineProductionRoutingError.publicationInvalid("The historical production materialization differs from the actual submitted route and input plan.")

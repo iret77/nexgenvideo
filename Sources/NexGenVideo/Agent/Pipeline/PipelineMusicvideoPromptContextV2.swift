@@ -8,8 +8,8 @@ enum PipelineMusicvideoPromptContextV2 {
     }
 
     static func visual(music: MusicvideoProductionExtensionV2, shotID: String, still: Bool) -> [String] {
-        let arc = PipelineMusicvideoProductionWriter.visualArcDirectives(visualArc: music.visualArc, shotID: shotID)
-        guard still else { return arc + PipelineMusicvideoProductionWriter.coverageDirectives(coverage: music.coverage, shotID: shotID) }
+        let arc = visualArcDirectives(visualArc: music.visualArc, shotID: shotID)
+        guard still else { return arc + coverageDirectives(coverage: music.coverage, shotID: shotID) }
         let coverage = music.coverage.flatMap { item in
             item.evidence.filter { $0.shotIDs.contains(shotID) && !item.approvedExceptionRoleIDs.contains($0.roleID) }.map { evidence in
                 var visible: [String] = []
@@ -41,6 +41,47 @@ enum PipelineMusicvideoPromptContextV2 {
             if !silent.isEmpty { result.append("These visible performers keep their mouths closed during this phrase: " + silent.joined(separator: ", ") + ".") }
         }
         return result
+    }
+
+    private static func visualArcDirectives(
+        visualArc: MusicVisualArcDraftV1,
+        shotID: String
+    ) -> [String] {
+        visualArc.sections.filter { $0.shotIDs.contains(shotID) }.flatMap { section in
+            [
+                "Song section \(section.sectionID) has musical function \(section.musicalFunction) and visual function \(section.visualFunction).",
+                "Its approved motif IDs are \(section.motifIDs.joined(separator: ", ")). \(section.changeExplanation)",
+            ] + (section.constants + section.variations).map { parameter in
+                "Approved song-arc \(parameter.kind.rawValue) for \(parameter.targetID): \(parameter.value). Purpose: \(parameter.rationale)"
+            }
+        }
+    }
+
+    private static func coverageDirectives(
+        coverage: [MusicPerformanceCoverageItemV1],
+        shotID: String
+    ) -> [String] {
+        coverage.flatMap { item in
+            item.evidence.filter { $0.shotIDs.contains(shotID) }.map { evidence in
+                var requirements = [
+                    "hold role \(evidence.roleID) continuously for at least \(format(evidence.minimumContinuousSeconds))s",
+                ]
+                if item.kind == .dance, evidence.showsFullBody {
+                    requirements.append("keep the full body visible")
+                }
+                if item.kind == .dance, evidence.showsFloorContact {
+                    requirements.append("keep floor contact visible")
+                }
+                if let instrumentID = evidence.instrumentID {
+                    requirements.append("keep instrument \(instrumentID), the player's hands, and orientation visible")
+                }
+                return "Approved \(item.kind.rawValue) coverage: \(requirements.joined(separator: "; "))."
+            }
+        }
+    }
+
+    private static func format(_ value: Double) -> String {
+        String(format: "%.3f", value)
     }
 
     private static func seconds(_ value: Double) -> String { String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), value) }
