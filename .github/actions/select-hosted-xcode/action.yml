@@ -1,0 +1,12 @@
+name: Select the macrunner Xcode on a hosted Mac
+description: GitHub's xcode-27 image defaults to another Xcode 27 than macrunner; compile with the same one.
+
+runs:
+  using: composite
+  steps:
+    - if: runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo xcode-select -s /Applications/Xcode_27.2.app
+        xcodebuild -version

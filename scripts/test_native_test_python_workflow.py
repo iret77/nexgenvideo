@@ -32,7 +32,7 @@ class NativeTestPythonWorkflowTests(unittest.TestCase):
                 if not calls:
                     continue
                 runner = job.get("runs-on")
-                self.assertIn(runner, ("ubuntu-24.04", "macrunner"),
+                self.assertIn(runner, ("ubuntu-24.04", "macrunner", "${{ vars.PR_MAC_RUNNER || 'macrunner' }}"),
                               f"Unreviewed native-driver runner in {path.name}/{name}: {runner}")
                 if runner == "ubuntu-24.04":
                     continue

@@ -27,7 +27,7 @@ runtime evidence records the OS actually used.
 
 ## Verification
 
-Owned pull requests against the RC delivery branch run source and lint checks on macrunner. Other pull requests run Linux source checks in `.github/workflows/pr-checks.yml`.
+Owned pull requests against the RC delivery branch run their source checks on macrunner; while its lanes are taken, the repository variable `PR_MAC_RUNNER=xcode-27` moves them to GitHub's hosted Macs with the same Xcode. Other pull requests run Linux source checks in `.github/workflows/pr-checks.yml`.
 The manually dispatched `.github/workflows/ci-batch.yml` runs compilation, unit
 tests, app and external-pack loading, native UI acceptance, and real Music Video
 audio-analysis acceptance. See [CI execution and measurement](docs/CI_EFFICIENCY.md)
