@@ -106,20 +106,6 @@ class RetainedProductsTests(unittest.TestCase):
                 self.assertNotIn("password", str(error.exception))
         self.assertIsNone(replay.NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://example.com"))
 
-    def producer(self):
-        run = {"id": 10, "repository": {"full_name": "iret77/nexgenvideo"}, "head_sha": SHA,
-               "run_attempt": 1, "path": ".github/workflows/diagnostic-acceptance.yml",
-               "event": "workflow_dispatch", "status": "completed", "conclusion": "success"}
-        names = ["Preserve the reviewed harness and bind the original test source",
-                 "Compile unchanged original native test products", "Retain compiled products before diagnostic execution",
-                 "Diagnose the original full App SwiftTesting backend once", "Verify diagnostic completion and unchanged source",
-                 "Upload original App diagnostic evidence", "Upload retained native test products"]
-        jobs = {"total_count": 2, "jobs": [{"name": name, "run_id": 10, "run_attempt": 1, "head_sha": SHA,
-                "status": "completed", "conclusion": "success", "steps": [
-                    {"name": step, "status": "completed", "conclusion": "success"} for step in names]}
-                for name in ("source", "ci-app-test")]}
-        return run, jobs
-
     def test_artifact_must_be_created_by_the_exact_successful_producer_attempt(self):
         run = {"id": 10, "head_sha": SHA}
         job = {"started_at": "2026-10-24T01:30:00Z", "completed_at": "2026-10-24T01:40:00Z"}

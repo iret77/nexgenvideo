@@ -326,7 +326,7 @@ without rerunning the unit, HDR, pack, startup or chat suites whose earlier
 successful evidence remains applicable to the scoped fix.
 
 An optional `unit_test_filter` on the standalone or reusable workspace workflow
-adds the affected unit suite, such as `MusicvideoChecksTests`. The existing
+adds the affected unit suite, such as `ProductionPlanChecksV1Tests`. The existing
 `macrunner` build directory is extended with test targets, their runtime inputs
 are staged, and the same macOS driver forwards the unchanged native filter to
 XCTest, Engine Swift Testing and the AppKit host. Native discovery and JSON events

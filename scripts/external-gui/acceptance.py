@@ -457,13 +457,13 @@ def fresh_catalog(raw, expected_catalog, expected_pack):
             and hashlib.sha256(raw).hexdigest() == expected_catalog, 'The normal catalog differs from its reviewed bytes')
     catalog = json.loads(raw)
     require(catalog.get('schema') == 'plugins/v2' and isinstance(catalog.get('plugins'), list), 'Unsupported normal catalog')
-    matches = [item for item in catalog['plugins'] if item.get('id') == 'musicvideo' and item.get('version') == '0.7.3']
-    require(len(matches) == 1, 'Missing or ambiguous Musicvideo 0.7.3 catalog entry')
+    matches = [item for item in catalog['plugins'] if item.get('id') == 'musicvideo' and item.get('version') == '0.7.4']
+    require(len(matches) == 1, 'Missing or ambiguous Musicvideo 0.7.4 catalog entry')
     entry = matches[0]
     app_version = plistlib.loads((REPOSITORY / 'Sources/NexGenVideo/Resources/Info.plist').read_bytes())['CFBundleShortVersionString']
     require(entry.get('minAppVersion') == app_version and entry.get('projectSchema') == 'musicvideo/3.0.0'
             and entry.get('sha256') == expected_pack
-            and entry.get('url') == 'https://github.com/iret77/nexgenvideo/releases/download/plugins/musicvideo-0.7.3.ngvpack.zip',
+            and entry.get('url') == 'https://github.com/iret77/nexgenvideo/releases/download/plugins/musicvideo-0.7.4.ngvpack.zip',
             'The normal catalog selects a different signed pack')
     return entry
 
@@ -541,11 +541,11 @@ def validate_fresh_stages(evidence):
     require(settings.get('scaleLabel') == SCALES['1.5'] and SCALES['1.5'] in settings.get('selectedValue', ''),
             'The normal installation did not use the actual150% setting')
     for row in (journey['stages'][4], journey['stages'][5]):
-        require(row.get('packID') == 'musicvideo' and row.get('version') == '0.7.3'
+        require(row.get('packID') == 'musicvideo' and row.get('version') == '0.7.4'
                 and row.get('schema') == 'musicvideo/3.0.0', 'The normal path bound another pack')
     for name in ('bootstrap-binding.json', 'fresh-binding.json'):
         binding = read_json(evidence / name)
-        require(binding.get('activePlugin') == 'musicvideo' and binding.get('activePluginVersion') == '0.7.3'
+        require(binding.get('activePlugin') == 'musicvideo' and binding.get('activePluginVersion') == '0.7.4'
                 and binding.get('activePluginProjectSchema') == 'musicvideo/3.0.0', 'Persisted format binding differs')
     track = journey['stages'][-1]
     require(track.get('chooseEnabled') is True and track.get('attachEnabled') is False
@@ -582,11 +582,11 @@ def validate_local_stages(evidence):
     require(settings.get('scaleLabel') == SCALES['1.5'] and SCALES['1.5'] in settings.get('selectedValue', ''),
             'The normal installation did not use the actual150% setting')
     for row in (journey['stages'][4], journey['stages'][5]):
-        require(row.get('packID') == 'musicvideo' and row.get('version') == '0.7.3'
+        require(row.get('packID') == 'musicvideo' and row.get('version') == '0.7.4'
                 and row.get('schema') == 'musicvideo/3.0.0', 'The normal path bound another pack')
     for name in ('fresh-binding.json',):
         binding = read_json(evidence / name)
-        require(binding.get('activePlugin') == 'musicvideo' and binding.get('activePluginVersion') == '0.7.3'
+        require(binding.get('activePlugin') == 'musicvideo' and binding.get('activePluginVersion') == '0.7.4'
                 and binding.get('activePluginProjectSchema') == 'musicvideo/3.0.0', 'Persisted format binding differs')
     track = journey['stages'][-1]
     require(track.get('chooseEnabled') is True and track.get('attachEnabled') is False
@@ -717,7 +717,7 @@ def run_fresh_musicvideo(args):
         raw = fetch_public_bytes(entry['url'], 512 * 1024 * 1024)
         require(hashlib.sha256(raw).hexdigest() == args.expected_pack_sha256, 'Published pack archive changed')
         (evidence / 'published-pack.zip').write_bytes(raw)
-        bundle = Path(config['home']) / 'Library/Application Support/NexGenVideo/Plugins/musicvideo/0.7.3.ngvpack'
+        bundle = Path(config['home']) / 'Library/Application Support/NexGenVideo/Plugins/musicvideo/0.7.4.ngvpack'
         pack_tree = verify_downloaded_pack(raw, bundle)
         shutil.copytree(bundle, evidence / 'installed-pack', symlinks=True)
         require(verify_downloaded_pack(raw, evidence / 'installed-pack') == pack_tree, 'Installed pack evidence changed while copying')
@@ -783,7 +783,7 @@ def run_local_musicvideo(args):
         local_catalog(after, args.expected_catalog_sha256, args.expected_pack_sha256, mounted=mounted)
         require(after == before, 'Normal catalog changed during installation')
         (evidence / 'catalog-after.json').write_bytes(after)
-        bundle = Path(config['home']) / 'Library/Application Support/NexGenVideo/Plugins/musicvideo/0.7.3.ngvpack'
+        bundle = Path(config['home']) / 'Library/Application Support/NexGenVideo/Plugins/musicvideo/0.7.4.ngvpack'
         require(identity.get('externalPack', {}).get('origin') == 'mounted-dmg'
                 and identity['externalPack'].get('dmgSHA256') == args.dmg_sha256
                 and identity['externalPack'].get('treeSHA256') == expected_tree,

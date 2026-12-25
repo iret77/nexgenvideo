@@ -141,6 +141,8 @@ struct GenerationInput: Codable, Sendable, Equatable {
     var voiceStability: Double? = nil
     /// Storyboard sketches only: the host compile receipt this request runs, checked again before it is sent.
     var storyboardCompileReceipt: String? = nil
+    /// The check of the previous result; nil for the first run of a target and for free media.
+    var retake: GenerationRetake? = nil
 }
 
 struct GenerationSourceRange: Codable, Sendable, Equatable {

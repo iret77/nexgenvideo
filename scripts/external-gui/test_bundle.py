@@ -164,11 +164,29 @@ def _compiled_compatibility(producer_sha, producer_files, current_sha, current_f
             and producer_files == current_files, 'Compiled UI test sources or qualification inputs changed')
     require(comparison.get('base_commit', {}).get('sha') == producer_sha
             and comparison.get('merge_base_commit', {}).get('sha') == producer_sha
-            and comparison.get('status') == 'ahead', 'Original client is not a complete current ancestor')
+            and comparison.get('status') == 'ahead'
+            and 0 < len(comparison.get('commits', [])) == comparison.get('total_commits') <= 250
+            and comparison['commits'][-1].get('sha') == current_sha
+            and isinstance(comparison.get('files'), list) and len(comparison['files']) < 300,
+            'Original client is not a complete current ancestor')
     git = ['git', '-C', journey.REPOSITORY]
     require(journey.output([*git, 'rev-parse', 'HEAD']).decode().strip() == current_sha
             and journey.output([*git, 'merge-base', producer_sha, current_sha]).decode().strip() == producer_sha,
             'UI test consumer differs from its declared Git ancestry')
+    commits = journey.output([*git, 'rev-list', producer_sha + '..' + current_sha]).decode().splitlines()
+    require(len(commits) == len(set(commits)) == comparison['total_commits']
+            and set(commits) == {item['sha'] for item in comparison['commits']}, 'UI test commit graph differs')
+    diff = journey.output([*git, 'diff', '--no-renames', '--name-status', '-z', producer_sha, current_sha]).decode().split('\0')
+    require(diff[-1] == '' and len(diff[:-1]) % 2 == 0, 'Incomplete UI test source diff')
+    changes = list(zip(diff[:-1:2], diff[1:-1:2]))
+    local = {name: status for status, name in changes}
+    require(len(local) == len(changes) and all(status in {'A', 'M', 'D'} for status, _ in changes),
+            'Ambiguous, renamed or incomplete UI test source status inventory')
+    statuses = {'added': 'A', 'modified': 'M', 'removed': 'D'}
+    require(len(local) == len(comparison['files'])
+            and local == {item['filename']: statuses.get(item.get('status')) for item in comparison['files']}
+            and all(item.get('status') in statuses and not item.get('previous_filename') for item in comparison['files']),
+            'UI test source comparison differs')
     workflow, action = '.github/workflows/external-gui-acceptance.yml', '.github/actions/setup-xcode-27/action.yml'
     require(set(originals) == {*producer_files, workflow, action}
             and all(raw == journey.output([*git, 'show', producer_sha + ':' + name]) for name, raw in originals.items())

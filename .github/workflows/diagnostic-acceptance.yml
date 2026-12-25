@@ -17,7 +17,7 @@ on:
         type: string
         required: true
       artifact_id:
-        description: "Original app or test diagnostic artifact ID"
+        description: "Original app artifact ID"
         type: string
         required: true
       artifact_sha256:
@@ -280,7 +280,6 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-native-test-python
       - name: Prepare job-local independent fixture media tools
-        if: inputs.candidate_kind == 'signed-transport'
         id: fixture-media-tools
         uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39
         with:
@@ -294,7 +293,6 @@ jobs:
           cache-downloads: false
           post-cleanup: all
       - name: Require independent fixture media inspection
-        if: inputs.candidate_kind == 'signed-transport'
         env:
           MEDIA_TOOLS_BIN: ${{ steps.fixture-media-tools.outputs.environment-path }}/bin
         run: |
@@ -304,7 +302,6 @@ jobs:
           echo "$MEDIA_TOOLS_BIN" >> "$GITHUB_PATH"
       - name: Retain the actual passed normal-journey project
         id: transport_fixture
-        if: inputs.candidate_kind == 'signed-transport'
         env:
           GH_TOKEN: ${{ github.token }}
           JOURNEY_JOB: ${{ inputs.journey_job_id }}
@@ -317,7 +314,6 @@ jobs:
             --source-sha "$CANDIDATE_SOURCE" --dmg-sha256 "$DMG_DIGEST" --output "$RUNNER_TEMP/transport-fixture"
       - uses: actions/upload-artifact@v4
         id: transport_fixture_artifact
-        if: inputs.candidate_kind == 'signed-transport'
         with:
           name: transport-fixture-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/transport-fixture/
@@ -466,7 +462,7 @@ jobs:
   ci-time-budget:
     # Reports a signed check over its stage budget or slower than its recorded baseline.
     needs: [signed-scene-history, source, acceptance, transport-fixture, signed-bpy, signed-journey, signed-transport]
-    if: ${{ always() && startsWith(inputs.candidate_kind, 'signed-') }}
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

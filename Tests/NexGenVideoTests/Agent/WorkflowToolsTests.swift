@@ -1073,6 +1073,9 @@ struct WorkflowToolsTests {
         #expect(invalid.isError && ToolHarness.textOf(invalid).contains("reverse"))
         h.executor.resetPipelineRepairAttempts()
         args["locations"] = locations
+        try ImageVerdictFixture.saveMatches(path: "bible/yard-wide.png", subjects: ids.flatMap { id in
+            views.map { ImageVerdictV1.Subject(kind: .location, entityID: id, name: id, view: $0) }
+        }, dataRoot: root)
         _ = try await h.runOK("write_bible", args: args)
         let mapped = try #require(try loadBible(dataRoot: root))
         #expect(mapped.locations.map { $0.attributes[StoryboardLocationMapping.attribute]?.components(separatedBy: "\n").count } == [9, 9, 8])
@@ -2158,7 +2161,7 @@ struct WorkflowToolsTests {
     func namespacedLightingAnchorNeedsCurrentGate() {
         func key(_ packID: String?, _ version: String?, _ contract: String) -> HostWorkflowKey {
             HostWorkflowKey(packID: packID, packVersion: version, projectSchema: "musicvideo/3.0.0",
-                manifestSchema: "test", contractID: contract, engineContract: 13)
+                manifestSchema: "test", contractID: contract, engineContract: EngineContract.current)
         }
         #expect(!key("musicvideo", "0.7.2", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
         #expect(key("musicvideo", "0.7.3", "musicvideo.pipeline.v2").acceptsNamespacedLightingAnchor)
@@ -2409,6 +2412,27 @@ struct WorkflowToolsTests {
         #expect(reason.contains(PipelineProductionAssetEvidence.stagedPathHint))
         #expect((try? Data(contentsOf: bibleURL)) == bibleBefore)
 
+        let unchecked = await h.runRaw("write_bible", args: bibleArgs(returned))
+        #expect(unchecked.isError)
+        #expect(ToolHarness.textOf(unchecked).contains("(media street-media, character walker, view front) has no recorded visual check"))
+        #expect((try? Data(contentsOf: bibleURL)) == bibleBefore)
+
+        let walker = ImageVerdictV1.Subject(kind: .character, entityID: "walker", name: "Walker", view: "front")
+        try await ImageVerdictFixture.recordMatches([("street-media", walker)], in: context)
+        let look = try await ProductionPlanningAcceptanceFixture.run("inspect_media", args: ["mediaRef": "street-media"], in: context)
+        let observed = try #require(try JSONSerialization.jsonObject(with: Data(look.utf8)) as? [String: Any])
+        let receipt = try #require(observed["observationReceipt"] as? String)
+        #expect(observed["expected"] as? String == "street-media")
+        let several = try #require(try await h.runOK("record_image_verdict", args: ["verdicts": [
+            ImageVerdictFixture.arguments(media: "street-media", receipt: receipt,
+                subject: .init(kind: .character, entityID: "rider", name: "Rider", view: "side"), mismatch: "The satchel hangs on the wrong side."),
+            ImageVerdictFixture.arguments(media: "street-media", receipt: "unknown",
+                subject: .init(kind: .character, entityID: "rider", name: "Rider", view: "back")),
+        ]]) as? [String: Any])
+        #expect((several["recorded"] as? [[String: Any]])?.map { $0["result"] as? String } == ["mismatch"])
+        #expect((several["refused"] as? [Any])?.count == 1)
+        #expect(try ImageVerdictDocument.load(dataRoot: dataRoot).verdicts.map(\.subject.view) == ["front", "side"])
+        h.executor.resetPipelineRepairAttempts()
         _ = try await h.runOK("write_bible", args: bibleArgs(returned))
         #expect(try loadBible(dataRoot: dataRoot)?.characters.first?.sheets["front"] == returned)
     }
@@ -2867,78 +2891,13 @@ struct WorkflowToolsTests {
         #expect(result.isError)
     }
 
-    // MARK: - run_sanity on a minimal shotlist
-
-    @Test("run_sanity refuses a project with no shotlist")
-    func sanityNoShotlist() async throws {
+    @Test("run_sanity refuses a project without a production plan")
+    func sanityWithoutPlan() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
         defer { try? FileManager.default.removeItem(at: cleanup) }
-        let report = await h.runRaw(
-            "run_sanity",
-            args: ["project_dir": dataRoot.path]
-        )
+        let report = await h.runRaw("run_sanity", args: ["project_dir": dataRoot.path])
         #expect(report.isError)
-        #expect(ToolHarness.textOf(report).contains("No shot list exists"))
-    }
-
-    @Test("run_sanity on a minimal shotlist returns findings with the four contract fields")
-    func sanityWithShotlist() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(try minimalShotlist(), to: dataRoot)
-
-        let report = try await h.runOK("run_sanity", args: ["project_dir": dataRoot.path]) as? [String: Any]
-        #expect(report?["project"] as? String == "demo")
-        #expect(report?["path"] as? String == PipelineLayout.sanityReportFile)
-        #expect((report?["input_fingerprint"] as? String)?.isEmpty == false)
-        #expect(FileManager.default.fileExists(
-            atPath: PipelineLayout.url(
-                PipelineLayout.sanityReportFile,
-                in: dataRoot
-            ).path
-        ))
-        let findings = try #require(report?["findings"] as? [[String: Any]])
-        // The "p" prompt is too short → PROMPT_TOO_SHORT proves core checks ran.
-        #expect(findings.contains { ($0["code"] as? String) == "PROMPT_TOO_SHORT" })
-        for f in findings {
-            #expect(f["level"] != nil)
-            #expect((f["code"] as? String)?.isEmpty == false)
-            #expect((f["message"] as? String)?.isEmpty == false)
-            #expect(f.keys.contains("shot_id"))  // present, possibly NSNull
-        }
-    }
-
-    @Test("legacy sanity reader activates reusable profiles from the registered pack and brief")
-    func legacySanityActivatesProductionProfiles() throws {
-        let (_, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        try CurrentMusicvideoFixture.load()
-        try YAMLArtifactStore(dataRoot: dataRoot).save(
-            try Brief(
-                project: "demo",
-                generated: "2026-08-08T00:00:00Z",
-                mission: .artPiece,
-                targetPlatform: "Festival",
-                aspectRatio: .landscape16x9,
-                projectMode: "section",
-                budgetEur: 50,
-                conceptType: .narrative,
-                visualMedium: .liveActionRealistic,
-                tone: [.quiet],
-                figures: .othersOnly,
-                lyricsIntegration: .metaphorical
-            ),
-            to: PipelineLayout.briefFile
-        )
-        _ = try saveShotlist(try minimalShotlist(), to: dataRoot)
-
-        let report = try #require(NativeCockpitReader.sanityReport(dataRoot: dataRoot, activePack: "musicvideo"))
-        let codes = Set(report.findings.map(\.code))
-        #expect(codes.contains("PRODUCTION_PLAN_MISSING"))
-        #expect(!codes.contains("NARRATIVE_BEAT_MISSING"))
-        #expect(!codes.contains("NARRATIVE_ACTION_MISSING"))
-        #expect(!codes.contains("NARRATIVE_CONTEXT_MISSING"))
-        #expect(!codes.contains("NARRATIVE_CONSEQUENCE_MISSING"))
+        #expect(ToolHarness.textOf(report).contains("No production plan exists"))
     }
 
     @Test("agent prompt includes only host-activated production profiles")
@@ -3300,7 +3259,7 @@ struct WorkflowToolsTests {
 
     @Test("typed planning writers persist current canonical artifacts")
     func typedPlanningWritersPersistArtifacts() async throws {
-        let project = try await prepareReferenceShotlistProject()
+        let project = try await prepareReferenceShotlistProject(timedActionBeats: [.init(timeSeconds: 0, action: "The shape settles")])
         let context = project.context
         defer {
             context.document.close()
@@ -3329,9 +3288,16 @@ struct WorkflowToolsTests {
             AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: context.dataRoot)))) as? [String: Any]
         #expect((analysis?["bpm"] as? NSNumber)?.doubleValue == 120)
         try await ProductionPlanningAcceptanceFixture.approve("shotlist", in: context)
-        let sanity = try await project.harness.runOK("run_sanity") as? [String: Any]
-        #expect(sanity?["project"] as? String == "demo")
-        #expect(sanity?["findings"] is [[String: Any]])
+        let sanity = try #require(try await project.harness.runOK("run_sanity") as? [String: Any])
+        #expect(sanity["project"] as? String == "demo")
+        // Six seconds hold one action beat in both shots.
+        let report = try JSONDecoder().decode(SanityData.self, from: JSONSerialization.data(withJSONObject: sanity))
+        let rule = try #require(report.rules.first { $0.code == .shotPacingImplausible })
+        #expect(rule.line == "Shots 1 and 2: the action does not fit the length.")
+        #expect(rule.messages.count == 2 && rule.shotID == plan.shots.first?.id)
+        #expect(report.summary.contains("warning"))
+        let saved = try ProductionPlanAuditV1.requireCurrent(projection: plan, dataRoot: context.dataRoot)
+        #expect(saved.findings.map(\.code) == report.findings.map(\.code.rawValue))
     }
 
     @Test("legacy typed planning writers preserve DTO validation and artifact contents")
@@ -3474,6 +3440,8 @@ struct WorkflowToolsTests {
             ),
             dataRoot: dataRoot
         )
+        try ImageVerdictFixture.saveMatches(path: "bible/yard-wide.png",
+            subjects: [.init(kind: .location, entityID: "yard", name: "Schoolyard", view: "wide")], dataRoot: dataRoot)
         let location: [String: Any] = [
             "id": "yard",
             "name": "Schoolyard",
@@ -3866,7 +3834,7 @@ struct WorkflowToolsTests {
         let assetID: String
     }
 
-    private func prepareReferenceShotlistProject() async throws -> CurrentReferenceShotlistProject {
+    private func prepareReferenceShotlistProject(timedActionBeats: [TimedActionBeatV1] = []) async throws -> CurrentReferenceShotlistProject {
         let routing = falRoutingDependencies()
         let (probe, probeRoot, cleanup) = try scaffold(providerActivation: { routing.activation },
             productionRouteCandidates: routing.candidates, catalogReadiness: { true },
@@ -3910,7 +3878,7 @@ struct WorkflowToolsTests {
                 startState: .init(summary: "The pale background is unobstructed."),
                 endState: .init(summary: "The approved coloured shape fills its planned composition."),
                 primaryAction: action, camera: .init(movementID: "static", framingID: planned.framing.scale),
-                renderability: .green,
+                timedActionBeats: timedActionBeats, renderability: .green,
                 acceptance: [.init(id: "composition", requirement: "Preserve the approved composition and reference.", severity: "error")],
                 generationRequirement: .init(modalityID: "video", modeIDs: [route.modeID], visibleEntityCount: 0,
                     referenceDemandIDs: [demand.id],
@@ -4073,6 +4041,11 @@ struct WorkflowToolsTests {
             PipelineAssetProof(project: "demo", scope: "bible", entries: proofEntries),
             dataRoot: dataRoot
         )
+        for (entity, kind) in [("mouse", ImageVerdictV1.Kind.character), ("cheese", .prop), ("street", .location)] {
+            let sheet = Self.referenceSheets[entity]!
+            try ImageVerdictFixture.saveMatches(path: sheet.path,
+                subjects: [.init(kind: kind, entityID: entity, name: entity, view: sheet.view)], dataRoot: dataRoot)
+        }
         func entity(_ id: String, name: String, prompt: String) -> [String: Any] {
             let sheet = Self.referenceSheets[id]!
             return [
@@ -5041,18 +5014,6 @@ struct WorkflowToolsTests {
             dataRoot: dataRoot,
             activation: routing.activation,
             candidateProvider: routing.candidates
-        )
-        let currentShotlist = try #require(try loadShotlist(dataRoot: dataRoot))
-        let discipline = PipelineProductionRouting.disciplineSidecar(
-            shotlist: currentShotlist,
-            dataRoot: dataRoot
-        )
-        #expect(
-            discipline.route(for: "s001")
-                == ProductionRouteDisciplineV1(
-                    capabilityProfile: firstRouting.route.capabilitySnapshot
-                        .capabilities.effective
-                )
         )
         try addGeneratedVideo(
             "s001-video",

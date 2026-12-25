@@ -136,7 +136,7 @@ struct StoryImageRequestCheck: Sendable {
             questions: questions)
     }
 
-    private static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {
+    static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {
         FileDigest.sha256(of: try PlanningWriterIO.json(obligation))
     }
 
@@ -268,8 +268,15 @@ struct StoryImageRequestCheck: Sendable {
         }
     }
 
-    private enum Viewpoint: Equatable {
+    enum Viewpoint: String {
         case front, back, side, above, below
+
+        /// The viewpoint of a view that says nothing else; nil for "3/4 front view" or "front view, close-up".
+        static func named(_ view: String) -> Self? {
+            let words = view.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "-" }.map(String.init)
+            let own = words.filter { !["a", "the", "view", "seen", "from", "von", "gesehen"].contains($0) }
+            return own.count == 1 ? stated(in: words.joined(separator: " ")) : nil
+        }
 
         /// The one viewpoint a text states; nil when it states none or several. "Lit from above" says nothing about it.
         static func stated(in text: String) -> Self? {

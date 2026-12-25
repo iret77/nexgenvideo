@@ -14,7 +14,7 @@ public struct DurationBand: Sendable, Equatable {
     }
 }
 
-/// Seam 1 (music-assumption decoupling): the engine's Shot/sanity logic is
+/// Seam 1 (music-assumption decoupling): the engine's shot logic is
 /// generic; a pack supplies how a mode maps to a duration band (e.g. music
 /// makes it BPM-aware via `context`). Port of `pack.py::DurationPolicy`.
 public protocol DurationPolicy: Sendable {
@@ -22,14 +22,8 @@ public protocol DurationPolicy: Sendable {
 }
 
 /// Handed to each pack's `register()`; collects the pack's contributions so
-/// the engine can expose them (phases/checks) through its core surface. Port
-/// of `pack.py::EngineRegistry`.
-///
-/// Registration is by name and last-write-wins for sanity checks (see
-/// `CheckRegistry`'s doc comment on `register(_:_:)`): a pack registering a
-/// check under a core check's name overrides it outright.
+/// the engine can expose them through its core surface. Port of `pack.py::EngineRegistry`.
 public final class EngineRegistry: @unchecked Sendable {
-    public let checkRegistry = CheckRegistry()
     public private(set) var phases: [String: PhaseRunner] = [:]
     public private(set) var phasePlacements: [PhasePlacement] = []
     public private(set) var durationPolicy: DurationPolicy?
@@ -160,10 +154,6 @@ public final class EngineRegistry: @unchecked Sendable {
 
     public init() {}
 
-    /// Convenience read-through so callers can inspect `checks` the same way
-    /// the Python `EngineRegistry.sanity_checks` dict is inspected.
-    public var sanityChecks: [String: SanityCheck] { checkRegistry.checks }
-
     /// Register a pack gate phase and declare where it sits relative to the core
     /// order. `after` names the phase this one follows (a core phase or an
     /// earlier pack phase); nil places it after everything. Unlike the Python
@@ -210,10 +200,6 @@ public final class EngineRegistry: @unchecked Sendable {
     /// treatment, frames, ...) regardless.
     public func registerProjectDirs(_ dirs: [String]) {
         projectDirs.append(contentsOf: dirs)
-    }
-
-    public func registerSanityCheck(_ name: String, _ check: @escaping SanityCheck) {
-        checkRegistry.register(name, check)
     }
 
     public func registerDurationPolicy(_ policy: DurationPolicy) {

@@ -581,13 +581,21 @@ class ExternalTestBundleTests(unittest.TestCase):
             handle.write(archive, 'tests.tar.gz')
             handle.writestr('tests-input.json', raw_receipt)
         artifact = self.artifact | {'digest': 'sha256:' + journey.sha256(transfer)}
-        comparison = {'base_commit': {'sha': self.sha}, 'merge_base_commit': {'sha': self.sha}, 'status': 'ahead'}
-        history = {'head': current, 'merge_base': self.sha}
+        comparison = {'base_commit': {'sha': self.sha}, 'merge_base_commit': {'sha': self.sha},
+            'status': 'ahead', 'total_commits': 2, 'commits': [{'sha': 'c' * 40}, {'sha': current}],
+            'files': [{'filename': 'Sources/NexGenVideo/App/Added.swift', 'status': 'added'},
+                      {'filename': 'Sources/NexGenVideo/App/Changed.swift', 'status': 'modified'},
+                      {'filename': 'Sources/NexGenVideo/App/Removed.swift', 'status': 'removed'}]}
+        history = {'head': current, 'merge_base': self.sha, 'commits': [current, 'c' * 40],
+                   'files': [('A', 'Sources/NexGenVideo/App/Added.swift'), ('M', 'Sources/NexGenVideo/App/Changed.swift'),
+                             ('D', 'Sources/NexGenVideo/App/Removed.swift')]}
 
         def git_output(arguments, **kwargs):
             if arguments == ['xcodebuild', '-version']: return receipt['xcode'].encode()
             if arguments[-2:] == ['rev-parse', 'HEAD']: return history['head'].encode()
             if 'merge-base' in arguments: return history['merge_base'].encode()
+            if 'rev-list' in arguments: return '\n'.join(history['commits']).encode()
+            if 'diff' in arguments: return ''.join(status + '\0' + name + '\0' for status, name in history['files']).encode()
             if 'show' in arguments:
                 commit, name = arguments[-1].split(':', 1)
                 self.assertIn(commit, (current, self.sha))
@@ -791,6 +799,24 @@ class ExternalTestBundleTests(unittest.TestCase):
             with self.subTest(git=key): self.assert_compiled_guard_rejects(fixture, 'ancestry')
             fixture.history[key] = value
 
+    def test_compiled_client_reuse_rejects_incomplete_or_renamed_source_graph(self):
+        fixture = self.compiled_client_fixture()
+        original = copy.deepcopy(fixture.comparison)
+        other = {'sha': 'f' * 40}
+        for key, value in [('total_commits', 3), ('commits', []), ('commits', [other, other]),
+                           ('commits', [other, {'sha': fixture.current}]), ('files', []), ('files', original['files'][:2]),
+                           ('files', [{**item, 'status': 'added'} for item in original['files']]),
+                           ('files', [{**item, 'previous_filename': 'renamed'} for item in original['files']])]:
+            fixture.comparison[key] = value
+            with self.subTest(key=key, value=value): self.assert_compiled_guard_rejects(fixture, 'ancestor|graph|comparison')
+            fixture.comparison = copy.deepcopy(original)
+        for key in ('total_commits', 'commits', 'files'):
+            fixture.comparison.pop(key)
+            with self.subTest(missing=key): self.assert_compiled_guard_rejects(fixture, 'ancestor|comparison')
+            fixture.comparison = copy.deepcopy(original)
+        fixture.history['files'][0] = ('R100', fixture.history['files'][0][1])
+        self.assert_compiled_guard_rejects(fixture, 'status inventory')
+
     def test_compiled_client_posthoc_rejects_altered_proof_and_consumer_wrong_xcode(self):
         fixture = self.compiled_client_fixture()
         self.resolve_compiled_fixture(fixture)
@@ -833,8 +859,8 @@ class ExternalTestBundleTests(unittest.TestCase):
 
     def test_fresh_catalog_rejects_old_ambiguous_or_rebound_pack_entries(self):
         entry = {'id': 'musicvideo', 'displayName': 'Music Video', 'tagline': 'Music video production',
-                 'version': '0.7.3', 'minAppVersion': '0.8.0', 'projectSchema': 'musicvideo/3.0.0',
-                 'sha256': 'c' * 64, 'url': journey.CATALOG_URL.removesuffix('catalog.json') + 'musicvideo-0.7.3.ngvpack.zip'}
+                 'version': '0.7.4', 'minAppVersion': '0.8.0', 'projectSchema': 'musicvideo/3.0.0',
+                 'sha256': 'c' * 64, 'url': journey.CATALOG_URL.removesuffix('catalog.json') + 'musicvideo-0.7.4.ngvpack.zip'}
         def check(entries):
             raw = json.dumps({'schema': 'plugins/v2', 'plugins': entries}).encode()
             return journey.fresh_catalog(raw, hashlib.sha256(raw).hexdigest(), 'c' * 64)
@@ -858,13 +884,13 @@ class ExternalTestBundleTests(unittest.TestCase):
         stages[0]['installedEntries'] = 0
         stages[2].update(scaleLabel=journey.SCALES['1.5'], selectedValue=journey.SCALES['1.5'])
         for index in (4, 5):
-            stages[index].update(packID='musicvideo', version='0.7.3', schema='musicvideo/3.0.0')
+            stages[index].update(packID='musicvideo', version='0.7.4', schema='musicvideo/3.0.0')
         stages[-1].update(chooseEnabled=True, attachEnabled=False, trackUploaded=False)
         original = {'schema': 'nexgenvideo/external-fresh-musicvideo/1', 'stages': stages,
                     'actions': [{'target': 'native action ' + str(index)} for index in range(12)]}
         journey.write_json(self.root / 'profile-before-launch.json', {'installedEntries': 0})
         for name in ('bootstrap-binding.json', 'fresh-binding.json'):
-            journey.write_json(self.root / name, {'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.3',
+            journey.write_json(self.root / name, {'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.4',
                                                  'activePluginProjectSchema': 'musicvideo/3.0.0'})
         journey.write_json(self.root / 'journey.json', original)
         self.assertEqual(journey.validate_fresh_stages(self.root), original)
@@ -988,7 +1014,7 @@ class ExternalTestBundleTests(unittest.TestCase):
 
     def test_local_dmg_case_keeps_the_old_catalog_case_distinct_and_binds_the_mounted_pack(self):
         raw = json.dumps({'schema': 'plugins/v2', 'plugins': [{'id': 'musicvideo', 'version': '0.5.8'}]}).encode()
-        newer = raw.replace(b'0.5.8', b'0.7.3')
+        newer = raw.replace(b'0.5.8', b'0.7.4')
         digest, pack = hashlib.sha256(raw).hexdigest(), '2' * 64
         mounted = {'packArchiveSHA256': pack}
         self.assertEqual(journey.local_catalog(raw, digest, pack, mounted=mounted)['plugins'][0]['version'], '0.5.8')
@@ -1039,7 +1065,7 @@ class ExternalTestBundleTests(unittest.TestCase):
         stages[0]['installedEntries'] = 0
         stages[2].update(scaleLabel=journey.SCALES['1.5'], selectedValue=journey.SCALES['1.5'])
         stages[3].update(packOrigin='mounted-dmg', packFilename='musicvideo.ngvpack')
-        for index in (4, 5): stages[index].update(packID='musicvideo', version='0.7.3', schema='musicvideo/3.0.0')
+        for index in (4, 5): stages[index].update(packID='musicvideo', version='0.7.4', schema='musicvideo/3.0.0')
         identifier = '17EA4564-5386-4C2E-8C6F-040CEA7F0ECE'
         generation = self.root / 'track-working-generation.txt'
         generation.write_text('0DF51A37-E4B4-47C8-950C-62616FB7F261')
@@ -1055,7 +1081,7 @@ class ExternalTestBundleTests(unittest.TestCase):
         original = {'schema': 'nexgenvideo/external-local-musicvideo/1', 'stages': stages,
             'actions': [{'target': 'normal native action ' + str(index)} for index in range(12)]}
         journey.write_json(self.root / 'profile-before-launch.json', {'installedEntries': 0})
-        journey.write_json(self.root / 'fresh-binding.json', {'id': identifier, 'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.3',
+        journey.write_json(self.root / 'fresh-binding.json', {'id': identifier, 'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.4',
             'activePluginProjectSchema': 'musicvideo/3.0.0'})
         journey.write_json(self.root / 'journey.json', original)
         self.assertEqual(journey.validate_local_stages(self.root), original)

@@ -151,7 +151,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ORIGINAL_SOURCE: ${{ inputs.expected_source_sha || github.sha }}
-          ORIGINAL_RUN: ${{ inputs.runtime_run_id || github.run_id }}
         run: |
           set -euo pipefail
           python3 scripts/consume_bpy_distributable_source.py \
@@ -165,7 +164,6 @@ jobs:
           APP_ZIP: ${{ inputs.app_zip }}
           DISTRIBUTION: ${{ inputs.distribution }}
           EXPECTED_SOURCE: ${{ inputs.expected_source_sha || github.sha }}
-          ORIGINAL_RUN: ${{ inputs.runtime_run_id || github.run_id }}
         run: |
           set -euo pipefail
           [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]

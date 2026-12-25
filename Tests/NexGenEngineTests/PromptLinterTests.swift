@@ -68,14 +68,6 @@ struct PromptLinterTests {
         #expect(findings.contains { $0.code == "BLOCKING_RISK_VIOLENCE" })
     }
 
-    @Test("multi-character block check reads duck-typed shot fields")
-    func multiCharBlockDuckTyped() {
-        let findings = ContentBlockLinter.lintShotForMultiCharacterBlock(
-            characterRefs: ["hero", "rival"], framing: "ms", visualMedium: "2d_animation"
-        )
-        #expect(findings.contains { $0.code == "BLOCKING_RISK_MULTI_CHARACTER" })
-    }
-
     // MARK: - compliance_linter (test_prompt.py)
 
     @Test("compliance linter detects a camera-height mismatch")

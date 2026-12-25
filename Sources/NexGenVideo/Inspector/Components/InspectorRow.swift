@@ -211,7 +211,6 @@ extension View {
 
 private struct InspectorFormLayout: Layout {
     let scale: CGFloat
-    let stacked: Bool
     let accessoryColumn: Bool
     private var gap: CGFloat { AppTheme.Spacing.sm }
     private var labelWidth: CGFloat { AppTheme.ComponentSize.inspectorLabelWidth * scale }
@@ -311,7 +310,7 @@ private struct InspectorFormLayout: Layout {
         let contentWidth = max(0, width - accessoryWidth - accessoryGap)
         let controlWidth = canUseColumns ? max(0, contentWidth - labelWidth - gap) : width
         let inlineControl = subviews[1].sizeThatFits(ProposedViewSize(width: controlWidth, height: nil))
-        let fitsInline = !stacked && canUseColumns && inlineControl.width <= controlWidth
+        let fitsInline = canUseColumns && inlineControl.width <= controlWidth
         let control = fitsInline
             ? inlineControl
             : subviews[1].sizeThatFits(ProposedViewSize(width: canUseColumns ? contentWidth : width, height: nil))
@@ -377,7 +376,6 @@ struct InspectorFormRow<Trailing: View, Accessory: View>: View {
     let label: String
     let icon: String?
     let labelHelp: String?
-    let stacked: Bool
     let reservesAccessoryColumn: Bool
     @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let accessory: () -> Accessory
@@ -388,7 +386,6 @@ struct InspectorFormRow<Trailing: View, Accessory: View>: View {
         label: String,
         icon: String? = nil,
         labelHelp: String? = nil,
-        stacked: Bool = false,
         reservesAccessoryColumn: Bool = true,
         @ViewBuilder trailing: @escaping () -> Trailing,
         @ViewBuilder accessory: @escaping () -> Accessory
@@ -396,7 +393,6 @@ struct InspectorFormRow<Trailing: View, Accessory: View>: View {
         self.label = label
         self.icon = icon
         self.labelHelp = labelHelp
-        self.stacked = stacked
         self.reservesAccessoryColumn = reservesAccessoryColumn
         self.trailing = trailing
         self.accessory = accessory
@@ -405,7 +401,6 @@ struct InspectorFormRow<Trailing: View, Accessory: View>: View {
     var body: some View {
         InspectorFormLayout(
             scale: CGFloat(interfaceScale),
-            stacked: stacked,
             accessoryColumn: reservesAccessoryColumn || groupReservesAccessoryColumn
         ) {
             InspectorFormSlot { labelContent }
@@ -445,14 +440,12 @@ extension InspectorFormRow where Accessory == EmptyView {
         label: String,
         icon: String? = nil,
         labelHelp: String? = nil,
-        stacked: Bool = false,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.init(
             label: label,
             icon: icon,
             labelHelp: labelHelp,
-            stacked: stacked,
             reservesAccessoryColumn: false,
             trailing: trailing,
             accessory: { EmptyView() }

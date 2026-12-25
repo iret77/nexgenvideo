@@ -88,6 +88,24 @@ class Producer:
         destination.write_bytes(self.archive(item['id']))
 
 
+def archived(records):
+    """Serve records as artifact archives through the real download and ZIP check."""
+    records = iter(records)
+
+    def acquire(run, job, name, members):
+        files, origin = next(records)
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, 'w') as bundle:
+            for member, value in files.items():
+                bundle.writestr(member, json.dumps(value))
+        item = {'id': origin['artifactID'], 'digest': 'sha256:' + origin['sha256'], 'size_in_bytes': len(stream.getvalue())}
+        with patch.object(seal, 'api', side_effect=[{'total_count': 1, 'artifacts': [item]}, item]), \
+                patch.object(seal, 'verify_artifact'), patch.object(seal, 'checksum', return_value=origin['sha256']), \
+                patch.object(seal, 'download', side_effect=lambda _, path: path.write_bytes(stream.getvalue())):
+            return seal.acquire(run, job, name, members)
+    return acquire
+
+
 class CandidateSealTests(unittest.TestCase):
     def seal(self, producer, root):
         environment = {'GITHUB_REPOSITORY': seal.REPOSITORY, 'GITHUB_JOB': 'candidate-seal', 'GITHUB_RUN_ATTEMPT': '1',

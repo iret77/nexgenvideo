@@ -1,10 +1,11 @@
 import copy
+import itertools
 import os
 import unittest
 from unittest.mock import patch
 
 import internal_release_tests as internal
-from test_candidate_seal import job, RUN, SOURCE, SUITE
+from test_candidate_seal import archived, job, RUN, SOURCE, SUITE
 
 HEAD, TREE, TEST_RUN = 'b' * 40, 'c' * 40, 300
 IDENTITY = dict(version='1.8.0', build='175', sourceSHA=SOURCE)
@@ -43,7 +44,7 @@ class InternalReleaseTests(unittest.TestCase):
                    ({'suite.json': self.suite}, dict(origin, artifactID=3))]
         with patch('verified_pr_source_checks.api', return_value={'head_sha': HEAD}), \
                 patch.object(internal, 'release_run', return_value=(self.run, self.jobs)) as release, \
-                patch.object(internal, 'acquire', side_effect=records):
+                patch.object(internal, 'acquire', side_effect=archived(records)):
             proof = internal.bind(self.inputs, SOURCE, RUN)
             release.assert_called_once_with(TEST_RUN, HEAD)
             return proof
@@ -60,7 +61,7 @@ class InternalReleaseTests(unittest.TestCase):
             internal.dispatch(dict(request, verified_ui_run_ids='51611634706'), True)
         for change in (dict(internal_tests_only='true'), dict(internal_image_only='false'), dict(dry_run='false'),
                        dict(artifact_only='false'), dict(internal_release_tests_run_id='0'), dict(signed_build_run_id='5'),
-                       dict(completed_engine_tests_run_id='5'), dict(verified_pr_run_id=''), dict(compiler_checkpoint_run_id='5')):
+                       dict(notary_progress_run_id='5'), dict(verified_pr_run_id='')):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 internal.dispatch(consumer | change, False)
         with self.assertRaises(ValueError):
@@ -94,7 +95,7 @@ class InternalReleaseTests(unittest.TestCase):
         run = dict(id=RUN, head_sha=SOURCE, head_branch=internal.BASE)
         files = ({'internal-tests.json': proof}, dict(sha256=env['INTERNAL_TEST_PROOF'], artifactID=8, jobID=19))
         with patch.object(internal, 'git', return_value=TREE) as git, patch.dict(os.environ, env), \
-                patch.object(internal, 'acquire', return_value=files):
+                patch.object(internal, 'acquire', side_effect=archived(itertools.repeat(files))):
             verified = internal.sealed_tests(run, jobs, IDENTITY)
             self.assertEqual(verified['origin']['runID'], TEST_RUN)
             self.assertEqual(verified['sourceSHA'], SOURCE)
