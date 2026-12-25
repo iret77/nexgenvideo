@@ -524,6 +524,45 @@ struct MCPGenerationExecutorTests {
         ])
     }
 
+    @Test("a finished job whose result is still being prepared is waited for, never written off",
+          arguments: [(3, "queued"), (3, "completed"), (1, "queued")])
+    func aResultStillBeingPreparedIsWaitedFor(attempts: Int, acceptance: String) async throws {
+        let job: [String: Value] = ["job_id": .object(["type": .string("string")])]
+        let generate = tool("generate_image", properties: ["prompt": .object(["type": .string("string")])])
+        let tools = [generate, tool("job_status", properties: job), tool("job_result", properties: job)]
+        let preparing = [#"{"status":"processing"}"#], done = [#"{"job_id":"late","status":"completed"}"#]
+        let client = StubClient(responses: [
+            "generate_image": [[#"{"job_id":"late","status":"\#(acceptance)"}"#]],
+            "job_status": [done, done, done],
+            "job_result": [preparing, preparing, [#"{"result":{"url":"https://output.invalid/late.png"}}"#]],
+        ])
+        do {
+            let result = try await MCPGenerationExecutor.run(generationTool: generate, arguments: ["prompt": .string("compiled anchor")],
+                tools: tools, provider: .higgsfield, client: client, maxPollAttempts: attempts, pollIntervalNanoseconds: 0)
+            #expect(attempts == 3 && result.outputURLs == ["https://output.invalid/late.png"])
+        } catch {
+            #expect(attempts == 1 && !GenerationService.providerRunEnded(after: error), "\(error.localizedDescription)")
+        }
+    }
+
+    @Test("one unread result among several jobs keeps the request open")
+    func anUnreadResultOfSeveralJobsStaysUnread() async throws {
+        let job: [String: Value] = ["job_id": .object(["type": .string("string")])]
+        let generate = tool("generate_image", properties: ["prompt": .object(["type": .string("string")])])
+        let client = StubClient(responses: [
+            "generate_image": [[#"{"job_ids":["one","two"]}"#]],
+            "job_status": [[#"{"status":"completed","result":{"url":"https://output.invalid/one.png"}}"#], [#"{"status":"completed"}"#]],
+        ], failures: ["job_result": "connection lost"])
+        do {
+            _ = try await MCPGenerationExecutor.run(generationTool: generate, arguments: ["prompt": .string("compiled anchor")],
+                tools: [generate, tool("job_status", properties: job), tool("job_result", properties: job)], provider: .higgsfield,
+                client: client, maxPollAttempts: 1, pollIntervalNanoseconds: 0)
+            Issue.record("Expected the unread result to fail the request")
+        } catch {
+            #expect((error as? any ProviderRunEndReporting)?.resultUnread == true, "\(error.localizedDescription)")
+        }
+    }
+
     @Test func synchronousOutputDoesNotPollOrResubmit() async throws {
         let generate = tool("generate_image", properties: [
             "prompt": .object(["type": .string("string")]),

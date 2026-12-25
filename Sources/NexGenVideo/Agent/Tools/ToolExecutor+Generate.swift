@@ -107,43 +107,6 @@ final class AgentGenerationAwaiter {
     }
 }
 
-struct ProductionDesignReferenceSnapshot: Equatable, Sendable {
-    struct Entry: Equatable, Sendable {
-        let path: String
-        let sha256: String
-    }
-
-    let entries: [Entry]
-
-    var paths: [String] { entries.map(\.path) }
-}
-
-@MainActor
-final class ProductionDesignReferenceStaging {
-    let directory: URL
-    let references: [MediaAsset]
-
-    init(directory: URL, references: [MediaAsset]) {
-        self.directory = directory
-        self.references = references
-    }
-
-    func cleanup() {
-        guard FileManager.default.fileExists(atPath: directory.path) else { return }
-        do {
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: directory.path
-            )
-            try FileManager.default.removeItem(at: directory)
-        } catch {
-            Log.generation.error(
-                "failed to clean Production Design reference staging: \(error.localizedDescription)"
-            )
-        }
-    }
-}
-
 struct ProductionVideoGenerationInputs {
     let assets: VideoGenerationSubmission.InputAssets
     let routingProof: ProductionGenerationRoutingProofV1
@@ -700,7 +663,6 @@ extension ToolExecutor {
     private func compileRequestInputs(
         _ args: [String: Any],
         editor: EditorViewModel,
-        staged: ProductionDesignReferenceSnapshot? = nil,
         edit: GenerationEdit? = nil
     ) async throws -> CompileRequestInputsV1? {
         typealias Reference = CompileRequestInputsV1.Reference
@@ -724,11 +686,9 @@ extension ToolExecutor {
             try add(args.stringArray("referenceImageMediaRefs"), "image_reference", "Image reference")
             try add(args.stringArray("referenceVideoMediaRefs"), "video_reference", "Video reference")
             try add(args.stringArray("referenceAudioMediaRefs"), "audio_reference", "Audio reference")
-            if staged == nil {
-                try add(args.stringArray("referenceMediaRefs"), "image_reference", "Reference image")
-                for value in try projectImageReferences(args.stringArray("referenceProjectPaths"), editor: editor) {
-                    sources.append(("image_reference", value, value.id, nil))
-                }
+            try add(args.stringArray("referenceMediaRefs"), "image_reference", "Reference image")
+            for value in try projectImageReferences(args.stringArray("referenceProjectPaths"), editor: editor) {
+                sources.append(("image_reference", value, value.id, nil))
             }
             try add(one("maskMediaRef"), "image_mask", "Edit mask")
         }
@@ -746,18 +706,11 @@ extension ToolExecutor {
             for (file, reference) in zip(files, references) where GeneratedImageGate.orderRoles.contains(file.role) {
                 images.append(.init(name: file.id, url: file.url, sha256: reference.sha256))
             }
-            for entry in staged?.entries ?? [] {
-                images.append(.init(name: entry.path, url: root.appendingPathComponent(entry.path), sha256: entry.sha256))
-            }
             let sent = images
             // Refused before the prompt is compiled or priced; the same check runs again right before the request is sent.
             try await Task.detached(priority: .userInitiated) {
-                try GeneratedImageGate.requireOrder(sent, edit: edit, workflow: workflow, dataRoot: root)
+                try GeneratedImageGate.requireOrder(sent, edit: edit, dataRoot: root)
             }.value
-        }
-        if let staged, args.string("shotId") == "none" {
-            references = staged.entries.map { Reference(role: "image_reference", id: "pipeline-reference:\($0.path)", sha256: $0.sha256) }
-                + references
         }
         if args.string("videoSourceMediaRef") == nil,
            let start = args.int("videoSourceStartFrame"), let end = args.int("videoSourceEndFrame") {
@@ -1916,24 +1869,19 @@ extension ToolExecutor {
     }
 
     private func generateImage(
-        _ editor: EditorViewModel, _ args: [String: Any], prompt: String,
+        _ editor: EditorViewModel, _ requested: [String: Any], prompt: String,
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
         let storyRequest: StoryImageRequestV1?
         if GenerationBatchPreparation.current == nil {
-            switch try await checkStoryRequests([args], editor: editor, origin: origin) {
+            switch try await checkStoryRequests([requested], editor: editor, origin: origin) {
             case .ready(let records): storyRequest = records.first ?? nil
             case .asked(let result): return result
             }
         } else { storyRequest = nil }
         let productionDesign = try productionDesignImageBinding(tool: .generateImage, editor: editor)
-        let productionDesignSnapshot = try productionDesign.map {
-            try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot)
-        }
-        let productionDesignDataRoot = productionDesign.map {
-            $0.dataRoot.standardizedFileURL.resolvingSymlinksInPath()
-        }
+        let args = try await addingDesignReferences(to: requested, dataRoot: productionDesign?.dataRoot)
         let briefImageBinding = productionDesign?.binding
         let requestedModelID = args.string("model").map { self.modelCatalog.internalId(forLogical: $0) }
         let sketch = try storyboardSketchRequest(args, editor: editor)
@@ -1950,7 +1898,6 @@ extension ToolExecutor {
             || !args.stringArray("referenceMediaRefs").isEmpty
             || !args.stringArray("referenceProjectPaths").isEmpty
             || args.string("maskMediaRef") != nil
-            || productionDesignSnapshot?.paths.isEmpty == false
         let defaultModelID = requestedEditInputs
             ? "fal-ai/gpt-image-2.5/flare/edit"
             : "fal-ai/gpt-image-2.5/flare/text-to-image"
@@ -1986,7 +1933,7 @@ extension ToolExecutor {
             prompt: prompt,
             modality: .image,
             modelId: model.id,
-            inputs: sketch == nil ? compileRequestInputs(args, editor: editor, staged: productionDesignSnapshot, edit: edit) : nil,
+            inputs: sketch == nil ? compileRequestInputs(args, editor: editor, edit: edit) : nil,
             editor: editor,
             modelCatalog: self.modelCatalog
         )
@@ -2037,9 +1984,7 @@ extension ToolExecutor {
         let requestedProjectPaths = initialFramePlan == nil
             ? args.stringArray("referenceProjectPaths")
             : []
-        let projectPaths = productionDesignSnapshot?.paths ?? requestedProjectPaths
-        let projectRefs = try projectImageReferences(projectPaths, editor: editor)
-        let effectiveLibraryRefs = productionDesignSnapshot == nil ? libraryRefs : []
+        let projectRefs = try projectImageReferences(requestedProjectPaths, editor: editor)
         let refs = try initialFramePlan.map { plan in
             guard let frameReferenceDataRoot else {
                 throw ToolError("Frame references require an open pipeline project.")
@@ -2048,7 +1993,7 @@ extension ToolExecutor {
                 plan,
                 dataRoot: frameReferenceDataRoot
             )
-        } ?? (effectiveLibraryRefs + projectRefs)
+        } ?? (libraryRefs + projectRefs)
         let currentValidation = model.validate(
             aspectRatio: aspectRatio,
             resolution: resolution,
@@ -2153,32 +2098,6 @@ extension ToolExecutor {
             isRepeat: retake.isRepeat,
             expected: storyRequest?.expected,
             prepare: { editor, approved in
-                var verifiedProductionDesignRoot: URL?
-                if let productionDesignSnapshot {
-                    guard let approvedDataRoot = productionDesignDataRoot,
-                          let workingRoot = editor.workingRoot,
-                          let resolvedDataRoot = DataRootResolver.dataRoot(of: workingRoot) else {
-                        throw ToolError(
-                            "The Production Design project changed while approval was open. Review the references and generate again."
-                        )
-                    }
-                    let currentDataRoot = resolvedDataRoot.standardizedFileURL
-                        .resolvingSymlinksInPath()
-                    guard currentDataRoot == approvedDataRoot else {
-                        throw ToolError(
-                            "The Production Design project changed while approval was open. Review the references and generate again."
-                        )
-                    }
-                    guard try Self.productionDesignReferenceSnapshot(
-                        dataRoot: currentDataRoot
-                    ) == productionDesignSnapshot else {
-                        throw ToolError(
-                            "The staged Production Design references changed while approval was open. Review the updated set and generate again."
-                        )
-                    }
-                    verifiedProductionDesignRoot = currentDataRoot
-                }
-
                 let submit: @MainActor ([MediaAsset]) async throws -> AgentPreparedGeneration = {
                     submittedReferences in
                     guard let approvedModel = self.modelCatalog.image.first(where: {
@@ -2292,13 +2211,6 @@ extension ToolExecutor {
                             do { try PipelineStoryboardSketchGeneration.requireCompileForGeneration(path: sketch.path, compiled: approvedPrompt,
                                 modelID: finalModelID, plan: framePlan, editor: editor) }
                             catch { return error.localizedDescription }
-                        }
-                        if let productionDesignSnapshot {
-                            guard let root = verifiedProductionDesignRoot,
-                                  let current = try? Self.productionDesignReferenceSnapshot(dataRoot: root),
-                                  current == productionDesignSnapshot else {
-                                return "The Production Design reference set changed. Prepare and review the image request again."
-                            }
                         }
                         return finalModel.validate(
                             aspectRatio: finalAspectRatio,
@@ -2442,6 +2354,16 @@ extension ToolExecutor {
         return (dataRoot, try BriefImageModelBinding.productionDesign(dataRoot: dataRoot, models: modelCatalog.image))
     }
 
+    /// A Production Design image that names no reference images sends the ones the design draft binds.
+    private func addingDesignReferences(to args: [String: Any], dataRoot: URL?) async throws -> [String: Any] {
+        guard let dataRoot, args.stringArray("referenceMediaRefs").isEmpty, args.stringArray("referenceProjectPaths").isEmpty else { return args }
+        let paths = try await Task.detached(priority: .userInitiated) { try GeneratedImageGate.designReferences(dataRoot: dataRoot) }.value
+        guard !paths.isEmpty else { return args }
+        var result = args
+        result["referenceProjectPaths"] = paths
+        return result
+    }
+
     /// The live brief model a call must use. A model the catalog cannot run is left to the spend card.
     static func requiredBriefImageModel(
         _ binding: BriefImageModelBinding,
@@ -2490,252 +2412,6 @@ extension ToolExecutor {
         }
     }
 
-    nonisolated static func productionDesignReferencePaths(
-        dataRoot: URL
-    ) throws -> [String] {
-        try productionDesignReferenceSnapshot(dataRoot: dataRoot).paths
-    }
-
-    nonisolated static func productionDesignReferenceSnapshot(
-        dataRoot: URL
-    ) throws -> ProductionDesignReferenceSnapshot {
-        let canonicalDataRoot = dataRoot.standardizedFileURL.resolvingSymlinksInPath()
-        let refsRoot = canonicalDataRoot
-            .appendingPathComponent("production_design/refs", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: refsRoot.path) else {
-            return ProductionDesignReferenceSnapshot(entries: [])
-        }
-        let rootValues = try refsRoot.resourceValues(forKeys: [
-            .isDirectoryKey,
-            .isSymbolicLinkKey,
-        ])
-        guard rootValues.isDirectory == true, rootValues.isSymbolicLink != true else {
-            throw ToolError(
-                "Production Design references must be a project-local directory, not a symbolic link."
-            )
-        }
-        var entries: [ProductionDesignReferenceSnapshot.Entry] = []
-        var seenPaths = Set<String>()
-
-        func collect(_ directory: URL) throws {
-            let children = try FileManager.default.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: [
-                    .isDirectoryKey,
-                    .isRegularFileKey,
-                    .isSymbolicLinkKey,
-                ]
-            )
-            for child in children {
-                let stagedPath = child.standardizedFileURL.path
-                let relativeStagedPath = stagedPath.hasPrefix(canonicalDataRoot.path + "/")
-                    ? String(stagedPath.dropFirst(canonicalDataRoot.path.count + 1))
-                    : child.lastPathComponent
-                let values = try child.resourceValues(forKeys: [
-                    .isDirectoryKey,
-                    .isRegularFileKey,
-                    .isSymbolicLinkKey,
-                ])
-                if values.isSymbolicLink == true {
-                    throw ToolError(
-                        "Production Design reference '\(relativeStagedPath)' is a symbolic link. Use a project-local image file."
-                    )
-                }
-                if values.isDirectory == true {
-                    try collect(child)
-                    continue
-                }
-                guard values.isRegularFile == true else { continue }
-                let canonical = child.standardizedFileURL.resolvingSymlinksInPath()
-                guard canonical.path.hasPrefix(canonicalDataRoot.path + "/") else {
-                    throw ToolError(
-                        "Production Design references must remain inside the project pipeline."
-                    )
-                }
-                let relativePath = String(
-                    canonical.path.dropFirst(canonicalDataRoot.path.count + 1)
-                )
-                let source = CGImageSourceCreateWithURL(
-                    canonical as CFURL,
-                    [kCGImageSourceShouldCache: false] as CFDictionary
-                )
-                let declaredType = ClipType(
-                    fileExtension: child.pathExtension.lowercased()
-                )
-                let declaredImage = declaredType == .image
-                let containsImage = source.flatMap {
-                    CGImageSourceCopyPropertiesAtIndex($0, 0, nil)
-                } != nil
-                guard declaredImage || containsImage else {
-                    if declaredType != nil || child.lastPathComponent.hasPrefix(".") {
-                        continue
-                    }
-                    throw ToolError(
-                        "Production Design reference '\(relativePath)' uses an unsupported image format."
-                    )
-                }
-                guard declaredImage else {
-                    throw ToolError(
-                        "Production Design reference '\(relativePath)' uses an unsupported image format."
-                    )
-                }
-                if let reason = projectImageValidationFailure(canonical, source: source) {
-                    throw ToolError(
-                        "Production Design reference '\(relativePath)' \(reason)."
-                    )
-                }
-                if seenPaths.insert(relativePath).inserted {
-                    entries.append(.init(
-                        path: relativePath,
-                        sha256: try FileDigest.sha256(of: canonical)
-                    ))
-                }
-            }
-        }
-
-        try collect(refsRoot)
-        return ProductionDesignReferenceSnapshot(
-            entries: entries.sorted { $0.path < $1.path }
-        )
-    }
-
-    static func withStagedProductionDesignReferences<Result>(
-        snapshot: ProductionDesignReferenceSnapshot,
-        projectReferences: [MediaAsset],
-        dataRoot: URL,
-        stagingParent: URL? = nil,
-        operation: @MainActor ([MediaAsset]) async throws -> Result
-    ) async throws -> Result {
-        let staging = try stageProductionDesignReferences(
-            snapshot: snapshot,
-            projectReferences: projectReferences,
-            dataRoot: dataRoot,
-            stagingParent: stagingParent
-        )
-        defer { staging.cleanup() }
-        return try await operation(staging.references)
-    }
-
-    static func stageProductionDesignReferences(
-        snapshot: ProductionDesignReferenceSnapshot,
-        projectReferences: [MediaAsset],
-        dataRoot: URL,
-        stagingParent suppliedParent: URL? = nil
-    ) throws -> ProductionDesignReferenceStaging {
-        guard snapshot.entries.count == projectReferences.count else {
-            throw ToolError(
-                "The Production Design reference set no longer matches the approved snapshot. Review it and generate again."
-            )
-        }
-
-        let fileManager = FileManager.default
-        let canonicalDataRoot = dataRoot.standardizedFileURL.resolvingSymlinksInPath()
-        let parent = (suppliedParent ?? AppPaths.caches.appendingPathComponent(
-            "generation-references",
-            isDirectory: true
-        )).standardizedFileURL
-        let canonicalParent = parent.resolvingSymlinksInPath()
-        guard canonicalParent.path != canonicalDataRoot.path,
-              !canonicalParent.path.hasPrefix(canonicalDataRoot.path + "/") else {
-            throw ToolError(
-                "Production Design generation references must be staged outside the project pipeline."
-            )
-        }
-
-        do {
-            try fileManager.createDirectory(
-                at: parent,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-        } catch {
-            throw ToolError(
-                "Production Design references could not be staged: \(error.localizedDescription)"
-            )
-        }
-
-        let directory = parent.appendingPathComponent(
-            UUID().uuidString,
-            isDirectory: true
-        )
-        do {
-            try fileManager.createDirectory(
-                at: directory,
-                withIntermediateDirectories: false,
-                attributes: [.posixPermissions: 0o700]
-            )
-        } catch {
-            throw ToolError(
-                "Production Design references could not be staged: \(error.localizedDescription)"
-            )
-        }
-
-        do {
-            var stagedReferences: [MediaAsset] = []
-            stagedReferences.reserveCapacity(snapshot.entries.count)
-            for (index, pair) in zip(snapshot.entries, projectReferences).enumerated() {
-                let entry = pair.0
-                let reference = pair.1
-                let expectedID = "pipeline-reference:\(entry.path)"
-                guard reference.id == expectedID, reference.type == .image else {
-                    throw ToolError(
-                        "Production Design reference '\(entry.path)' no longer matches its approved identity. Review it and generate again."
-                    )
-                }
-
-                let source = canonicalDataRoot.appendingPathComponent(entry.path)
-                    .standardizedFileURL.resolvingSymlinksInPath()
-                guard source.path.hasPrefix(canonicalDataRoot.path + "/"),
-                      source == reference.url.standardizedFileURL.resolvingSymlinksInPath(),
-                      (try? source.resourceValues(forKeys: [.isRegularFileKey])
-                        .isRegularFile) == true else {
-                    throw ToolError(
-                        "Production Design reference '\(entry.path)' is no longer a project-local image. Review it and generate again."
-                    )
-                }
-
-                let destination = directory.appendingPathComponent(
-                    String(format: "%03d", index) + "-" + source.lastPathComponent
-                )
-                try fileManager.copyItem(at: source, to: destination)
-                guard try FileDigest.sha256(of: destination) == entry.sha256 else {
-                    throw ToolError(
-                        "Production Design reference '\(entry.path)' changed while it was being staged. Review it and generate again."
-                    )
-                }
-                try fileManager.setAttributes(
-                    [.posixPermissions: 0o400],
-                    ofItemAtPath: destination.path
-                )
-                stagedReferences.append(MediaAsset(
-                    id: reference.id,
-                    url: destination,
-                    type: reference.type,
-                    name: reference.name,
-                    originalFilename: reference.originalFilename
-                ))
-            }
-            try fileManager.setAttributes(
-                [.posixPermissions: 0o500],
-                ofItemAtPath: directory.path
-            )
-            return ProductionDesignReferenceStaging(
-                directory: directory,
-                references: stagedReferences
-            )
-        } catch {
-            try? fileManager.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: directory.path
-            )
-            try? fileManager.removeItem(at: directory)
-            if let error = error as? ToolError { throw error }
-            throw ToolError(
-                "Production Design references could not be staged: \(error.localizedDescription)"
-            )
-        }
-    }
-
     private func projectImageReferences(
         _ paths: [String],
         editor: EditorViewModel
@@ -2775,8 +2451,7 @@ extension ToolExecutor {
     }
 
     nonisolated private static func projectImageValidationFailure(
-        _ url: URL,
-        source existingSource: CGImageSource? = nil
+        _ url: URL
     ) -> String? {
         if let dimensions = encodedPNGDimensions(url),
            let reason = projectImageDimensionValidationFailure(
@@ -2785,7 +2460,7 @@ extension ToolExecutor {
            ) {
             return reason
         }
-        guard let source = existingSource ?? CGImageSourceCreateWithURL(
+        guard let source = CGImageSourceCreateWithURL(
             url as CFURL,
             [kCGImageSourceShouldCache: false] as CFDictionary
         ) else {
@@ -3051,8 +2726,8 @@ extension ToolExecutor {
         }
         let obligation = args.string("referenceShotID").flatMap { shot in args.string("obligationID").map { shot + ":" + $0 } }
         let history = modality == .image && shotId == "none" ? GenerationRunHistory(editor: editor) : nil
-        let requestInputs = try await compileRequestInputs(args, editor: editor,
-            staged: try productionDesign.map { try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot) },
+        let sent = try await addingDesignReferences(to: args, dataRoot: productionDesign?.dataRoot)
+        let requestInputs = try await compileRequestInputs(sent, editor: editor,
             edit: history.map { .compiled(obligation: obligation, history: $0) })
         // #231: `shotId` is REQUIRED and has no default — "none" is the explicit free-intent choice. It
         // used to be optional, so forgetting it degraded the compile silently: no camera projection from

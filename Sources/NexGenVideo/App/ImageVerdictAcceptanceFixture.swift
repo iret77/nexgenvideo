@@ -29,7 +29,7 @@ enum ImageVerdictFixture {
                           mismatch: String? = nil) -> [String: Any] {
         var result: [String: Any] = ["media": media, "observationReceipt": receipt, "kind": subject.kind.rawValue,
             "checks": checks(mismatch: mismatch != nil, state: serving?.obligation.kind == .stateVariant).mapValues(\.rawValue), "observation": "One plain shape on a pale plane."]
-        if subject.kind != .sketch {
+        if subject.kind != .sketch, subject.kind != .image {
             result["entityID"] = subject.entityID
             result["name"] = subject.name
         }

@@ -131,19 +131,18 @@ enum MCPGenerationExecutor {
         case .succeeded:
             if let jobID = submission.jobID {
                 do {
-                    return Result(
-                        jobIDs: [jobID],
-                        output: try await fetchResult(
-                            jobID: jobID,
-                            provider: provider,
-                            tools: tools,
-                            client: client
-                        )
-                    )
+                    if let output = try await fetchResult(jobID: jobID, provider: provider, tools: tools, client: client) {
+                        return Result(jobIDs: [jobID], output: output)
+                    }
                 } catch {
-                    throw JobFailure(jobID: jobID, message: error.localizedDescription, providerRunEnded: true,
-                        resultUnread: (error as? TerminalProviderState)?.resultUnread == true)
+                    throw JobFailure(jobID: jobID, message: error.message, providerRunEnded: true,
+                        resultUnread: error.resultUnread)
                 }
+                guard hasLifecycle else {
+                    throw JobFailure(jobID: jobID, message: "\(provider.displayName) is still preparing the result.",
+                        providerRunEnded: true, resultUnread: true)
+                }
+                break
             }
             throw ProviderRunEndedError(
                 message: "\(provider.displayName)'s MCP reported success without output media or a job identifier."
@@ -256,6 +255,7 @@ enum MCPGenerationExecutor {
                     jobID: jobID,
                     message: message,
                     providerRunEnded: unfinished.isEmpty,
+                    resultUnread: terminal.resultUnread,
                     requestJobIDs: jobIDs
                 )
             } catch {
@@ -418,12 +418,13 @@ enum MCPGenerationExecutor {
         case .succeeded(let output) where !output.isEmpty:
             return output
         case .succeeded:
-            do {
-                return try await fetchResult(jobID: jobID, provider: provider, tools: tools, client: client)
-            } catch {
-                throw ProviderRunEndedError(message: error.localizedDescription,
-                    resultUnread: (error as? TerminalProviderState)?.resultUnread == true)
+            let output: MCPGenerationLifecycle.Output?
+            do { output = try await fetchResult(jobID: jobID, provider: provider, tools: tools, client: client) }
+            catch { throw ProviderRunEndedError(message: error.message, resultUnread: error.resultUnread) }
+            guard let output else {
+                throw GenerationRequestError.gate("\(provider.displayName) is still preparing the result. Resume this batch later.")
             }
+            return output
         case .failed(let message):
             throw ProviderRunEndedError(message: message)
         case .pending:
@@ -508,15 +509,13 @@ enum MCPGenerationExecutor {
             case .succeeded(let output) where !output.isEmpty:
                 return output
             case .succeeded:
-                do {
-                    return try await fetchResult(
-                        jobID: jobID,
-                        provider: provider,
-                        tools: tools,
-                        client: client
-                    )
-                } catch {
-                    throw error as? TerminalProviderState ?? TerminalProviderState(message: error.localizedDescription)
+                if let output = try await fetchResult(jobID: jobID, provider: provider, tools: tools, client: client) {
+                    return output
+                }
+                unknownStatuses = 0
+                ProviderStatusSignal.confirmRunning()
+                if attempt + 1 < maxAttempts, intervalNanoseconds > 0 {
+                    try await Task.sleep(nanoseconds: intervalNanoseconds)
                 }
             }
         }
@@ -526,32 +525,31 @@ enum MCPGenerationExecutor {
         )
     }
 
+    /// Nil while the provider still prepares the media. Only a failure it reports itself is final; anything else can be read again.
     private static func fetchResult(
         jobID: String,
         provider: GenerationProvider,
         tools: [MCPProviderClient.DiscoveredTool],
         client: any MCPToolCalling
-    ) async throws -> MCPGenerationLifecycle.Output {
-        guard let resultTool = usableResultTool(in: tools) else {
-            throw GenerationBackendError.transport(
-                "\(provider.displayName)'s MCP completed job '\(jobID)' without output media."
-            )
-        }
-        let arguments = try MCPGenerationArguments.makeJob(
-            jobID: jobID,
-            schema: resultTool.inputSchema
+    ) async throws(TerminalProviderState) -> MCPGenerationLifecycle.Output? {
+        let missing = TerminalProviderState(
+            message: "\(provider.displayName)'s MCP completed job '\(jobID)' without output media.",
+            resultUnread: true
         )
+        guard let resultTool = usableResultTool(in: tools) else { throw missing }
         let payloads: [String]
-        do { payloads = try await client.callTool(name: resultTool.name, arguments: arguments) }
-        catch { throw TerminalProviderState(message: error.localizedDescription, resultUnread: true) }
-        if case .failed(let message) = MCPGenerationLifecycle.status(from: payloads) {
-            throw GenerationBackendError.transport(message)
+        do {
+            let arguments = try MCPGenerationArguments.makeJob(jobID: jobID, schema: resultTool.inputSchema)
+            payloads = try await client.callTool(name: resultTool.name, arguments: arguments)
+        } catch {
+            throw TerminalProviderState(message: error.localizedDescription, resultUnread: true)
         }
+        let status = MCPGenerationLifecycle.status(from: payloads)
+        if case .failed(let message) = status { throw TerminalProviderState(message: message) }
         let output = MCPGenerationLifecycle.resultOutput(from: payloads)
-        guard !output.isEmpty else {
-            throw GenerationBackendError.transport(
-                "\(provider.displayName)'s MCP completed job '\(jobID)' without output media."
-            )
+        if output.isEmpty {
+            if case .pending = status { return nil }
+            throw missing
         }
         return output
     }

@@ -413,6 +413,27 @@ struct ProviderStatusTests {
         }
     }
 
+    @MainActor
+    @Test("only a failure the provider reports closes a finished job without media",
+          arguments: [("processing", false), ("empty", false), ("failed", true)])
+    func aFinishedMCPJobWithoutMediaClosesOnlyOnAReportedFailure(answer: String, closes: Bool) async throws {
+        let service = EditorViewModel().generationService
+        let result = switch answer {
+        case "processing": #"{"status":"processing"}"#
+        case "failed": #"{"status":"failed","message":"content refused"}"#
+        default: "{}"
+        }
+        let stub = MCPStatusStub(payloads: ["job": #"{"status":"completed"}"#], results: ["job": result])
+        service.reconciliation = ProviderRunReconciliation(mcpClient: { _ in stub })
+        do {
+            _ = try await service.resumedMCPOutput(provider: .higgsfield, jobID: "job")
+            Issue.record("Expected no media")
+        } catch {
+            let unread = (error as? any ProviderRunEndReporting)?.resultUnread == true
+            #expect((GenerationService.providerRunEnded(after: error) && !unread) == closes, "\(error.localizedDescription)")
+        }
+    }
+
     private final class GatedCharge: @unchecked Sendable {
         private let lock = NSLock()
         private var continuation: CheckedContinuation<Void, Never>?

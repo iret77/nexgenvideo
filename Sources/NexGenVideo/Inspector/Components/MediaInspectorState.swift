@@ -122,14 +122,10 @@ enum MediaInspectorState: Equatable, Sendable {
 /// The shot that has no result because this request failed.
 struct MediaInspectorLoss: Equatable, Sendable {
     let shotNumber: Int
+    /// What has to exist under the current plan to end the loss.
+    let place: ShotResult
     var line: String { "Missing in Shot \(shotNumber)." }
     func sentence(_ name: String) -> String { "\(name) is missing in Shot \(shotNumber)." }
-
-    /// Nil when the plan no longer has the shot or something else already fills the place.
-    static func find(_ lost: ShotResult, available: Set<ShotResult>, order: [String], dataRoot: URL?) -> Self? {
-        guard let index = order.firstIndex(of: lost.shotID), !lost.isReplaced(by: available, dataRoot: dataRoot) else { return nil }
-        return .init(shotNumber: index + 1)
-    }
 }
 
 extension MediaAsset.GenerationStatus {
@@ -167,23 +163,19 @@ extension EditorViewModel {
         return nil
     }
 
-    /// Nil unless the Shot List still has the shot and nothing else in the project fills it.
+    /// Nil unless the current plan needs this result and nothing current in the project fills its place.
     func mediaLoss(without asset: MediaAsset) async -> MediaInspectorLoss? {
-        guard let lost = ShotResult(asset.generationInput, type: asset.type), let home = workingRoot, usesProductionPlanningV2,
-              !isShotFilled(without: asset) else { return nil }
+        guard let lost = ShotResult(asset.generationInput, type: asset.type), let home = workingRoot,
+              usesProductionPlanningV2 else { return nil }
         let available = availableShotResults(without: asset)
         let loss = await Task.detached(priority: .utility) { () -> MediaInspectorLoss? in
-            guard let root = DataRootResolver.dataRoot(of: home),
-                  let projection = try? ProductionPlanPresentation.projectionIfPresent(dataRoot: root) else { return nil }
-            return MediaInspectorLoss.find(lost, available: available, order: projection.shots.map(\.id), dataRoot: root)
+            guard let plan = DataRootResolver.dataRoot(of: home).flatMap(ShotPlan.init(dataRoot:)),
+                  let place = plan.missing(lost, available: available),
+                  let index = plan.projection.shots.firstIndex(where: { $0.id == place.shotID }) else { return nil }
+            return .init(shotNumber: index + 1, place: place)
         }.value
-        return workingRoot == home && !isShotFilled(without: asset) ? loss : nil
-    }
-
-    /// Another item in the library already fills the place this one was made for.
-    func isShotFilled(without asset: MediaAsset) -> Bool {
-        ShotResult(asset.generationInput, type: asset.type)?
-            .isReplaced(by: availableShotResults(without: asset), dataRoot: nil) ?? false
+        guard let loss, workingRoot == home, !availableShotResults(without: asset).contains(loss.place) else { return nil }
+        return loss
     }
 }
 

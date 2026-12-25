@@ -120,7 +120,7 @@ struct ImageVerdictGateTests {
             let url = try ProjectLocalFile.resolve(path, dataRoot: root)
             return GeneratedImageGate.OrderReference(name: path, url: url, sha256: try FileDigest.sha256(of: url))
         }
-        do { try GeneratedImageGate.requireOrder(references, edit: nil, workflow: .core(.current), dataRoot: root); return nil }
+        do { try GeneratedImageGate.requireOrder(references, edit: nil, dataRoot: root); return nil }
         catch { return error.localizedDescription }
     }
 
@@ -128,13 +128,13 @@ struct ImageVerdictGateTests {
         try await project { root in
             let generated = try await media("generated", generated: true, root), own = try await media("own", generated: false, root)
             let digest = try FileDigest.sha256(of: ProjectLocalFile.resolve(generated, dataRoot: root))
-            try openPhase("bible", root)
-            #expect(try orderRefusal([own], root) == nil)
-            let unseen = try #require(try orderRefusal([generated, own], root))
-            #expect(unseen.contains(generated + " (media generated) has no recorded visual check") && !unseen.contains(own))
-            // Frames records no looks at free images, so only a recorded mismatch is refused there.
-            try openPhase("frames", root)
-            #expect(try orderRefusal([generated], root) == nil)
+            // The image decides, not the phase.
+            for phase in ["bible", "frames", "render"] {
+                try openPhase(phase, root)
+                #expect(try orderRefusal([own], root) == nil)
+                let unseen = try #require(try orderRefusal([generated, own], root), "\(phase)")
+                #expect(unseen.contains(generated + " (media generated) has no recorded visual check") && !unseen.contains(own))
+            }
             try record(ImageVerdictFixture.verdict(sha256: digest, subject: front, mismatch: "The scar is on the right cheek."), root)
             for phase in ["bible", "frames"] {
                 try openPhase(phase, root)
@@ -148,6 +148,53 @@ struct ImageVerdictGateTests {
             let other = ImageVerdictV1.Subject(kind: .character, entityID: "berta", name: "Berta", view: "front")
             try record(ImageVerdictFixture.verdict(sha256: digest, subject: other), root)
             #expect(try orderRefusal([generated], root) == nil)
+        }
+    }
+
+    @Test func aLookAtTheImageItselfClearsAnOrderButNoBibleReference() async throws {
+        try await project { root in
+            let generated = try await media("generated", generated: true, root)
+            let digest = try FileDigest.sha256(of: ProjectLocalFile.resolve(generated, dataRoot: root))
+            let itself = ImageVerdictV1.Subject(kind: .image, entityID: "generated", name: "Test card")
+            try record(ImageVerdictFixture.verdict(media: "generated", sha256: digest, subject: itself, mismatch: "The card is blue."), root)
+            #expect(try orderRefusal([generated], root)?.contains("does not match: The card is blue.") == true)
+            try record(ImageVerdictFixture.verdict(media: "generated", sha256: digest, subject: itself), root)
+            #expect(try orderRefusal([generated], root) == nil)
+            #expect(refusal(try bible(references: [generated]), root)?.contains("has no recorded visual check") == true)
+        }
+    }
+
+    @Test func aFrameAuditIsTheLookAtThatFrame() async throws {
+        try await project { root in
+            let frame = try await media("frame", generated: true, root), url = try ProjectLocalFile.resolve(frame, dataRoot: root)
+            let digest = try FileDigest.sha256(of: url), path = "frames/s001-start.png"
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("frames"), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: root.appendingPathComponent(path))
+            func audit(_ status: AuditStatus) throws -> FrameAudit {
+                try FrameAudit(shotId: "s001", renderPath: path, renderSha256: digest, generated: "2026-12-25", auditor: "test",
+                    checks: ["identity": AuditCheck(status: status, observed: "One plain shape.")], overall: status)
+            }
+            #expect(try orderRefusal([frame], root)?.contains("has no recorded visual check") == true)
+            try saveFrameAudit(audit(.clean), dataRoot: root)
+            #expect(try orderRefusal([frame], root) == nil)
+            let blocking = try audit(.blocking)
+            try saveFrameAudit(blocking, dataRoot: root)
+            #expect(try orderRefusal([frame], root)?.contains("(media frame) has a blocking finding in its frame audit") == true)
+            try FrameAuditAcceptanceStoreV1.accept(audit: blocking, expectedSnapshot: FrameAuditAcceptanceStoreV1.snapshot(audit: blocking, dataRoot: root),
+                reason: "Kept on purpose.", dataRoot: root)
+            #expect(try orderRefusal([frame], root) == nil)
+        }
+    }
+
+    @Test func aRejectedLookDropsOutOfTheDesignDraftsReferences() async throws {
+        try await project { root in
+            #expect(try GeneratedImageGate.designReferences(dataRoot: root).isEmpty)
+            try YAMLArtifactStore(dataRoot: root).save(ProductionDesign(project: "fixture", generated: "2026-12-25", generator: "test",
+                visualMedium: .liveActionRealistic, refs: [.init(path: sheet), .init(path: reference)]), to: PipelineLayout.productionDesignFile)
+            #expect(try GeneratedImageGate.designReferences(dataRoot: root) == [sheet, reference])
+            let dusk = ImageVerdictV1.Subject(kind: .look, entityID: "Dusk", name: "Dusk")
+            try record(ImageVerdictFixture.verdict(sha256: hash(reference, root), subject: dusk, mismatch: "The light is wrong."), root)
+            #expect(try GeneratedImageGate.designReferences(dataRoot: root) == [sheet])
         }
     }
 
