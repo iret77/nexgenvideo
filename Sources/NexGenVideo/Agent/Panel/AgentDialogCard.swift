@@ -793,7 +793,7 @@ struct AgentDialogCard: View {
         // A model or image choice can go stale (models withdrawn, images moved offline); it keeps a way out.
         if dialog.generatedImageQuestion != nil || dialog.asksForImages { return true }
         return switch dialog.purpose {
-        case .chatClarification: false
+        case .chatClarification, .storyDecision: false
         case .modelChoice: true
         case .workflowIntake: dialog.fileIntake?.required != true
         case .generationIntent, .mediaOrganization, .captionRevision: true
