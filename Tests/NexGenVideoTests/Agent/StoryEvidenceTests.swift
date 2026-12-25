@@ -316,9 +316,9 @@ struct StoryEvidenceTests {
             "continuity": try Fixture.object(Fixture.emptyContinuity(shots))], in: context)
     }
 
-    private func makeExecutor(_ editor: EditorViewModel) -> ToolExecutor {
+    private func makeExecutor(_ editor: EditorViewModel, model: String = "fal-ai/nano-banana-2") -> ToolExecutor {
         let catalog = ModelCatalog()
-        let entries = FalModelRegistry.liveEntries(availableModelIds: ["fal-ai/nano-banana-2"]).filter { $0.kind == .image }
+        let entries = FalModelRegistry.liveEntries(availableModelIds: [model]).filter { $0.kind == .image }
         catalog.load(entries: entries)
         catalog.applyDiscovered(entries, for: .fal)
         editor.generationBatchCoordinator.modelCatalog = catalog
@@ -598,6 +598,105 @@ struct StoryEvidenceTests {
         let result = await GenerationController.submitPrepared(generation, editor: editor, quoteLoader: { _, _ in GenerationPackageFixture.money() })
         guard case .failure(let error) = result else { Issue.record("An outdated request was sent."); return }
         #expect("\(error)".contains("no longer asks for"))
+        #expect(editor.generationLog.spendEvents.isEmpty)
+    }
+
+    @Test func aRejectedImageIsSentOnlyToCorrectItForTheSameReference() async throws {
+        let context = try await approved()
+        defer { context.document.close() }
+        let model = "fal-ai/nano-banana-2/edit", finding = "does not match: The seal is broken."
+        let editor = context.editor, service = editor.agentService, executor = makeExecutor(editor, model: model), root = context.dataRoot
+        let story = try StoryContext.load(dataRoot: root), shots = story.draft.shots.map(\.shotID)
+        let home = try #require(editor.workingRoot), folder = home.appendingPathComponent("media")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        // The first front view of the letter was generated, looked at and rejected.
+        func addResult(_ id: String, minute: Double, bytes: Data) throws -> MediaAsset {
+            let url = folder.appendingPathComponent(id + ".png")
+            try bytes.write(to: url)
+            var made = GenerationInput(prompt: "A sealed letter.", model: model, duration: 0, aspectRatio: "16:9")
+            made.generationPackageID = "package-" + id
+            made.createdAt = Date(timeIntervalSince1970: minute * 60)
+            try StoryEvidenceStore.save(.init(expected: "The sealed letter from the front.", referenceShotID: shots[0], obligationID: "letter",
+                subject: "Sealed letter", name: "Sealed letter", kind: "prop", view: "front"), id: "package-" + id, dataRoot: root)
+            let asset = MediaAsset(id: id, url: url, type: .image, name: "Letter", generationInput: made)
+            editor.mediaAssets.append(asset)
+            return asset
+        }
+        let bytes = try OwnerFlowData.distinctImage(from: Fixture.imageBytes(index: 0)), sha256 = FileDigest.sha256(of: bytes)
+        let rejected = try addResult("letter-one", minute: 1, bytes: bytes)
+        try JSONArtifactStore(dataRoot: root).save(PipelineAssetProof(project: story.projectID, scope: "bible", entries: [
+            "bible/letter-one.png": PipelineAssetProofEntry(path: "bible/letter-one.png", sha256: sha256, providerPrompt: "A sealed letter.",
+                generationModel: model, sourceMediaId: rejected.id)]), to: PipelineLayout.assetProofFile(scope: "bible"))
+        let subject = ImageVerdictV1.Subject(kind: .prop, entityID: "letter", name: "Sealed letter", view: "front")
+        let serving = try #require(try ImageVerdictReview.load(dataRoot: root).obligations(for: subject).first)
+        var document = try ImageVerdictDocument.load(dataRoot: root)
+        try document.record(ImageVerdictFixture.verdict(media: rejected.id, sha256: sha256, subject: subject, serving: serving, mismatch: "The seal is broken."))
+        try document.save(dataRoot: root)
+
+        func compile(shotID: String, obligationID: String) async -> ToolResult {
+            await executor.execute(name: "compile_prompt", args: ["intent": "One envelope with an intact wax seal on a pale surface.",
+                "shotId": "none", "model": model, "referenceMediaRefs": [rejected.id], "referenceShotID": shotID, "obligationID": obligationID])
+        }
+        let foreign = await compile(shotID: shots[1], obligationID: "easel")
+        #expect(foreign.isError && ToolHarness.textOf(foreign).contains(finding), "\(ToolHarness.textOf(foreign))")
+        let compiled = await compile(shotID: shots[0], obligationID: "letter")
+        #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
+        let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
+        let prompt = try #require(value["compiledPrompt"] as? String), token = try #require(value["compileToken"] as? String)
+        func order(view: String, checked: Bool = true) -> [String: Any] {
+            var extra: [String: Any] = ["model": model, "aspectRatio": "16:9", "numImages": 1, "referenceMediaRefs": [rejected.id],
+                "prompt": prompt, "compileToken": token, "referenceShotID": shots[0]]
+            if checked {
+                extra["retake"] = ["media": rejected.id, "cause": "wording", "finding": "The seal is broken.", "change": "Intact seal"]
+            }
+            return request("letter", "prop", "Sealed letter", view: view, expected: "The sealed letter from the \(view).", extra: extra)
+        }
+
+        // Without the check, or for another view, the image is a reference like any other.
+        for refused in [order(view: "front", checked: false), order(view: "back")] {
+            for (tool, args) in [("generate_image", refused), ("prepare_generation_batch", batch([refused]))] {
+                let result = await executor.execute(name: tool, args: args)
+                #expect(result.isError && ToolHarness.textOf(result).contains(finding), "\(tool): \(ToolHarness.textOf(result))")
+                #expect(service.pendingSpendApproval == nil && editor.generationBatchCoordinator.pending == nil)
+            }
+        }
+        let edit = order(view: "front")
+        let single = await executor.execute(name: "generate_image", args: edit)
+        #expect(single.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(single))")
+        #expect(service.pendingSpendApproval != nil)
+        service.declineSpend()
+        let prepared = await executor.execute(name: "prepare_generation_batch", args: batch([edit]))
+        #expect(!prepared.isError, "\(ToolHarness.textOf(prepared))")
+        let pending = try #require(editor.generationBatchCoordinator.pending), item = try #require(pending.payload.items.first)
+        editor.generationBatchCoordinator.decline(editor: editor)
+
+        // Both ways repeat the check right before the request is sent.
+        _ = try await GenerationBatchStore.approve(pending, editor: editor)
+        let restored = try await GenerationController.restoreApprovedBatchItem(.init(batchID: pending.id, itemID: item.id), editor: editor)
+        guard case .ready(let records) = try executor.checkStoryRequests([edit], editor: editor, origin: .direct),
+              let record = records.first ?? nil else { Issue.record("The edit was asked about."); return }
+        let retake = try #require(item.package.payload.generationInput.retake)
+        let direct = try await GenerationController.prepare(.init(modality: .image, modelId: model, intent: "", aspectRatio: "16:9",
+            placement: .mediaLibrary(folderId: nil), origin: .agentTool,
+            target: .init(modelId: model, provider: .fal, endpoint: model, binding: nil), submission: .image { text in
+                var input = GenerationInput(prompt: text, model: model, duration: 0, aspectRatio: "16:9")
+                input.retake = retake
+                return ImageGenerationSubmission(genInput: input, references: [rejected], name: "Letter", numImages: 1, folderId: nil, buildParams: {
+                    .image(.init(prompt: text, aspectRatio: "16:9", resolution: nil, quality: nil, imageURLs: $0, numImages: 1))
+                })
+            }), editor: editor, storyRequest: record).get()
+        _ = try await GenerationController.prepareReviewPackage(direct, editor: editor, quoteLoader: { _, _ in GenerationPackageFixture.money() })
+        for generation in [restored, direct] { try await StoryImageRequestCheck.requireCurrent(generation, editor: editor) }
+
+        // A newer result of the same view takes the rejected image's place.
+        _ = try addResult("letter-two", minute: 2, bytes: Fixture.imageBytes(index: 1))
+        for generation in [restored, direct] {
+            do {
+                try await StoryImageRequestCheck.requireCurrent(generation, editor: editor)
+                Issue.record("An older rejected image was sent.")
+            } catch { #expect(error.localizedDescription.contains(finding)) }
+        }
         #expect(editor.generationLog.spendEvents.isEmpty)
     }
 }

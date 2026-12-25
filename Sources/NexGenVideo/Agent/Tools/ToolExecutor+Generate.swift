@@ -700,7 +700,8 @@ extension ToolExecutor {
     private func compileRequestInputs(
         _ args: [String: Any],
         editor: EditorViewModel,
-        staged: ProductionDesignReferenceSnapshot? = nil
+        staged: ProductionDesignReferenceSnapshot? = nil,
+        edit: GenerationEdit? = nil
     ) async throws -> CompileRequestInputsV1? {
         typealias Reference = CompileRequestInputsV1.Reference
         var sources: [(role: String, asset: MediaAsset, id: String, range: Range<Int>?)] = []
@@ -751,7 +752,7 @@ extension ToolExecutor {
             let sent = images
             // Refused before the prompt is compiled or priced; the same check runs again right before the request is sent.
             try await Task.detached(priority: .userInitiated) {
-                try GeneratedImageGate.requireOrder(sent, workflow: workflow, dataRoot: root)
+                try GeneratedImageGate.requireOrder(sent, edit: edit, workflow: workflow, dataRoot: root)
             }.value
         }
         if let staged, args.string("shotId") == "none" {
@@ -1978,12 +1979,14 @@ extension ToolExecutor {
         let requestedOutputFormat = args.string("outputFormat")
         let currentOutputFormat = requestedOutputFormat ?? model.defaultOutputFormat
         let outputCompression = args.int("outputCompression")
+        let edit = try await args["retake"] != nil && args.string("shotId") == "none" && sketch == nil
+            ? retakeRequest(args, type: .image, shotID: nil, story: storyRequest, editor: editor).edit : nil
         let (precompiled, raw) = try await Self.agentPrompt(
             args,
             prompt: prompt,
             modality: .image,
             modelId: model.id,
-            inputs: sketch == nil ? compileRequestInputs(args, editor: editor, staged: productionDesignSnapshot) : nil,
+            inputs: sketch == nil ? compileRequestInputs(args, editor: editor, staged: productionDesignSnapshot, edit: edit) : nil,
             editor: editor,
             modelCatalog: self.modelCatalog
         )
@@ -3046,8 +3049,11 @@ extension ToolExecutor {
         if let binding = productionDesign?.binding {
             _ = try Self.requiredBriefImageModel(binding, requestedModelID: modelId, catalog: modelCatalog.image)
         }
+        let obligation = args.string("referenceShotID").flatMap { shot in args.string("obligationID").map { shot + ":" + $0 } }
+        let history = modality == .image && shotId == "none" ? GenerationRunHistory(editor: editor) : nil
         let requestInputs = try await compileRequestInputs(args, editor: editor,
-            staged: try productionDesign.map { try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot) })
+            staged: try productionDesign.map { try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot) },
+            edit: history.map { .compiled(obligation: obligation, history: $0) })
         // #231: `shotId` is REQUIRED and has no default — "none" is the explicit free-intent choice. It
         // used to be optional, so forgetting it degraded the compile silently: no camera projection from
         // the spec, no drift lint, no error. The contract now forces the decision instead of asking the

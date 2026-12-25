@@ -258,6 +258,14 @@ struct GenerationRetakeTests {
         for name in ["Day street light", "Blue hour"] {
             #expect(try refusal(target(name), runs[0].input, nil, project.history(runs)) == nil, "\(name)")
         }
+        // Editing corrects the newest result of the same look and serves no other one.
+        func corrects(_ id: String, for name: String) throws -> Bool {
+            try GenerationEdit.requested(project.retake(id, .wording, change: "Wet street"), target: target(name), history: project.history(runs))
+                .corrects(mediaID: id, sha256: project.sha(id))
+        }
+        #expect(try corrects("third", for: "Night street light"))
+        #expect(try !corrects("second", for: "Night street light"))
+        #expect(try !corrects("third", for: "Day street light"))
         func asks(_ count: Int, checked: String) throws -> Bool {
             try GenerationRetake.needUserDecision([(target: target("Night street light"), plan: "none", retake: project.retake(checked, .chance))],
                 history: project.history(Array(runs.prefix(count))))
