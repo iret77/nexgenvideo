@@ -47,9 +47,10 @@ public struct ProductionStyleRecommendationV2: Codable, Sendable, Equatable {
     public let authority: String
 }
 
-/// Creative-authority recommendation (skill 3.6.0 director-recipes and genre-baselines): recipes, pairings and genre defaults are proposals marked ASSUMED, documented
-/// pairs are safe proposals, cross-pairings informed experiments, and clashes are tensions whose
-/// cost is named while the director decides.
+/// Creative-authority recommendation (skill 3.6.0 director-recipes and genre-baselines): recipes,
+/// pairings and genre defaults are proposals marked ASSUMED, documented pairs are safe proposals,
+/// cross-pairings informed experiments, and clashes are tensions whose cost is named while the
+/// director decides.
 public enum ProductionStyleAdvisorV2 {
     public static let authority = "Creative choices belong to the director. Recipes, DoP pairings and genre defaults are proposals marked ASSUMED until the director confirms, adapts or replaces them; technical limits (route capacity, canon) still block."
 
