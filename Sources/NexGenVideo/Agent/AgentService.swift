@@ -2974,7 +2974,7 @@ final class AgentService {
 
     func nativeGateDecision(phase: String, action: GateApproval.Action = .approve) -> GateApproval? {
         guard let editor, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
-        let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: root, declaredPack: editor.declaredPluginName)
+        let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: root)
         let path = url.flatMap { $0.path.hasPrefix(root.path + "/") ? String($0.path.dropFirst(root.path.count + 1)) : nil }
         let fingerprint = path.flatMap { path -> GateArtifactFingerprint? in
             guard let url, let hash = try? FileDigest.sha256(of: url) else { return nil }
@@ -2989,7 +2989,7 @@ final class AgentService {
     }
 
     func decisionBase(phase: String, dataRoot: URL) -> String {
-        guard let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: dataRoot, declaredPack: editor?.declaredPluginName) else { return "" }
+        guard let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: dataRoot) else { return "" }
         return (try? FileDigest.sha256(of: url)) ?? ""
     }
 
@@ -4249,8 +4249,7 @@ final class AgentService {
             let resolver = editor.mediaResolver.snapshot()
             let videoModel = editor.projectModelPreferences.shotVideoModelID
             let prepared: PipelineProductionRuntimeContext.Prepared?
-            if editor.declaredProductionContract != nil
-                || editor.declaredPluginBinding?.projectSchema == HostWorkflowKey.musicvideoV2Schema {
+            if editor.usesProductionPlanningV2 {
                 let sessionID = currentSessionId
                 let context: PipelineProductionAssemblyWriter.Context
                 do { context = try PipelineProductionAssemblyWriter.Context(editor: editor) }

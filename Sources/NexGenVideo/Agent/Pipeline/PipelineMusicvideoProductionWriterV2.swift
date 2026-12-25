@@ -38,8 +38,8 @@ enum PipelineMusicvideoProductionWriterV2 {
         }
         try access.revalidate()
         let registry = PackCatalog.registry(activePack: access.workflow.packID)
-        guard let gate = try PhaseContractRuntime.gateRequirement(workflow: access.workflow, phase: "analysis", registry: registry),
-              let artifacts = registry.phaseArtifactProviders["analysis"],
+        let gate = try PhaseContractRuntime.gateRequirement(workflow: access.workflow, phase: "analysis", registry: registry)
+        guard let artifacts = registry.phaseArtifactProviders["analysis"],
               let lineage = try PhaseContractRuntime.lineageProvider(workflow: access.workflow, phase: "analysis", registry: registry) else {
             throw GateBlocked("The verified Music Video analysis contract is unavailable. Reopen the project.")
         }

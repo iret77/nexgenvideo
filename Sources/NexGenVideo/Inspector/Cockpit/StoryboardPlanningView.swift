@@ -65,16 +65,12 @@ struct StoryboardPlanningView: View {
     private var canAttachSketch: Bool { canChange(during: "storyboard") }
 
     /// The sketch pass after References keeps the approved Storyboard; only the image of a moment changes.
-    private var inSketchPass: Bool { hasSketchPass && canChange(during: "shotlist") }
+    private var inSketchPass: Bool { canChange(during: "shotlist") }
 
     private var canChooseSketch: Bool { canAttachSketch || inSketchPass }
 
-    private var hasSketchPass: Bool {
-        editor.declaredPluginBinding?.version != HostWorkflowKey.supersededMusicvideoV2Version
-    }
-
     private var sketchesDue: Bool {
-        !hasSketchPass || editor.projectState?.phases.first(where: { $0.phase == "bible" })?.approved == true
+        editor.projectState?.phases.first(where: { $0.phase == "bible" })?.approved == true
     }
 
     private func canChange(during phase: String) -> Bool {
@@ -491,8 +487,7 @@ struct StoryboardPlanningView: View {
                         .reviewAcceptanceProbe("animatic.image", text: "\(moment.id):\(asset.image.sha256)")
                 } else {
                     CockpitStateView.empty(icon: "rectangle.slash", title: playback.tick >= playback.endTick ? "End of Animatic" : "No sketch at this time",
-                        message: playback.tick >= playback.endTick ? "Play to start again." : !hasSketchPass
-                            ? "This interval has no image. Add its sketch before Storyboard approval."
+                        message: playback.tick >= playback.endTick ? "Play to start again."
                             : sketchesDue ? "This interval has no image. Add its sketch before Shot List approval."
                             : "Sketches follow in Shot List, after References are approved.")
                 }
@@ -693,6 +688,6 @@ struct StoryboardPlanningView: View {
         editor.storyboardPlanningSelection = .init(home: home, fingerprint: snapshot.fingerprint, shot: shot, number: number,
             steps: snapshot.storyboard.steps.filter { shot.stepIDs.contains($0.id) }, timebase: snapshot.timing.timebase,
             sketchProblems: snapshot.sketchProblems, sketchesDue: sketchesDue, momentID: momentID,
-            unavailableMoments: unavailable, sketchFollowsInStoryboard: !hasSketchPass)
+            unavailableMoments: unavailable)
     }
 }

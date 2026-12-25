@@ -109,22 +109,20 @@ enum ProjectPackGate {
                     + "Reopen the project."
             )
         }
-        let contract: ResolvedPhaseContract?
+        let contract: ResolvedPhaseContract
         if let root = DataRootResolver.dataRoot(of: projectURL),
            let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
                 expectedPack: declaredBinding, expectedProductionContract: declaredProductionContract) {
             contract = try PhaseContractRuntime.contract(workflow: workflow)
-        } else if declaredBinding.id == "musicvideo", HostWorkflowKey.isMusicvideoV2(version: declaredBinding.version) {
+        } else {
             guard let loaded = PhaseContractStore.contract(packID: declaredBinding.id) else {
                 throw GateBlocked("The selected production workflow has not loaded. Reopen the project.")
             }
             _ = try HostWorkflowKey.resolve(binding: declaredBinding, contract: loaded)
             contract = loaded
-        } else {
-            contract = try PhaseContractRuntime.contract(activePack: declaredBinding.id)
         }
-        guard contract?.packID == declaredBinding.id,
-              contract?.packVersion == declaredBinding.version else {
+        guard contract.packID == declaredBinding.id,
+              contract.packVersion == declaredBinding.version else {
             throw GateBlocked(
                 "Can't change pipeline state: the exact \"\(declaredBinding.id)\" "
                     + "\(declaredBinding.version) workflow contract isn't active. Reopen the project."

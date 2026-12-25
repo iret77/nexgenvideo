@@ -132,8 +132,8 @@ extension PhaseContractRuntime {
               try PipelineLineageStore.loadIfPresent(dataRoot: dataRoot) == nil else {
             throw GateBlocked("Existing production history requires an explicit Recovery-copy upgrade.")
         }
-        let legacyCanonical = [PipelineLayout.briefFile, PipelineLayout.productionDesignFile,
-            PipelineLayout.treatmentCurrentFile, PipelineLayout.storyboardCurrentFile, PipelineLayout.bibleFile]
+        let canonical = [PipelineLayout.briefFile, PipelineLayout.productionDesignFile,
+            PipelineLayout.treatmentCurrentFile, StoryboardV2.currentPath, PipelineLayout.bibleFile]
         let existingShotVersions = try FileManager.default.contentsOfDirectory(atPath: dataRoot.appendingPathComponent("shotlist").path)
         let hasShotArtifacts = try existingShotVersions.contains { name in
             guard name == ".gitkeep" else { return true }
@@ -141,7 +141,7 @@ extension PhaseContractRuntime {
             guard placeholder == dataRoot.standardizedFileURL.appendingPathComponent("shotlist/.gitkeep").standardizedFileURL else { return true }
             return try !Data(contentsOf: placeholder).isEmpty
         }
-        guard legacyCanonical.allSatisfy({ !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path) }),
+        guard canonical.allSatisfy({ !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path) }),
               !hasShotArtifacts else {
             throw GateBlocked("Existing creative artifacts require an explicit Recovery-copy upgrade.")
         }

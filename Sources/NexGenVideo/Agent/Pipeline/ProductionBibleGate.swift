@@ -17,8 +17,7 @@ enum ProductionBibleGate {
         let open = order[current...bible].map(PhaseDisplay.label).joined(separator: ", ")
         let anchors = missingAnchors(dataRoot: dataRoot)
         throw ToolError("\(tool.rawValue) is locked until the Bible is approved. Phases still to approve: \(open)."
-            + (anchors.isEmpty ? "" : " Missing in the Bible: " + anchors.joined(separator: "; ") + ".")
-            + (superseded ? " This project's Music Video version has no sketch pass after the Bible; update the project to create sketches." : ""))
+            + (anchors.isEmpty ? "" : " Missing in the Bible: " + anchors.joined(separator: "; ") + "."))
     }
 
     private static func missingAnchors(dataRoot: URL) -> [String] {

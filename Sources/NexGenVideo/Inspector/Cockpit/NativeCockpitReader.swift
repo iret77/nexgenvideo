@@ -145,7 +145,7 @@ enum NativeCockpitReader {
 
     /// `read.py` "state": `mcp_server.project_state()` → `ProjectState.model_dump()` (snake_case, no
     /// aliasing). Phase order comes from the project's workflow.
-    static func stateJSON(dataRoot: URL, activePack: String? = nil, workflow: HostWorkflowKey? = nil) throws -> Data {
+    static func stateJSON(dataRoot: URL, workflow: HostWorkflowKey? = nil) throws -> Data {
         let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: phaseOrder(workflow: workflow))
         let spend = try projectSpendSnapshot(dataRoot: dataRoot)
         // One path memo per read pass keeps the lineage walk linear; files are still hashed per snapshot.
@@ -154,7 +154,6 @@ enum NativeCockpitReader {
                 phaseApprovalEvidence(
                     snapshot,
                     dataRoot: dataRoot,
-                    activePack: activePack,
                     workflow: workflow
                 )
             }
@@ -203,15 +202,14 @@ enum NativeCockpitReader {
     static func phaseApprovalEvidence(
         _ snapshot: ProjectStateBuilder.ProjectState,
         dataRoot: URL,
-        activePack: String?,
-        workflow: HostWorkflowKey? = nil
+        workflow: HostWorkflowKey?
     ) -> [String: PhaseApprovalEvidence] {
-        let registry = PackCatalog.registry(activePack: activePack)
+        let registry = PackCatalog.registry(activePack: workflow?.packID)
         let wiringBlocker: String? = {
             do {
                 try GateGuard.requireWiredPack(
-                    declared: activePack,
-                    resolved: activePack,
+                    declared: workflow?.packID,
+                    resolved: workflow?.packID,
                     registry: registry
                 )
                 return nil

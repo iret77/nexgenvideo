@@ -127,17 +127,14 @@ enum MusicvideoNativeAcceptance {
 
     static func approve(_ phase: String, editor: EditorViewModel, evidenceURL: URL,
                         awaitHandoff: Bool = true) async throws -> GateEvidence {
-        let legacyOrder = ["project_init", "analysis", "brief", "production_design", "treatment", "storyboard",
-            "bible", "shotlist", "sanity", "frames", "render"]
         guard let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home),
               let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
                 expectedPack: editor.declaredPluginBinding, expectedProductionContract: editor.declaredProductionContract),
               workflow.packID == "musicvideo" else {
             throw FullflowAcceptanceFixture.Failure("Native approval requires its exact Music Video workflow.")
         }
-        let order = workflow.isProductionV2
-            ? ["project_init", "analysis", "brief", "production_design", "treatment", "script", "storyboard",
-                "shot_planning", "bible", "shotlist", "sanity", "frames", "render_review", "render"] : legacyOrder
+        let order = ["project_init", "analysis", "brief", "production_design", "treatment", "script", "storyboard",
+            "shot_planning", "bible", "shotlist", "sanity", "frames", "render_review", "render"]
         guard editor.projectState?.phases.map(\.phase) == order else {
             throw FullflowAcceptanceFixture.Failure("The actual workflow differs from the independent native phase contract.")
         }

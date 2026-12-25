@@ -14,8 +14,6 @@ struct StoryboardPlanningSelection: Equatable {
     var momentID: String?
     /// Moments with an assigned sketch whose image could not be read.
     var unavailableMoments: Set<String> = []
-    /// Projects without the sketch pass attach sketches before Storyboard approval.
-    var sketchFollowsInStoryboard = false
 }
 
 /// What the inspector says about a moment's sketch. Not made yet is a neutral state; only a real failure is red.
@@ -40,9 +38,8 @@ struct StoryboardSketchStatus: Equatable {
             return .init(symbol: StoryboardBoardPresentation.placeholderSymbol,
                          text: String(localized: "Sketch follows after References"), isProblem: false)
         }
-        return .init(symbol: StoryboardBoardPresentation.placeholderSymbol, text: selection.sketchFollowsInStoryboard
-            ? String(localized: "No sketch yet. Add it before Storyboard approval.")
-            : String(localized: "No sketch yet. Add it before Shot List approval."), isProblem: false)
+        return .init(symbol: StoryboardBoardPresentation.placeholderSymbol,
+                     text: String(localized: "No sketch yet. Add it before Shot List approval."), isProblem: false)
     }
 }
 

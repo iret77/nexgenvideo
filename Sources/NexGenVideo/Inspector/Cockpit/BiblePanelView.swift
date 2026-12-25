@@ -378,22 +378,13 @@ struct BibleEntityCard: View {
                 labeledBlock(label: "ATTRIBUTES") {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                         ForEach(entity.attributes) { attr in
-                            if entity is BibleLocation, attr.key == StoryboardLocationMapping.attribute {
-                                storyboardSettings(attr.value)
-                            } else {
-                                attributeRow(key: attr.key, value: attr.value)
-                            }
+                            attributeRow(key: attr.key, value: attr.value)
                         }
                     }
                 }
             }
 
             if presentation == .board {
-                if let location = entity as? BibleLocation,
-                   let settings = location.attributes.first(where: { $0.key == StoryboardLocationMapping.attribute }) {
-                    storyboardSettings(settings.value)
-                        .reviewAcceptanceProbe("bible.location-mapping." + location.id, text: settings.value)
-                }
                 if entity.sheets.isEmpty {
                     Text("No reference sheets")
                         .interfaceFont(size: AppTheme.Typography.ui)
@@ -453,19 +444,6 @@ struct BibleEntityCard: View {
                 }
             }
         }
-    }
-
-    private func storyboardSettings(_ value: String) -> some View {
-        let label = String(localized: "Storyboard settings")
-        return labeledBlock(label: label) {
-            Text(verbatim: value)
-                .interfaceFont(size: AppTheme.Typography.metadata, design: .monospaced)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(label)
-        }
-        .textSelection(.enabled)
-        .accessibilityElement(children: .contain)
     }
 
     private func attributeRow(key: String, value: String) -> some View {

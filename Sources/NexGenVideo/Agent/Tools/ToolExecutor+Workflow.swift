@@ -124,8 +124,7 @@ extension ToolExecutor {
 
     func getProjectState(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin = .direct) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        let data = try NativeCockpitReader.stateJSON(dataRoot: root, activePack: activePluginFor(dataRoot: root),
-            workflow: resolvedWorkflow(dataRoot: root, editor: editor))
+        let data = try NativeCockpitReader.stateJSON(dataRoot: root, workflow: resolvedWorkflow(dataRoot: root, editor: editor))
         guard var state = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ToolError("Project state could not be read.")
         }
@@ -909,7 +908,7 @@ extension ToolExecutor {
             declaredProductionContract: declaredProductionContract,
             editor: editor
         )
-        let fingerprint = try await gateArtifactFingerprint(phase: phase, root: root, declaredPack: declaredPack)
+        let fingerprint = try await gateArtifactFingerprint(phase: phase, root: root)
         let request = try editor.agentService.requestGateApproval(
             GateApproval(
                 phase: phase,
@@ -988,7 +987,7 @@ extension ToolExecutor {
                 declaredProductionContract: declaredProductionContract,
                 editor: editor
             )
-            let fingerprint = try await gateArtifactFingerprint(phase: phase, root: root, declaredPack: declaredPack)
+            let fingerprint = try await gateArtifactFingerprint(phase: phase, root: root)
             let request = try editor.agentService.requestGateApproval(
                 GateApproval(
                     phase: phase,
@@ -1056,10 +1055,9 @@ extension ToolExecutor {
 
     private func gateArtifactFingerprint(
         phase: String,
-        root: URL,
-        declaredPack: String?
+        root: URL
     ) async throws -> GateArtifactFingerprint {
-        guard let snapshot = await hostArtifactSnapshot(phase: phase, dataRoot: root, declaredPack: declaredPack), snapshot.exists else {
+        guard let snapshot = await hostArtifactSnapshot(phase: phase, dataRoot: root), snapshot.exists else {
             throw ToolError("The current production artifact cannot be bound to this approval. Repair it before requesting approval.")
         }
         guard let bytes = snapshot.bytes else { throw ToolError("The artifact cannot be bound to this review. Repair it before requesting approval.") }

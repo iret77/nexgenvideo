@@ -20,7 +20,7 @@ enum ProductionExportBinding {
             }
             guard let root = DataRootResolver.dataRoot(of: home) else {
                 guard trusted?.productionContract == nil,
-                      trusted?.binding?.projectSchema != HostWorkflowKey.musicvideoV2Schema else {
+                      trusted?.binding == nil else {
                     throw ToolError("The production project cannot be read. Restore its project data before exporting.")
                 }
                 return nil

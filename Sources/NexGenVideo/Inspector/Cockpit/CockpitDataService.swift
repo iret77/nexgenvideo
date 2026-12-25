@@ -196,7 +196,7 @@ enum CockpitDataService {
                     return .failure(.notInitialized)
                 }
                 switch kind {
-                case "state": return .success(try NativeCockpitReader.stateJSON(dataRoot: root, activePack: activePack, workflow: workflow))
+                case "state": return .success(try NativeCockpitReader.stateJSON(dataRoot: root, workflow: workflow))
                 case "brief": return .success(try NativeCockpitReader.briefJSON(dataRoot: root))
                 case "treatment": return .success(try NativeCockpitReader.treatmentJSON(dataRoot: root))
                 case "bible": return .success(try NativeCockpitReader.bibleJSON(dataRoot: root))

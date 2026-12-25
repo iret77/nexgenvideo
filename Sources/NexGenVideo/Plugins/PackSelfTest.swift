@@ -58,15 +58,13 @@ enum PackSelfTest {
         guard record.id == "musicvideo" else { return nil }
         return requiredResourceFailure(
             record,
-            contract: PhaseContractStore.contract(packID: record.id),
-            registry: PackCatalog.registry(activePack: record.id)
+            contract: PhaseContractStore.contract(packID: record.id)
         )
     }
 
     static func requiredResourceFailure(
         _ record: InstalledPluginRecord,
-        contract: ResolvedPhaseContract?,
-        registry: EngineRegistry
+        contract: ResolvedPhaseContract?
     ) -> String? {
         guard record.id == "musicvideo" else { return nil }
         guard let manifest = HardStepManifest.load(bundleURL: record.bundleURL) else {
@@ -104,7 +102,7 @@ enum PackSelfTest {
             return "resolved pipeline contract differs from the loaded pack or its intake resources"
         }
         do {
-            try PhaseContractRuntime.validateLockedMusicvideoIfNeeded(contract, registry: registry)
+            try ProductionWorkflowV2.validate(contract)
         } catch {
             return error.localizedDescription
         }

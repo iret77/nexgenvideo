@@ -939,9 +939,7 @@ final class EditorViewModel {
                             expectedPack: declaration.binding, expectedProductionContract: productionContract) else {
                             throw GateBlocked("The new production workflow could not be read.")
                         }
-                        if workflow.isProductionV2 {
-                            try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: staging, workflow: workflow)
-                        }
+                        try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: staging, workflow: workflow)
                         return true
                     }
                     do { try fence.requireUnchanged(); return (transaction, fence) }
