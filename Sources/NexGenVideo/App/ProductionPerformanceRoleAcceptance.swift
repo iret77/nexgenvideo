@@ -318,21 +318,27 @@ enum ProductionPerformanceRoleAcceptance {
         let identity = voice.identifier, language = voice.language, name = voice.name, availableIDs = available.map(\.identifier)
         return try await Task.detached {
             let pcm = try AVFoundationAudioDecoder().decode(raw), rate = pcm.sampleRate
+            // The speech is measured at the analysis rate; the song is a normal 48 kHz file, as a user's song is.
+            let songRate = 48_000.0
             guard rate == analysisSampleRate, pcm.samples.count > Int(rate), pcm.samples.count < Int(rate * 6),
                   pcm.samples.contains(where: { abs($0) > 0.01 }),
                   let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
-                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate * 8)),
+                  let songFormat = AVAudioFormat(standardFormatWithSampleRate: songRate, channels: 1),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: songFormat, frameCapacity: AVAudioFrameCount(songRate * 8)),
                   let channel = buffer.floatChannelData?[0] else { throw failed("The actual installed voice did not produce bounded non-silent PCM.") }
             buffer.frameLength = buffer.frameCapacity
-            let offset = Int(rate / 2)
+            let offset = Int(songRate / 2)
             for i in 0..<Int(buffer.frameLength) {
-                let t = Double(i) / rate, beat = t.truncatingRemainder(dividingBy: 0.5)
+                let t = Double(i) / songRate, beat = t.truncatingRemainder(dividingBy: 0.5)
                 let carrier = Float(0.01 * sin(2 * .pi * 173 * t) + (beat < 0.04 ? 0.5 * exp(-40 * beat) * sin(2 * .pi * 1000 * beat) : 0))
-                let sample = i >= offset && i - offset < pcm.samples.count ? pcm.samples[i - offset] * 0.6 : 0
+                // Each song sample holds the speech sample that covers its instant (integer sample-and-hold).
+                let index = i >= offset ? (i - offset) * Int(rate) / Int(songRate) : -1
+                let sample = index >= 0 && index < pcm.samples.count ? pcm.samples[index] * 0.6 : 0
                 channel[i] = max(-1, min(1, carrier + sample))
             }
             let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate,
                 AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+            let songSettings = settings.merging([AVSampleRateKey: songRate]) { _, new in new }
             let normalized = output.appendingPathComponent("role-speech-analysis.wav")
             guard let speech = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(pcm.samples.count)),
                   let samples = speech.floatChannelData?[0] else { throw failed("The normalized speech buffer could not be allocated.") }
@@ -340,12 +346,12 @@ enum ProductionPerformanceRoleAcceptance {
             for i in pcm.samples.indices { samples[i] = pcm.samples[i] }
             do { let file = try AVAudioFile(forWriting: normalized, settings: settings); try file.write(from: speech) }
             let target = output.appendingPathComponent("role-source.wav")
-            do { let file = try AVAudioFile(forWriting: target, settings: settings); try file.write(from: buffer) }
+            do { let file = try AVAudioFile(forWriting: target, settings: songSettings); try file.write(from: buffer) }
             let metadata = PerformanceVoiceEvidence(identifier: identity, name: name, language: language, availableVoiceIDs: availableIDs,
                 utterance: "This voice owns this spoken phrase.", speechSHA256: try FileDigest.sha256(of: raw),
-                sourceSHA256: try FileDigest.sha256(of: target), normalizedSpeechSHA256: try FileDigest.sha256(of: normalized), sampleRate: Int(rate), speechFrames: pcm.samples.count,
-                sourceFrames: Int(buffer.frameLength), startSeconds: Double(offset) / rate,
-                endSeconds: Double(offset + pcm.samples.count) / rate, voiceDownloadRequested: false)
+                sourceSHA256: try FileDigest.sha256(of: target), normalizedSpeechSHA256: try FileDigest.sha256(of: normalized), sampleRate: Int(songRate), speechFrames: pcm.samples.count,
+                sourceFrames: Int(buffer.frameLength), startSeconds: Double(offset) / songRate,
+                endSeconds: Double(offset) / songRate + Double(pcm.samples.count) / rate, voiceDownloadRequested: false)
             try JSONEncoder().encode(metadata).write(to: output.appendingPathComponent("performance-role-voice.json"))
             return metadata
         }.value

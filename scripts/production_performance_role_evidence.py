@@ -4,10 +4,12 @@ import math
 from pathlib import Path
 import struct
 
+SONG_RATE = 48000
+
 from production_bible_entity_evidence import parsed_yaml, require, validate as validate_bible
 
 
-def wav16(data):
+def wav16(data, expected=22050):
     require(data[:4] == b"RIFF" and data[8:12] == b"WAVE" and len(data) >= 12, "actual PCM WAV")
     position, fmt, samples = 12, None, None
     while position + 8 <= len(data):
@@ -26,7 +28,7 @@ def wav16(data):
     code, channels, rate, byte_rate, align, bits = struct.unpack_from("<HHIIHH", fmt)
     if code == 0xFFFE and len(fmt) >= 40:
         code = struct.unpack_from("<H", fmt, 24)[0]
-    require((code, channels, rate, byte_rate, align, bits) == (1, 1, 22050, 44100, 2, 16), "native analysis PCM clock")
+    require((code, channels, rate, byte_rate, align, bits) == (1, 1, expected, expected * 2, 2, 16), "expected PCM clock")
     return [x[0] / 32768 for x in struct.iter_unpack("<h", samples)], samples
 
 
@@ -57,18 +59,20 @@ def validate(directory):
         require(hashlib.sha256(read(name)).hexdigest() == sha, "actual role source/artifact bytes: " + name)
     require(read("performance-role-extension-reopened.json") == read("performance-role-extension.json"), "actual role Save/Reopen bytes")
     speech, _ = wav16(read("role-speech-analysis.wav"))
-    source, source_pcm = wav16(read("role-source.wav"))
-    _, phrase_pcm = wav16(read("performance-role-phrase.wav"))
-    require(source_pcm == phrase_pcm and len(source) == voice["sourceFrames"] == 22050 * 8
+    # The speech is measured at the analysis rate; the song is a normal 48 kHz file.
+    source, source_pcm = wav16(read("role-source.wav"), SONG_RATE)
+    _, phrase_pcm = wav16(read("performance-role-phrase.wav"), SONG_RATE)
+    require(source_pcm == phrase_pcm and len(source) == voice["sourceFrames"] == SONG_RATE * 8
             and len(speech) == voice["speechFrames"] and 22050 < len(speech) < 22050 * 6
-            and type(voice["sampleRate"]) is int and voice["sampleRate"] == 22050 and max(map(abs, speech)) > .01, "real whole-phrase PCM export")
-    start = 11025
-    require(voice["startSeconds"] == .5 and voice["endSeconds"] == (start + len(speech)) / 22050, "actual speech sample interval")
+            and type(voice["sampleRate"]) is int and voice["sampleRate"] == SONG_RATE and max(map(abs, speech)) > .01, "real whole-phrase PCM export")
+    start = SONG_RATE // 2
+    require(voice["startSeconds"] == .5 and voice["endSeconds"] == .5 + len(speech) / 22050, "actual speech sample interval")
     for i, value in enumerate(source):
-        t = i / 22050
+        t = i / SONG_RATE
         beat = t % .5
         carrier = .01 * math.sin(2 * math.pi * 173 * t) + (.5 * math.exp(-40 * beat) * math.sin(2 * math.pi * 1000 * beat) if beat < .04 else 0)
-        spoken = speech[i - start] * .6 if start <= i < start + len(speech) else 0
+        index = (i - start) * 22050 // SONG_RATE if i >= start else -1
+        spoken = speech[index] * .6 if 0 <= index < len(speech) else 0
         require(abs(value - max(-1, min(1, carrier + spoken))) <= 4 / 32768, "actual speech/rhythm source sample")
     extension = load("performance-role-extension.json")
     projection = parsed_yaml(read("performance-role-projection.yaml"))
@@ -88,14 +92,14 @@ def validate(directory):
             and segment["shot_ids"] == evidence["shotIDs"] and segment["performer_ids"] == ["owner_performer"]
             and segment["audible_voice_ids"] == [voice["identifier"]] and len(segment["mouth_ownership"]) == 1
             and segment["source_start_sample"] == 0 and segment["source_end_sample"] == len(source)
-            and segment["sample_rate"] == 22050, "actual declared performer/voice binding")
+            and segment["sample_rate"] == SONG_RATE, "actual declared performer/voice binding")
     owner = segment["mouth_ownership"][0]
     require(owner == dict(performer_id="owner_performer", voice_id=voice["identifier"], timeline_start_seconds=.5,
                           timeline_end_seconds=voice["endSeconds"]), "actual mouth owner interval")
     require(extension["track"]["sha256"] == voice["sourceSHA256"] == receipt["source"]["sha256"]
             and receipt["schema"] == "native-music-performance-audio/v2" and receipt["projectID"] == evidence["projectID"]
             and receipt["startSample"] == 0 and receipt["endSample"] == receipt["sourceFrameCount"] == len(source)
-            and receipt["exportedSampleCount"] == len(source) and receipt["sampleRate"] == 22050 and receipt["channels"] == 1
+            and receipt["exportedSampleCount"] == len(source) and receipt["sampleRate"] == SONG_RATE and receipt["channels"] == 1
             and receipt["output"]["sha256"] == materialized["segment_sha256"] == evidence["phraseSHA256"]
             and receipt["byteCount"] == len(read("performance-role-phrase.wav"))
             and extension["performanceReceipts"][0]["sha256"] == evidence["audioReceiptSHA256"], "actual host sample receipt")

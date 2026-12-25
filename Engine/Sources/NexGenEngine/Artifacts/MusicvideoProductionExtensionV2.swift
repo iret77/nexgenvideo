@@ -163,7 +163,8 @@ public enum MusicvideoProductionExtensionStoreV2 {
             let end = try bound.map { try $0.endTicks() }.max() ?? -1
             let sourceStart = Double(input.sourceStartSample) / Double(input.sampleRate)
             let sourceEnd = Double(input.sourceEndSample) / Double(input.sampleRate)
-            try PlanningValidation.require(input.sampleRate == analysis.sample_rate
+            // The segment is in the song file's own rate; validateReceipt binds it to the host's export receipt.
+            try PlanningValidation.require((8_000...192_000).contains(input.sampleRate)
                 && abs(sourceStart - input.timelineStartSeconds) <= 0.5 / Double(input.sampleRate)
                 && abs(timing.timebase.seconds(for: first) - input.timelineStartSeconds) <= 0.5 / Double(input.sampleRate)
                 && timing.timebase.seconds(for: end) <= sourceEnd + 0.5 / Double(input.sampleRate), "musicvideo.performanceRange")

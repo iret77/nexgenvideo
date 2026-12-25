@@ -17,10 +17,10 @@ from production_performance_role_evidence import validate, wav16
 from test_production_bible_entity_evidence import fixture as bible_fixture, put
 
 
-def wave_bytes(values):
+def wave_bytes(values, rate=22050):
     output = io.BytesIO()
     with wave.open(output, "wb") as writer:
-        writer.setnchannels(1); writer.setsampwidth(2); writer.setframerate(22050)
+        writer.setnchannels(1); writer.setsampwidth(2); writer.setframerate(rate)
         writer.writeframes(b"".join(struct.pack("<h", max(-32768, min(32767, round(value * 32768)))) for value in values))
     return output.getvalue()
 
@@ -31,28 +31,30 @@ def fixture(root):
     speech = [.15 * math.sin(i / 17) for i in range(44100)]
     speech_bytes = wave_bytes(speech)
     source = []
-    for i in range(22050 * 8):
-        t, beat = i / 22050, (i / 22050) % .5
+    # The song is a normal 48 kHz file; each sample holds the 22,050 Hz speech sample covering its instant.
+    for i in range(48000 * 8):
+        t, beat = i / 48000, (i / 48000) % .5
         carrier = .01 * math.sin(2 * math.pi * 173 * t) + (.5 * math.exp(-40 * beat) * math.sin(2 * math.pi * 1000 * beat) if beat < .04 else 0)
-        source.append(carrier + (.6 * speech[i - 11025] if 11025 <= i < 11025 + len(speech) else 0))
-    source_bytes = wave_bytes(source)
+        index = (i - 24000) * 22050 // 48000 if i >= 24000 else -1
+        source.append(carrier + (.6 * speech[index] if 0 <= index < len(speech) else 0))
+    source_bytes = wave_bytes(source, 48000)
     for name, data in (("role-speech.wav", speech_bytes), ("role-speech-analysis.wav", speech_bytes),
                        ("role-source.wav", source_bytes), ("performance-role-phrase.wav", source_bytes)):
         (root / name).write_bytes(data)
     digest = lambda value: hashlib.sha256(value).hexdigest()
     voice = dict(identifier="installed.voice", name="Installed fixture voice", language="en-US", availableVoiceIDs=["installed.voice"],
                  utterance="This voice owns this spoken phrase.", speechSHA256=digest(speech_bytes), normalizedSpeechSHA256=digest(speech_bytes),
-                 sourceSHA256=digest(source_bytes), sampleRate=22050, speechFrames=len(speech), sourceFrames=len(source),
+                 sourceSHA256=digest(source_bytes), sampleRate=48000, speechFrames=len(speech), sourceFrames=len(source),
                  startSeconds=.5, endSeconds=2.5, voiceDownloadRequested=False)
     put(root, "performance-role-voice.json", voice)
     segment = dict(id="native-spoken-owner", purpose="dialogue_diegetic", shot_ids=["shot1", "shot2"], performer_ids=["owner_performer"],
-                   audible_voice_ids=["installed.voice"], source_start_sample=0, source_end_sample=len(source), sample_rate=22050,
+                   audible_voice_ids=["installed.voice"], source_start_sample=0, source_end_sample=len(source), sample_rate=48000,
                    mouth_ownership=[dict(performer_id="owner_performer", voice_id="installed.voice", timeline_start_seconds=.5, timeline_end_seconds=2.5)])
     coverage = [dict(id="native-spoken-coverage", kind="staged_vocal", required_role_ids=["spoken-owner"], approved_exception_role_ids=[],
                     section_ids=["section-0"], evidence=[dict(role_id="spoken-owner", shot_ids=["shot1", "shot2"], performer_ids=["owner_performer"],
                                    reference_demand_ids=[], minimum_continuous_seconds=1)])]
     receipt = dict(schema="native-music-performance-audio/v2", projectID="project", revision=1, segmentID="native-spoken-owner", recordedAt="2026-10-19T12:00:00Z", source=dict(sha256=voice["sourceSHA256"]),
-                   startSample=0, endSample=len(source), sourceFrameCount=len(source), exportedSampleCount=len(source), sampleRate=22050,
+                   startSample=0, endSample=len(source), sourceFrameCount=len(source), exportedSampleCount=len(source), sampleRate=48000,
                    channels=1, output=dict(sha256=digest(source_bytes)), byteCount=len(source_bytes))
     put(root, "performance-role-audio-receipt.json", receipt)
     receipt_sha = digest((root / "performance-role-audio-receipt.json").read_bytes())
