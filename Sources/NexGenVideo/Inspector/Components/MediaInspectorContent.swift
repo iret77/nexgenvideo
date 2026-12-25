@@ -18,7 +18,7 @@ struct MediaInspectorContent: View {
     private struct LossIdentity: Equatable {
         let isProblem: Bool
         let home: URL?
-        let isFilled: Bool
+        let others: Set<ShotResult>
         let revision: Int
     }
 
@@ -59,7 +59,7 @@ struct MediaInspectorContent: View {
         let state = self.state
         let picture = PictureIdentity(url: asset.url, status: asset.generationStatus, offline: editor.isMediaOffline(asset.id))
         let lossIdentity = LossIdentity(isProblem: state.isProblem, home: editor.workingRoot,
-            isFilled: state.isProblem && editor.isShotFilled(without: asset), revision: editor.engineStateRevision)
+            others: state.isProblem ? editor.availableShotResults(without: asset) : [], revision: editor.engineStateRevision)
         VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
             MediaInspectorPicture(asset: asset, state: state, loss: loss) { pictureFailure = $0 }
             chips(state)

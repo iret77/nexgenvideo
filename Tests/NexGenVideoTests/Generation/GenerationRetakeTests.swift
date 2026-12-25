@@ -346,6 +346,25 @@ struct GenerationRetakeTests {
         return await GenerationController.prepare(request, editor: editor, storyRequest: story)
     }
 
+    @Test func preparingAnotherViewKeepsTheRequestOfAnEarlierImage() async throws {
+        let project = try Project()
+        defer { project.remove() }
+        let (editor, _, root) = try open(project)
+        defer { editor.releaseWorkingCopy() }
+        func package(_ view: String) async throws -> (story: StoryImageRequestV1, value: GenerationPackageV1) {
+            let story = StoryImageRequestV1(expected: "The lamp from the \(view).", referenceShotID: "s001", obligationID: "lamp", subject: "Lamp",
+                name: "Lamp", kind: "prop", view: view)
+            let generation = try await prepare(story, editor: editor).get()
+            return (story, try await GenerationController.prepareReviewPackage(generation, editor: editor,
+                quoteLoader: { _, _ in GenerationPackageFixture.money() }))
+        }
+        let front = try await package("front"), back = try await package("back")
+        for made in [front, back] {
+            #expect(try StoryEvidenceStore.imageRequest(packageID: made.value.id, batch: nil, dataRoot: root) == made.story)
+        }
+        #expect(try front.value.replacingPricing(estimate: back.value.payload.estimate, failure: nil) == front.value)
+    }
+
     @Test func anUncheckedRepeatStopsBeforeApprovalAndAgainBeforeTheProvider() async throws {
         let project = try Project()
         defer { project.remove() }

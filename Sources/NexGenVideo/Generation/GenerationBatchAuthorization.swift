@@ -71,19 +71,16 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
     /// The provider ended this job without a result.
     @MainActor
     func recordFailure(detail: String, editor: EditorViewModel) throws {
-        guard let home = editor.workingRoot else { throw GenerationRequestError.storage("The batch project is closed.") }
-        let snapshot = try GenerationBatchStore.load(id: batchID, home: home)
-        guard let state = snapshot.journal.executions.first(where: { $0.itemID == itemID })?.state,
-              [.submitting, .running].contains(state) else { return }
         let blank = detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        _ = try GenerationBatchStore.update(snapshot, editor: editor) {
-            try $0.stop(itemID: itemID, state: .failed, detail: blank ? "The provider ended this job without a result." : detail)
-        }
+        try GenerationBatchStore.recordFailure(self,
+            detail: blank ? "The provider ended this job without a result." : detail, editor: editor)
     }
 
     @MainActor
     func settle(editor: EditorViewModel) async throws {
         guard let home = editor.workingRoot else { throw GenerationRequestError.storage("The batch project is closed.") }
+        guard let state = try GenerationBatchStore.recordedState(of: self, editor: editor),
+              [.submitting, .running, .blocked].contains(state) else { return }
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
         let snapshot = try GenerationBatchStore.load(id: batchID, home: home)
         guard let execution = snapshot.journal.executions.first(where: { $0.itemID == itemID }),
