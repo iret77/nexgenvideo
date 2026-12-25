@@ -24,7 +24,7 @@ extension ToolExecutor {
 
     func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "shot_planning")
-        let claims = try StoryImageRequestInput.claims(args["storyEvidence"])
+        let claims = try args["storyEvidence"].map { try Self.decodePlanningArgument([StoryEvidenceClaim].self, value: $0, field: "storyEvidence") } ?? []
         guard args["shots"] != nil else {
             guard !claims.isEmpty else { throw ToolError("shots: send every planned shot, or storyEvidence alone to ask the user about the current draft.") }
             return try askAboutShotPlanningStory(claims: claims, access: access, editor: editor, origin: origin)

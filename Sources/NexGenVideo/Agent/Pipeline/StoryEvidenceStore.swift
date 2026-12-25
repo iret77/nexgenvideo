@@ -9,10 +9,10 @@ struct StoryEvidenceV1: Codable, Sendable, Equatable {
 
     struct Source: Codable, Sendable, Equatable {
         enum Kind: String, Codable, Sendable {
-            case storyboardMoment, storyboardStep, scriptScene, scriptEvent, continuity, confirmedReference, chat, userDecision
+            case storyboardMoment, storyboardStep, scriptScene, scriptEvent, summary, continuity, confirmedReference, chat, userDecision
         }
         let kind: Kind
-        /// The moment, step, scene, event, continuity target or confirmed asset; empty for a chat message.
+        /// The moment, step, scene, event, summarized artifact, continuity target or confirmed asset; empty for a chat message.
         let id: String
         /// The shot the source belongs to; nil for a source outside the shots.
         let shotID: String?
@@ -210,6 +210,8 @@ struct StoryContext: Sendable {
             }
             add(scene.adaptation, .scriptScene, scene.id, nil)
         }
+        add(script.summary, .summary, "script", nil)
+        add(board.storyboard.summary, .summary, "storyboard", nil)
         return out
     }
 
@@ -300,19 +302,30 @@ struct StoryContext: Sendable {
     func quote(_ text: String, shotID: String) -> StoryEvidenceV1.Quote? {
         let wanted = Self.collapsed(text)
         guard wanted.count >= 3 else { return nil }
-        let found = passages.filter { Self.collapsed($0.text).contains(wanted) }
+        let found = passages.filter { Self.isQuoted(wanted, in: $0.text) }
         return (found.first { $0.source.shotID == shotID } ?? found.first).map { .init(text: wanted, source: $0.source) }
+    }
+
+    /// Whole words only: "a hat" is no quote from "a hatch".
+    static func isQuoted(_ passage: String, in text: String) -> Bool {
+        let text = collapsed(text)
+        func continuesWord(_ character: Character) -> Bool { character.isLetter || character.isNumber }
+        var start = text.startIndex
+        while let range = text.range(of: passage, range: start..<text.endIndex) {
+            let isOpen = range.lowerBound == text.startIndex || !continuesWord(text[text.index(before: range.lowerBound)])
+            let isClosed = range.upperBound == text.endIndex || !continuesWord(text[range.upperBound])
+            if isOpen, isClosed { return true }
+            start = text.index(after: range.lowerBound)
+        }
+        return false
     }
 
     static func collapsed(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
     // MARK: - Approval
 
-    /// Shot Planning approval: the user has decided about every subject the story does not name. An approval from before
-    /// this check stands until the phase is reopened.
+    /// Shot Planning approval: the user has decided about every subject the story does not name.
     static func requireDecided(dataRoot: URL, storyboard: StoryboardBundleSnapshot) throws {
-        let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
-        if gates.get("shot_planning").approved { return }
         let context = try load(dataRoot: dataRoot, storyboard: storyboard)
         let open = context.open
         guard !open.isEmpty else { return }
