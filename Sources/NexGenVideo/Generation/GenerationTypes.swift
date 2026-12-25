@@ -42,6 +42,7 @@ struct GenerationPricingInput: Sendable, Equatable {
     let promptUTF8ByteCount: Int
     let generateAudio: Bool?
     let referenceCount: Int
+    let prompt: String?
 
     init(
         modelId: String,
@@ -53,7 +54,8 @@ struct GenerationPricingInput: Sendable, Equatable {
         promptCharacterCount: Int,
         promptUTF8ByteCount: Int? = nil,
         generateAudio: Bool?,
-        referenceCount: Int = 0
+        referenceCount: Int = 0,
+        prompt: String? = nil
     ) {
         self.modelId = modelId
         self.modality = modality
@@ -65,6 +67,7 @@ struct GenerationPricingInput: Sendable, Equatable {
         self.promptUTF8ByteCount = max(promptCharacterCount, promptUTF8ByteCount ?? promptCharacterCount)
         self.generateAudio = generateAudio
         self.referenceCount = referenceCount
+        self.prompt = prompt
     }
 }
 
