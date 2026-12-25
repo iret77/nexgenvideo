@@ -523,11 +523,11 @@ struct StoryEvidenceTests {
             try bytes.write(to: url)
             var made = GenerationInput(prompt: "A sealed letter.", model: model, duration: 0, aspectRatio: "16:9")
             made.generationPackageID = "package-" + id
-            made.createdAt = Date(timeIntervalSince1970: minute * 60)
             try StoryEvidenceStore.save(.init(expected: "The sealed letter from the front.", referenceShotID: shots[0], obligationID: "letter",
                 subject: "Sealed letter", name: "Sealed letter", kind: "prop", view: "front"), id: "package-" + id, dataRoot: root)
             let asset = MediaAsset(id: id, url: url, type: .image, name: "Letter", generationInput: made)
             editor.mediaAssets.append(asset)
+            editor.recordFixtureRun(of: asset, minute: minute)
             return asset
         }
         let bytes = try OwnerFlowData.distinctImage(from: Fixture.imageBytes(index: 0)), sha256 = FileDigest.sha256(of: bytes)
@@ -604,6 +604,6 @@ struct StoryEvidenceTests {
                 Issue.record("An older rejected image was sent.")
             } catch { #expect(error.localizedDescription.contains(finding)) }
         }
-        #expect(editor.generationLog.spendEvents.isEmpty)
+        #expect(Set(editor.generationLog.spendEvents.map(\.transactionId)) == ["run-letter-one", "run-letter-two"])
     }
 }

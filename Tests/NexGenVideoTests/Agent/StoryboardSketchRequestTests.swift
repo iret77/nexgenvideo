@@ -635,15 +635,17 @@ struct StoryboardSketchRequestTests {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Fixture.imageBytes(index: 0).write(to: url)
         let sha256 = try FileDigest.sha256(of: url)
-        editor.mediaAssets.append(MediaAsset(id: "earlier-sketch", url: url, type: .image, name: "Sketch", generationInput: input))
+        let earlier = MediaAsset(id: "earlier-sketch", url: url, type: .image, name: "Sketch", generationInput: input)
+        editor.mediaAssets.append(earlier)
+        editor.recordFixtureRun(of: earlier)
 
         var next = input
         next.prompt = "The circle leaves."
         next.retake = GenerationRetake(previousAssetID: "earlier-sketch", previousSHA256: sha256, cause: .wording,
             finding: "The sketch shows the earlier moment.", change: "The new moment text.")
+        let history = try #require(await GenerationRunHistory.load(editor: editor))
         func check() throws {
-            try GenerationRetake.requireChecked(target: .moment(shotID: shot.id, momentID: "moment-1"), input: next,
-                history: #require(GenerationRunHistory(editor: editor)))
+            try GenerationRetake.requireChecked(target: .moment(shotID: shot.id, momentID: "moment-1"), input: next, history: history)
         }
         #expect(throws: GenerationRequestError.self) { try check() }
         try await ImageVerdictFixture.recordMatches([(media: "earlier-sketch",

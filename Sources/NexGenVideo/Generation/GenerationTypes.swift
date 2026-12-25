@@ -164,6 +164,8 @@ struct GenerationSpendEvent: Codable, Sendable, Equatable, Identifiable {
     let note: String?
     let createdAt: Date
     let providerCost: GenerationProviderCost?
+    /// The approved request this event belongs to; a run without a package has none, and neither has a reservation made before it.
+    let generationPackageID: String?
 
     init(
         id: String = UUID().uuidString,
@@ -178,7 +180,8 @@ struct GenerationSpendEvent: Codable, Sendable, Equatable, Identifiable {
         money: GenerationMoney? = nil,
         note: String? = nil,
         createdAt: Date = Date(),
-        providerCost: GenerationProviderCost? = nil
+        providerCost: GenerationProviderCost? = nil,
+        generationPackageID: String? = nil
     ) {
         self.id = id
         self.transactionId = transactionId
@@ -193,6 +196,7 @@ struct GenerationSpendEvent: Codable, Sendable, Equatable, Identifiable {
         self.note = note
         self.createdAt = createdAt
         self.providerCost = providerCost
+        self.generationPackageID = generationPackageID
     }
 }
 

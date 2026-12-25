@@ -14,14 +14,15 @@ struct GenerationRetakeTests {
         }
         func remove() { try? FileManager.default.removeItem(at: home) }
 
-        func run(_ id: String, minute: Int, input: GenerationInput, order: String? = nil, started: Bool = true, finished: Bool = true) throws -> GenerationRunHistory.Run {
+        /// A started run; `kept` is false once its result left the library.
+        func run(_ id: String, minute: Int, input: GenerationInput, type: ClipType = .image, finished: Bool = true, kept: Bool = true) throws -> GenerationRunHistory.Run {
             let url = home.appendingPathComponent("media/\(id).png")
             if finished {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(id.utf8).write(to: url)
             }
-            return .init(order: order ?? id, createdAt: Date(timeIntervalSince1970: Double(minute) * 60), type: .image, input: input, package: nil,
-                started: started, outputs: finished ? [.init(assetID: id, url: url)] : [])
+            return .init(order: id, createdAt: Date(timeIntervalSince1970: Double(minute) * 60), type: type, input: input, package: nil,
+                delivered: finished, outputs: finished && kept ? [.init(assetID: id, url: url)] : [])
         }
         func history(_ runs: [GenerationRunHistory.Run]) -> GenerationRunHistory { .init(home: home, dataRoot: root, runs: runs) }
         func sha(_ id: String) -> String { FileDigest.sha256(of: Data(id.utf8)) }
@@ -146,10 +147,9 @@ struct GenerationRetakeTests {
         defer { project.remove() }
         let runs = try [project.run("first", minute: 1, input: input()),
                         project.run("lost", minute: 2, input: input(), finished: false),
-                        project.run("never-sent", minute: 3, input: input(), started: false, finished: false),
-                        project.run("third", minute: 4, input: input())]
+                        project.run("third", minute: 3, input: input())]
         func asks(_ count: Int, plan: String = "plan-1", requests: Int = 1) -> Bool {
-            let request = (target: frame, plan: Optional(plan), retake: Optional(project.retake(count == 4 ? "third" : "first", .chance)))
+            let request = (target: frame, plan: Optional(plan), retake: Optional(project.retake(count == 3 ? "third" : "first", .chance)))
             return GenerationRetake.needUserDecision(Array(repeating: request, count: requests), history: project.history(Array(runs.prefix(count))))
         }
         #expect(!asks(0))
@@ -158,13 +158,34 @@ struct GenerationRetakeTests {
         #expect(!asks(1))
         #expect(!asks(1, requests: 2))
         #expect(asks(1, requests: 3))
-        #expect(!asks(3))
-        #expect(asks(3, requests: 2))
+        #expect(!asks(2))
+        #expect(asks(2, requests: 2))
         try project.audit("third")
-        #expect(asks(4))
-        #expect(!asks(4, plan: "plan-2"))
+        #expect(asks(3))
+        #expect(!asks(3, plan: "plan-2"))
         try project.audit("first", .clean)
         #expect(asks(1))
+    }
+
+    @Test func aResultThatLeftTheLibraryStillCountsAndLeavesTheDecisionToTheUser() throws {
+        let project = try Project()
+        defer { project.remove() }
+        func asks(_ target: GenerationRetakeTarget, checked: String? = nil, _ history: GenerationRunHistory) -> Bool {
+            GenerationRetake.needUserDecision([(target: target, plan: "plan-1", retake: checked.map { project.retake($0, .chance) })], history: history)
+        }
+        // Nothing is left to check, so the request needs no check and the user decides; for a video too.
+        let gone = try project.run("first", minute: 1, input: input(), kept: false)
+        #expect(refusal(frame, input(), nil, project.history([gone])) == nil)
+        #expect(refusal(frame, input(), project.retake("first", .chance), project.history([gone]))?.contains("no longer in the media library") == true)
+        #expect(asks(frame, project.history([gone])))
+        #expect(try asks(.take(shotID: "s001"), project.history([project.run("take", minute: 1, input: input(), type: .video, kept: false)])))
+        // The first of three results is gone: both repeats after it were made all the same.
+        let later = try [project.run("second", minute: 2, input: input()), project.run("third", minute: 3, input: input())]
+        try project.audit("third")
+        #expect(asks(frame, checked: "third", project.history([gone] + later)))
+        #expect(!asks(frame, checked: "third", project.history(later)))
+        // A run whose request cannot be read may have been any of them.
+        #expect(asks(frame, GenerationRunHistory(home: project.home, dataRoot: project.root, runs: [], isComplete: false)))
     }
 
     @Test func aFrameWhoseDeviationTheUserAcceptedIsNotRepeatedUnasked() throws {
@@ -184,6 +205,7 @@ struct GenerationRetakeTests {
         func asks() -> Bool {
             GenerationRetake.needUserDecision([(target: frame, plan: "plan-1", retake: project.retake("first", .chance))], history: project.history([run]))
         }
+        try project.audit("first")
         let shown = try audit(observed: "A close-up.")
         #expect(!asks())
         try FrameAuditAcceptanceStoreV1.accept(audit: shown, expectedSnapshot: FrameAuditAcceptanceStoreV1.snapshot(audit: shown, dataRoot: project.root),
@@ -339,11 +361,13 @@ struct GenerationRetakeTests {
 
         // The first result arrives while another request for the same picture still waits for its approval.
         var made = package.payload.generationInput
-        made.generationPackageID = "earlier-package"; made.createdAt = Date()
+        made.generationPackageID = "earlier-package"
         try StoryEvidenceStore.save(story, id: "earlier-package", dataRoot: root)
         let url = home.appendingPathComponent("lamp.png")
         try Data("lamp".utf8).write(to: url)
-        editor.mediaAssets.append(MediaAsset(id: "lamp-one", url: url, type: .image, name: "Lamp", generationInput: made))
+        let earlier = MediaAsset(id: "lamp-one", url: url, type: .image, name: "Lamp", generationInput: made)
+        editor.mediaAssets.append(earlier)
+        editor.recordFixtureRun(of: earlier)
         guard case .failure(let stopped) = await GenerationController.submitPrepared(first, editor: editor) else {
             Issue.record("An unchecked repeat was submitted."); return
         }
@@ -366,7 +390,41 @@ struct GenerationRetakeTests {
             .init(id: UUID().uuidString, purpose: "Lamp", package: package), .init(id: UUID().uuidString, purpose: "Lamp", package: repeated)]))
         #expect(GenerationBatchReviewProjection(batch: batch).sections.flatMap(\.items).map(\.retakeLine) == [nil, "Same prompt, new attempt"])
         #expect(editor.mediaAssets.count == 1)
-        #expect(editor.generationLog.spendEvents.isEmpty)
+        #expect(Set(editor.generationLog.spendEvents.map(\.transactionId)) == ["run-lamp-one"])
+    }
+
+    @Test func removingAResultFromTheLibraryDoesNotMakeTheNextOrderAFirstRun() async throws {
+        let project = try Project()
+        defer { project.remove() }
+        let (editor, home, _) = try open(project)
+        defer { editor.releaseWorkingCopy() }
+        let story = StoryImageRequestV1(expected: "The lamp from the front.", referenceShotID: "s001", obligationID: "lamp", subject: "Lamp",
+            name: "Lamp", kind: "prop", view: "front")
+        let package = try await GenerationController.prepareReviewPackage(prepare(story, editor: editor).get(), editor: editor,
+            quoteLoader: { _, _ in GenerationPackageFixture.money() })
+        try package.persist(editor: editor)
+        func asks() async -> Bool { await GenerationRetake.needUserDecision([(package, nil)], editor: editor) }
+
+        // The receipts of one run, as the generation service writes them.
+        let run = GenerationAuthorization(transactionId: "run-one", target: package.payload.target, estimate: nil, generationPackage: package)
+        try editor.recordSpendEvent(authorization: run, kind: .reserved)
+        try editor.recordSpendEvent(authorization: run, kind: .submitted, providerRequestId: "request-one")
+        try editor.recordSpendEvent(authorization: run, kind: .settled)
+        #expect(await !asks())
+        var made = package.payload.generationInput
+        made.generationPackageID = package.id; made.spendTransactionId = "run-one"
+        let url = home.appendingPathComponent("lamp.png")
+        try Data("lamp".utf8).write(to: url)
+        let result = MediaAsset(id: "lamp-one", url: url, type: .image, name: "Lamp", generationInput: made)
+        editor.mediaAssets.append(result)
+        editor.appendGenerationLog(for: result)
+        #expect(await asks())
+
+        editor.deleteMediaAssets(ids: [result.id])
+        #expect(editor.mediaAssets.isEmpty)
+        #expect(await asks())
+        // The user can still order it: there is nothing left to check.
+        _ = try await prepare(story, editor: editor).get()
     }
 
     @Test func rerunOfAProductionResultIsATaskForTheAgentAndFreeMediaRunsDirectly() async throws {
@@ -384,6 +442,7 @@ struct GenerationRetakeTests {
             assets.append(MediaAsset(id: id, url: url, type: .image, name: id, generationInput: request))
         }
         editor.mediaAssets = assets
+        editor.recordFixtureRun(of: assets[1])
         #expect(try await editor.startProductionRerun(asset: assets[0]) == false)
         // The plan is read in the background: the window stays usable, and a result that goes away meanwhile is not sent.
         let removal = Task { @MainActor in editor.mediaAssets.removeAll() }
@@ -400,9 +459,27 @@ struct GenerationRetakeTests {
         #expect(text.contains("media frame") && text.contains(GenerationRetake.instruction))
         // The user reads shot and frame, not the media or shot ID; this project has no Shot List to number the shot from.
         #expect(sent.userPresentation?.choiceRecord?.summary == "Action: Regenerate · Shot: No longer in the Shot List · Frame: Start")
-        #expect(editor.pendingPanelSeed == nil && editor.mediaAssets.count == 2 && editor.generationLog.spendEvents.isEmpty)
+        #expect(editor.pendingPanelSeed == nil && editor.mediaAssets.count == 2)
+        #expect(Set(editor.generationLog.spendEvents.map(\.transactionId)) == ["run-frame"])
         // While the agent works, a second click is refused with a reason instead of being dropped.
         await #expect(throws: ToolError.self) { try await editor.startProductionRerun(asset: assets[1]) }
+    }
+}
+
+extension EditorViewModel {
+    /// Leaves the receipts of the finished run that delivered this library image.
+    func recordFixtureRun(of asset: MediaAsset, minute: Double = 1) {
+        guard var input = asset.generationInput else { return }
+        let transaction = "run-" + asset.id
+        input.spendTransactionId = transaction
+        asset.generationInput = input
+        for kind in [GenerationSpendEvent.Kind.reserved, .submitted, .settled] {
+            generationLog.spendEvents.append(.init(transactionId: transaction, kind: kind, model: input.model, provider: .fal, transport: .api,
+                endpoint: input.model, providerRequestId: kind == .submitted ? "request-" + asset.id : nil,
+                createdAt: Date(timeIntervalSince1970: minute * 60), generationPackageID: input.generationPackageID ?? "package-" + asset.id))
+        }
+        generationLog.stampVersion()
+        generationLog.entries.append(.init(model: input.model, costCredits: nil, createdAt: nil, spendTransactionId: transaction))
     }
 }
 

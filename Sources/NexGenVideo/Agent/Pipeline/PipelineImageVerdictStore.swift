@@ -288,7 +288,7 @@ struct GeneratedImageGate {
                 sha256: payload.references[index].sourceSHA256)
         }
         let single = generation.storyRequest, item = generation.batchItem
-        let history = input.retake == nil ? nil : GenerationRunHistory(editor: editor, excluding: item?.batchID)
+        let history = await input.retake == nil ? nil : GenerationRunHistory.load(editor: editor, excluding: item?.batchID)
         try await Task.detached(priority: .userInitiated) {
             var edit: GenerationEdit?
             if payload.modality == "image", let retake = input.retake, let history {

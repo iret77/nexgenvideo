@@ -123,11 +123,17 @@ makes no other look. `TakeRepairPlan.requireForGeneration` checks `retake` befor
 submission and before dispatch, for single and batch requests alike. It rests on the image verdict, the
 frame audit, or for a video the user's take review or the `inspect_media` receipt. A sketch is judged
 against the moment it was compiled for. A run without a result and the variants of one order are no repeats.
+An audit and the user's acceptance belong to one image file and its bytes; the audit of a recorded frame also
+counts as the look at the result it was recorded from.
+
+`GenerationRunHistory` reads the runs from their spend receipts, single and batch. The media library only says
+which results can still be looked at: removing one leaves its run in the count.
 
 Under a phase approval or an automatic amount, at most two repeats of a frame, a look or a reference with
 an open finding start on their own, counted by the runs actually started. After that the user decides on the card of
 the next run, as for a frame or reference that passed its check, a frame the user chose or whose deviation
-the user accepted, and every repeat of a Storyboard sketch. "Rerun" on such a result starts an agent task;
+the user accepted, every repeat of a Storyboard sketch, and any request, videos included, whose previous result
+is no longer in the library; that one carries no `retake`. "Rerun" on such a result starts an agent task;
 free library media reruns directly.
 
 Upgrading a Music Video 0.6.0 project keeps the approvals up to and including Script when their evidence

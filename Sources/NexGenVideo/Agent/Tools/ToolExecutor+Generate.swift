@@ -3052,7 +3052,7 @@ extension ToolExecutor {
             _ = try Self.requiredBriefImageModel(binding, requestedModelID: modelId, catalog: modelCatalog.image)
         }
         let obligation = args.string("referenceShotID").flatMap { shot in args.string("obligationID").map { shot + ":" + $0 } }
-        let history = modality == .image && shotId == "none" ? GenerationRunHistory(editor: editor) : nil
+        let history = await modality == .image && shotId == "none" ? GenerationRunHistory.load(editor: editor) : nil
         let requestInputs = try await compileRequestInputs(args, editor: editor,
             staged: try productionDesign.map { try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot) },
             edit: history.map { .compiled(obligation: obligation, history: $0) })

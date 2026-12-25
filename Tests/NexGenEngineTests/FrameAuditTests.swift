@@ -93,10 +93,13 @@ struct FrameAuditTests {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("frameaudit-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        #expect(try loadFrameAudit(dataRoot: root, shotId: "s001", role: "start", sha256: "abc") == nil)
+        let image = root.appendingPathComponent("media/s001-start.png")
+        try FileManager.default.createDirectory(at: image.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("image".utf8).write(to: image)
+        #expect(try loadFrameAudit(dataRoot: root, shotId: "s001", role: "start", image: image, sha256: "abc") == nil)
         let audit = try make(overall: .clean, checks: ["framing": AuditCheck(status: .clean)])
         try saveFrameAudit(audit, dataRoot: root)
-        let loaded = try loadFrameAudit(dataRoot: root, shotId: "s001", role: "start", sha256: "abc")
+        let loaded = try loadFrameAudit(dataRoot: root, shotId: "s001", role: "start", image: image, sha256: "abc")
         #expect(loaded == audit)
     }
 

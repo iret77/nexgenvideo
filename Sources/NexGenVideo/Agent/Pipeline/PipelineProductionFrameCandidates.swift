@@ -259,6 +259,13 @@ enum PipelineProductionFrameCandidates {
         return value
     }
 
+    /// The recorded frames that show an image with these bytes.
+    static func showing(_ sha256: String, shotID: String, role: String, dataRoot: URL) throws -> [Candidate] {
+        let project = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot).header.projectID
+        let index = try load(shotID: shotID, role: role, project: project, dataRoot: dataRoot)
+        return try index.candidates.map { try candidate($0, index: index, dataRoot: dataRoot) }.filter { $0.usage.outputSHA256 == sha256 }
+    }
+
     static func requireActive(receipt: PipelineProductionFramesWriter.Receipt,
         usage: FrameReferenceUsageV1, dataRoot: URL) throws {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
