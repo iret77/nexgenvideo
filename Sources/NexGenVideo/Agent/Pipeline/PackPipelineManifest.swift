@@ -69,7 +69,6 @@ struct PackPipelineManifest: Sendable, Equatable, Decodable {
         let instructions: String
         let display: PhaseDisplayMetadata?
         let policyIDs: [String]
-        let extensionArtifact: ExtensionArtifact?
 
         init(
             id: String,
@@ -80,8 +79,7 @@ struct PackPipelineManifest: Sendable, Equatable, Decodable {
             capabilities: Capabilities,
             instructions: String,
             display: PhaseDisplayMetadata? = nil,
-            policyIDs: [String] = [],
-            extensionArtifact: ExtensionArtifact? = nil
+            policyIDs: [String] = []
         ) {
             self.id = id
             self.executionIndex = executionIndex
@@ -92,7 +90,6 @@ struct PackPipelineManifest: Sendable, Equatable, Decodable {
             self.instructions = instructions
             self.display = display
             self.policyIDs = policyIDs
-            self.extensionArtifact = extensionArtifact
         }
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
@@ -105,7 +102,6 @@ struct PackPipelineManifest: Sendable, Equatable, Decodable {
             case instructions
             case display
             case policyIDs
-            case extensionArtifact
         }
 
         init(from decoder: Decoder) throws {
@@ -120,10 +116,6 @@ struct PackPipelineManifest: Sendable, Equatable, Decodable {
             instructions = try values.decode(String.self, forKey: .instructions)
             display = try values.decodeIfPresent(PhaseDisplayMetadata.self, forKey: .display)
             policyIDs = try values.decodeIfPresent([String].self, forKey: .policyIDs) ?? []
-            extensionArtifact = try values.decodeIfPresent(
-                ExtensionArtifact.self,
-                forKey: .extensionArtifact
-            )
         }
     }
 
@@ -224,28 +216,6 @@ struct PackPipelineManifest: Sendable, Equatable, Decodable {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             label = try values.decode(String.self, forKey: .label)
             localizationKey = try values.decodeIfPresent(String.self, forKey: .localizationKey)
-        }
-    }
-
-    struct ExtensionArtifact: Sendable, Equatable, Decodable {
-        let relativePath: String
-        let schemaResource: String
-
-        init(relativePath: String, schemaResource: String) {
-            self.relativePath = relativePath
-            self.schemaResource = schemaResource
-        }
-
-        private enum CodingKeys: String, CodingKey, CaseIterable {
-            case relativePath
-            case schemaResource
-        }
-
-        init(from decoder: Decoder) throws {
-            try decoder.rejectUnknownKeys(CodingKeys.self, context: "extension artifact")
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            relativePath = try values.decode(String.self, forKey: .relativePath)
-            schemaResource = try values.decode(String.self, forKey: .schemaResource)
         }
     }
 

@@ -958,9 +958,7 @@ final class ToolExecutor {
         case "shotlist":
             relative = PipelineLayout.shotlistVersionFile(latestShotlistVersion(dataRoot: dataRoot) ?? 1)
         default:
-            relative = (try? PhaseContractRuntime.contract(activePack: declaredPack)).flatMap {
-                GenericPhaseExtensionWriter.artifactRelativePath(contract: $0, phase: phase)
-            }
+            return nil
         }
         return relative.map { PipelineLayout.url($0, in: dataRoot) }
     }
@@ -1103,7 +1101,6 @@ final class ToolExecutor {
             return try await renderReviewInputsTool(editor, args, origin: origin, toolUseID: toolUseID)
         case .writeBible:           return try await writeBibleTool(editor, args)
         case .writeShotlist:        return try await writeProductionPlanTool(editor, args)
-        case .writePhaseExtension:  return try writePhaseExtensionTool(editor, args)
         case .getPattern:           return try getPatternTool(editor, args)
         case .approveGate:
             return try await approveGateTool(

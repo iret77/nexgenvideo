@@ -28,7 +28,7 @@ LAYOUT_PATHS = ('Sources/NexGenVideo/UI/',)
 LAYOUT_RESOURCES = ('.ttf', '.otf', '.png', '.jpg', '.pdf', '.svg', '.icns', '.strings', '.stringsdict', '.xcstrings')
 UI_IMPORT = re.compile(r'^[ \t]*(?:@\w+[ \t]+)*import[ \t]+(?:\w+[ \t]+)?(SwiftUI|AppKit|Cocoa|AVKit|QuartzCore|CoreText|MetalKit|SceneKit|SpriteKit|WebKit|PDFKit|UIKit)\b', re.M)
 # Only these are logic, and only without a layout symbol: engine, packs, processes, models, pipeline, generation, stores.
-LOGIC_PATHS = ('Engine/', 'Sources/MusicvideoPlugin/', 'Sources/FixtureFictionPlugin/', 'Sources/Bpy', 'Sources/NexGenVideoBpy',
+LOGIC_PATHS = ('Engine/', 'Sources/MusicvideoPlugin/', 'Sources/Bpy', 'Sources/NexGenVideoBpy',
                'Sources/HangDiagnostics/', 'Sources/HangStackSampler/', 'Sources/NexGenVideoDiagnostics/',
                'Sources/NexGenVideo/Models/', 'Sources/NexGenVideo/Agent/Pipeline/', 'Sources/NexGenVideo/Generation/',
                'Sources/NexGenVideo/Audio/', 'Sources/NexGenVideo/Transcription/', 'Sources/NexGenVideo/Telemetry/')
