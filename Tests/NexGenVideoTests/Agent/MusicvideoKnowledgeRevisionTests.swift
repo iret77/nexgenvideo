@@ -6,16 +6,6 @@ import Testing
 
 @Suite("Music Video phase documents per production knowledge revision")
 struct MusicvideoKnowledgeRevisionTests {
-    @Test("a legacy project reads the unchanged phase documents")
-    func legacyReadsTheBaseDocuments() throws {
-        let contract = try CurrentMusicvideoFixture.load()
-        for phase in contract.order {
-            let legacy = try contract.instructions(for: phase, revision: .v3_1_1)
-            let base = try contract.instructions(for: phase)
-            #expect(legacy == base, "\(phase)")
-        }
-    }
-
     @Test("a 3.6.0 project reads the phase document followed by the pack's overlay")
     func currentAppendsTheOverlay() throws {
         let contract = try CurrentMusicvideoFixture.load()
@@ -77,28 +67,23 @@ struct MusicvideoKnowledgeRevisionTests {
         #expect(Set(files).isSubset(of: declared), "\(Set(files).subtracting(declared).sorted())")
     }
 
-    @Test("the runtime context carries the overlay and the loading map only for a pinned project")
+    @Test("the runtime context carries the overlay and the loading map; a project without a pin gets none")
     func runtimeContextFollowsThePin() throws {
         let contract = try CurrentMusicvideoFixture.load()
         let workflow = try HostWorkflowKey.resolve(binding: CurrentMusicvideoFixture.binding, contract: contract)
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("mv-knowledge-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
-        func context(pinned: Bool) throws -> String {
-            let name = pinned ? "current" : "legacy"
-            let dataRoot = try ProjectScaffold.initProject(home: home.appendingPathComponent(name), name: name)
-            if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot) }
-            return try PipelineProductionRuntimeContext.instructions(dataRoot: dataRoot, workflow: workflow,
-                phase: "project_init")
+        let dataRoot = try ProjectScaffold.initProject(home: home, name: "current")
+        func context() throws -> String {
+            try PipelineProductionRuntimeContext.instructions(dataRoot: dataRoot, workflow: workflow,
+                phase: "project_init", videoModel: nil)
         }
-        let current = try context(pinned: true)
+        let current = try context()
         #expect(current.contains("# Production knowledge 3.6.0 for this phase"))
         #expect(current.contains("never ask for a genre"))
         #expect(current.contains("New-project loading map"))
         #expect(current.contains("(genre-baselines-2e86fb41eb39, sha256 "))
-        let legacy = try context(pinned: false)
-        let base = try contract.instructions(for: "project_init")
-        #expect(legacy.hasPrefix(base))
-        #expect(!legacy.contains("Production knowledge 3.6.0"))
-        #expect(!legacy.contains("New-project loading map"))
+        try FileManager.default.removeItem(at: dataRoot.appendingPathComponent(ProductionKnowledgePinV1.filename))
+        #expect(throws: (any Error).self) { try context() }
     }
 }

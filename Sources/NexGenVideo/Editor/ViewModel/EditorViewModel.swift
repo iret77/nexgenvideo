@@ -107,25 +107,6 @@ final class EditorViewModel {
         var mediaFolderId: String?
     }
 
-    /// The three canonical left-sidebar surfaces, presented as tabs of one sidebar (not separate columns).
-    enum LeftSidebarTab: String, CaseIterable, Sendable {
-        case media, project, agent
-        var label: String {
-            switch self {
-            case .media: "Media"
-            case .project: "Project"
-            case .agent: "Agent"
-            }
-        }
-        var sfSymbol: String {
-            switch self {
-            case .media: "photo.on.rectangle.angled"
-            case .project: "square.stack.3d.up"
-            case .agent: "sparkles"
-            }
-        }
-    }
-
     var focusedPanel: FocusedPanel?
     var maximizedPanel: FocusedPanel? {
         didSet { if !canPresentMarkerPanel { markerPanelPresented = false } }
@@ -1127,8 +1108,6 @@ final class EditorViewModel {
 
     var agentConversationHistoryPresented = false
 
-    @ObservationIgnored private var lastNonAgentSidebarTab: LeftSidebarTab = .media
-
     var mediaPanelVisible: Bool = {
         UserDefaults.standard.object(forKey: "mediaPanelVisible") as? Bool ?? true
     }() {
@@ -1220,17 +1199,6 @@ final class EditorViewModel {
     var canPresentMarkerPanel: Bool {
         (workspaceFocus == .edit || workspaceFocus == .postproduction) && !theaterActive
             && (maximizedPanel == nil || maximizedPanel == .timeline)
-    }
-
-    var leftSidebarTab: LeftSidebarTab = {
-        if let raw = UserDefaults.standard.string(forKey: "leftSidebarTab"),
-           let tab = LeftSidebarTab(rawValue: raw) { return tab }
-        return .media
-    }() {
-        didSet {
-            UserDefaults.standard.set(leftSidebarTab.rawValue, forKey: "leftSidebarTab")
-            if leftSidebarTab != .agent { lastNonAgentSidebarTab = leftSidebarTab }
-        }
     }
 
     /// Selected tab of the Project cockpit. Kept on the view model (not local `@State`) so the status
@@ -1858,8 +1826,6 @@ final class EditorViewModel {
 
     func stepForward() { seekToFrame(currentFrame + 1) }
     func stepBackward() { seekToFrame(currentFrame - 1) }
-    func skipForward(frames: Int = 5) { seekToFrame(currentFrame + frames) }
-    func skipBackward(frames: Int = 5) { seekToFrame(currentFrame - frames) }
 
     // MARK: - Shared infrastructure
 

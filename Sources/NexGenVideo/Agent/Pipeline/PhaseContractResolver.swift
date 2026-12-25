@@ -83,7 +83,7 @@ struct ResolvedPhaseContract: Sendable {
 
     static func overlayPath(for phase: String, revision: ProductionKnowledgeRevisionV1,
                             in contract: ResolvedPhaseContract) -> String? {
-        guard revision != .legacy, let declaration = contract.phase(phase)?.declaration else { return nil }
+        guard let declaration = contract.phase(phase)?.declaration else { return nil }
         return "\(revisionOverlayDirectory)/\(revision.rawValue)/\(declaration.instructions)"
     }
 }
@@ -260,7 +260,7 @@ struct PhaseContractHostRegistry: Sendable {
             "host.script_writer": .init(expectedPhase: "script", requiredTools: [.writeScript]),
             "host.storyboard_bundle_writer": .init(expectedPhase: "storyboard", requiredTools: [.writeStoryboardBundle]),
             "host.shot_planning_writer": .init(expectedPhase: "shot_planning", requiredTools: [.writeShotPlanningDraft]),
-            "host.render_review_writer": .init(expectedPhase: "render_review", requiredTools: [.writeRenderReview]),
+            "host.render_review_writer": .init(expectedPhase: "render_review", requiredTools: []),
             "host.bible_writer": .init(
                 expectedPhase: "bible",
                 requiredTools: [.writeBible]

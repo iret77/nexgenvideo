@@ -33,9 +33,9 @@ Musicvideo registers phase-specific selections for Project Init, Analysis, Brief
 | F03 ledger scope | The host compiler selects film/look plus only the current shot and its referenced characters, location and props. Audio excludes visual directives. |
 | F04 reference syntax | Typed plan roles compile into the exact route dialect and slot order, including multiple views, start/end inputs and reference mode. |
 | F05 pattern camera vocabulary | Pattern camera vocabulary remains selection knowledge. Stills receive no movement; video receives only its approved structured camera movement. |
-| F06 rhythm source | Sanity accepts the gate-approved macOS 26 beat-transformer evidence and retains the future Music Understanding path without demanding it. |
+| F06 rhythm source | Sanity accepts the gate-approved beat-transformer evidence and, on macOS 27 and later, Music Understanding without demanding it. |
 | F07 frame verdict | Blocking and user-decision verdicts block normal approval until an exact-image, exact-expectation acceptance exists. Start/end expectations, observations and references are role-specific. |
-| F08 project spend | Estimate, cockpit and hard stop read one append-only generation spend journal, including sheets, frames, retakes, failures and active reservations. Planning budget and hard stop are separate fields. |
+| F08 project spend | Estimate and cockpit read one append-only generation spend journal, including sheets, frames, retakes, failures and active reservations. The planning budget is a display. |
 | F09 still delivery | Animated still is an explicit execution/delivery mode with image output proof and timeline motion. It skips video routing and pricing and remains required in assembly. |
 | F10 cut handles | The Brief states net/gross seconds and cost. The iterator prices and orders the gross duration, the prompt requests micro-motion, and assembly trims to the net interval. |
 | F11 import-only canon | Explicitly confirmed existing project images may satisfy canonical views with adoption provenance. Import-only projects do not require content generation. |

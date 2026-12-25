@@ -8,15 +8,15 @@ import Testing
 @Suite("Generation batch consent and progress", .serialized)
 @MainActor
 struct GenerationBatchConsentTests {
-    private func fixture(stop: Double? = nil) async throws -> (URL, EditorViewModel, GenerationBatch) {
+    private func fixture(budget: Double? = nil) async throws -> (URL, EditorViewModel, GenerationBatch) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ngv-batch-\(UUID().uuidString).ngv")
         try Fixtures.prepareProjectPackage(at: root)
-        if let stop {
+        if let budget {
             let dataRoot = root.appendingPathComponent("pipeline")
             try FileManager.default.createDirectory(at: dataRoot, withIntermediateDirectories: true)
             try Data("project: demo\nmode: beat\n".utf8).write(to: dataRoot.appendingPathComponent(PipelineLayout.projectFile))
             let brief = try Brief(project: "demo", generated: "2026-10-10", mission: .demo,
-                targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", budgetStopEur: stop,
+                targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", budgetEur: budget,
                 conceptType: .abstract, visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)
             try YAMLArtifactStore(dataRoot: dataRoot).save(brief, to: PipelineLayout.briefFile)
         }
@@ -65,7 +65,7 @@ struct GenerationBatchConsentTests {
     }
 
     @Test func anOrdinaryPhaseApprovalNeverStartsABatchWithUnknownPrices() async throws {
-        let (root, editor, original) = try await fixture(stop: 1)
+        let (root, editor, original) = try await fixture(budget: 1)
         defer { cleanup(root) }
         let coordinator = editor.generationBatchCoordinator
         coordinator.startsApprovedBatches = false

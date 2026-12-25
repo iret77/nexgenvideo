@@ -444,6 +444,7 @@ enum GenerationController {
         let musicPreflight: Preflight?
         do {
             prepared = try PreparedSubmission(request.submission, compiledPrompt: compiled)
+            if request.origin == .agentTool { try requireFinishedPrompt(request, prepared: prepared, compiled: compiled, binding: binding) }
             if case .music(let music) = prepared {
                 guard editor.timeline == musicTimeline, editor.openWorkingCopyGeneration == musicGeneration,
                       editor.validSelectedTimelineRange == musicRange, editor.selectedClipIds == musicClips else {
@@ -681,6 +682,23 @@ enum GenerationController {
     }
 
     // MARK: - Compile
+
+    /// Every agent request passes here before it is priced: single, batch item and phase approval.
+    private static func requireFinishedPrompt(_ request: GenerationRequest, prepared: PreparedSubmission, compiled: String,
+                                              binding: PromptBinding) throws {
+        let isSketch: Bool
+        switch prepared {
+        case .image(let image, _): isSketch = image.genInput.storyboardCompileReceipt != nil
+        case .video: isSketch = false
+        default: return
+        }
+        let recipe = request.precompiled.flatMap {
+            PromptCompiler.rememberedRecipe(token: $0.token, text: compiled, modelId: request.modelId)
+        }
+        let source = FinishedPromptGate.source(binding: binding, modality: request.composerModality,
+                                               isStoryboardSketch: isSketch, recipe: recipe)
+        try FinishedPromptGate.require(compiled, modality: request.composerModality, modelID: request.modelId, source: source)
+    }
 
     private static func compilePrompt(
         _ request: GenerationRequest, editor: EditorViewModel

@@ -2909,7 +2909,6 @@ enum MusicvideoGateChecks {
                         providerPrompt,
                         expectedMovement: shot.productionPlan?.cameraMovement,
                         expectedMovementDetail: shot.productionPlan?.cameraMovementDetail,
-                        revision: knowledgeRevision,
                         projectsCamera: VideoPromptCameraDutyV1.requiresCameraLine(modelID: generationModel) ? true : nil
                       ).isEmpty,
                       renderConditioningMatches(

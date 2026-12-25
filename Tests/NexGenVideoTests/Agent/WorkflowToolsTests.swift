@@ -2517,7 +2517,6 @@ struct WorkflowToolsTests {
         #expect(cost?["project"] as? String == "demo")
         #expect(cost?["budget_eur"] as? Double == 50.0)
         #expect(cost?["spent_eur"] as? Double == 0.0)
-        #expect(cost?["budget_stop_eur"] is NSNull)
         #expect(cost?["remaining_eur"] is NSNull)
         #expect(cost?["over_budget"] as? Bool == false)
         #expect(cost?["spend_complete"] as? Bool == true)
@@ -2633,8 +2632,8 @@ struct WorkflowToolsTests {
         #expect(cost?["remaining_eur"] is NSNull)
     }
 
-    @Test("estimate_cost keeps its keys but never reports a limit, even with a stored stop")
-    func estimateCostIgnoresStoredBudgetStop() async throws {
+    @Test("estimate_cost keeps its keys but never reports a limit, even above the budget")
+    func estimateCostNeverReportsALimit() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
         defer { try? FileManager.default.removeItem(at: cleanup) }
         func money(_ eur: Double) -> GenerationMoney {
@@ -2643,7 +2642,7 @@ struct WorkflowToolsTests {
                 exchangeRateSource: "https://www.ecb.europa.eu/")
         }
         let brief = try Brief(project: "demo", generated: "2026-10-16", mission: .demo,
-            targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", budgetStopEur: 8,
+            targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", budgetEur: 8,
             conceptType: .abstract, visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)
         try YAMLArtifactStore(dataRoot: dataRoot).save(brief, to: PipelineLayout.briefFile)
         var log = GenerationLog()
@@ -2656,16 +2655,14 @@ struct WorkflowToolsTests {
 
         let raw = try await h.runOK("estimate_cost", args: ["project_dir": dataRoot.path])
         let result = try #require(raw as? [String: Any])
-        for key in ["budget_eur", "budget_stop_eur", "spent_eur", "verified_spend_eur", "remaining_eur",
-                    "hard_stop_remaining_eur", "over_budget", "spend_complete", "active_reservations",
+        for key in ["budget_eur", "spent_eur", "verified_spend_eur", "remaining_eur",
+                    "over_budget", "spend_complete", "active_reservations",
                     "unpriced_transactions", "legacy_generations", "next_phase", "in_flight_runs",
                     "unknown_cost_runs", "provider_credits"] {
             #expect(result.keys.contains(key), "estimate_cost dropped \(key)")
         }
-        #expect(result["budget_stop_eur"] is NSNull)
         #expect(result["over_budget"] as? Bool == false)
         #expect(result["remaining_eur"] is NSNull)
-        #expect(result["hard_stop_remaining_eur"] is NSNull)
     }
 
     @Test("estimate_cost and project state show billed money, provider credits and unknown runs honestly")

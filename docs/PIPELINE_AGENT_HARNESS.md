@@ -73,7 +73,7 @@ phases retain their canonical artifacts. V2 adds or replaces these planning writ
 | Visual Storyboard | `PipelineStoryboardBundleWriter` / `write_storyboard_bundle` | `storyboard/vN.v2.yaml` and `current.v2.yaml`; versioned/current causality, timing and identity JSON alongside it |
 | Shot Planning | `PipelineShotPlanningWriter` / `write_shot_planning_draft` | `shot-planning/vN.v1.json`, `shot-planning/current.v1.json` |
 | Shot List promotion | `PipelineProductionPlanWriter` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json` |
-| Render Review | `PipelineRenderReviewWriter` / `write_render_review` | `render-review/vN.v1.json`, `render-review/current.v1.json`, exact bound receipts under `render-review/receipts/` |
+| Render Review | `PipelineRenderReviewWriter` / host page review started by `get_render_review_inputs` | `render-review/vN.v1.json`, `render-review/current.v1.json`, exact bound receipts under `render-review/receipts/` |
 
 Storyboard timing owns V2 editorial duration. Shot Planning and promotion bind that timing,
 stable shot identities, sources and execution choices; they cannot silently change the approved edit.

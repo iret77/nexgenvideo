@@ -20,7 +20,7 @@ enum CurrentMusicvideoFixture {
         case "script": return [.writeScript]
         case "storyboard": return [.writeStoryboardBundle]
         case "shot_planning": return [.writeShotPlanningDraft]
-        case "render_review": return [.writeRenderReview]
+        case "render_review": return []
         default: return PipelineAgentContract.executableTools[phase] ?? []
         }
     }
@@ -265,17 +265,14 @@ enum CurrentMusicvideoFixture {
         lightingAnchor: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> String)? = nil,
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow,
-        pinsCurrentKnowledge: Bool = false,
-        // Existing unit tests examine the state before a technique is recorded; the owner flows record it.
-        recordsPromptTechnique: Bool = false,
         beforeTreatmentApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil,
         directorStyle: String? = nil
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         try await MusicvideoStartupAcceptance.makeScript(analysis: .seeded(seedAnalysis),
             activate: { try CurrentMusicvideoFixture.activate(at: $0) }, finalResolution: finalResolution,
             stopBeforeBrief: stopBeforeBrief, beforeDesignWrite: beforeDesignWrite, lightingAnchor: lightingAnchor,
-            makeExecutor: makeExecutor, presentation: presentation, pinsCurrentKnowledge: pinsCurrentKnowledge,
-            recordsPromptTechnique: recordsPromptTechnique, beforeTreatmentApproval: beforeTreatmentApproval,
+            makeExecutor: makeExecutor, presentation: presentation,
+            beforeTreatmentApproval: beforeTreatmentApproval,
             directorStyle: directorStyle)
     }
     @MainActor

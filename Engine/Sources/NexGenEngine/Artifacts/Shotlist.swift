@@ -545,7 +545,7 @@ public struct ShotProductionPlan: Codable, Sendable, Equatable {
 /// One shot. Port of `shotlist/schema.py::Shot`.
 public struct Shot: Codable, Sendable, Equatable {
     public var id: String
-    /// nil in multicam mode (and optionally in phrase mode).
+    /// nil in multicam mode.
     public var section: String?
     public var timeStart: Double
     public var timeEnd: Double
@@ -1036,9 +1036,7 @@ public struct Shotlist: Codable, Sendable, Equatable {
                 guard shot.cameraId == nil, shot.cameraLabel == nil else {
                     throw ValidationError.cameraFieldsSetOutsideMulticam(shotId: shot.id, mode: mode)
                 }
-                // Phrase mode is the documented exception: not every phrase
-                // belongs to an official section label (e.g. instrumental phrases).
-                if mode != .phrase, shot.section == nil {
+                if shot.section == nil {
                     throw ValidationError.missingSectionLabel(shotId: shot.id, mode: mode)
                 }
             }

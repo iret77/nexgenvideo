@@ -13,14 +13,15 @@ struct GenerationControllerTests {
 
     // MARK: Fixtures
 
-    /// A temp project dir (v2 `pipeline` layout) with a project marker and the given ledger YAML.
+    private static let model = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"
+
+    /// A temp project with a recorded prompt technique and the given ledger YAML.
     private static func makeProject(ledgerYAML: String) throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ngv-controller-\(UUID().uuidString)")
-        let studio = root.appendingPathComponent("pipeline")
-        try FileManager.default.createDirectory(at: studio, withIntermediateDirectories: true)
-        try "project: t\nmode: beat\n".write(
-            to: studio.appendingPathComponent("project.yaml"), atomically: true, encoding: .utf8)
+        let studio = try ProjectScaffold.initProject(home: root, name: "t", mode: .beat)
+        try ProductionTechniqueStoreV1.record(technique: .blockStructure, status: .assumed, recommended: .blockStructure,
+            reason: "Each block keeps one job.", phase: "treatment", dataRoot: studio)
         try ledgerYAML.write(
             to: studio.appendingPathComponent("ledger.yaml"), atomically: true, encoding: .utf8)
         try Fixtures.prepareProjectPackage(at: root)
@@ -52,9 +53,9 @@ struct GenerationControllerTests {
 
     private static var videoCapabilities: ResolvedVideoOfferingCapabilitiesV1 {
         guard let capabilities = FalModelRegistry.entries.first(where: {
-            $0.id == "fal-ai/veo3"
+            $0.id == Self.model
         })?.offers?.first?.resolvedVideoCapabilities else {
-            preconditionFailure("Missing exact fal-ai/veo3 capability fixture")
+            preconditionFailure("Missing exact video capability fixture")
         }
         return capabilities
     }
@@ -67,19 +68,19 @@ struct GenerationControllerTests {
 
     private func videoRequest(intent: String, editor: EditorViewModel) -> GenerationRequest {
         GenerationRequest(
-            modality: .video, modelId: "fal-ai/veo3", intent: intent,
+            modality: .video, modelId: Self.model, intent: intent,
             aspectRatio: "16:9", durationSeconds: 5,
             placement: .mediaLibrary(folderId: nil), origin: .panel,
             submission: .video(make: { compiled in
                 let genInput = GenerationInput(
-                    prompt: compiled, model: "fal-ai/veo3", duration: 5, aspectRatio: "16:9")
+                    prompt: compiled, model: Self.model, duration: 5, aspectRatio: "16:9")
                 return VideoGenerationSubmission(
                     genInput: genInput, placeholderDuration: 5, references: [],
                     trimmedSourceOverride: nil, name: nil, folderId: nil,
                     buildParams: { _ in .video(VideoGenerationParams(
                         prompt: compiled, duration: 5, aspectRatio: "16:9", resolution: nil,
                         sourceVideoURL: nil, startFrameURL: nil, endFrameURL: nil,
-                        referenceImageURLs: [], generateAudio: true)) },
+                        referenceImageURLs: [], generateAudio: false)) },
                     snapshotRefs: nil, preprocessRef: nil,
                     resolvedVideoCapabilities: Self.videoCapabilities)
             }))
@@ -186,20 +187,20 @@ struct GenerationControllerTests {
         var preparations = 0
         // Empty intent (e.g. audio scored from video) → nothing to compose; the request still submits.
         let request = GenerationRequest(
-            modality: .video, modelId: "fal-ai/veo3", intent: "",
+            modality: .video, modelId: Self.model, intent: "",
             placement: .mediaLibrary(folderId: nil), origin: .panel,
             submission: .video(make: { compiled in
                 preparations += 1
                 #expect(compiled.isEmpty)
                 let duration = preparations == 1 ? 5 : 10
-                let genInput = GenerationInput(prompt: compiled, model: "fal-ai/veo3", duration: duration, aspectRatio: "16:9")
+                let genInput = GenerationInput(prompt: compiled, model: Self.model, duration: duration, aspectRatio: "16:9")
                 return VideoGenerationSubmission(
                     genInput: genInput, placeholderDuration: Double(duration), references: [],
                     trimmedSourceOverride: nil, name: nil, folderId: nil,
                     buildParams: { _ in .video(VideoGenerationParams(
                         prompt: compiled, duration: duration, aspectRatio: "16:9", resolution: nil,
                         sourceVideoURL: nil, startFrameURL: nil, endFrameURL: nil,
-                        referenceImageURLs: [], generateAudio: true)) },
+                        referenceImageURLs: [], generateAudio: false)) },
                     snapshotRefs: nil, preprocessRef: nil,
                     resolvedVideoCapabilities: Self.videoCapabilities)
             }))
@@ -220,17 +221,17 @@ struct GenerationControllerTests {
         let editor = stubEditor(projectURL: nil)
         // origin .agentTool with a non-empty intent but no compile result → gate rejects.
         let request = GenerationRequest(
-            modality: .video, modelId: "fal-ai/veo3", intent: "a red car",
+            modality: .video, modelId: Self.model, intent: "a red car",
             placement: .mediaLibrary(folderId: nil), origin: .agentTool,
             submission: .video(make: { compiled in
-                let genInput = GenerationInput(prompt: compiled, model: "fal-ai/veo3", duration: 5, aspectRatio: "16:9")
+                let genInput = GenerationInput(prompt: compiled, model: Self.model, duration: 5, aspectRatio: "16:9")
                 return VideoGenerationSubmission(
                     genInput: genInput, placeholderDuration: 5, references: [],
                     trimmedSourceOverride: nil, name: nil, folderId: nil,
                     buildParams: { _ in .video(VideoGenerationParams(
                         prompt: compiled, duration: 5, aspectRatio: "16:9", resolution: nil,
                         sourceVideoURL: nil, startFrameURL: nil, endFrameURL: nil,
-                        referenceImageURLs: [], generateAudio: true)) },
+                        referenceImageURLs: [], generateAudio: false)) },
                     snapshotRefs: nil, preprocessRef: nil,
                     resolvedVideoCapabilities: Self.videoCapabilities)
             }))

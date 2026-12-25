@@ -75,6 +75,6 @@ struct OwnerFlowDataTests {
         }
         return (try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
             makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession,
-            recordsPromptTechnique: true, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle), begin)
+            directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle), begin)
     }
 }

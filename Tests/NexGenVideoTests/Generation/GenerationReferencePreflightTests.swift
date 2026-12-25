@@ -23,7 +23,10 @@ struct GenerationReferencePreflightTests {
 
     private func fixture(kind: String) throws -> Fixture {
         let project = FileManager.default.temporaryDirectory.appendingPathComponent("reference-preflight-\(UUID().uuidString).ngv")
-        _ = try ProjectScaffold.initProject(home: project, name: "references")
+        let dataRoot = try ProjectScaffold.initProject(home: project, name: "references")
+        // No video prompt of a project compiles before its technique is recorded.
+        try ProductionTechniqueStoreV1.record(technique: .blockStructure, status: .assumed, recommended: .blockStructure,
+            reason: "Each block keeps one job.", phase: "treatment", dataRoot: dataRoot)
         try Fixtures.prepareProjectPackage(at: project)
         let editor = EditorViewModel()
         editor.projectURL = project

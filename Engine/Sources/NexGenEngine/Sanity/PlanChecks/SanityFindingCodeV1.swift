@@ -54,6 +54,8 @@ public enum SanityFindingCodeV1: String, Codable, Sendable, CaseIterable {
     case emptySpaceOccupancy = "EMPTY_SPACE_OCCUPANCY"
     case inFrameTextPromptException = "IN_FRAME_TEXT_PROMPT_EXCEPTION"
     case inFrameTextImageRepair = "IN_FRAME_TEXT_IMAGE_REPAIR"
+    case inFrameTextQuotedChannel = "IN_FRAME_TEXT_QUOTED_CHANNEL"
+    case inFrameTextPost = "IN_FRAME_TEXT_POST"
     case lightingFragmentLint = "LIGHTING_FRAGMENT_LINT"
     // Story structure
     case narrativeBeatMissing = "NARRATIVE_BEAT_MISSING"
@@ -117,6 +119,8 @@ public enum SanityFindingCodeV1: String, Codable, Sendable, CaseIterable {
         case .emptySpaceOccupancy: (.warn, "the model may put people into the empty space.")
         case .inFrameTextPromptException: (.info, "check the text in the picture frame by frame.")
         case .inFrameTextImageRepair: (.info, "misspelled text in the picture can be repaired with a picture of the text.")
+        case .inFrameTextQuotedChannel: (.info, "short text in quotation marks can work here; check it frame by frame.")
+        case .inFrameTextPost: (.info, "add exact text after generation; the chosen model does not render it reliably.")
         case .lightingFragmentLint: (.warn, "the lighting text of the Bible needs a clear light direction.")
         case .narrativeBeatMissing: (.error, "no story step is set.")
         case .narrativeActionMissing: (.warn, "this part has no visible action.")

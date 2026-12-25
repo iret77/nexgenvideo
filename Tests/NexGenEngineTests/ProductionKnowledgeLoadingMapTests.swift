@@ -12,11 +12,9 @@ struct ProductionKnowledgeLoadingMapTests {
         try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
     }
 
-    private func brief(model: ModelPreference, other: String? = nil, tone: [ToneTag] = [],
-                       toneOther: String? = nil, styles: [String] = []) throws -> Brief {
+    private func brief(tone: [ToneTag] = [], toneOther: String? = nil, styles: [String] = []) throws -> Brief {
         try Brief(project: "loading-map", generated: "fixture", mission: .demo, targetPlatform: "YouTube",
-            aspectRatio: .landscape16x9, projectMode: "section", modelPreference: model,
-            modelPreferenceOther: other, conceptType: .narrative, visualMedium: .liveActionRealistic,
+            aspectRatio: .landscape16x9, projectMode: "section", conceptType: .narrative, visualMedium: .liveActionRealistic,
             tone: tone, toneOther: toneOther, styleReferences: styles, figures: .none, lyricsIntegration: .ignored)
     }
 
@@ -26,31 +24,29 @@ struct ProductionKnowledgeLoadingMapTests {
 
     @Test("without a Brief nothing is named, so W1, 23a and the model quick profiles load")
     func noBriefNamesNothing() throws {
-        let conditions = ProductionKnowledgeLoadingMapV1.conditions(brief: nil, metadata: .init())
+        let conditions = ProductionKnowledgeLoadingMapV1.conditions(brief: nil, videoModel: nil, metadata: .init())
         #expect(try reads(conditions) == [w1, intake, modelProfiles])
     }
 
-    @Test("the Brief's model, moods and style references decide the conditional reads")
-    func briefDecidesConditionalReads() throws {
-        let named = ProductionKnowledgeLoadingMapV1.conditions(brief: try brief(model: .veo3), metadata: .init())
-        #expect(named.videoModel == "veo3")
-        #expect(try reads(named) == [w1, intake])
+    @Test("the project's video model and the Brief's moods and style references decide the conditional reads")
+    func projectAndBriefDecideConditionalReads() throws {
+        func conditions(_ brief: Brief?, model: String?) -> ProductionKnowledgeArchiveV1.LoadingConditions {
+            ProductionKnowledgeLoadingMapV1.conditions(brief: brief, videoModel: model, metadata: .init())
+        }
+        for stored in [nil, try brief()] {
+            let named = conditions(stored, model: "fal-ai/veo3")
+            #expect(named.videoModel == "fal-ai/veo3")
+            #expect(try reads(named) == [w1, intake])
+            #expect(try reads(conditions(stored, model: nil)) == [w1, intake, modelProfiles])
+        }
 
-        let perShot = ProductionKnowledgeLoadingMapV1.conditions(brief: try brief(model: .perShot), metadata: .init())
-        #expect(perShot.videoModel == nil)
-        #expect(try reads(perShot) == [w1, intake, modelProfiles])
+        #expect(try reads(conditions(try brief(tone: [.quiet]), model: "fal-ai/veo3")) == [w1, intake, "W7"])
 
-        let mood = ProductionKnowledgeLoadingMapV1.conditions(brief: try brief(model: .veo3, tone: [.quiet]), metadata: .init())
-        #expect(try reads(mood) == [w1, intake, "W7"])
-
-        let onlyOther = ProductionKnowledgeLoadingMapV1.conditions(brief: try brief(model: .veo3, tone: [.other],
-            toneOther: "wistful"), metadata: .init())
+        let onlyOther = conditions(try brief(tone: [.other], toneOther: "wistful"), model: "fal-ai/veo3")
         #expect(onlyOther.moods == ["wistful"])
         #expect(try reads(onlyOther) == [w1, intake, "W7"])
 
-        let style = ProductionKnowledgeLoadingMapV1.conditions(brief: try brief(model: .other, other: "Kling 4.0",
-            styles: ["Roger Deakins"]), metadata: .init())
-        #expect(style.videoModel == "Kling 4.0")
+        let style = conditions(try brief(styles: ["Roger Deakins"]), model: "fal-ai/veo3")
         #expect(try reads(style) == [w1, intake, "W7"])
     }
 
@@ -61,15 +57,15 @@ struct ProductionKnowledgeLoadingMapTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let initial = try MusicvideoPack.productionKnowledgeMetadata(dataRoot: root, phase: "project_init")
         #expect(initial.values.keys.sorted() == [ProductionKnowledgeLoadingMapV1.genreValueKey])
-        let atInit = try reads(ProductionKnowledgeLoadingMapV1.conditions(brief: nil, metadata: initial))
+        let atInit = try reads(ProductionKnowledgeLoadingMapV1.conditions(brief: nil, videoModel: nil, metadata: initial))
         #expect(atInit.contains(genreEntry) && atInit.contains(musicFilm))
         #expect(!atInit.contains("W7"))
 
-        try YAMLArtifactStore(dataRoot: root).save(try brief(model: .seedance2, tone: [.dark]), to: PipelineLayout.briefFile)
+        try YAMLArtifactStore(dataRoot: root).save(try brief(tone: [.dark]), to: PipelineLayout.briefFile)
         let withBrief = try MusicvideoPack.productionKnowledgeMetadata(dataRoot: root, phase: "brief")
         #expect(withBrief.values["concept_type"] == "narrative")
         let loaded = try ProductionKnowledgeLoadingMapV1.brief(dataRoot: root)
-        let atBrief = try reads(ProductionKnowledgeLoadingMapV1.conditions(brief: loaded, metadata: withBrief))
+        let atBrief = try reads(ProductionKnowledgeLoadingMapV1.conditions(brief: loaded, videoModel: "fal-ai/veo3", metadata: withBrief))
         #expect(atBrief.contains(musicFilm) && atBrief.contains("W7"))
         #expect(!atBrief.contains(modelProfiles))
     }
@@ -87,12 +83,10 @@ struct ProductionKnowledgeLoadingMapTests {
         #expect(!prompt.contains("(\(modelProfiles), sha256 "))
     }
 
-    @Test("phase rules exist only for 3.6.0 and cover the phases no other runtime text covers")
-    func phaseRulesAreRevisionScoped() throws {
+    @Test("phase rules cover the phases no other runtime text covers")
+    func phaseRulesCoverTheirPhases() throws {
         let phases = ["init", "brief", "production_design", "storyboard", "bible", "shotlist", "frames", "render"]
         for phase in phases {
-            #expect(ProductionKnowledgePhaseRulesV1.rules(revision: .v3_1_1, knowledgePhase: phase).isEmpty)
-            #expect(ProductionKnowledgePhaseRulesV1.prompt(revision: .v3_1_1, knowledgePhase: phase) == nil)
             #expect(!ProductionKnowledgePhaseRulesV1.rules(revision: .v3_6_0, knowledgePhase: phase).isEmpty, "\(phase)")
         }
         let render = try #require(ProductionKnowledgePhaseRulesV1.prompt(revision: .v3_6_0, knowledgePhase: "render"))

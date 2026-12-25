@@ -1,0 +1,715 @@
+{
+  "note": "Expected verdicts of the finished prompt check (issue 1572 step 2), each written before the rule it tests. code null: the prompt passes. reading true: the rule cannot decide, so the agent gets a reading task and the prompt is not refused.",
+  "cases": [
+    {
+      "id": "easel-ambiguous",
+      "medium": "image",
+      "prompt": "Painter's easel: the fox painted from behind",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "easel-ambiguous-oil",
+      "medium": "image",
+      "prompt": "A fox painted in oil from behind, warm studio light.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "easel-ambiguous-line-break",
+      "medium": "image",
+      "prompt": "A small fox painted\nfrom behind on a wooden stage.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "drawn-above",
+      "medium": "image",
+      "prompt": "The harbour drawn from above in ink.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "sketched-side",
+      "medium": "image",
+      "prompt": "A dancer sketched loosely from the side.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "illustrated-front",
+      "medium": "image",
+      "prompt": "A clockwork owl illustrated from the front.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "painted-rear-view",
+      "medium": "image",
+      "prompt": "The fox painted in rear view, soft light.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "painted-below",
+      "medium": "video",
+      "prompt": "The tower painted from below while the clouds drift past.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "hand-painted-wall",
+      "medium": "image",
+      "prompt": "A hand-painted wall seen from behind the counter, soft morning light.",
+      "code": null
+    },
+    {
+      "id": "painted-background",
+      "medium": "image",
+      "prompt": "Painted background, camera behind the figure, dusk light.",
+      "code": null
+    },
+    {
+      "id": "painted-fox-seen",
+      "medium": "image",
+      "prompt": "A painted fox seen from behind, its face not visible, even light.",
+      "code": null
+    },
+    {
+      "id": "painted-wall-lit",
+      "medium": "image",
+      "prompt": "A painted wall lit from behind, dust in the air.",
+      "code": null
+    },
+    {
+      "id": "painted-mirror-part",
+      "medium": "image",
+      "prompt": "A van with a painted rear view mirror, noon light.",
+      "code": null
+    },
+    {
+      "id": "fox-orientation",
+      "medium": "image",
+      "prompt": "The fox seen from behind, the camera behind the fox, its face not visible. Loose watercolour style.",
+      "code": null
+    },
+    {
+      "id": "two-things-beside",
+      "medium": "image",
+      "prompt": "The fox next to its painting from behind, warm light.",
+      "code": "AMBIGUOUS_VIEW"
+    },
+    {
+      "id": "two-things-holding",
+      "medium": "image",
+      "prompt": "A singer holding a poster of a red moon from the side.",
+      "code": null
+    },
+    {
+      "id": "two-things-poster",
+      "medium": "image",
+      "prompt": "The singer in front of the poster from the side. The poster shows a red moon.",
+      "code": "AMBIGUOUS_VIEW"
+    },
+    {
+      "id": "two-things-picture-first",
+      "medium": "image",
+      "prompt": "A large canvas beside the fox from behind. The canvas is blank.",
+      "code": "AMBIGUOUS_VIEW"
+    },
+    {
+      "id": "easel-from-above",
+      "medium": "image",
+      "prompt": "The easel photographed from above, soft daylight.",
+      "code": null
+    },
+    {
+      "id": "easel-blank-from-above",
+      "medium": "image",
+      "prompt": "The easel with a blank canvas photographed from above, soft daylight.",
+      "code": null
+    },
+    {
+      "id": "rim-light-behind",
+      "medium": "image",
+      "prompt": "The fox beside the easel, cool rim light from behind.",
+      "code": null
+    },
+    {
+      "id": "light-on-pair",
+      "medium": "image",
+      "prompt": "The fox next to the blank canvas lit from behind by a low sun.",
+      "code": null
+    },
+    {
+      "id": "sunlight-side",
+      "medium": "image",
+      "prompt": "A traveler on a platform, warm sunlight from the side.",
+      "code": null
+    },
+    {
+      "id": "figure-only",
+      "medium": "image",
+      "prompt": "A traveler from behind on a quiet station platform, dusk light.",
+      "code": null
+    },
+    {
+      "id": "camera-anchored",
+      "medium": "image",
+      "prompt": "The fox next to the easel from behind the counter, dusk light.",
+      "code": null
+    },
+    {
+      "id": "pair-with-camera",
+      "medium": "image",
+      "prompt": "The fox next to its easel from behind, the camera behind the fox.",
+      "code": null
+    },
+    {
+      "id": "painting-shows-fox-back",
+      "medium": "image",
+      "prompt": "A wooden easel holds a painting that shows the fox from behind. The camera faces the easel.",
+      "code": null
+    },
+    {
+      "id": "painting-of-fox-back",
+      "medium": "image",
+      "prompt": "On the wall hangs a painting of the fox from behind, the camera faces the wall.",
+      "code": null
+    },
+    {
+      "id": "photo-medium",
+      "medium": "image",
+      "prompt": "A photo of a fox from behind in tall grass, golden hour.",
+      "code": null
+    },
+    {
+      "id": "canvas-unstated",
+      "medium": "image",
+      "prompt": "A wooden easel with a canvas on it in an attic studio, morning light.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "poster-unstated",
+      "medium": "image",
+      "prompt": "A poster hangs on the brick wall, street light.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "mirror-unstated",
+      "medium": "image",
+      "prompt": "The fox stands before a mirror, soft light.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "phone-screen-unstated",
+      "medium": "image",
+      "prompt": "A hand holds a phone, the screen in the middle of the picture, night light.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "canvas-blank",
+      "medium": "image",
+      "prompt": "A wooden easel with a blank canvas on it, morning light.",
+      "code": null
+    },
+    {
+      "id": "canvas-blank-after",
+      "medium": "image",
+      "prompt": "A wooden easel with a canvas on it, the canvas is empty, morning light.",
+      "code": null
+    },
+    {
+      "id": "poster-stated",
+      "medium": "image",
+      "prompt": "A poster on the brick wall shows a red moon over a harbour, street light.",
+      "code": null
+    },
+    {
+      "id": "poster-stated-next",
+      "medium": "image",
+      "prompt": "A poster hangs on the brick wall. It shows a red moon over a harbour. Street light.",
+      "code": null
+    },
+    {
+      "id": "poster-quoted",
+      "medium": "image",
+      "prompt": "A poster on the brick wall reads \"Heute Abend und morgen\", street light.",
+      "code": null
+    },
+    {
+      "id": "mirror-stated",
+      "medium": "image",
+      "prompt": "The fox stands before a mirror that reflects its face, soft light.",
+      "code": null
+    },
+    {
+      "id": "mirror-in",
+      "medium": "image",
+      "prompt": "The fox's face in the mirror, soft light.",
+      "code": null
+    },
+    {
+      "id": "phone-screen-stated",
+      "medium": "image",
+      "prompt": "A phone lies on the table, the screen shows a map of the harbour, night light.",
+      "code": null
+    },
+    {
+      "id": "screen-off",
+      "medium": "image",
+      "prompt": "A phone lies on the table, the screen is dark, night light.",
+      "code": null
+    },
+    {
+      "id": "canvas-shoes",
+      "medium": "image",
+      "prompt": "A dancer in a canvas jacket and canvas shoes, noon light.",
+      "code": null
+    },
+    {
+      "id": "canvas-as-frame",
+      "medium": "image",
+      "prompt": "One red circle at the centre of the canvas, flat light.",
+      "code": null
+    },
+    {
+      "id": "photo-as-style",
+      "medium": "image",
+      "prompt": "A muted 1970s photo, a lone traveler on a platform, dusk light.",
+      "code": null
+    },
+    {
+      "id": "surface-in-video",
+      "medium": "video",
+      "prompt": "A poster hangs on the brick wall while the singer walks past in street light.",
+      "code": null
+    },
+    {
+      "id": "german-plain",
+      "medium": "image",
+      "prompt": "Der Fuchs steht vor der Staffelei und malt ein Bild.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "german-umlaut",
+      "medium": "video",
+      "prompt": "Die Sängerin läuft über den Platz, während der Regen fällt.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "german-inside-english",
+      "medium": "image",
+      "prompt": "Ein roter Fuchs sitzt im Atelier neben der Staffelei. Style: soft watercolour with warm light and a calm palette. Output a single full-frame image.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "french",
+      "medium": "image",
+      "prompt": "Le renard est assis devant une fenêtre avec les rideaux ouverts.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "spanish",
+      "medium": "video",
+      "prompt": "El zorro camina por la calle mientras cae una lluvia fina.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "russian",
+      "medium": "image",
+      "prompt": "Лиса стоит перед мольбертом.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "english-hat-den",
+      "medium": "image",
+      "prompt": "A fox in a red hat sits in the den after the war, warm light.",
+      "code": null
+    },
+    {
+      "id": "german-sign",
+      "medium": "image",
+      "prompt": "A shop sign reads “Heute ist der Laden geschlossen und wir sind nicht da”, dusk light.",
+      "code": null
+    },
+    {
+      "id": "german-lyric",
+      "medium": "video",
+      "prompt": "The singer mouths the line „Ich gehe mit dir durch die Nacht“ and turns to the window.",
+      "code": null
+    },
+    {
+      "id": "german-name",
+      "medium": "image",
+      "prompt": "The traveler waits outside the Haus der Kunst in Munich, dusk light.",
+      "code": null
+    },
+    {
+      "id": "spanish-name",
+      "medium": "image",
+      "prompt": "The dancer stands in front of La Casa de los Muertos at noon.",
+      "code": null
+    },
+    {
+      "id": "german-umlaut-name",
+      "medium": "image",
+      "prompt": "Käthe Müller and Jörg wait at the Café Schön under soft light.",
+      "code": null
+    },
+    {
+      "id": "loan-words",
+      "medium": "image",
+      "prompt": "A papier-mâché moon above an art nouveau façade, chiaroscuro light.",
+      "code": null
+    },
+    {
+      "id": "painted-peeking",
+      "medium": "image",
+      "prompt": "A painted clown peeking from behind a red curtain, stage light.",
+      "code": null
+    },
+    {
+      "id": "curtain-comma",
+      "medium": "image",
+      "prompt": "A chair, freshly painted, from behind the counter, noon light.",
+      "code": null
+    },
+    {
+      "id": "two-things-comma",
+      "medium": "image",
+      "prompt": "The fox stands next to its easel, seen from behind, dusk light.",
+      "code": "AMBIGUOUS_VIEW"
+    },
+    {
+      "id": "two-things-wall",
+      "medium": "image",
+      "prompt": "The brick wall behind the poster from the side. The poster is blank.",
+      "code": null
+    },
+    {
+      "id": "two-things-coming",
+      "medium": "image",
+      "prompt": "The singer walks in front of the blank screen from the side, dusk light.",
+      "code": "AMBIGUOUS_VIEW",
+      "reading": true
+    },
+    {
+      "id": "photographed-pair",
+      "medium": "image",
+      "prompt": "The fox next to its blank canvas, photographed from above.",
+      "code": null
+    },
+    {
+      "id": "orientation-back",
+      "medium": "image",
+      "prompt": "The fox next to its blank canvas from behind, its back to the camera.",
+      "code": null
+    },
+    {
+      "id": "light-warm-side",
+      "medium": "image",
+      "prompt": "The fox next to the blank canvas, soft window light from the side.",
+      "code": null
+    },
+    {
+      "id": "mirror-from-side",
+      "medium": "image",
+      "prompt": "The dancer next to a tall mirror from the side, the mirror reflects the empty hall.",
+      "code": "AMBIGUOUS_VIEW"
+    },
+    {
+      "id": "green-screen",
+      "medium": "image",
+      "prompt": "The singer stands before a green screen, even light.",
+      "code": null
+    },
+    {
+      "id": "edit-remove-poster",
+      "medium": "image",
+      "prompt": "Remove the poster from the wall and keep the light unchanged.",
+      "code": null
+    },
+    {
+      "id": "edit-keep-mirror",
+      "medium": "image",
+      "prompt": "Keep the mirror on the wall exactly as in image 1, change the coat to blue.",
+      "code": null
+    },
+    {
+      "id": "poster-with-picture",
+      "medium": "image",
+      "prompt": "A poster with a red moon hangs on the brick wall, street light.",
+      "code": null
+    },
+    {
+      "id": "mirror-with-frame",
+      "medium": "image",
+      "prompt": "A mirror with a gold frame hangs on the brick wall, soft light.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "screen-glow",
+      "medium": "image",
+      "prompt": "Her face lit by the glow of the screen, night light.",
+      "code": null
+    },
+    {
+      "id": "photo-held",
+      "medium": "image",
+      "prompt": "An old woman holds a photo, window light.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "photo-held-stated",
+      "medium": "image",
+      "prompt": "An old woman holds a photo of a sailing boat, window light.",
+      "code": null
+    },
+    {
+      "id": "painting-hangs",
+      "medium": "image",
+      "prompt": "A painting hangs above the fireplace, candle light.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "painting-as-style",
+      "medium": "image",
+      "prompt": "A loose watercolour painting, a fox in tall grass, dawn light.",
+      "code": null
+    },
+    {
+      "id": "canvas-covered",
+      "medium": "image",
+      "prompt": "The easel holds a canvas covered by a white cloth, soft light.",
+      "code": null
+    },
+    {
+      "id": "fills-screen",
+      "medium": "image",
+      "prompt": "The moon fills the screen above the harbour, cold light.",
+      "code": null
+    },
+    {
+      "id": "mirror-lake",
+      "medium": "image",
+      "prompt": "The lake lies still like a mirror, dawn light.",
+      "code": null
+    },
+    {
+      "id": "dutch",
+      "medium": "image",
+      "prompt": "Een vos staat voor het raam en kijkt naar buiten, terwijl de regen valt.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "english-loans",
+      "medium": "image",
+      "prompt": "A soup du jour sign beside the crème de la crème of film noir posters, dusk light.",
+      "code": null
+    },
+    {
+      "id": "english-des",
+      "medium": "video",
+      "prompt": "The dancer performs a pas de deux to an old lied, das Licht is written on the wall behind them.",
+      "code": null
+    },
+    {
+      "id": "hand-painted-view",
+      "medium": "image",
+      "prompt": "A small hand-painted fox from behind, even light.",
+      "code": null
+    },
+    {
+      "id": "german-shared-words",
+      "medium": "image",
+      "prompt": "Die Katze sitzt am Fenster.",
+      "code": "PROMPT_NOT_ENGLISH",
+      "reading": true
+    },
+    {
+      "id": "german-shared-words-umlaut",
+      "medium": "image",
+      "prompt": "Die Katze schläft am Fenster.",
+      "code": "PROMPT_NOT_ENGLISH",
+      "reading": true
+    },
+    {
+      "id": "german-short",
+      "medium": "video",
+      "prompt": "Der Hund rennt schnell durch Berlin.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "english-with-german-words",
+      "medium": "image",
+      "prompt": "The old war hat lies in a den, die cast in bronze, so I am told.",
+      "code": null
+    },
+    {
+      "id": "french-title-in-english",
+      "medium": "image",
+      "prompt": "A cinema marquee for the film le monde est un jardin at night.",
+      "code": null
+    },
+    {
+      "id": "russian-name",
+      "medium": "image",
+      "prompt": "Иван Петров at dusk.",
+      "code": null
+    },
+    {
+      "id": "russian-sentence-with-name",
+      "medium": "image",
+      "prompt": "Иван Петров стоит у окна.",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "russian-place-name",
+      "medium": "image",
+      "prompt": "Закат в Москве.",
+      "code": "PROMPT_NOT_ENGLISH",
+      "reading": true
+    },
+    {
+      "id": "arabic-name",
+      "medium": "image",
+      "prompt": "محمد عبد الله at dusk.",
+      "code": "PROMPT_NOT_ENGLISH",
+      "reading": true
+    },
+    {
+      "id": "japanese",
+      "medium": "image",
+      "prompt": "赤い狐が舞台の上に座っていて、窓から柔らかい朝の光が差し込んでいる。",
+      "code": "PROMPT_NOT_ENGLISH"
+    },
+    {
+      "id": "two-things-both",
+      "medium": "image",
+      "prompt": "The fox beside a blank canvas, both seen from behind.",
+      "code": null
+    },
+    {
+      "id": "two-things-king",
+      "medium": "image",
+      "prompt": "The king beside the easel from behind.",
+      "code": "AMBIGUOUS_VIEW",
+      "reading": true
+    },
+    {
+      "id": "two-things-starling",
+      "medium": "image",
+      "prompt": "The starling beside the easel from behind.",
+      "code": "AMBIGUOUS_VIEW",
+      "reading": true
+    },
+    {
+      "id": "two-things-arriving",
+      "medium": "image",
+      "prompt": "The fox arriving beside the easel from behind.",
+      "code": "AMBIGUOUS_VIEW",
+      "reading": true
+    },
+    {
+      "id": "painted-starling",
+      "medium": "image",
+      "prompt": "A painted starling from behind, soft light.",
+      "code": "AMBIGUOUS_DEPICTION",
+      "reading": true
+    },
+    {
+      "id": "second-poster-stated",
+      "medium": "image",
+      "prompt": "A poster hangs on the wall. A second poster shows a red moon.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "two-posters-one-sentence",
+      "medium": "image",
+      "prompt": "A poster hangs on the wall and a second poster shows a red moon.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "first-and-second-poster",
+      "medium": "image",
+      "prompt": "The first poster hangs on the wall. The second poster shows a fox.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "second-poster-again",
+      "medium": "image",
+      "prompt": "A poster shows a moon. A second poster shows a fox. The singer walks past the second poster.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "poster-twice-unstated",
+      "medium": "image",
+      "prompt": "A poster hangs on the brick wall. The singer walks past the poster.",
+      "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "poster-blank-with-place",
+      "medium": "image",
+      "prompt": "The poster on the wall is blank.",
+      "code": "UNSTATED_PICTURE",
+      "reading": true
+    },
+    {
+      "id": "ordinary-street",
+      "medium": "image",
+      "prompt": "A woman in a yellow raincoat crosses a wet street at night, neon light on the asphalt.",
+      "code": null
+    },
+    {
+      "id": "ordinary-kitchen",
+      "medium": "image",
+      "prompt": "An old man kneads dough at a wooden kitchen table, window light from the left.",
+      "code": null
+    },
+    {
+      "id": "ordinary-forest",
+      "medium": "image",
+      "prompt": "A narrow path through a pine forest, low sun between the trunks, light fog near the ground.",
+      "code": null
+    },
+    {
+      "id": "ordinary-portrait",
+      "medium": "image",
+      "prompt": "Close portrait of a drummer, sweat on the forehead, hard side light, black background.",
+      "code": null
+    },
+    {
+      "id": "ordinary-crowd",
+      "medium": "image",
+      "prompt": "A crowd seen from behind faces a small stage, blue haze above the heads.",
+      "code": null
+    },
+    {
+      "id": "ordinary-car",
+      "medium": "video",
+      "prompt": "A red car drives along a coastal road from the left to the right while the camera follows at the same speed.",
+      "code": null
+    },
+    {
+      "id": "ordinary-dance",
+      "medium": "video",
+      "prompt": "The dancer turns once on her left foot and stops facing the window, handheld camera at eye level.",
+      "code": null
+    },
+    {
+      "id": "ordinary-sheet",
+      "medium": "image",
+      "prompt": "Character sheet of one clockwork owl on a plain grey background, front view, side view and rear view in one row.",
+      "code": null
+    },
+    {
+      "id": "ordinary-painted-boat",
+      "medium": "image",
+      "prompt": "A painted wooden boat on a gravel beach photographed from above, overcast light.",
+      "code": null
+    },
+    {
+      "id": "ordinary-room",
+      "medium": "image",
+      "prompt": "An empty rehearsal room with a piano beside the window, late sun, dust in the air.",
+      "code": null
+    }
+  ]
+}

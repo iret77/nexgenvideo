@@ -45,7 +45,6 @@ enum MusicvideoStartupAcceptance {
         lightingAnchor: (@MainActor (Context) async throws -> String)? = nil,
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .editorSession,
-        recordsPromptTechnique: Bool = true,
         beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
         directorStyle: String? = nil,
         agentService: AgentService? = nil
@@ -141,8 +140,8 @@ enum MusicvideoStartupAcceptance {
         try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: design, in: context)
         try await ProductionPlanningAcceptanceFixture.approve("production_design", in: context)
         try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
-        // The agent records the pinned prompt technique in Treatment; only a test of the state without it opts out.
-        if recordsPromptTechnique { try await OwnerFlowData.recordPromptTechnique(in: context) }
+        // Treatment cannot be approved before the agent recorded the prompt technique.
+        try await OwnerFlowData.recordPromptTechnique(in: context)
         try await beforeTreatmentApproval?(context)
         try await ProductionPlanningAcceptanceFixture.approve("treatment", in: context)
         try await ProductionPlanningAcceptanceFixture.writeScript(in: context)

@@ -24,13 +24,11 @@ struct ReferencePlannerTests {
     @Test("image-model reference caps")
     func caps() {
         #expect(ImageModelCaps.maxReferenceImages(.googleGemini3Pro) == 6)
-        #expect(ImageModelCaps.maxReferenceImages(.openaiGptImage2) == 10)
         #expect(ImageModelCaps.maxReferenceImages(.runwayGen4Image) == 3)
-        #expect(ImageModelCaps.maxReferenceImages(.falGptImage1) == 4)
         #expect(ImageModelCaps.maxReferenceImages(.falGptImage25FlareEdit) == 16)
         #expect(ImageModelCaps.maxReferenceImages(.falGptImage25SunburstEdit) == 16)
         #expect(ImageModelCaps.maxReferenceImages(.falGptImage25Flare) == nil)
-        #expect(ImageModelCaps.maxReferenceImages(.googleImagen4Ultra) == nil)   // supports_refs == false → fallback
+        #expect(ImageModelCaps.maxReferenceImages(.falFluxPro11) == nil)   // supports_refs == false → fallback
         #expect(ImageModelCaps.maxReferenceImages(.other) == nil)
     }
 

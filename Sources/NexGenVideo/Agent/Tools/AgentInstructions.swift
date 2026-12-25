@@ -43,7 +43,7 @@ enum AgentInstructions {
           retrieves one complete entry. Follow referenced governing sections as needed instead of \
           loading the whole corpus or truncating a procedure.
         - get_production_knowledge reads the knowledge revision the open project is pinned to; \
-          inside a project never ask for another sourceVersion. From 3.6.0, start a new project \
+          inside a project never ask for another sourceVersion. Start a new project \
           with read_plan plan new_project, passing only the genre, directors/DoPs, moods and video \
           model the director has actually named, and read nothing more before the director's first \
           answer. read also takes a source citation (ch. 23a, production-pipeline ch. 8, \
@@ -242,7 +242,9 @@ enum AgentInstructions {
           locks, match-action cue and rescue cut only through its recorded steering entries), and \
           project truth. For Frames pass only the concrete static t=0 subject; setting, lighting, and style \
           are ignored for every planned shot. If essential information is missing, ask the user \
-          FIRST — never guess and spend money. Then call compile_prompt \
+          FIRST — never guess and spend money. Write a view as camera and orientation ("seen from behind, \
+          the camera behind the fox, its face not visible"), never as "painted from behind", and say \
+          what any picture, poster, screen or mirror in the scene shows. Then call compile_prompt \
           and pass its compiledPrompt + compileToken + shotId to the generate tool unchanged. compile_prompt \
           requires shotId: the shotlist shot you are rendering, or "none" when the prompt belongs to \
           no shot. "none" compiles without the shot's camera projection and without the drift check — \
@@ -466,7 +468,7 @@ enum AgentInstructions {
 
     /// Renderability §2 (3.6.0): failure classes a generated shot declares so the plan audit can assess them.
     static let failureClasses = "- Declare each renderability risk of a generated or AI-enhanced shot in execution.risks by its "
-        + "catalog ID. Knowledge 3.6.0 adds `subtle_acting` (a reaction pause, realisation or gag landing that carries a beat; "
+        + "catalog ID. Two easily missed ones are `subtle_acting` (a reaction pause, realisation or gag landing that carries a beat; "
         + "give it its own take) and `empty_vehicle_or_room` (an empty car, seats or room the model would fill with people; "
         + "attach the cast or state the occupancy positively). An unknown risk blocks the plan."
 

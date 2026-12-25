@@ -160,6 +160,16 @@ final class ModelCatalog {
         discoveredByProvider[provider]?.count ?? 0
     }
 
+    /// The kinds of models the provider's discovery returned; nil before it returned any.
+    func discoveredModalities(for provider: GenerationProvider) -> String? {
+        let kinds = Set((discoveredByProvider[provider] ?? []).map(\.kind))
+        let labels: [(CatalogEntry.Kind, String)] = [
+            (.video, "Video"), (.image, "Image"), (.audio, "Audio"), (.upscale, "Upscale"),
+        ]
+        let found = labels.filter { kinds.contains($0.0) }.map(\.1)
+        return found.isEmpty ? nil : found.joined(separator: " · ")
+    }
+
     /// Replace the ENTIRE discovered set in one rebuild — the coordinator's per-refresh result. A
     /// provider absent from `byProvider` has its discovered models cleared (signed out), so this is
     /// self-correcting: what's not rediscovered disappears (usable-only).

@@ -121,7 +121,6 @@ final class TourController {
             switch target.hostPanel {
             case .media, .mediaFolders:
                 editor.mediaPanelVisible = true
-                editor.leftSidebarTab = .media
             case .agent: editor.agentPanelVisible = true
             case .inspector: editor.inspectorPanelVisible = true
             case .project: editor.revealCockpit(editor.cockpitTab)

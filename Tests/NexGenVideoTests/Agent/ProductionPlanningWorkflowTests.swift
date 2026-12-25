@@ -9,7 +9,7 @@ import Testing
 struct ProductionPlanningWorkflowTests {
     /// A Core production project passes every mutation gate its own session declares (#1539).
     @Test func aCoreProjectPassesTheGatesWithItsTrustedProductionContract() async throws {
-        let fixture = try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession, pinsCurrentKnowledge: true)
+        let fixture = try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession)
         defer { fixture.document.close() }
         let editor = fixture.editor, home = try #require(editor.workingRoot)
         #expect(editor.declaredProductionContract == .current)

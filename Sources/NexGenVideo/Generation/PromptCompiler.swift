@@ -54,11 +54,11 @@ struct PromptBinding: Codable, Sendable, Equatable {
     let frameReferencePlanSHA256: String
     private(set) var promptIRSHA256: String
     let frameRole: String?
-    /// Schema v2 compile identity: the digest of the 3.6.0 projection a video prompt was compiled
+    /// Schema v2 compile identity: the digest of the projection a video prompt was compiled
     /// under (revision, steering, technique and technique-candidate status;
     /// `ProductionCompiledPromptStore.projectionSHA256`). It binds the compile token and the compiled
     /// record's address, so a candidate and a production compile of the same text stay apart. Nil,
-    /// and absent from the encoded bytes, for every legacy compile.
+    /// and absent from the encoded bytes, for every image and audio compile.
     private(set) var projectionSHA256: String?
     /// Lyrics, style instructions and references this request was compiled with; absent from the encoded bytes without any.
     private(set) var requestInputs: CompileRequestInputsV1?
@@ -672,8 +672,7 @@ enum PromptCompiler {
                 let modeID = inferredFreeVideoModeID(modelId)
                 dialect = try PromptDialectRegistry.requireVideoDialect(
                     modelID: modelId,
-                    modeID: modeID,
-                    revision: PromptComposer.knowledgeRevision(projectDir: editor?.workingRoot)
+                    modeID: modeID
                 )
             } else {
                 dialect = nil
@@ -716,8 +715,7 @@ enum PromptCompiler {
             let dialect = try PromptDialectRegistry.requireVideoDialect(
                 modelID: routing.modelID,
                 endpointID: routing.target.endpoint,
-                modeID: modeID,
-                revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root)
+                modeID: modeID
             )
             return PromptBinding(
                 projectKey: projectKey,
@@ -839,8 +837,7 @@ enum PromptCompiler {
                 modeID: modeID,
                 dialect: try PromptDialectRegistry.requireVideoDialect(
                     modelID: modelId,
-                    modeID: modeID,
-                    revision: PromptComposer.knowledgeRevision(projectDir: editor?.workingRoot)
+                    modeID: modeID
                 ),
                 references: [],
                 startState: "",
@@ -874,8 +871,7 @@ enum PromptCompiler {
         let dialect = try PromptDialectRegistry.requireVideoDialect(
             modelID: routing.modelID,
             endpointID: routing.target.endpoint,
-            modeID: modeID,
-            revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root)
+            modeID: modeID
         )
         guard routing.routeArtifactSHA256 == expectedBinding.routeArtifactSHA256,
               routing.route.requirementSHA256 == expectedBinding.requirementSHA256,

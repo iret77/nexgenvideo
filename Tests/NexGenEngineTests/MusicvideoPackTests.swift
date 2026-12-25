@@ -89,7 +89,7 @@ struct MusicvideoPackTests {
         let registration = try #require(
             reg.engine.productionKnowledgeConsumers.first
         )
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let assembler = ProductionKnowledgeContextAssemblerV1(
             catalog: catalog,
             predicates: try ProductionMachinePredicateRegistryV1.standard()
@@ -424,9 +424,6 @@ struct MusicvideoPackTests {
     func allModeDurationBandsExact() {
         let policy = MusicDurationPolicy()
         #expect((policy.band(for: .beat, context: [:]).minS, policy.band(for: .beat, context: [:]).maxS) == (4.0, 15.0))
-        #expect(
-            (policy.band(for: .phrase, context: [:]).minS, policy.band(for: .phrase, context: [:]).maxS) == (4.0, 15.0)
-        )
         #expect(
             (policy.band(for: .section, context: [:]).minS, policy.band(for: .section, context: [:]).maxS)
                 == (6.0, 60.0)
