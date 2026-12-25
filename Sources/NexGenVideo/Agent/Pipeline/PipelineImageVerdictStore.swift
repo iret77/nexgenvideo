@@ -45,7 +45,7 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
         let name: String
         var view: String? = nil
     }
-    static let maximumMismatchLength = 80
+    static let maximumMismatchLength = 48
 
     let mediaID: String
     let sha256: String
@@ -66,7 +66,15 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     /// The user has answered the image question while this mismatch was shown.
     var answered: Bool? = nil
 
-    var matches: Bool { mismatch == nil }
+    var matches: Bool {
+        mismatch == nil && Set(checks.keys) == Set(Check.allCases.map(\.rawValue)) && !checks.values.contains(.mismatch)
+    }
+    /// The picture itself is wrong for its entity, whatever view it is used as.
+    var faultsImage: Bool { checks.contains { $0.value == .mismatch && $0.key != Check.view.rawValue } }
+
+    func judges(_ sha256: String, _ kind: Kind, _ entityID: String) -> Bool {
+        self.sha256 == sha256 && subject.kind == kind && subject.entityID == entityID
+    }
 }
 
 struct ImageVerdictDocument: Codable, Equatable, Sendable {
@@ -103,9 +111,10 @@ struct ImageVerdictDocument: Codable, Equatable, Sendable {
 
     mutating func record(_ new: ImageVerdictV1) throws {
         var verdict = new
-        let answered = verdicts.first {
-            $0.sha256 == verdict.sha256 && $0.subject.kind == verdict.subject.kind && $0.subject.entityID == verdict.subject.entityID
-                && $0.answered == true && $0.expected == verdict.expected && $0.approvedSHA256 == verdict.approvedSHA256
+        let sameImage = verdicts.filter { $0.judges(verdict.sha256, verdict.subject.kind, verdict.subject.entityID) }
+        let answered = sameImage.first {
+            $0.answered == true && ($0.faultsImage || $0.subject.view == verdict.subject.view)
+                && $0.expected == verdict.expected && $0.approvedSHA256 == verdict.approvedSHA256
         }
         if let answered {
             guard !verdict.matches else {
@@ -115,8 +124,7 @@ struct ImageVerdictDocument: Codable, Equatable, Sendable {
             verdict.answered = true
         }
         verdicts.removeAll {
-            $0.sha256 == verdict.sha256 && $0.subject.kind == verdict.subject.kind
-                && $0.subject.entityID == verdict.subject.entityID && $0.subject.view == verdict.subject.view
+            $0.judges(verdict.sha256, verdict.subject.kind, verdict.subject.entityID) && $0.subject.view == verdict.subject.view
         }
         verdicts.append(verdict)
     }
@@ -146,10 +154,6 @@ struct ImageVerdictReview {
         FileDigest.sha256(of: try PlanningWriterIO.json(obligation))
     }
 
-    func obligation(shotID: String, id: String) -> ShotPlanningDraftV1.Obligation? {
-        draft?.shots.first { $0.shotID == shotID }?.obligations.first { $0.id == id }
-    }
-
     /// The approved obligations an image of this entity can serve.
     func obligations(for subject: ImageVerdictV1.Subject) -> [(shotID: String, obligation: ShotPlanningDraftV1.Obligation)] {
         guard let draft else { return [] }
@@ -165,41 +169,48 @@ struct ImageVerdictReview {
         return BibleAnchorCoverageV1.obligations(namingID: subject.entityID, name: subject.name, kind: kind, in: draft)
     }
 
-    /// Whether the verdict still compares the image with what is approved and requested now.
-    func isCurrent(_ verdict: ImageVerdictV1) throws -> Bool {
+    /// Whether the verdict still compares the image with what is approved and requested now, for the entity's name in the Bible.
+    func isCurrent(_ verdict: ImageVerdictV1, name: String? = nil) throws -> Bool {
         if let origin = verdict.origin, let request = try ImageVerdictRequest.stored(origin, dataRoot: dataRoot),
            request.expected != verdict.expected
             || (request.obligationID != nil && request.obligationID != verdict.obligationID)
             || (request.referenceShotID != nil && request.referenceShotID != verdict.referenceShotID) { return false }
         if verdict.subject.kind == .sketch { return moments[verdict.subject.entityID] == verdict.approvedSHA256 }
+        let serving = obligations(for: .init(kind: verdict.subject.kind, entityID: verdict.subject.entityID, name: name ?? verdict.subject.name))
         guard let shotID = verdict.referenceShotID, let id = verdict.obligationID else {
-            return verdict.subject.kind == .look || obligations(for: verdict.subject).isEmpty
+            return verdict.subject.kind == .look || serving.isEmpty
         }
-        return try obligation(shotID: shotID, id: id).map(Self.digest) == verdict.approvedSHA256
+        guard let obligation = serving.first(where: { $0.shotID == shotID && $0.obligation.id == id })?.obligation else { return false }
+        return try Self.digest(obligation) == verdict.approvedSHA256
     }
 
-    /// Why these verdicts on one target do not clear its image; nil with a current match.
-    func finding(_ own: [ImageVerdictV1]) throws -> String? {
-        let current = try own.filter(isCurrent)
-        if current.contains(where: \.matches) { return nil }
-        if let mismatch = current.compactMap(\.mismatch).first { return " does not match: " + mismatch }
-        return own.isEmpty ? " has no recorded visual check" : " was checked against an earlier request or obligation"
+    /// The verdict that decides about one image: a fault of the picture itself, then a match, then a mismatching view.
+    func deciding(_ own: [ImageVerdictV1], view: String? = nil, name: String? = nil) throws -> ImageVerdictV1? {
+        let current = try own.filter { try isCurrent($0, name: name) }
+        if let fault = current.last(where: \.faultsImage) { return fault }
+        let used = current.filter { view == nil || $0.subject.view == view }
+        return used.first(where: \.matches) ?? used.last
+    }
+
+    /// Why these verdicts on one image do not clear it; nil with a current match.
+    func finding(_ own: [ImageVerdictV1], view: String? = nil, name: String? = nil) throws -> String? {
+        if let verdict = try deciding(own, view: view, name: name) {
+            return verdict.matches ? nil : " does not match: " + (verdict.mismatch ?? "its checks are incomplete")
+        }
+        return own.contains { view == nil || $0.subject.view == view }
+            ? " was checked against an earlier request or obligation" : " has no recorded visual check"
     }
 
     /// An assigned sketch becomes a reference for later sketches.
     func requireSketch(sha256: String, mediaID: String, shotID: String, momentID: String) throws {
         let own = document.verdicts.filter {
-            $0.sha256 == sha256 && $0.subject.kind == .sketch && $0.subject.entityID == momentID && $0.referenceShotID == shotID
+            $0.judges(sha256, .sketch, momentID) && $0.referenceShotID == shotID
         }
-        guard let finding = try finding(own) else { return }
-        throw GateBlocked("The generated sketch (media \(mediaID), shot \(shotID), moment \(momentID))" + finding
+        guard let reason = try finding(own) else { return }
+        throw GateBlocked("The generated sketch (media \(mediaID), shot \(shotID), moment \(momentID))" + reason
             + ". A sketch needs a current matching visual check before it is assigned: look at it with inspect_media and record the result "
             + "with record_image_verdict. Ask the user before you generate a mismatching sketch again. If the user wants exactly this image, "
             + "they choose it for the moment in the Storyboard.")
-    }
-
-    func currentVerdicts(sha256: String) throws -> [ImageVerdictV1] {
-        try document.verdicts.filter { $0.sha256 == sha256 }.filter(isCurrent)
     }
 }
 
@@ -242,11 +253,8 @@ final class BibleImageVerdictGate {
         let role: ConfirmedIdentityAssetRoleV1? = anchor.kind == .character ? .character : anchor.kind == .location ? .location : nil
         if let role, try ConfirmedIdentityAssetStoreV1.matchesCurrent(anchor.path, role: role, identityID: anchor.entityID,
             identityName: anchor.name, dataRoot: dataRoot) { return nil }
-        let own = review.document.verdicts.filter {
-            $0.sha256 == anchor.sha256 && $0.subject.kind == anchor.kind && $0.subject.entityID == anchor.entityID
-                && (anchor.view == nil || $0.subject.view == anchor.view)
-        }
-        guard let finding = try review.finding(own) else { return nil }
+        let own = review.document.verdicts.filter { $0.judges(anchor.sha256, anchor.kind, anchor.entityID) }
+        guard let finding = try review.finding(own, view: anchor.view, name: anchor.name) else { return nil }
         if approvedNow.contains(anchor.approved) { return nil }
         if try isUserSupplied(anchor) { return nil }
         guard let mediaID = provenance.mediaIDs[anchor.sha256] else {
@@ -262,7 +270,8 @@ final class BibleImageVerdictGate {
             + ". Look at each unchecked image with inspect_media and record all results in one record_image_verdict call. "
             + "A mismatching image stays in the library; ask in the image question whether to regenerate it. If the user wants exactly "
             + "this image, they confirm it as their own reference in the Brief: Characters or Locations for those, Style references for a "
-            + "prop or group. Then bind its copy.")
+            + "prop or group; then bind its copy. In a project without these Brief steps, the approved Shot Planning requirement for it "
+            + "is changed or added with the user to what the image shows; then judge it against that.")
     }
 
     /// Keeps the anchors of an approved Bible that never had a verdict, before its approval ends.
@@ -282,7 +291,8 @@ final class BibleImageVerdictGate {
         try keepApproved(dataRoot: dataRoot)
     }
 
-    static func anchors(_ bible: Bible, dataRoot: URL) throws -> [Anchor] {
+    /// `intactOnly` leaves out images that cannot be read instead of failing for all.
+    static func anchors(_ bible: Bible, dataRoot: URL, intactOnly: Bool = false) throws -> [Anchor] {
         var hashes: [String: String] = [:]
         var result: [Anchor] = []
         func add(_ kind: ImageVerdictV1.Kind, _ id: String, _ name: String, sheets: [String: String], references: [String]) throws {
@@ -292,7 +302,10 @@ final class BibleImageVerdictGate {
                 let hash: String
                 if let known = hashes[slot.path] { hash = known }
                 // A missing reference image is reported by the check that reads the file, not by this one.
-                else if slot.view == nil, !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(slot.path).path) { continue }
+                else if intactOnly {
+                    guard let url = try? ProjectLocalFile.resolve(slot.path, dataRoot: dataRoot), let read = try? FileDigest.sha256(of: url) else { continue }
+                    hash = read
+                } else if slot.view == nil, !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(slot.path).path) { continue }
                 else { hash = try FileDigest.sha256(of: ProjectLocalFile.resolve(slot.path, dataRoot: dataRoot)) }
                 hashes[slot.path] = hash
                 result.append(.init(path: slot.path, sha256: hash, kind: kind, entityID: id, name: name, view: slot.view))
@@ -313,11 +326,9 @@ final class BibleImageVerdictGate {
 
     private static func anchorsWithoutVerdict(document: ImageVerdictDocument, provenance: Provenance,
                                               dataRoot: URL) -> Set<ImageVerdictDocument.ApprovedAnchor> {
-        guard let saved = try? loadBible(dataRoot: dataRoot), let anchors = try? anchors(saved, dataRoot: dataRoot) else { return [] }
+        guard let saved = try? loadBible(dataRoot: dataRoot), let anchors = try? anchors(saved, dataRoot: dataRoot, intactOnly: true) else { return [] }
         return Set(anchors.filter { anchor in
-            provenance.covers(anchor) && !document.verdicts.contains {
-                $0.sha256 == anchor.sha256 && $0.subject.kind == anchor.kind && $0.subject.entityID == anchor.entityID
-            }
+            provenance.mediaIDs[anchor.sha256] != nil && !document.verdicts.contains { $0.judges(anchor.sha256, anchor.kind, anchor.entityID) }
         }.map(\.approved))
     }
 

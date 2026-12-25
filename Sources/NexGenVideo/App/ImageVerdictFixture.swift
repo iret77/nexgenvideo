@@ -28,7 +28,7 @@ enum ImageVerdictFixture {
                           serving: (shotID: String, obligation: ShotPlanningDraftV1.Obligation)? = nil,
                           mismatch: String? = nil) -> [String: Any] {
         var result: [String: Any] = ["media": media, "observationReceipt": receipt, "kind": subject.kind.rawValue,
-            "checks": checks(mismatch: mismatch != nil).mapValues(\.rawValue), "observation": "One plain shape on a pale plane."]
+            "checks": checks(mismatch: mismatch != nil, state: serving?.obligation.kind == .stateVariant).mapValues(\.rawValue), "observation": "One plain shape on a pale plane."]
         if subject.kind != .sketch {
             result["entityID"] = subject.entityID
             result["name"] = subject.name
@@ -60,10 +60,11 @@ enum ImageVerdictFixture {
             receiptID: "fixture-receipt", transmittedSHA256: sha256, recordedAt: currentTimestamp())
     }
 
-    private static func checks(mismatch: Bool) -> [String: ImageVerdictV1.Outcome] {
+    private static func checks(mismatch: Bool, state: Bool = false) -> [String: ImageVerdictV1.Outcome] {
         var result = Dictionary(uniqueKeysWithValues: ImageVerdictV1.Check.allCases.map {
             ($0.rawValue, $0.mustApply(to: .sketch) ? ImageVerdictV1.Outcome.match : .notApplicable)
         })
+        if state { result[ImageVerdictV1.Check.state.rawValue] = .match }
         if mismatch { result[ImageVerdictV1.Check.oneSidedDetails.rawValue] = .mismatch }
         return result
     }

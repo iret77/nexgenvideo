@@ -49,6 +49,15 @@ extension ToolExecutor {
             throw ToolError("Pass 1 to 50 verdicts.")
         }
         let root = try resolveDataRoot(args, editor: editor)
+        guard let home = editor.workingRoot else { throw ToolError("Open the project before judging its images.") }
+
+        var hashes: [String: String] = [:]
+        for id in Set(entries.compactMap { $0.string("media") }) {
+            guard let url = editor.mediaAssets.first(where: { $0.id == id && $0.type == .image })?.url else { continue }
+            hashes[id] = try? await Task.detached(priority: .utility) { try FileDigest.sha256(of: url) }.value
+        }
+        guard editor.workingRoot == home else { throw ToolError("The project changed while its images were read. Judge the open project's images.") }
+        // Read after the last suspension, so the open phase is still open when the verdicts are saved.
         try requirePhaseIdle(editor, dataRoot: root)
         let prepared = try PipelinePhaseAccess.prepare(dataRoot: root, declaredPack: editor.declaredPluginName,
             declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
@@ -58,15 +67,6 @@ extension ToolExecutor {
             throw ToolError("Generated images are judged in Production Design, Bible and Shot List. A generated frame is judged with save_frame_audit.")
         }
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake(phase, dataRoot: root, prepared: prepared)
-        guard let home = editor.workingRoot else { throw ToolError("Open the project before judging its images.") }
-
-        var hashes: [String: String] = [:]
-        for id in Set(entries.compactMap { $0.string("media") }) {
-            guard let url = editor.mediaAssets.first(where: { $0.id == id && $0.type == .image })?.url else { continue }
-            hashes[id] = try? await Task.detached(priority: .utility) { try FileDigest.sha256(of: url) }.value
-        }
-        guard editor.workingRoot == home else { throw ToolError("The project changed while its images were read. Judge the open project's images.") }
-
         let review = try ImageVerdictReview.load(dataRoot: root)
         var document = review.document
         var recorded: [[String: Any]] = []
@@ -154,6 +154,9 @@ extension ToolExecutor {
         } else if let shotID, let obligationID {
             guard let obligation = serving.first(where: { $0.shotID == shotID && $0.obligation.id == obligationID })?.obligation else {
                 throw ToolError("Shot \(shotID) has no approved obligation \(obligationID) for \(subject.name)." + Self.choices(serving))
+            }
+            guard obligation.kind != .stateVariant || checks[ImageVerdictV1.Check.state.rawValue] != .notApplicable else {
+                throw ToolError("Obligation \(obligationID) asks for a state; judge it.")
             }
             digest = try ImageVerdictReview.digest(obligation)
         } else {
