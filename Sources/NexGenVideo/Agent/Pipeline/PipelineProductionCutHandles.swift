@@ -24,14 +24,12 @@ enum PipelineProductionCutHandles {
         }
     }
 
-    static func wanted(dataRoot: URL) throws -> Bool {
-        try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile).cutHandlesMode == .withOverlap
-    }
-
     /// Sets the length to order where the agent gave none, and refuses a given length that leaves out extra footage the model could deliver.
     static func applying(to proposal: PipelineProductionPlanWriter.Proposal, candidates: [PipelineProductionPlanWriter.CandidateInput],
                          dataRoot: URL) throws -> (proposal: PipelineProductionPlanWriter.Proposal, ordered: [Ordered]) {
-        guard try wanted(dataRoot: dataRoot) else { return (proposal, []) }
+        guard try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile).cutHandlesMode == .withOverlap else {
+            return (proposal, [])
+        }
         let board = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
         let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot, storyboard: board)
         let timebase = board.timing.timebase
@@ -74,8 +72,7 @@ enum PipelineProductionCutHandles {
     /// The extra footage a planned shot really has, whoever chose its length.
     static func current(shotID: String, projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> Planned? {
         guard let shot = projection.shots.first(where: { $0.id == shotID }), ShotDeliveryModeResolverV1.resolve(shot) == .providerVideo,
-              let timing = projection.timings.first(where: { $0.shotID == shotID }), let native = timing.nativeDurationTicks,
-              try wanted(dataRoot: dataRoot) else { return nil }
+              let timing = projection.timings.first(where: { $0.shotID == shotID }), let native = timing.nativeDurationTicks else { return nil }
         let promotion = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: dataRoot)
         let template = try PipelineShotPlanningPromotionStore.inputTemplate(for: shotID, promotion: promotion, dataRoot: dataRoot)
         guard carriesHandles(shot, coreInputs: template.coreInputs,
