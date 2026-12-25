@@ -154,8 +154,9 @@ enum PlanSourceChecksV1 {
         return shots.flatMap { shot -> [Finding] in
             guard let route = shot.route, let requirement = shot.execution.generationRequirement else { return [] }
             var out: [Finding] = []
-            if let aspect, let ratios = route.aspectRatios, !ratios.isEmpty,
-               ratios.allSatisfy({ Aspect.ratioStringToFloat($0) != nil }), Aspect.resolveForModel(aspect, supportedRatios: ratios) == nil {
+            let ratios = route.aspectRatios ?? [], offered = ratios.compactMap(Aspect.freeformValue)
+            if let aspect, let wanted = Aspect.freeformValue(aspect), !offered.isEmpty, offered.count == ratios.count,
+               !offered.contains(where: { abs($0 - wanted) <= 0.05 }) {
                 out.append(Finding(.ratioNotSupported, shotId: shot.id, message:
                     "The Brief asks for \(aspect); the chosen model makes \(ratios.joined(separator: ", "))."))
             }

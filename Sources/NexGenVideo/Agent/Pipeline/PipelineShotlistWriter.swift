@@ -395,18 +395,15 @@ enum PipelineShotlistWriter {
             brief = nil
         }
         let bibleURL = PipelineLayout.url(PipelineLayout.bibleFile, in: dataRoot)
-        let bible: Bible?
         if FileManager.default.fileExists(atPath: bibleURL.path) {
             do {
-                bible = try loadBible(dataRoot: dataRoot)
+                _ = try loadBible(dataRoot: dataRoot)
             } catch {
                 throw ToolError(
                     "The Bible is unreadable. Repair or restore it before writing the Shot List: "
                         + error.localizedDescription
                 )
             }
-        } else {
-            bible = nil
         }
         let activePack: String?
         do {

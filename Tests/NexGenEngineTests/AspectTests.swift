@@ -35,6 +35,7 @@ struct AspectTests {
         #expect(Aspect.parseFreeform("3:4 (960x1280)") == "3:4")
         #expect(Aspect.parseFreeform("960x1280") == "3:4")
         #expect(Aspect.parseFreeform("cinema, 2.39:1") == "239:100")
+        #expect(Aspect.parseFreeform("2,39:1") == "239:100")
         #expect(Aspect.parseFreeform("no numbers here") == nil)
         #expect(Aspect.parseFreeform("0:5") == nil)
     }

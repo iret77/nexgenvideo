@@ -85,7 +85,7 @@ enum PlanPictureChecksV1 {
                     out.append(Finding(.consecutiveSameLocationWide, shotId: after.id, relatedShotIds: [before.id], message:
                         "Same place and same \(size.rawValue) size as \(before.id) right before it. Go closer, change the place or drop one shot."))
                 }
-                let samePeople = !Set((before.people ?? []).map(\.entityID)).isDisjoint(with: (after.people ?? []).map(\.entityID))
+                let samePeople = !Set((before.people ?? []).map(\.entityID)).isDisjoint(with: (after.startPeople ?? []).map(\.entityID))
                 let angle = ProductionIdentifierNormalizerV1.canonical(after.framing.cameraView)
                 if samePeople, !special.contains(size), !angle.isEmpty,
                    angle == ProductionIdentifierNormalizerV1.canonical(before.framing.cameraView) {

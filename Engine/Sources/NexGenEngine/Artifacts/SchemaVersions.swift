@@ -158,7 +158,9 @@ public enum SchemaVersions {
             let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap { name -> (name: String, revision: Int, format: Int)? in
                 let parts = name.split(separator: ".")
                 guard parts.count == 3, parts[2] == "yaml", parts[1].hasPrefix("v"), let format = Int(parts[1].dropFirst()) else { return nil }
-                return (name, Int(parts[0].dropFirst()) ?? .max, format)
+                if parts[0] == "current" { return (name, .max, format) }
+                guard parts[0].hasPrefix("v"), let revision = Int(parts[0].dropFirst()) else { return nil }
+                return (name, revision, format)
             }
             if files.contains(where: { $0.format > supported }) { return true }
             guard let newest = files.max(by: { $0.revision < $1.revision }),

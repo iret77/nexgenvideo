@@ -222,6 +222,11 @@ struct ProductionPlanChecksV1Tests {
                  staysSilent: { $0.shots[1].size = "wide"; $0.shots[1].shows = [PlanSketch.mara, PlanSketch.roof] }),
         PlanCase(.jumpCutSameFraming, shot: 2, reports: { $0.shots[2].size = "medium"; $0.shots[2].view = "Left profile" },
                  staysSilent: { $0.shots[2].size = "medium" }),
+        PlanCase(.jumpCutSameFraming, shot: 2, reports: { $0.shots[2].size = "medium"; $0.shots[2].view = "left profile" },
+                 staysSilent: { sketch in
+                     sketch.shots[2].size = "medium"; sketch.shots[2].view = "left profile"
+                     sketch.shots[2].shows = [PlanSketch.noa, PlanSketch.hall]; sketch.shots[2].ends = [PlanSketch.mara]
+                 }),
         PlanCase(.noEstablishingAtSectionStart, shot: 4, reports: { $0.shots[4].size = "medium" },
                  staysSilent: { sketch in
                      sketch.shots[4].size = "medium"
@@ -281,7 +286,7 @@ struct ProductionPlanChecksV1Tests {
         }),
         PlanCase(.ratioNotSupported, shot: 1, reports: { $0.shots[1].route = route(ratios: ["1:1", "9:16"]) },
                  staysSilent: { $0.shots[1].route = route(ratios: ["1:1", "16:9"]) }),
-        PlanCase(.ratioNotSupported, shot: 1, reports: { $0.shots[1].aspectRatio = "1:1"; $0.shots[1].route = route(ratios: ["1:1"]) },
+        PlanCase(.ratioNotSupported, shot: 1, reports: { $0.shots[1].aspectRatio = "1:1"; $0.shots[1].route = route(ratios: ["1:1", "2.39:1"]) },
                  staysSilent: { $0.shots[1].route = route(ratios: ["1:1", "16:9"]) }),
         PlanCase(.shotUnderModelMinimum, shot: 1, reports: { $0.shots[1].route = route(shortest: 4) },
                  staysSilent: { $0.shots[1].route = route(shortest: 3) }),
