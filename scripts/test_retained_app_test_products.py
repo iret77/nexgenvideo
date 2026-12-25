@@ -2,13 +2,11 @@ import hashlib
 import io
 import os
 from pathlib import Path
-import stat
 import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import urllib.error
-import zipfile
 
 import retained_app_test_products as replay
 
@@ -65,14 +63,6 @@ class RetainedProductsTests(unittest.TestCase):
                 self.assertIs(raised.exception, failure)
                 self.assertEqual(opener.open.call_count, 1)
                 sleep.assert_not_called()
-
-    def archive(self, path, extra=None):
-        with zipfile.ZipFile(path, "w") as archive:
-            put(archive, "Debug/", mode=stat.S_IFDIR | 0o755)
-            put(archive, "Debug/host", b"original executable", stat.S_IFREG | 0o755)
-            put(archive, "Debug/current", b"host", stat.S_IFLNK | 0o777)
-            if extra:
-                extra(archive)
 
     def test_artifact_download_does_not_forward_credentials_or_accept_substitute_bytes(self):
         data = b"original archive bytes"
