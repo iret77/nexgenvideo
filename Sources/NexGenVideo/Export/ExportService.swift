@@ -262,6 +262,8 @@ final class ExportService {
                 timeline: timeline, resolver: resolver,
                 format: format, resolution: resolution, timeRange: production?.range, effectResources: effectResources
             )
+            // The converted sound copies live as long as this export, whatever ends it.
+            defer { prepared.audio.remove() }
             if cancelRequested { throw CancellationError() }
             if styleReview != nil || production != nil {
                 guard prepared.result.offlineMediaRefs.isEmpty, prepared.result.unprocessableMediaRefs.isEmpty else {
@@ -404,11 +406,9 @@ final class ExportService {
             let renderTimeline = try await Task.detached(priority: .userInitiated) {
                 try ProjectEffectResources.renderTimeline(timeline, bindings: effectResources)
             }.value
-            let result = try await CompositionBuilder.build(
-                timeline: renderTimeline,
-                resolveURL: { resolver.resolveURL(for: $0) },
-                renderSize: renderSize
-            )
+            let audio = try await ExportAudioRates.uniform(renderTimeline, resolveURL: { resolver.resolveURL(for: $0) })
+            defer { audio.remove() }
+            let result = try await Self.composition(audio: audio, resolver: resolver, renderSize: renderSize)
             if styleReview != nil || production != nil {
                 guard result.offlineMediaRefs.isEmpty,
                       result.unprocessableMediaRefs.isEmpty else {
@@ -569,28 +569,42 @@ final class ExportService {
         resolution: ExportResolution,
         timeRange: CMTimeRange?,
         effectResources: [ProjectEffectResources.Binding]
-    ) async throws -> (session: AVAssetExportSession, result: CompositionResult, renderSize: CGSize) {
+    ) async throws -> (session: AVAssetExportSession, result: CompositionResult, renderSize: CGSize, audio: ExportAudioRates.Prepared) {
         let timelineCanvas = CGSize(width: timeline.width, height: timeline.height)
         let renderSize = resolution.renderSize(for: timelineCanvas)
 
         let renderTimeline = try await Task.detached(priority: .userInitiated) {
             try ProjectEffectResources.renderTimeline(timeline, bindings: effectResources)
         }.value
-        let result = try await CompositionBuilder.build(
-            timeline: renderTimeline,
-            resolveURL: { resolver.resolveURL(for: $0) },
+        let audio = try await ExportAudioRates.uniform(renderTimeline, resolveURL: { resolver.resolveURL(for: $0) })
+        do {
+            let result = try await Self.composition(audio: audio, resolver: resolver, renderSize: renderSize)
+            let presetName = exportPresetName(format: format, resolution: resolution)
+            guard let session = AVAssetExportSession(asset: result.composition, presetName: presetName) else {
+                throw ExportError.unsupportedPreset
+            }
+            session.audioMix = result.audioMix
+            if let timeRange { session.timeRange = timeRange }
+
+            session.videoComposition = result.videoComposition
+            return (session, result, renderSize, audio)
+        } catch {
+            audio.remove()
+            throw error
+        }
+    }
+
+    /// The composition of the export's render timeline, its sound read from the rate-uniform copies; offline and
+    /// unprocessable media keep the timeline's own references.
+    private static func composition(audio: ExportAudioRates.Prepared, resolver: MediaResolver, renderSize: CGSize) async throws -> CompositionResult {
+        let built = try await CompositionBuilder.build(
+            timeline: audio.timeline,
+            resolveURL: audio.resolveURL { resolver.resolveURL(for: $0) },
             renderSize: renderSize
         )
-
-        let presetName = exportPresetName(format: format, resolution: resolution)
-        guard let session = AVAssetExportSession(asset: result.composition, presetName: presetName) else {
-            throw ExportError.unsupportedPreset
-        }
-        session.audioMix = result.audioMix
-        if let timeRange { session.timeRange = timeRange }
-
-        session.videoComposition = result.videoComposition
-        return (session, result, renderSize)
+        return CompositionResult(composition: built.composition, audioMix: built.audioMix, videoComposition: built.videoComposition,
+            trackMappings: built.trackMappings, clipNaturalSizes: built.clipNaturalSizes, clipTransforms: built.clipTransforms,
+            offlineMediaRefs: audio.restoring(built.offlineMediaRefs), unprocessableMediaRefs: audio.restoring(built.unprocessableMediaRefs))
     }
 
     // MARK: - Export preset mapping
