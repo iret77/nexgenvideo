@@ -136,24 +136,27 @@ enum PluginGate {
         guard SemanticVersion(info.version) != nil else {
             return .malformedMetadata("invalid pack version \"\(info.version)\"")
         }
+        // Version first: when the app is simply too old, "Requires NexGenVideo X" is the more
+        // actionable reason than the contract mismatch that follows from it.
+        if let reason = versionCheck(minAppVersion: info.minAppVersion, appVersion: appVersion) {
+            return reason
+        }
+        // Then the contract: a pack built for another one may declare its project schemas differently and is not damaged.
+        if let reason = contractCheck(packContract: info.engineContract) {
+            return reason
+        }
         guard isValidProjectSchema(info.projectSchema, packID: info.id) else {
             return .malformedMetadata("invalid project schema \"\(info.projectSchema)\"")
         }
         guard info.migratesFrom.allSatisfy({
-            // Published Music Video packs declare this source; they are refused for their engine contract, not as damaged.
-            (isValidProjectSchema($0, packID: info.id) || $0 == "\(info.id)/legacy") && $0 != info.projectSchema
+            isValidProjectSchema($0, packID: info.id) && $0 != info.projectSchema
         }), Set(info.migratesFrom).count == info.migratesFrom.count else {
             return .malformedMetadata("invalid project migration declaration")
         }
         guard !info.principalClass.isEmpty else {
             return .malformedMetadata("no entry point declared")
         }
-        // Version first: when the app is simply too old, "Requires NexGenVideo X" is the more
-        // actionable reason than the contract mismatch that follows from it.
-        if let reason = versionCheck(minAppVersion: info.minAppVersion, appVersion: appVersion) {
-            return reason
-        }
-        return contractCheck(packContract: info.engineContract)
+        return nil
     }
 
     /// The binary-contract axis. Only the host's explicit inclusive compatibility range is accepted.
