@@ -174,6 +174,8 @@ enum GenerationController {
         /// Compile-time facts for the Render Slate of a prompt in a 3.6.0 project (intent, crew
         /// choices, prompt-package revision). WP4 sets this from its compile result before review.
         var renderSlateFacts: RenderSlateCompileFactsV1?
+        /// What a single agent image must show; a batch item keeps it beside its batch.
+        var storyRequest: StoryImageRequestV1?
         private var submitted = false
 
         init(request: GenerationRequest, submission: PreparedSubmission, target: ResolvedGenerationTarget,
@@ -581,6 +583,7 @@ enum GenerationController {
                 return .failure(.gate("The approved direction changed. Prepare and review the generation again."))
             }
             try await referenceSnapshot?.requireUnchanged()
+            try await StoryImageRequestCheck.requireCurrent(generation, editor: editor)
             if case .video(let video, _) = prepared {
                 try referenceSnapshot?.requireIdentity(video.references)
                 var input = video.genInput
@@ -624,6 +627,7 @@ enum GenerationController {
         } catch { return .failure(.budget(error.localizedDescription)) }
         do {
             try await referenceSnapshot?.requireUnchanged()
+            try await StoryImageRequestCheck.requireCurrent(generation, editor: editor)
             if let package = authorization.generationPackage,
                ["image", "video", "audio"].contains(package.payload.modality) {
                 try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)

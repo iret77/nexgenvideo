@@ -317,6 +317,8 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
     let modelTask: GenerationTask?
     /// The user confirms this one request, also below the cost limit and under a phase approval.
     let requiresConfirmation: Bool
+    /// What the image must show, in the agent's one sentence.
+    let expected: String?
 
     init(
         id: String,
@@ -329,6 +331,7 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
         preparationRevision: String? = nil,
         modelRequirement: SpendModelRequirement? = nil,
         modelTask: GenerationTask? = nil,
+        expected: String? = nil,
         requiresConfirmation: Bool = false
     ) {
         self.id = id
@@ -341,6 +344,7 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
         self.modelRequirement = modelRequirement
         self.modelTask = modelTask
         self.requiresConfirmation = requiresConfirmation
+        self.expected = expected
         var seen = Set<GenerationProvider>()
         self.providerScope = (providerScope ?? options.map(\.target.provider)).filter {
             seen.insert($0).inserted
@@ -351,7 +355,8 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
         Self(id: id, recommendedOptionId: recommendedOptionId, options: options, actionLabel: actionLabel,
             providerScope: providerScope, selectionScope: selectionScope,
             requiresGenerationPackage: requiresGenerationPackage == true, preparationRevision: preparationRevision,
-            modelRequirement: modelRequirement, modelTask: modelTask, requiresConfirmation: requiresConfirmation)
+            modelRequirement: modelRequirement, modelTask: modelTask, expected: expected,
+            requiresConfirmation: requiresConfirmation)
     }
 
     func preferring(_ preferred: SpendOption) -> Self {
@@ -359,6 +364,7 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
             options: [preferred] + options.filter { $0.id != preferred.id }, actionLabel: actionLabel,
             providerScope: providerScope, selectionScope: selectionScope,
             requiresGenerationPackage: requiresGenerationPackage == true, preparationRevision: preparationRevision,
-            modelRequirement: modelRequirement, modelTask: modelTask, requiresConfirmation: requiresConfirmation)
+            modelRequirement: modelRequirement, modelTask: modelTask, expected: expected,
+            requiresConfirmation: requiresConfirmation)
     }
 }

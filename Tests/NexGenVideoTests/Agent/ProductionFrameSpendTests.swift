@@ -91,7 +91,8 @@ struct ProductionFrameSpendTests {
             let value = try await object("compile_prompt", ["intent": "A plain color test card", "shotId": "none",
                 "model": Self.imageModel, "referenceMediaRefs": references], in: context)
             return ["prompt": try #require(value["compiledPrompt"]), "compileToken": try #require(value["compileToken"]),
-                "shotId": "none", "model": Self.imageModel, "referenceMediaRefs": [reference.id], "aspectRatio": "16:9", "numImages": 1]
+                "shotId": "none", "model": Self.imageModel, "expected": "A plain color test card.",
+                "referenceMediaRefs": [reference.id], "aspectRatio": "16:9", "numImages": 1]
         }
         let unbound = await batch(try await free(compiling: []), purpose: "Test card", in: context)
         #expect(unbound.isError)

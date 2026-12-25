@@ -28,7 +28,7 @@ enum ProductionBibleEntityAcceptance {
         }
         var candidate = try OwnerFlowData.typedEntities(adding: assigned.mapValues(\.path), to: original)
         if let question = editor.generatedImageQuestion {
-            for (index, name) in ["Western main street", "Sheriff's office interior", "Desert cliff at dusk"].enumerated() {
+            for (index, name) in OwnerFlowData.locationNames.enumerated() {
                 var sheets: [String: String] = [:]
                 for output in question.outputs where output.subject?.name == name {
                     guard let view = output.subject?.view else { throw failed("The generated sheet lost its typed view.") }
@@ -128,20 +128,28 @@ enum ProductionBibleEntityAcceptance {
             ("Western main street", "porch"), ("Western main street", "entrance"),
             ("Sheriff's office interior", "wide"), ("Sheriff's office interior", "desk"),
             ("Desert cliff at dusk", "wide")]
+        let planned = try await Task.detached { try StoryContext.load(dataRoot: root).draft }.value
+        guard let shot = planned.shots.first(where: { shot in
+            OwnerFlowData.locationObligations.allSatisfy { shot.obligations.contains($0) }
+        }) else {
+            throw failed("The approved Shot Planning does not ask for the controlled location sheets.")
+        }
         try MusicvideoGenerationHTTP.installCover(endpoint: model, output: sheetBytes, count: subjects.count)
         var requests: [[String: Any]] = []
         var prompts: [String] = []
         for (name, view) in subjects {
+            guard let obligation = shot.obligations.first(where: { $0.subject == name }) else { throw failed("No obligation asks for \(name).") }
             let compiled = try await ProductionStoryboardGenerationAcceptance.object("compile_prompt", args: ["intent":
                 "A controlled red geometric shape reference on a pale plane for \(name), \(view); navigation fixture, not a location-quality claim.",
-                "shotId": "none", "model": model], context: context, session: session)
+                "shotId": "none", "model": model, "referenceShotID": shot.shotID, "obligationID": obligation.id], context: context, session: session)
             guard let prompt = compiled["compiledPrompt"] as? String, let token = compiled["compileToken"] as? String else {
                 throw failed("The actual image compiler returned no token.")
             }
             prompts.append(prompt)
-            requests.append(["tool": "generate_image", "purpose": name + " · " + view,
-                "sheetSubject": ["kind": "location", "name": name, "view": view],
+            requests.append(["tool": "generate_image",
                 "request": ["prompt": prompt, "compileToken": token, "shotId": "none", "model": model,
+                    "expected": name + " · " + view, "referenceShotID": shot.shotID, "obligationID": obligation.id,
+                    "referenceSubject": ["kind": "location", "name": name, "view": view],
                     "aspectRatio": "16:9", "numImages": 1, "name": name + " · " + view]])
         }
         _ = try await ProductionStoryboardGenerationAcceptance.result("prepare_generation_batch",
