@@ -200,9 +200,11 @@ struct PromptComposerShotTests {
     @Test("composer scopes ledger objects to each shot")
     func composerScopesLedgerObjects() async throws {
         let bible = try Bible(project: "prompt-test", generated: "2026-09-09", generator: "test",
-            characters: [Character(id: "ari", name: "Ari", visualPrompt: "a"), Character(id: "bea", name: "Bea", visualPrompt: "b")],
+            characters: [Character(id: "ari", name: "Ari", visualPrompt: "a", sheets: ["front": "bible/ari/front.png"]),
+                         Character(id: "bea", name: "Bea", visualPrompt: "b", sheets: ["front": "bible/bea/front.png"])],
             props: [Prop(id: "telescope", name: "Telescope", visualPrompt: "t"), Prop(id: "watering_can", name: "Watering can", visualPrompt: "w")],
-            locations: [Location(id: "observatory", name: "Observatory", visualPrompt: "o"), Location(id: "greenhouse", name: "Greenhouse", visualPrompt: "g")])
+            locations: [Location(id: "observatory", name: "Observatory", visualPrompt: "o", sheets: ["wide": "bible/observatory/wide.png"]),
+                        Location(id: "greenhouse", name: "Greenhouse", visualPrompt: "g", sheets: ["wide": "bible/greenhouse/wide.png"])])
         let first = try Self.projection(bible: bible, entityIDs: ["ari", "observatory", "telescope"], id: "shot-first")
         let second = try Self.projection(bible: bible, entityIDs: ["bea", "greenhouse", "watering_can"], id: "shot-second")
         let ledger = Ledger(objects: [

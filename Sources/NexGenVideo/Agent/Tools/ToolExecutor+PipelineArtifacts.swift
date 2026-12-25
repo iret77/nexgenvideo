@@ -198,7 +198,7 @@ extension ToolExecutor {
             throw ToolError(blocked.message)
         } catch {
             throw ToolError(
-                "Couldn't persist the analysis interpretation: \(error)"
+                "Couldn't persist the analysis interpretation: \(error.agentMessage)"
             )
         }
         let bpm = (analysis["bpm"] as? NSNumber)?.doubleValue ?? 0
@@ -270,7 +270,7 @@ extension ToolExecutor {
             try ProductionStyleStoreV1.write(design: design, selection: selection,
                                              clearStyle: args.bool("clear_style") ?? false, dataRoot: root)
         } catch {
-            throw ToolError("Couldn't write production design: \(error)")
+            throw ToolError("Couldn't write production design: \(error.agentMessage)")
         }
         return try jsonResult([
             "written": true,
@@ -304,7 +304,7 @@ extension ToolExecutor {
                 notes: args.string("notes")
             )
         } catch {
-            throw ToolError("Treatment rejected: \(error)")
+            throw ToolError("Treatment rejected: \(error.agentMessage)")
         }
         let body = try args.requireString("body_markdown")
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -326,7 +326,7 @@ extension ToolExecutor {
                 storyLint = authorship.lint.directorMessage
             }
         } catch {
-            throw ToolError("Couldn't write treatment: \(error)")
+            throw ToolError("Couldn't write treatment: \(error.agentMessage)")
         }
         var result: [String: Any] = [
             "written": true,
@@ -518,7 +518,7 @@ extension ToolExecutor {
             let data = try JSONSerialization.data(withJSONObject: payload)
             return try JSONDecoder().decode(type, from: data)
         } catch {
-            throw ToolError("\(label) rejected: \(error). Nothing was written.")
+            throw ToolError("\(label) rejected: \(error.agentMessage). Nothing was written.")
         }
     }
 
@@ -547,7 +547,7 @@ extension ToolExecutor {
             throw error
         } catch {
             throw ToolError(
-                "Can't read the measured analysis. Run run_phase(\"analysis\") first: \(error)"
+                "Can't read the measured analysis. Run run_phase(\"analysis\") first: \(error.agentMessage)"
             )
         }
         let expectedPath = relativePath(songURL, dataRoot: dataRoot)
@@ -556,7 +556,7 @@ extension ToolExecutor {
             expectedHash = try FileDigest.sha256(of: songURL)
         } catch {
             throw ToolError(
-                "Can't fingerprint the current project track. Re-attach it before analysis: \(error)"
+                "Can't fingerprint the current project track. Re-attach it before analysis: \(error.agentMessage)"
             )
         }
         guard object["schema"] as? String == PipelineArtifactWriteContract.measuredAnalysisSchemaVersion,
