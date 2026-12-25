@@ -9,6 +9,8 @@ struct MediaManifest: Codable, Sendable, Equatable {
     var folders: [MediaFolder] = []
     var songAnchorAssetId: String?
     var songAnchorOwnsAsset = false
+    /// The timeline clip the app placed for the song. Every other clip belongs to the user.
+    var songAnchorClipId: String?
     var intakeRoleByAssetID: [String: String] = [:]
 
     init(from decoder: Decoder) throws {
@@ -21,6 +23,7 @@ struct MediaManifest: Codable, Sendable, Equatable {
             Bool.self,
             forKey: .songAnchorOwnsAsset
         ) ?? false
+        songAnchorClipId = try c.decodeIfPresent(String.self, forKey: .songAnchorClipId)
         intakeRoleByAssetID = try c.decodeIfPresent(
             [String: String].self,
             forKey: .intakeRoleByAssetID
@@ -39,11 +42,12 @@ struct MediaManifest: Codable, Sendable, Equatable {
         try c.encode(folders, forKey: .folders)
         try c.encodeIfPresent(songAnchorAssetId, forKey: .songAnchorAssetId)
         try c.encode(songAnchorOwnsAsset, forKey: .songAnchorOwnsAsset)
+        try c.encodeIfPresent(songAnchorClipId, forKey: .songAnchorClipId)
         try c.encode(intakeRoleByAssetID, forKey: .intakeRoleByAssetID)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, entries, folders, songAnchorAssetId, songAnchorOwnsAsset, intakeRoleByAssetID
+        case version, entries, folders, songAnchorAssetId, songAnchorOwnsAsset, songAnchorClipId, intakeRoleByAssetID
     }
 }
 

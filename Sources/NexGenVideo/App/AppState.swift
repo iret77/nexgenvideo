@@ -631,7 +631,8 @@ final class AppState {
     /// Make sure the project's declared pack is live, offering to fetch it when it isn't. Returns
     /// false when the project must stay closed — declining is a plain choice, not an error.
     private func ensurePackAvailable(for projectURL: URL) async -> Bool {
-        switch ProjectPackGate.evaluate(projectURL: projectURL) {
+        let recovery = ProjectWorkingCopy.recoveryWithChosenPack(for: projectURL)
+        switch ProjectPackGate.evaluate(projectURL: recovery ?? projectURL) {
         case .satisfied:
             return true
 
@@ -683,6 +684,13 @@ final class AppState {
             return await installPack(id: id, version: version, for: projectURL)
 
         case .incompatible(let id, let reason):
+            if recovery != nil {
+                notify(
+                    message: "The unsaved work uses an incompatible “\(id)” format pack",
+                    informative: "\(reason) The saved project and the unsaved work were left untouched."
+                )
+                return false
+            }
             if ProjectPackMigration.request(for: projectURL) != nil {
                 return offerPendingUpgradeCancellation(
                     projectURL: projectURL,
@@ -989,7 +997,9 @@ final class AppState {
             }
         }
 
-        switch ProjectPackGate.evaluate(projectURL: projectURL) {
+        switch ProjectPackGate.evaluate(
+            projectURL: ProjectWorkingCopy.recoveryWithChosenPack(for: projectURL) ?? projectURL
+        ) {
         case .satisfied:
             return true
         case .unreadable:

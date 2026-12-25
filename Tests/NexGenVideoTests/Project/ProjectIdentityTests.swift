@@ -54,6 +54,19 @@ struct ProjectIdentityTests {
         #expect(try ProjectIdentity.uuid(for: pkg) != before)
     }
 
+    @Test("a copy recognizes evidence of every project it came from, and of no other")
+    func copiesKeepTheirOrigins() throws {
+        let pkg = try tempPackage()
+        defer { try? FileManager.default.removeItem(at: pkg) }
+        let first = try ProjectIdentity.uuid(for: pkg)
+        let second = try ProjectIdentity.regenerate(at: pkg)
+        let third = try ProjectIdentity.regenerate(at: pkg)
+        #expect(ProjectIdentity.existingUUID(for: pkg) == third)
+        for id in [first, second, third] { #expect(ProjectIdentity.recognizesEvidence(of: id, in: pkg)) }
+        #expect(!ProjectIdentity.recognizesEvidence(of: UUID().uuidString, in: pkg))
+        #expect(!ProjectIdentity.recognizesEvidence(of: "", in: pkg))
+    }
+
     @Test("a malformed metadata file is never overwritten during identity migration")
     func malformedMetadataIsPreserved() throws {
         let pkg = try tempPackage()

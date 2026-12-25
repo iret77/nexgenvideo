@@ -971,7 +971,7 @@ enum PipelineProductionRouting {
         let receipt = try JSONDecoder().decode(PipelineProductionInputMaterializer.Receipt.self, from: bytes)
         let directory = (reference.path as NSString).deletingLastPathComponent
         guard receipt.schema == "production-input-materialization/v1", receipt.shotID == proof.shotID,
-              receipt.projectKey == ProjectIdentity.existingUUID(for: FrameInventory.projectHome(of: dataRoot)),
+              ProjectIdentity.recognizesEvidence(of: receipt.projectKey, in: FrameInventory.projectHome(of: dataRoot)),
               receipt.requirement == proof.requirement, receipt.graph.path == directory + "/asset-graph.v1.json",
               receipt.demands.path == directory + "/demands.v1.json", receipt.route.path == directory + "/route.v1.json",
               receipt.referencePlan.path == directory + "/reference-plan.v1.json",

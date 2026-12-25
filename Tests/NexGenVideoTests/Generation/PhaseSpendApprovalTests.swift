@@ -180,6 +180,27 @@ struct PhaseSpendApprovalTests {
         #expect(PhaseSpendApprovalController().active(phase: "frames", editor: fixture.editor) == nil)
     }
 
+    @Test func aSavedCopyRecognizesItsOriginButNeverItsApproval() throws {
+        let fixture = try pipelineEditor()
+        defer { cleanup(fixture) }
+        try writeGates(fixture.dataRoot, briefApprovedAt: "2026-10-16T08:00:00Z")
+        let storage = SessionPhaseSpendApprovalStorage()
+        let approvals = PhaseSpendApprovalController(storage: storage)
+        _ = try #require(approvals.grant(phase: "frames", editor: fixture.editor))
+        let original = try #require(fixture.editor.projectId)
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("phase-approval-copy-\(UUID().uuidString).ngv")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try ProjectWorkingCopy.persist(key: try #require(fixture.editor.openWorkingCopyKey), to: copy, mintNewIdentity: true)
+
+        let copied = EditorViewModel()
+        copied.projectURL = copy
+        defer { copied.releaseWorkingCopy() }
+        let working = try #require(copied.workingRoot)
+        #expect(ProjectIdentity.recognizesEvidence(of: original, in: working))
+        #expect(approvals.active(phase: "frames", editor: copied) == nil)
+        #expect(approvals.active(phase: "frames", editor: fixture.editor) != nil)
+    }
+
     @Test func agentToolsCannotGrantOrSeeThePhaseApproval() throws {
         for tool in ToolDefinitions.all {
             let text = (tool.description + String(describing: tool.inputSchema)).lowercased()
