@@ -10,7 +10,7 @@ Give every moment one continuity row in proposal.continuity: the exact character
 
 ## Visual construction
 
-Translate approved Script scenes into stable planned shots with explicit adaptation links, visible action, framing and intra-shot moments. Every required Script action must be covered or have its explicitly reviewable adaptation decision. Keep world chronology/causality separate from display order. Use native reorder/duplicate/split/delete/timing edits as genuine new canonical revisions; never overwrite a native decision with an older agent draft.
+Translate approved Script scenes into stable planned shots with explicit adaptation links, visible action, framing and intra-shot moments. Keep world chronology/causality separate from display order. Use native reorder/duplicate/split/delete/timing edits as genuine new canonical revisions; never overwrite a native decision with an older agent draft.
 
 Give each shot one readable primary action, concrete start/end state and a deliberate camera/framing intent. Vary shot size, axis and height with purpose; consecutive shots of one subject need an intentional size or angle change, or an explicit jump-cut intent. Establish a new location unless deliberately withholding orientation. Resolve figure entrances/exits, eyelines, screen direction, positions, prop ownership, floor contact and visible world zones. Additional required image moments make changes inspectable inside a long shot.
 
