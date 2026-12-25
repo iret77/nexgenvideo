@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import ImageIO
+import NexGenEngine
 
 /// Used by replace-clip callbacks so only the
 /// first successful asset of an N-image generation swaps the clip
