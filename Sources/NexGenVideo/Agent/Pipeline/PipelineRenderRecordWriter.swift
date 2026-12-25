@@ -249,6 +249,7 @@ enum PipelineRenderRecordWriter {
                 artifact(path: PipelineLayout.framesManifestFile, data: $0)
             },
             lastFrames: lastFrames,
+            stillShotIDs: stillShotIDs.sorted(),
             committedAt: committedAt
         )
         let publicationData = try encode(publication, prettyPrinted: true)
@@ -561,19 +562,6 @@ enum PipelineRenderRecordWriter {
         )
     }
 
-    private static func currentStillShotIDs(
-        dataRoot: URL,
-        phase: String
-    ) throws -> Set<String> {
-        guard phase != "frames" else { return [] }
-        let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: FrameInventory.projectHome(of: dataRoot))
-        guard try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)?.isProductionV2 == true else { return [] }
-        let planned = try ShotDeliveryModeResolverV1.stillShotIDs(in: ProductionPlanningLineageV2.projection(dataRoot: dataRoot).executionPlan)
-        let rendered = try loadRenderManifest(dataRoot: dataRoot, phase: phase).entries.filter { $0.value.status == .rendered }
-        return planned.intersection(Set(rendered.keys))
-    }
-
     @discardableResult
     static func requireCurrentPublicationIfPresent(
         dataRoot: URL,
@@ -807,7 +795,8 @@ enum PipelineRenderRecordWriter {
                               } == true
                           } == true)
                   }),
-                  lastFrames.isEmpty else {
+                  lastFrames.isEmpty,
+                  stillShotIDs.isEmpty else {
                 throw PipelineRenderRecordError.invalidArtifact(
                     "Frames must publish only their render and Frames manifests."
                 )
@@ -1257,10 +1246,7 @@ enum PipelineRenderRecordWriter {
             routingProof: routingProof,
             framesManifest: framesManifest,
             lastFrames: mainPublication.lastFrames,
-            stillShotIDs: try currentStillShotIDs(
-                dataRoot: dataRoot,
-                phase: mainPublication.phase
-            ),
+            stillShotIDs: Set(mainPublication.stillShotIDs),
             dataRoot: dataRoot
         )
         guard publication.schema == RenderShotProvenancePublicationV1.schemaVersion,
@@ -1408,10 +1394,6 @@ enum PipelineRenderRecordWriter {
         let framesManifest = try publication.framesManifest.map {
             try decoder.decode(FramesManifest.self, from: dataByPath[$0.path]!)
         }
-        let stillShotIDs = try currentStillShotIDs(
-            dataRoot: dataRoot,
-            phase: publication.phase
-        )
         guard manifest.project == publication.project,
               manifest.phase == publication.phase else {
             throw PipelineRenderRecordError.invalidArtifact(
@@ -1425,7 +1407,7 @@ enum PipelineRenderRecordWriter {
             framesManifest: framesManifest,
             lastFrames: publication.lastFrames,
             preparedLastFrame: nil,
-            stillShotIDs: stillShotIDs,
+            stillShotIDs: Set(publication.stillShotIDs),
             dataRoot: dataRoot
         )
         _ = try verifyShotProvenancePublicationIfPresent(
