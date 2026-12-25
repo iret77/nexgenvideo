@@ -83,7 +83,7 @@ struct GenerationOutputReceipt: Codable, Sendable, Equatable {
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(path(assetID: assetID), dataRoot: home))
         let value = try JSONDecoder().decode(Self.self, from: bytes)
         guard value.schema == "generation-output-receipt/v1", value.assetID == assetID,
-              value.projectKey == ProjectIdentity.existingUUID(for: home),
+              ProjectIdentity.recognizesEvidence(of: value.projectKey, in: home),
               try GenerationPackageV1.canonicalData(value) == bytes,
               let transaction = value.activity.spendTransactionId,
               value.package.path == "generation-packages/\(value.package.id).json",

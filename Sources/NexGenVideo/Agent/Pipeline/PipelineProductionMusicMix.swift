@@ -67,7 +67,8 @@ enum PipelineProductionMusicMix {
     static func startupSongTrack(timeline: Timeline, manifest: MediaManifest,
         media: [PipelineProductionAssemblyWriter.ExistingMedia], source: CanonicalArtifactReferenceV1) throws -> String? {
         guard let anchor = manifest.songAnchorAssetId else { return nil }
-        let tracks = timeline.tracks.filter { $0.clips.contains { $0.mediaRef == anchor } }
+        let placed = timeline.tracks.filter { $0.clips.contains { $0.id == manifest.songAnchorClipId && $0.mediaRef == anchor } }
+        let tracks = placed.isEmpty ? timeline.tracks.filter { $0.clips.contains { $0.mediaRef == anchor } } : placed
         guard !tracks.isEmpty else { return nil }
         guard manifest.intakeRoleByAssetID[anchor] == "song", tracks.count == 1, let track = tracks.first,
               track.type == .audio, track.clips.count == 1, track.clips[0].mediaType == .audio,

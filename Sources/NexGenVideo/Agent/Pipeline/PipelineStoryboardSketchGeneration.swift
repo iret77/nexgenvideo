@@ -372,7 +372,7 @@ enum PipelineStoryboardSketchGeneration {
         _ = try ProjectLocalFile.requireHash(receiptRef.sha256, at: receiptRef.path, dataRoot: dataRoot)
         let home = FrameInventory.projectHome(of: dataRoot)
         guard receiptRef.path == "storyboard/sketch-generation-receipts/" + FileDigest.sha256(of: try PlanningWriterIO.json(receipt)) + ".v1.json",
-              receipt.schema == "storyboard-sketch-generation/v1", receipt.projectKey == ProjectIdentity.existingUUID(for: home),
+              receipt.schema == "storyboard-sketch-generation/v1", ProjectIdentity.recognizesEvidence(of: receipt.projectKey, in: home),
               receipt.shotID == proof.shotID, receipt.momentID == proof.momentID,
               receipt.intentSHA256 == proof.intentSHA256, receipt.framingSHA256 == proof.framingSHA256,
               receipt.image == proof.image, receipt.inputs == inputs,
