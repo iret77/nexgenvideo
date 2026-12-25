@@ -534,6 +534,7 @@ struct SheetThumbnailView: View {
     var showsLabel = true
     var fitsHeight = false
     var imageSizeChanged: ((CGSize) -> Void)? = nil
+    var helpText: String? = nil
     @State private var columnWidth: CGFloat = AppTheme.ComponentSize.sheetTileMinWidth
     @State private var aspect: CGFloat = 1
 
@@ -556,6 +557,6 @@ struct SheetThumbnailView: View {
         }
         .frame(width: fitsHeight ? tileHeight * aspect : nil)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
-        .help(label)
+        .help(helpText ?? label)
     }
 }

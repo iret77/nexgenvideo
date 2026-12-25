@@ -109,6 +109,12 @@ struct ProductionImageViewerHost: ViewModifier {
 }
 
 struct ProductionImageThumbnail: View {
+    /// What a tile says instead of the image's own title; such a tile also opens with Return.
+    struct Tile: Equatable {
+        let caption: String
+        let help: String
+        let accessibilityLabel: String
+    }
     let image: ProductionImage
     var images: [ProductionImage] = []
     var backLabel = "References"
@@ -116,6 +122,9 @@ struct ProductionImageThumbnail: View {
     var probe: String? = nil
     var fitsColumn = false
     var showsLabel = true
+    var tile: Tile? = nil
+    /// Replaces the reference preview in workspaces without an image viewer.
+    var openElsewhere: (() -> Void)? = nil
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionImagePresenter) private var present
     @FocusState private var focused: Bool
@@ -123,12 +132,18 @@ struct ProductionImageThumbnail: View {
 
     var body: some View {
         Button(action: open) {
-            SheetThumbnailView(label: image.title, path: image.path, projectDir: image.home,
-                tileHeight: tileHeight, dataRoot: image.root, expectedSHA256: image.sha256, fitsColumn: fitsColumn, showsLabel: showsLabel)
+            SheetThumbnailView(label: tile?.caption ?? image.title, path: image.path, projectDir: image.home,
+                tileHeight: tileHeight, dataRoot: image.root, expectedSHA256: image.sha256, fitsColumn: fitsColumn, showsLabel: showsLabel,
+                helpText: tile?.help)
         }
         .buttonStyle(.plain)
         .focusable().focused($focused)
         .onKeyPress(.space) { open(); return .handled }
+        .onKeyPress(.return) {
+            guard tile != nil else { return .ignored }
+            open()
+            return .handled
+        }
         .onChange(of: focused) { _, value in
             if value { editor.focusedImageThumbnail = focusIdentity }
             else if editor.focusedImageThumbnail == focusIdentity { editor.focusedImageThumbnail = nil }
@@ -138,8 +153,9 @@ struct ProductionImageThumbnail: View {
             if value == focusIdentity { focused = true; editor.requestedImageThumbnailFocus = nil }
         }
         .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
-        .accessibilityLabel("Show \(image.title) large")
-        .help("Show \(image.title) large")
+        .accessibilityLabel(tile?.accessibilityLabel ?? String(localized: "Show \(image.title) large"))
+        .accessibilityHint(tile == nil ? "" : String(localized: "Opens the image viewer"))
+        .help(tile?.help ?? String(localized: "Show \(image.title) large"))
         .reviewAcceptanceProbe(probe ?? "production.image.open.\(image.id)", text: image.path)
     }
 
@@ -149,6 +165,8 @@ struct ProductionImageThumbnail: View {
         if let present { present(gallery, image.id, backLabel) }
         else if editor.workspaceFocus == .production || editor.workspaceFocus == .media {
             editor.showProductionImages(gallery, selectedID: image.id, backLabel: backLabel)
+        } else if let openElsewhere {
+            openElsewhere()
         } else {
             if case .entity(let entity)? = image.object {
                 editor.openReferencePreview(ProjectReferenceImage(projectHome: image.home, path: image.path, name: image.title, entity: entity))
