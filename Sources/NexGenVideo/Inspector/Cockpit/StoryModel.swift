@@ -51,7 +51,6 @@ struct BriefData: Decodable, Sendable, Equatable {
     var enableChordAnalysis: Bool?
     var stemsProvider: String?
     var finalResolution: String?
-    var previewMode: String?
     var cutHandlesMode: String?
     var directorPattern: String?
     var allowGenreCrossPatterns: Bool?
@@ -90,7 +89,6 @@ struct BriefData: Decodable, Sendable, Equatable {
         case enableChordAnalysis = "enable_chord_analysis"
         case stemsProvider = "stems_provider"
         case finalResolution = "final_resolution"
-        case previewMode = "preview_mode"
         case cutHandlesMode = "cut_handles_mode"
         case directorPattern = "director_pattern"
         case allowGenreCrossPatterns = "allow_genre_cross_patterns"
@@ -155,7 +153,6 @@ struct BriefData: Decodable, Sendable, Equatable {
         enableChordAnalysis = flag(.enableChordAnalysis)
         stemsProvider = str(.stemsProvider)
         finalResolution = str(.finalResolution)
-        previewMode = str(.previewMode)
         cutHandlesMode = str(.cutHandlesMode)
         directorPattern = str(.directorPattern)
         allowGenreCrossPatterns = flag(.allowGenreCrossPatterns)

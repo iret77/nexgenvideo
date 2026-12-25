@@ -211,7 +211,7 @@ class NativeQualificationTests(unittest.TestCase):
         for defect in ("missing-workbench", "missing-activity", "failed-native", "missing-image", "corrupt-image",
                        "wrong-scale", "missing-inspector", "changed-gates", "shown-other-bytes", "pipeline-other-bytes",
                        "revision-not-shown", "unrevised", "unrevised-file", "approval-other-file", "approval-not-ready",
-                       "legacy-contract", "legacy-enrollment", "gates-bytes-changed", "project-bytes-changed",
+                       "legacy-contract", "workflow-hidden", "gates-bytes-changed", "project-bytes-changed",
                        "missing-utility-image"):
             changed = copy.deepcopy(rows)
             if defect == "missing-workbench": changed.pop(1)
@@ -230,7 +230,7 @@ class NativeQualificationTests(unittest.TestCase):
             elif defect == "approval-other-file": changed[0]["requestedStoryboardSHA256"] = "5" * 64
             elif defect == "approval-not-ready": changed[0]["approvalReadyForRequestedRevision"] = False
             elif defect == "legacy-contract": changed[0]["productionContract"] = ""
-            elif defect == "legacy-enrollment": changed[1]["productionScreens"][1]["enrollmentOffered"] = True
+            elif defect == "workflow-hidden": changed[1]["productionScreens"][1]["workflowSidebarShown"] = False
             elif defect == "gates-bytes-changed": changed[0]["gatesSHA256After"] = "5" * 64
             elif defect == "project-bytes-changed": changed[0]["projectSHA256After"] = "5" * 64
             elif defect == "missing-utility-image": changed[2]["screenshots"].pop()

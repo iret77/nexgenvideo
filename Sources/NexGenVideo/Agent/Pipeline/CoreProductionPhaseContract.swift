@@ -2,10 +2,21 @@ import Foundation
 import NexGenEngine
 
 enum CoreProductionPhaseContract {
-    static func resolve() throws -> ResolvedPhaseContract {
+    /// The common text of a phase; nil for a phase only a pack has.
+    static func document(for phase: String) throws -> String? {
+        guard ProductionWorkflowV2.corePhases.contains(phase) else { return nil }
+        return try String(contentsOf: resourceRoot().appendingPathComponent("\(phase).md"), encoding: .utf8)
+    }
+
+    private static func resourceRoot() throws -> URL {
         guard let root = AppResourceLocator.url(forResource: "ProductionWorkflow") else {
             throw PhaseContractError.missingResource("ProductionWorkflow")
         }
+        return root
+    }
+
+    static func resolve() throws -> ResolvedPhaseContract {
+        let root = try resourceRoot()
         let phases = try ProductionWorkflowV2.corePhases.enumerated().map { index, id in
             let bound = try toolSet(ProductionWorkflowV2.phaseBound(id))
             let supporting = try toolSet(ProductionWorkflowV2.supporting(id))
@@ -22,12 +33,12 @@ enum CoreProductionPhaseContract {
                     try HostProductionPhaseLineage.artifactPaths(phase: id, dataRoot: root)
                 }, nativeLineageRequiresRecord: id != "project_init")
         }
-        let manifest = PackPipelineManifest(contractID: "core.production.v2", packID: "core",
+        let manifest = PackPipelineManifest(contractID: "core.production.v2", packID: CoreProductionKnowledge.packID,
             resourceRoot: "ProductionWorkflow", hardStepsManifestID: HardStepManifest.empty.schema,
             display: .init(title: "Production"),
             postPipelineCapabilities: PipelineAgentContract.postPipelineUtilityCapabilities.map(\.rawValue).sorted(),
             phases: phases.map(\.declaration))
-        let result = ResolvedPhaseContract(packID: "core", packVersion: HostProductionContractBinding.current.version,
+        let result = ResolvedPhaseContract(packID: CoreProductionKnowledge.packID, packVersion: HostProductionContractBinding.current.version,
             engineContract: EngineContract.current, historicalCompatibility: false, manifest: manifest,
             hardSteps: .empty, resourceRoot: root, phases: phases, projectSchema: HostProductionContractBinding.current.version)
         try ProductionWorkflowV2.validate(result)
@@ -134,7 +145,10 @@ enum HostProductionPhaseGate {
             let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot, storyboard: storyboard)
             try ShotPlanningValidatorV1.validate(draft, timing: storyboard.timing, approval: true)
             try PipelineShotPlanningWriter.requireSpatialInputs(draft, dataRoot: dataRoot)
-            if workflow.requiresContinuityLedger { try PipelineContinuityStore.requireComplete(.shotPlanning, dataRoot: dataRoot) }
+            if workflow.requiresContinuityLedger {
+                try PipelineContinuityStore.requireComplete(.shotPlanning, dataRoot: dataRoot)
+                try StoryContext.requireDecided(dataRoot: dataRoot, storyboard: storyboard)
+            }
         case "treatment": _ = try TreatmentCausalityStoreV2.requireCurrent(dataRoot: dataRoot, approval: true)
         default:
             throw PhaseContractError.registryMismatch("\(phase) has no normalized production artifact validator")

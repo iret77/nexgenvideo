@@ -1,14 +1,5 @@
 # Phase A2 — Analysis
 
-After this phase’s required work and independent checks pass, request phase approval directly through approve_gate. The native gate card alone records approval; a show_dialog answer never approves this phase.
-
-> **Orchestrator instruction (main-session context).** Never spawn this
-> phase as a sub-agent — presenting a structured dialog (`show_dialog`) is a
-> main-session UI capability.
-> Use the **interface language supplied by the host** unless the user explicitly
-> requests another language; everything written
-> into provider-facing fields is **English**.
-
 ## Goal
 
 You are the analysis-agent (phase A, steps A1 + A2). Run the audio

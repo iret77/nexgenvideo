@@ -722,6 +722,15 @@ enum ProductionPlanningAcceptanceFixture {
         }.value
     }
 
+    /// The user's answer about planned subjects the abstract story does not name.
+    static func keepUnnamedSubjects(in context: Context) throws {
+        let story = try StoryContext.load(dataRoot: context.dataRoot)
+        guard !story.open.isEmpty else { return }
+        let plan = StoryDecisionPlan(context: story, phase: "shot_planning", questions: story.open.map { .init(topic: .object, open: $0) })
+        let kept = plan.initialSelections.mapValues { _ in Set([StoryEvidenceV1.Decision.Answer.keep.rawValue]) }
+        _ = try context.executor.applyStoryDecision(plan, selections: kept, editor: context.editor)
+    }
+
     static func makeStateVariantBible() async throws -> Context {
         let context = try await makeScript()
         var ready = false
@@ -738,6 +747,7 @@ enum ProductionPlanningAcceptanceFixture {
         }
         try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(intents),
             "continuity": try object(emptyContinuity(intents))], in: context)
+        try keepUnnamedSubjects(in: context)
         try await approve("shot_planning", in: context)
         var destinations: [String] = []
         for (index, identity) in [("shape", "Shape"), ("shape_blue", "Shape blue")].enumerated() {

@@ -132,7 +132,7 @@ struct SpendApprovalCard: View {
             if scopePlacement == .standalone { scopeControl }
             if approval.requiresGenerationPackage == true {
                 if let package = selectedOption?.generationPackage {
-                    GenerationPackageReviewView(package: package)
+                    GenerationPackageReviewView(package: package, expected: approval.expected)
                 } else if let selectedOption {
                     Text(error == nil ? "Preparing request…" : "Request preparation required")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
