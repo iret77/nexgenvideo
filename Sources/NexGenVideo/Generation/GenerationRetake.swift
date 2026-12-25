@@ -43,13 +43,18 @@ enum GenerationRetakeTarget: Sendable, Equatable {
 
         init?(story: StoryImageRequestV1?, subject: GenerationSheetSubject?) {
             if let story, story.isReference {
-                kind = story.kind ?? ""; name = Self.normalized(story.name ?? story.subject ?? ""); view = Self.normalized(story.view ?? "")
+                kind = story.kind ?? ""; name = Self.normalized(story.name ?? story.subject ?? ""); view = Self.view(story.view ?? "")
                 state = Self.normalized(story.stateID ?? "")
                 obligation = story.obligationID.map { (story.referenceShotID ?? "") + ":" + $0 }
             } else if let subject {
-                kind = subject.kind.rawValue; name = Self.normalized(subject.name); view = Self.normalized(subject.view)
+                kind = subject.kind.rawValue; name = Self.normalized(subject.name); view = Self.view(subject.view)
                 state = ""; obligation = nil
             } else { return nil }
+        }
+
+        /// "Front view" and "frontal" are one view; "three-quarter front view" is another.
+        private static func view(_ text: String) -> String {
+            StoryImageRequestCheck.Viewpoint.named(text)?.rawValue ?? normalized(text)
         }
 
         private static func normalized(_ text: String) -> String {
@@ -216,8 +221,7 @@ extension GenerationRetake {
            try rendersApprovedDraft(input, shotID: shotID, previous: previous.map { $0.output.assetID }, dataRoot: history.dataRoot) { return }
         let results = previous.map { "\($0.output.assetID) (\(FrameInventory.relativePath(of: $0.output.url, to: history.home)))" }.joined(separator: ", ")
         guard let retake = input.retake else {
-            throw refused("This repeats \(target.label). Its newest result is media \(results). " + instruction + " " + lookInstruction(target)
-                + " One or two failures are chance: then keep prompt, references and model unchanged.")
+            throw refused("This repeats \(target.label). Its newest result is media \(results). " + instruction + " " + lookInstruction(target))
         }
         guard let checked = previous.first(where: { $0.output.assetID == retake.previousAssetID }) else {
             throw refused("The check is about media \(retake.previousAssetID), but the newest result of \(target.label) is media \(results). "
@@ -284,7 +288,9 @@ extension GenerationRetake {
         let unseen = "The look at media \(retake.previousAssetID) is not recorded. " + lookInstruction(target)
         switch target {
         case .moment, .reference:
-            guard try ImageVerdictDocument.load(dataRoot: dataRoot).verdicts.contains(where: { $0.sha256 == retake.previousSHA256 }) else {
+            guard try ImageVerdictDocument.load(dataRoot: dataRoot).verdicts.contains(where: {
+                $0.mediaID == retake.previousAssetID && $0.sha256 == retake.previousSHA256
+            }) else {
                 throw refused(unseen)
             }
         case .frame(let shotID, let role):
@@ -299,7 +305,10 @@ extension GenerationRetake {
                 guard retake.observationReceiptID != nil else { throw refused(unseen) }
                 return
             }
-            let rejected = review.findings.filter { $0.verdict == .rejected }.map(\.observation)
+            let rejected = review.findings.filter { $0.verdict == .rejected }.map {
+                String($0.observation.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maximumFindingLength))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             guard rejected.isEmpty || rejected.contains(where: { retake.finding.localizedCaseInsensitiveContains($0) }) else {
                 throw refused("The user reviewed media \(retake.previousAssetID) and rejected it: \(rejected.joined(separator: "; ")). "
                     + "Quote that finding word for word in retake.finding.")
@@ -311,17 +320,19 @@ extension GenerationRetake {
         switch target {
         case .moment, .reference: "Look at it with inspect_media and record the result with record_image_verdict."
         case .frame: "Look at it with inspect_media and record the result with save_frame_audit, with path set to this file."
-        case .take: "Look at it with inspect_media and pass its observationReceipt; if the user reviewed the take, quote the rejected finding from get_render_manifest."
+        case .take: "Look at it with inspect_media and pass its observationReceipt; if the user reviewed the take, quote the rejected finding from get_render_manifest. "
+            + "One or two failures of a video are chance: then keep prompt, references and model unchanged."
         }
     }
 
-    /// The final render of the draft the user approved is the next step, not a repeat.
+    /// The final render of the draft the user approved is the next step, not a repeat: the locked prompt at another resolution.
     private static func rendersApprovedDraft(_ input: GenerationInput, shotID: String, previous: [String], dataRoot: URL) throws -> Bool {
         let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
         guard let id = try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: "preview").selected[shotID] else { return false }
         let draft = try PipelineRenderTakeStore.take(id: id, dataRoot: dataRoot, phase: "preview")
+        let changes = TakeRepairPlan.changes(from: draft.generationInput, to: input)
         return try previous.contains(draft.generationEventID) && TakeReview.load(take: draft, dataRoot: dataRoot)?.accepted == true
-            && (input.draftTakeID == id || input.resolution != draft.generationInput.resolution)
+            && input.resolution != draft.generationInput.resolution && !changes.wording && changes.references == 0 && !changes.model
     }
 
     private static func refused(_ message: String) -> GenerationRequestError { .retake(message) }

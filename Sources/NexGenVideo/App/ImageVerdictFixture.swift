@@ -50,10 +50,10 @@ enum ImageVerdictFixture {
         try document.save(dataRoot: dataRoot)
     }
 
-    static func verdict(sha256: String, subject: ImageVerdictV1.Subject, serving: (shotID: String, obligation: ShotPlanningDraftV1.Obligation)? = nil,
+    static func verdict(media: String = "fixture-media", sha256: String, subject: ImageVerdictV1.Subject, serving: (shotID: String, obligation: ShotPlanningDraftV1.Obligation)? = nil,
                         moment: (shotID: String, intentSHA256: String)? = nil, mismatch: String? = nil) throws -> ImageVerdictV1 {
         let approved = try moment?.intentSHA256 ?? serving.map { try ImageVerdictReview.digest($0.obligation) }
-        return .init(mediaID: "fixture-media", sha256: sha256, subject: subject, origin: nil, expected: "A plain shape.",
+        return .init(mediaID: media, sha256: sha256, subject: subject, origin: nil, expected: "A plain shape.",
             referenceShotID: moment?.shotID ?? serving?.shotID, obligationID: serving?.obligation.id,
             approvedSHA256: approved,
             checks: checks(mismatch: mismatch != nil), observation: "One plain shape on a pale plane.", mismatch: mismatch,

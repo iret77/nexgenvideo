@@ -120,12 +120,19 @@ struct GenerationRetakeTests {
         #expect(try refusal(target(request("lamp", name: "Lamp of brass", view: "front")), made, nil, history) != nil)
         #expect(try refusal(target(request("other-shot", name: "brass  lamp", view: "front")), made, nil, history) != nil)
         #expect(try refusal(target(nil, .init(kind: .prop, name: "Brass lamp", view: "front")), made, nil, history) != nil)
+        #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "seen from the front")), made, nil, history) != nil)
+        #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "three-quarter front view")), made, nil, history) == nil)
         #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "back")), made, nil, history) == nil)
         #expect(try refusal(target(request("broken-lamp", name: "Brass lamp", view: "front", state: "broken")), made, nil, history) == nil)
         var document = try ImageVerdictDocument.load(dataRoot: project.root)
-        try document.record(ImageVerdictFixture.verdict(sha256: project.sha("lamp"),
-            subject: .init(kind: .prop, entityID: "lamp", name: "Brass lamp", view: "front"), mismatch: "The lamp is silver."))
-        try document.save(dataRoot: project.root)
+        func record(_ media: String) throws {
+            try document.record(ImageVerdictFixture.verdict(media: media, sha256: project.sha("lamp"),
+                subject: .init(kind: .prop, entityID: "lamp", name: "Brass lamp", view: "front"), mismatch: "The lamp is silver."))
+            try document.save(dataRoot: project.root)
+        }
+        try record("another-image")
+        #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "front")), made, project.retake("lamp", .chance), history)?.contains("not recorded") == true)
+        try record("lamp")
         #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "front")), made, project.retake("lamp", .chance), history) == nil)
         var free = made
         free.generationPackageID = nil
@@ -218,14 +225,14 @@ struct GenerationRetakeTests {
         #expect(message.contains("lamp-one") && message.contains("record_image_verdict"))
 
         var document = try ImageVerdictDocument.load(dataRoot: root)
-        try document.record(ImageVerdictFixture.verdict(sha256: project.sha("lamp"),
+        try document.record(ImageVerdictFixture.verdict(media: "lamp-one", sha256: project.sha("lamp"),
             subject: .init(kind: .prop, entityID: "lamp", name: "Lamp", view: "front")))
         try document.save(dataRoot: root)
         let chance = GenerationRetake(previousAssetID: "lamp-one", previousSHA256: project.sha("lamp"), cause: .chance,
             finding: "The lamp is cut off.", change: nil)
         let repeated = try await quote(prepare(story, retake: chance, editor: editor).get())
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: repeated.payload.binding.projectKey, phase: "bible", items: [
-            .init(id: "first", purpose: "Lamp", package: package), .init(id: "again", purpose: "Lamp", package: repeated)]))
+            .init(id: UUID().uuidString, purpose: "Lamp", package: package), .init(id: UUID().uuidString, purpose: "Lamp", package: repeated)]))
         #expect(GenerationBatchReviewProjection(batch: batch).sections.flatMap(\.items).map(\.retakeLine) == [nil, "Same prompt, new attempt"])
         #expect(editor.mediaAssets.count == 1)
         #expect(editor.generationLog.spendEvents.isEmpty)

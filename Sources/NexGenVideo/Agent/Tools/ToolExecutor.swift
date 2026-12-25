@@ -1151,7 +1151,7 @@ final class ToolExecutor {
         case .recordRender:         return try await recordRenderTool(editor, args)
         case .getRenderManifest:    return try getRenderManifestTool(editor, args)
         case .getFramesManifest:    return try getFramesManifestTool(editor, args)
-        case .saveFrameAudit:       return try saveFrameAuditTool(editor, args)
+        case .saveFrameAudit:       return try await saveFrameAuditTool(editor, args)
         case .getFrameAudit:        return try getFrameAuditTool(editor, args)
         case .cropToAspect:         return try await cropToAspectTool(editor, args)
         case .extractScene3dPovs:   return try extractScene3dPovsTool(editor, args)

@@ -3063,7 +3063,7 @@ extension ToolExecutor {
     /// here and any agent-supplied values for them are ignored. Strict: all 10 standard check keys
     /// required, statuses enum-constrained, and `FrameAudit.validate()` enforces overall/worst-status
     /// consistency — violations come back verbatim for a fix-and-re-call.
-    func saveFrameAuditTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
+    func saveFrameAuditTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let shotId = try args.requireString("shot_id")
         let role = args.string("role") ?? "start"
@@ -3090,6 +3090,12 @@ extension ToolExecutor {
             throw ToolError("Rendered frame not readable on disk: \(fileURL.path).")
         }
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        // auto_rerender_attempt is machine-owned: the repeats started for this frame, whether or not each was audited.
+        let history = GenerationRunHistory(editor: editor)
+        let attempt = await Task.detached(priority: .utility) {
+            history?.startedRepeats(of: .frame(shotID: shotId, role: role), sha256: sha) ?? 0
+        }.value
+        guard try resolveDataRoot(args, editor: editor) == root else { throw ToolError("The project changed while its frame was read. Audit the open project's frame.") }
 
         // Expected per standard check comes from the shot spec, never the model.
         var expected: [String: String]
@@ -3177,9 +3183,6 @@ extension ToolExecutor {
             throw ToolError("`checks` is missing required standard keys: \(missing.joined(separator: ", ")). "
                 + "All 10 must be present (use status \"n/a\" where the spec doesn't constrain it).")
         }
-
-        // auto_rerender_attempt is machine-owned: the repeats started for this frame, whether or not each was audited.
-        let attempt = GenerationRunHistory(editor: editor)?.startedRepeats(of: .frame(shotID: shotId, role: role), sha256: sha) ?? 0
 
         let audit: FrameAudit
         do {

@@ -258,17 +258,17 @@ enum ToolDefinitions {
     ]
 
     /// The check of the previous result a repeated image or video carries.
-    private static let retakeSchema: [String: Any] = {
+    private static var retakeSchema: [String: Any] {
         var schema = objectSchema(properties: [
             "media": ["type": "string", "description": "Asset ID of the newest result of this target. A check of an older result does not count."],
-            "cause": ["type": "string", "enum": GenerationRetake.Cause.allCases.map(\.rawValue), "description": "Why that result does not fit: wording, reference, model, or chance. One or two failures are chance. For chance send the same prompt, references and model; otherwise change what caused it."],
+            "cause": ["type": "string", "enum": GenerationRetake.Cause.allCases.map(\.rawValue), "description": "Why that result does not fit: wording, reference, model, or chance. For a video one or two failures are chance. For chance send the same prompt, references and model; otherwise change what caused it."],
             "finding": ["type": "string", "minLength": 1, "maxLength": GenerationRetake.maximumFindingLength, "description": "One sentence: what the previous result shows compared with what it should show and the user's reason. If the user reviewed the take, quote the rejected finding word for word."],
             "change": ["type": "string", "minLength": 1, "maxLength": GenerationRetake.maximumChangeLength, "description": "One short line in the interface language that tells the user everything that changes in this run. Leave out for chance."],
             "observationReceipt": ["type": "string", "description": "Video only, when the user has not reviewed that take: the receipt inspect_media returned for it."],
         ], required: ["media", "cause", "finding"])
         schema["description"] = "Required from the second run on for the same storyboard moment, shot frame, reference sheet or shot video, also in a batch. First look at the newest result and record it: record_image_verdict for sketches and references, save_frame_audit for frames, inspect_media for videos. If the cause is in approved Storyboard, Shot Planning or Shot List text, do not generate; tell the user and offer the step back. Omit for a first run, after a run without a result, and for free library media."
         return schema
-    }()
+    }
 
     private static let base: [AgentTool] = [
         AgentTool(

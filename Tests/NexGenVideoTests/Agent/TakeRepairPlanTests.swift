@@ -153,6 +153,10 @@ struct TakeRepairPlanTests {
         try fixture.review(take)
         #expect(refusal("The mouse turns too late.", receipt: "inspected")?.contains("The face changes.") == true)
         #expect(refusal("The user saw this: the face changes.") == nil)
+        // A finding longer than the field is quoted as far as the field reaches.
+        let long = String(repeating: "The face changes again. ", count: 20)
+        try fixture.review(take, observation: long)
+        #expect(refusal(String(long.prefix(GenerationRetake.maximumFindingLength))) == nil)
     }
 
     private struct Fixture {
@@ -185,10 +189,10 @@ struct TakeRepairPlanTests {
             for file in prepared.files { try write(file.data, at: file.path) }
             return try PipelineRenderTakeStore.take(id: #require(prepared.takeID), dataRoot: root)
         }
-        @discardableResult func review(_ take: PipelineRenderTakeV1) throws -> String {
+        @discardableResult func review(_ take: PipelineRenderTakeV1, observation: String = "The face changes.") throws -> String {
             let review = TakeReview(schema: "take-review/v1", takeID: take.id, outputSHA256: take.output.sha256,
                 durationValue: 4, durationTimescale: 1, reviewer: "native-user", findings: [
-                    .init(pass: .identity, verdict: .rejected, observation: "The face changes.", startSeconds: 0, endSeconds: 4)
+                    .init(pass: .identity, verdict: .rejected, observation: observation, startSeconds: 0, endSeconds: 4)
                 ], reviewedAt: "fixture")
             let bytes = try JSONEncoder().encode(review)
             let hash = FileDigest.sha256(of: bytes)

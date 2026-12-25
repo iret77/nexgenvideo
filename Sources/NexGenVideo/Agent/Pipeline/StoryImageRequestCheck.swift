@@ -361,8 +361,15 @@ struct StoryImageRequestCheck: Sendable {
         }
     }
 
-    private enum Viewpoint: Equatable {
+    enum Viewpoint: String {
         case front, back, side, above, below
+
+        /// The viewpoint of a view that says nothing else; nil for "three-quarter front view" or "front view, close-up".
+        static func named(_ view: String) -> Self? {
+            let words = view.lowercased().split { !$0.isLetter }.map(String.init)
+            let own = words.filter { !["a", "the", "view", "seen", "from", "von", "gesehen"].contains($0) }
+            return own.count == 1 ? stated(in: words.joined(separator: " ")) : nil
+        }
 
         /// The one viewpoint a text states; nil when it states none or several. Light direction is no viewpoint.
         static func stated(in text: String) -> Self? {
