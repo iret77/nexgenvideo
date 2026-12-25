@@ -7,6 +7,16 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
         let purpose: String
         let package: GenerationPackageV1
         var sheetSubject: GenerationSheetSubject? = nil
+        /// Short result name for a request without a sheet subject or shot.
+        var title: String? = nil
+
+        static let titleMaxLength = 32
+
+        /// Made for a planned shot or one of its Storyboard moments.
+        var isShotBound: Bool {
+            package.payload.binding.shotId != "none" || package.payload.generationInput.storyboardCompileReceipt != nil
+        }
+        var needsTitle: Bool { title == nil && sheetSubject == nil && !isShotBound }
     }
     struct Payload: Codable, Sendable, Equatable {
         let nonce: UUID
@@ -68,7 +78,8 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
             throw GenerationRequestError.gate("The repriced item is not part of this batch.")
         }
         var items = payload.items
-        items[index] = .init(id: items[index].id, purpose: items[index].purpose, package: package, sheetSubject: items[index].sheetSubject)
+        items[index] = .init(id: items[index].id, purpose: items[index].purpose, package: package,
+            sheetSubject: items[index].sheetSubject, title: items[index].title)
         return try Self(payload: .init(
             nonce: payload.nonce,
             projectKey: payload.projectKey,

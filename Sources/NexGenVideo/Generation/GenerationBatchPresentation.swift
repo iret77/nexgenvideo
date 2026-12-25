@@ -1,0 +1,183 @@
+import Foundation
+
+/// Everything the batch view says, from the stored batch and what the project knows about it.
+@MainActor
+struct GenerationBatchPresentation {
+    enum Picture: Equatable {
+        case waiting, working, paused, canceled
+        case problem(required: Bool)
+        case output
+        case notInLibrary
+    }
+
+    struct Tile: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let modality: String
+        let state: GenerationBatchJournal.State
+        let picture: Picture
+        let stateLabel: String
+        let route: String
+        let purpose: String
+        let place: String?
+        let detail: String?
+        /// Outputs the media library still holds, in recorded order.
+        let outputs: [String]
+
+        var caption: String { outputs.count > 1 ? "\(outputs.count) × \(name)" : name }
+        var help: String {
+            ([picture == .notInLibrary ? GenerationBatchPresentation.notInLibrary : nil, place, purpose, route, stateLabel] as [String?])
+                .compactMap { $0 }.joined(separator: "\n")
+        }
+        var accessibilityLabel: String {
+            ([outputs.count > 1 ? String(localized: "\(name), \(outputs.count) results") : name, stateLabel,
+              picture == .notInLibrary ? GenerationBatchPresentation.notInLibrary : nil, route, place, purpose] as [String?])
+                .compactMap { $0 }.joined(separator: ", ")
+        }
+    }
+
+    struct Problem: Equatable {
+        let text: String
+        /// A shot lacks this result; otherwise the project only has one picture less.
+        let required: Bool
+    }
+
+    nonisolated static let notInLibrary = String(localized: "Not in the library")
+
+    let tiles: [Tile]
+    let completed: Int
+    /// "4 of 11 images"
+    let progress: String
+    /// "References · 11 images"
+    let title: String
+    /// "GPT Image · fal.ai · price unknown"
+    let route: String
+    let routesDiffer: Bool
+    let problem: Problem?
+    /// Recorded provider jobs whose result is still open.
+    let waiting: String?
+
+    init(snapshot: GenerationBatchStore.Snapshot, facts: GenerationBatchFacts?, progresses: Bool, library: Set<String>,
+         modelName: (String) -> String = { ModelRegistry.displayName(for: $0) }) {
+        let items = snapshot.batch.payload.items
+        let executions = Dictionary(snapshot.journal.executions.map { ($0.itemID, $0) }, uniquingKeysWith: { first, _ in first })
+        let subjectNames = Dictionary(grouping: items.compactMap(\.sheetSubject), by: \.name)
+        var tiles: [Tile] = []
+        for (index, item) in items.enumerated() {
+            guard let execution = executions[item.id] else { continue }
+            let target = item.package.payload.target
+            let outputs = execution.outputAssetIDs.filter(library.contains)
+            let picture: Picture = switch execution.state {
+            case .queued: .waiting
+            case .submitting, .running: progresses ? .working : .paused
+            case .complete: outputs.isEmpty ? .notInLibrary : .output
+            case .canceled: .canceled
+            case .failed, .blocked: execution.isLost ? .problem(required: facts?.missing[item.id] != nil) : .paused
+            }
+            let place = facts?.places[item.id]
+            tiles.append(Tile(id: item.id,
+                name: Self.name(item, index: index, repeated: item.sheetSubject.map { (subjectNames[$0.name]?.count ?? 0) > 1 } ?? false, place: place),
+                modality: item.package.payload.modality, state: execution.state, picture: picture,
+                stateLabel: picture == .paused ? String(localized: "Paused") : Self.label(execution.state),
+                route: modelName(target.modelId) + " · " + target.provider.displayName, purpose: item.purpose,
+                place: place.flatMap { place in place.moment.map { String(localized: "Shot \(place.shot), moment \($0)") } },
+                detail: execution.detail, outputs: outputs))
+        }
+        self.tiles = tiles
+
+        let counted = items.filter { executions[$0.id]?.state != .canceled }
+        completed = tiles.count(where: { $0.state == .complete })
+        let shown = counted.isEmpty ? items : counted
+        let kind = shown.allSatisfy { $0.package.payload.outputCount == 1 } ? Self.uniform(shown.map(\.package.payload.modality)) : nil
+        progress = counted.isEmpty ? String(localized: "All requests canceled")
+            : String(localized: "\(completed) of \(Self.count(counted.count, kind: kind))")
+        let size = Self.count(shown.count, kind: kind)
+        title = snapshot.batch.resultSurfacePhase.map { PhaseDisplay.label($0) + " · " + size } ?? size
+
+        let models = Set(shown.map { modelName($0.package.payload.target.modelId) })
+        let providers = Set(shown.map(\.package.payload.target.provider.displayName))
+        routesDiffer = models.count > 1 || providers.count > 1
+        let shared = models.count > 1 ? String(localized: "\(models.count) models")
+            : (models.first ?? "") + " · " + (providers.count > 1 ? String(localized: "\(providers.count) providers") : providers.first ?? "")
+        let unpriced = shown.count(where: { $0.package.payload.estimate == nil })
+        let price: String? = if unpriced == 0 { nil }
+            else if unpriced == shown.count { String(localized: "price unknown") }
+            else { unpriced == 1 ? String(localized: "1 price unknown") : String(localized: "\(unpriced) prices unknown") }
+        route = [shared, price].compactMap { $0 }.joined(separator: " · ")
+
+        problem = Self.problem(tiles, items: items, missing: facts?.missing ?? [:])
+        let open = tiles.count(where: { $0.picture == .paused })
+        waiting = open == 0 ? nil : open == 1 ? String(localized: "1 request is waiting for its result.")
+            : String(localized: "\(open) requests are waiting for their results.")
+    }
+
+    private static func name(_ item: GenerationBatch.Item, index: Int, repeated: Bool, place: GenerationBatchFacts.Place?) -> String {
+        if let subject = item.sheetSubject { return repeated ? subject.name + " · " + subject.view : subject.name }
+        if let place {
+            return place.moment.map { String(localized: "Shot \(place.shot) · \($0)") } ?? String(localized: "Shot \(place.shot)")
+        }
+        if let title = item.title { return title }
+        return switch item.package.payload.modality {
+        case "video": String(localized: "Video \(index + 1)")
+        case "audio": String(localized: "Audio \(index + 1)")
+        default: String(localized: "Image \(index + 1)")
+        }
+    }
+
+    private static func problem(_ tiles: [Tile], items: [GenerationBatch.Item], missing: [String: [Int]]) -> Problem? {
+        let lost = tiles.filter { if case .problem = $0.picture { true } else { false } }
+        guard let first = lost.first else { return nil }
+        let required = lost.filter { missing[$0.id] != nil }
+        guard !required.isEmpty else {
+            let kind = uniform(lost.map(\.modality))
+            return .init(text: lost.count == 1 ? String(localized: "\(first.name) was not generated.")
+                : String(localized: "\(count(lost.count, kind: kind)) were not generated."), required: false)
+        }
+        let affected = items.filter { missing[$0.id] != nil }
+        let shots = Set(affected.flatMap { missing[$0.id] ?? [] }).sorted()
+        let place = shots.count == 1 ? String(localized: "Shot \(shots[0])")
+            : shots.count > 3 ? String(localized: "\(shots.count) shots")
+            : String(localized: "Shots \(list(shots.map(String.init)))")
+        var names: [String] = []
+        for name in affected.compactMap(\.sheetSubject?.name) where !names.contains(name) { names.append(name) }
+        if affected.allSatisfy({ $0.sheetSubject != nil }), names.count <= 2 {
+            return .init(text: names.count == 1 ? String(localized: "\(names[0]) is missing in \(place).")
+                : String(localized: "\(list(names)) are missing in \(place)."), required: true)
+        }
+        let kind = uniform(affected.map(\.package.payload.modality))
+        if affected.count == 1 {
+            return .init(text: kind == "video" ? String(localized: "The video is missing in \(place).")
+                : String(localized: "The image is missing in \(place)."), required: true)
+        }
+        return .init(text: String(localized: "\(count(affected.count, kind: kind)) are missing in \(place)."), required: true)
+    }
+
+    private static func uniform(_ values: [String]) -> String? { Set(values).count == 1 ? values.first : nil }
+
+    private static func list(_ values: [String]) -> String {
+        guard let last = values.last, values.count > 1 else { return values.first ?? "" }
+        return String(localized: "\(values.dropLast().joined(separator: ", ")) and \(last)")
+    }
+
+    /// "11 images"; `kind` is nil when the requests are mixed or return several results.
+    private static func count(_ count: Int, kind: String?) -> String {
+        switch kind {
+        case "image": count == 1 ? String(localized: "1 image") : String(localized: "\(count) images")
+        case "video": count == 1 ? String(localized: "1 video") : String(localized: "\(count) videos")
+        case "audio": count == 1 ? String(localized: "1 audio file") : String(localized: "\(count) audio files")
+        default: count == 1 ? String(localized: "1 request") : String(localized: "\(count) requests")
+        }
+    }
+
+    private static func label(_ state: GenerationBatchJournal.State) -> String {
+        switch state {
+        case .queued: String(localized: "Queued")
+        case .submitting: String(localized: "Submitting")
+        case .running: String(localized: "Running")
+        case .complete: String(localized: "Complete")
+        case .failed: String(localized: "Failed")
+        case .canceled: String(localized: "Canceled")
+        case .blocked: String(localized: "Blocked")
+        }
+    }
+}

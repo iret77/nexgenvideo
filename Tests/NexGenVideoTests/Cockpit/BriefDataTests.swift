@@ -29,7 +29,7 @@ struct BriefDataTests {
             figures: .other, figuresOther: "a crowd, never in focus", figureCountHint: "6-8",
             lyricsIntegration: .other, lyricsIntegrationOther: "fragments as intertitles",
             enableChordAnalysis: true, stemsProvider: .lalal,
-            finalResolution: .res720p, previewMode: .smallest, cutHandlesMode: .backToBack,
+            finalResolution: .res720p, cutHandlesMode: .backToBack,
             directorPattern: "essayistic-drift",
             allowGenreCrossPatterns: true, allowTextOverlays: true,
             notes: "Keep the grain."
@@ -92,7 +92,6 @@ struct BriefDataTests {
         #expect(data.budgetStopEur == 150)
         #expect(data.stemsProvider == "lalal")
         #expect(data.finalResolution == "720p")
-        #expect(data.previewMode == "smallest")
         #expect(data.cutHandlesMode == "back_to_back")
         #expect(data.allowTextOverlays == true)
         #expect(data.allowGenreCrossPatterns == true)

@@ -1,0 +1,481 @@
+import AppKit
+import Foundation
+import NexGenEngine
+import SwiftUI
+import Testing
+@testable import NexGenVideo
+
+@Suite("Generation batch tiles", .serialized)
+@MainActor
+struct GenerationBatchTilesTests {
+    private enum Outcome { case queued, running, complete, failed, resumable }
+
+    private struct Stored {
+        let editor: EditorViewModel
+        let home: URL
+        let package: GenerationPackageV1
+    }
+
+    private func project() async throws -> Stored {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ngv-tiles-\(UUID().uuidString).ngv")
+        try Fixtures.prepareProjectPackage(at: root)
+        let editor = EditorViewModel()
+        editor.projectURL = root
+        let (_, package) = try await GenerationPackageFixture.prepare(editor: editor)
+        return Stored(editor: editor, home: try #require(editor.workingRoot), package: package)
+    }
+
+    private func cleanup(_ stored: Stored) {
+        if let key = ProjectIdentity.existingKey(for: stored.home) { ProjectWorkingCopy.discard(key: key) }
+        if let root = stored.editor.projectURL { try? FileManager.default.removeItem(at: root) }
+    }
+
+    private func package(_ base: GenerationPackageV1, modality: String = "image", outputs: Int = 1, shot: String = "none", role: String? = nil) throws -> GenerationPackageV1 {
+        var fields = try #require(JSONSerialization.jsonObject(with: GenerationPackageV1.canonicalData(base.payload)) as? [String: Any])
+        fields["modality"] = modality
+        fields["outputCount"] = outputs
+        var binding = try #require(fields["binding"] as? [String: Any])
+        binding["shotId"] = shot
+        if let role { binding["frameRole"] = role }
+        fields["binding"] = binding
+        return try GenerationPackageV1(payload: JSONDecoder().decode(GenerationPackageV1.Payload.self, from: JSONSerialization.data(withJSONObject: fields)))
+    }
+
+    private func item(_ package: GenerationPackageV1, purpose: String = "A full description of the picture", subject: String? = nil, view: String = "front",
+                      kind: GenerationSheetSubject.Kind = .prop, title: String? = nil) -> GenerationBatch.Item {
+        .init(id: UUID().uuidString, purpose: purpose, package: package,
+            sheetSubject: subject.map { .init(kind: kind, name: $0, view: view) }, title: title)
+    }
+
+    private func snapshot(_ items: [(GenerationBatch.Item, Outcome)], phase: String? = nil, cancelsRest: Bool = false,
+                          authority: Bool = true) throws -> GenerationBatchStore.Snapshot {
+        let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: items[0].0.package.payload.binding.projectKey,
+            phase: phase, items: items.map(\.0)))
+        let unpriced = items.contains { $0.0.package.payload.estimate == nil }
+        var journal = try GenerationBatchJournal(approving: batch, authorityID: "fixture", approval: unpriced ? .acceptUnknownPrices : .verifiedPrices)
+        for (item, outcome) in items where outcome != .queued {
+            let transaction = "transaction-" + item.id
+            let entries = placeholders(item, transaction: transaction)
+            try journal.beginSubmission(itemID: item.id, packageID: item.package.id, transactionID: transaction, placeholders: entries, batch: batch)
+            if outcome == .failed {
+                try journal.stop(itemID: item.id, state: .failed, detail: "The provider refused this request.")
+                continue
+            }
+            try journal.recordProviderRequest(itemID: item.id, transactionID: transaction, requestID: "job-" + item.id, resumable: outcome == .resumable)
+            if outcome == .complete { try journal.finish(itemID: item.id, outputAssetIDs: entries.map(\.id), batch: batch) }
+            if outcome == .resumable { try journal.stop(itemID: item.id, state: .blocked, detail: "The status could not be read.") }
+        }
+        if cancelsRest { journal.cancelRemaining() }
+        return .init(batch: batch, journal: journal, authorityAvailable: authority)
+    }
+
+    private func placeholders(_ item: GenerationBatch.Item, transaction: String) -> [MediaManifestEntry] {
+        var input = item.package.payload.generationInput
+        input.spendTransactionId = transaction
+        input.generationPackageID = item.package.id
+        let root = URL(fileURLWithPath: "/fixture.ngv"), type = ClipType(rawValue: item.package.payload.modality) ?? .image
+        return (0..<item.package.payload.outputCount).map { index in
+            MediaAsset(id: "\(item.id)-\(index)", url: root.appendingPathComponent("\(Project.mediaDirectoryName)/\(item.id)-\(index).png"),
+                type: type, name: "Output", duration: 1, generationInput: input).toManifestEntry(projectURL: root)
+        }
+    }
+
+    private func presentation(_ snapshot: GenerationBatchStore.Snapshot, facts: GenerationBatchFacts? = nil, library: Set<String>? = nil) -> GenerationBatchPresentation {
+        .init(snapshot: snapshot, facts: facts, progresses: true,
+            library: library ?? Set(snapshot.journal.executions.flatMap(\.outputAssetIDs)), modelName: { "Model " + $0 })
+    }
+
+    // MARK: Names, header and problem line
+
+    @Test(arguments: [1, 11, 50])
+    func everyRequestIsOneTileInOrderAndTheHeaderCountsImages(count: Int) async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let items = (0..<count).map { item(stored.package, title: "Look \($0 + 1)") }
+        let value = presentation(try snapshot(items.enumerated().map { ($0.element, $0.offset == 0 ? Outcome.complete : .queued) }, phase: "bible"))
+        #expect(value.tiles.map(\.name) == (1...count).map { "Look \($0)" })
+        #expect(value.tiles.map(\.id) == items.map(\.id))
+        #expect(value.progress == (count == 1 ? "1 of 1 image" : "1 of \(count) images"))
+        #expect(value.title == "References · " + (count == 1 ? "1 image" : "\(count) images"))
+        #expect(value.route == "Model fixture-image · fal.ai")
+        #expect(value.problem == nil && value.waiting == nil)
+    }
+
+    @Test func aNameComesFromTheSubjectTheShotTheTitleOrThePositionNeverFromTheDescription() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let shot = item(try package(stored.package, shot: "shot-c"), title: "Ignored for a shot")
+        let moment = item(try package(stored.package, shot: "shot-d"))
+        let long = "The weathered lighthouse keeper of the northern coast"
+        let items = [item(stored.package, subject: "Red lantern", view: "front"), item(stored.package, subject: "Red lantern", view: "side"),
+            item(stored.package, subject: long), shot, moment, item(stored.package, title: "Night palette"), item(stored.package),
+            item(try package(stored.package, modality: "video")), item(try package(stored.package, modality: "audio"))]
+        var facts = GenerationBatchFacts()
+        facts.places = [shot.id: .init(shot: 3), moment.id: .init(shot: 4, moment: 2)]
+        let value = presentation(try snapshot(items.map { ($0, .queued) }), facts: facts)
+        #expect(value.tiles.map(\.name) == ["Red lantern · front", "Red lantern · side", long, "Shot 3", "Shot 4 · 2", "Night palette",
+            "Image 7", "Video 8", "Audio 9"])
+        #expect(value.tiles.allSatisfy { $0.help.contains("A full description of the picture") && $0.help.contains("Queued")
+            && $0.accessibilityLabel.contains("Model fixture-image · fal.ai") })
+        #expect(value.tiles[4].help.contains("Shot 4, moment 2"))
+        // Mixed kinds and a batch without a phase.
+        #expect(value.progress == "0 of 9 requests")
+        #expect(value.title == "9 requests")
+    }
+
+    @Test func theHeaderLeavesCanceledRequestsOutAndNamesRouteAndUnknownPricesOnce() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let unpriced = try stored.package.replacingPricing(estimate: nil, failure: .init(reason: .unsupportedCombination,
+            provider: stored.package.payload.target.provider, endpoint: stored.package.payload.target.endpoint, detail: "No estimate"))
+        let (_, other) = try await GenerationPackageFixture.prepare(editor: stored.editor, model: "fixture-second")
+        let canceled = presentation(try snapshot([(item(stored.package), .complete), (item(stored.package), .running), (item(stored.package), .queued)], cancelsRest: true))
+        #expect(canceled.progress == "1 of 2 images")
+        #expect(canceled.tiles.map(\.picture) == [.output, .working, .canceled])
+        #expect(presentation(try snapshot([(item(unpriced), .queued), (item(unpriced), .queued)])).route == "Model fixture-image · fal.ai · price unknown")
+        let mixed = presentation(try snapshot([(item(unpriced), .queued), (item(other), .queued), (item(stored.package), .queued)]))
+        #expect(mixed.route == "2 models · 1 price unknown")
+        #expect(mixed.routesDiffer)
+        #expect(presentation(try snapshot([(item(try package(stored.package, outputs: 4)), .complete)])).progress == "1 of 1 request")
+    }
+
+    @Test func severalOutputsAreCountedAndAMissingOneIsNotAnImage() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let several = item(try package(stored.package, outputs: 3), title: "Palette"), gone = item(stored.package, title: "Gone")
+        let value = try snapshot([(several, .complete), (gone, .complete)])
+        let shown = presentation(value, library: ["\(several.id)-1", "\(several.id)-2"])
+        #expect(shown.tiles[0].outputs == ["\(several.id)-1", "\(several.id)-2"])
+        #expect(shown.tiles[0].caption == "2 × Palette")
+        #expect(shown.tiles[1].picture == .notInLibrary)
+        #expect(shown.tiles[1].help.hasPrefix("Not in the library"))
+        #expect(shown.progress == "2 of 2 requests")
+    }
+
+    @Test func aLostResultIsNeutralUntilAShotLacksIt() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let lantern = item(stored.package, subject: "Red lantern"), door = item(stored.package, subject: "Blue door")
+        let sky = item(stored.package, title: "Sky"), waiting = item(stored.package, title: "Later")
+        let one = try snapshot([(lantern, .failed), (waiting, .resumable)])
+        #expect(presentation(one).problem == .init(text: "Red lantern was not generated.", required: false))
+        #expect(presentation(one).tiles.map(\.picture) == [.problem(required: false), .paused])
+        #expect(presentation(one).waiting == "1 request is waiting for its result.")
+        var facts = GenerationBatchFacts()
+        facts.missing = [lantern.id: [3]]
+        #expect(presentation(one, facts: facts).problem == .init(text: "Red lantern is missing in Shot 3.", required: true))
+        #expect(presentation(one, facts: facts).tiles[0].picture == .problem(required: true))
+        let all = try snapshot([(lantern, .failed), (door, .failed), (sky, .failed)])
+        #expect(presentation(all).problem == .init(text: "3 images were not generated.", required: false))
+        facts.missing = [lantern.id: [5, 3], door.id: [8]]
+        #expect(presentation(all, facts: facts).problem?.text == "Red lantern and Blue door are missing in Shots 3, 5 and 8.")
+    }
+
+    // MARK: Which shots need a lost result
+
+    @Test func aShotNeedsAnElementOnlyWhileTheReferencesHoldNoPictureOfIt() throws {
+        func bible(sheets: String) throws -> BibleData {
+            try JSONDecoder().decode(BibleData.self, from: Data(#"{"props":[{"id":"red-lantern","name":"Red Lantern","sheets":\#(sheets)}]}"#.utf8))
+        }
+        let shots = try JSONDecoder().decode(ShotlistData.self, from: Data(#"{"shots":[{"id":"a"},{"id":"b","entity_refs":[{"kind":"prop","id":"red-lantern"}]},{"id":"c","entity_refs":[{"kind":"prop","id":"red-lantern"}]}]}"#.utf8))
+        let subject = GenerationSheetSubject(kind: .prop, name: "red lantern", view: "front")
+        #expect(GenerationBatchFacts.shots(needing: subject, shotlist: shots, bible: try bible(sheets: "{}"), draft: nil) == [2, 3])
+        #expect(GenerationBatchFacts.shots(needing: subject, shotlist: shots, bible: try bible(sheets: #"{"front":"bible/lantern.png"}"#), draft: nil).isEmpty)
+        #expect(GenerationBatchFacts.shots(needing: .init(kind: .character, name: "red lantern", view: "front"), shotlist: shots,
+            bible: try bible(sheets: "{}"), draft: nil).isEmpty)
+    }
+
+    @Test func beforeTheShotListOnlyRequiredPlannedElementsCount() {
+        func shot(_ id: String, _ subject: String, kind: ShotPlanningDraftV1.Obligation.Kind = .prop, required: Bool = true) -> ShotPlanningDraftV1.ShotIntent {
+            .init(shotID: id, sourceMode: .generated, camera: .init(framing: .init(scale: "wide", composition: "centered", cameraView: "front"), movement: .static),
+                obligations: [.init(id: "need-" + id, kind: kind, subject: subject, requirement: "Visible", required: required)])
+        }
+        let draft = ShotPlanningDraftV1(header: .init(projectID: "fixture", revision: 1, origin: .agentProposal, inputs: []), storyboardRevision: 1, shots: [
+            shot("a", "red-lantern"), shot("b", "the Red Lantern, lit"), shot("c", "red lantern", required: false),
+            shot("d", "red lanterns"), shot("e", "red lantern", kind: .look)])
+        let subject = GenerationSheetSubject(kind: .prop, name: "Red lantern", view: "front")
+        #expect(GenerationBatchFacts.shots(needing: subject, shotlist: nil, bible: nil, draft: draft) == [1, 2])
+    }
+
+    @Test func aDeliveredStartFrameOrAFailedPlaceholderDoesNotHideAMissingEndFrame() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let start = item(try package(stored.package, shot: "b", role: "start")), end = item(try package(stored.package, shot: "b", role: "end"))
+        let value = try snapshot([(start, .complete), (end, .failed)], phase: "frames")
+        for (index, execution) in value.journal.executions.enumerated() {
+            for var entry in execution.placeholders {
+                entry.generationInput?.promptShotId = "b"
+                let asset = MediaAsset(entry: entry, resolvedURL: stored.home.appendingPathComponent("\(entry.id).png"))
+                asset.generationStatus = index == 0 ? .none : .failed("The provider refused this request.")
+                stored.editor.mediaAssets.append(asset)
+            }
+        }
+        stored.editor.generationBatchCoordinator.record(value)
+        var request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
+        let shots = try JSONDecoder().decode(ShotlistData.self, from: Data(#"{"shots":[{"id":"a"},{"id":"b"}]}"#.utf8))
+        let root = stored.home.appendingPathComponent("tiles-data")
+        func missing() -> [String: [Int]] {
+            GenerationBatchFacts.load(.init(home: request.home, dataRoot: root, stateRevision: 0, snapshot: value, shotlist: shots, bible: nil,
+                covered: request.covered, coveredSketches: request.coveredSketches, singleImages: request.singleImages)).missing
+        }
+        #expect(missing() == [end.id: [2]])
+        // The same request, generated on its own after the batch failed.
+        var retried = end.package.payload.generationInput
+        retried.generationPackageID = end.package.id
+        stored.editor.mediaAssets.append(MediaAsset(id: "retried", url: stored.home.appendingPathComponent("retried.png"), type: .image,
+            name: "Retried", generationInput: retried))
+        request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
+        #expect(missing().isEmpty)
+        stored.editor.mediaAssets.removeAll { $0.id == "retried" }
+        request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
+        let manifest = root.appendingPathComponent(PipelineLayout.framesManifestFile)
+        try FileManager.default.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try saveFramesManifest(.init(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
+            frames: [.init(role: "start", path: "frames/b/start.png")])]), dataRoot: root)
+        #expect(missing() == [end.id: [2]])
+        try saveFramesManifest(.init(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
+            frames: [.init(role: "end", path: "frames/b/end.png")])]), dataRoot: root)
+        #expect(missing().isEmpty)
+    }
+
+    // MARK: Title
+
+    @Test func repricingKeepsATitleAndASubject() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let plain = item(stored.package, subject: "Red lantern"), titled = item(stored.package, title: "Night palette")
+        let repriced = try stored.package.replacingPricing(estimate: GenerationPackageFixture.money(0.4), failure: nil)
+        let changed = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: stored.package.payload.binding.projectKey, phase: nil, items: [titled, plain]))
+            .replacingPackage(itemID: titled.id, with: repriced).replacingPackage(itemID: plain.id, with: repriced)
+        #expect(changed.payload.items.map(\.title) == ["Night palette", nil])
+        #expect(changed.payload.items.map(\.sheetSubject) == [nil, plain.sheetSubject])
+    }
+
+    @Test func aTitleIsOneLineOfAtMostThirtyTwoCharacters() throws {
+        #expect(try ToolExecutor.batchItemTitle(nil) == nil)
+        #expect(try ToolExecutor.batchItemTitle("  Night palette ") == "Night palette")
+        #expect(try ToolExecutor.batchItemTitle(String(repeating: "a", count: 32))?.count == 32)
+        for invalid in ["", "   ", String(repeating: "a", count: 33), "Night\npalette"] {
+            #expect(throws: (any Error).self) { try ToolExecutor.batchItemTitle(invalid) }
+        }
+        #expect(throws: (any Error).self) { try ToolExecutor.batchItemTitle(7) }
+    }
+
+    @Test func onlyARequestWithoutSubjectAndShotNeedsATitle() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        #expect(item(stored.package).needsTitle)
+        #expect(!item(stored.package, title: "Night palette").needsTitle)
+        #expect(!item(stored.package, subject: "Red lantern").needsTitle)
+        #expect(!item(try package(stored.package, shot: "shot-c")).needsTitle)
+        let tool = try #require(ToolDefinitions.all.first { $0.name == .prepareGenerationBatch })
+        let items = try #require((tool.inputSchema["properties"] as? [String: Any])?["items"] as? [String: Any])
+        let variants = try #require((items["items"] as? [String: Any])?["anyOf"] as? [[String: Any]])
+        #expect(variants.count == 2)
+        for variant in variants {
+            let title = try #require((variant["properties"] as? [String: Any])?["title"] as? [String: Any])
+            #expect(title["maxLength"] as? Int == 32)
+            #expect((variant["required"] as? [String])?.contains("title") == false)
+        }
+    }
+
+    // MARK: Rendered
+
+    private func write(_ color: NSColor, width: Int, height: Int, to url: URL) throws {
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        color.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
+    }
+
+    /// Adds an item's recorded output to the library, with a receipt for `recorded` or for the file's own bytes.
+    private func deliver(_ item: GenerationBatch.Item, in stored: Stored, snapshot: GenerationBatchStore.Snapshot, recorded: Data? = nil) throws {
+        let execution = try #require(snapshot.journal.executions.first { $0.itemID == item.id })
+        for entry in execution.placeholders {
+            guard case .project(let path) = entry.source else { continue }
+            let file = stored.home.appendingPathComponent(path)
+            stored.editor.mediaAssets.append(MediaAsset(entry: entry, resolvedURL: file))
+            let receipt = GenerationBatchOutput(schema: "generation-batch-output/v1", batchID: snapshot.batch.id, itemID: item.id,
+                packageID: item.package.id, transactionID: execution.transactionID ?? "", asset: entry,
+                sha256: FileDigest.sha256(of: try recorded ?? Data(contentsOf: file)))
+            let target = stored.home.appendingPathComponent(try GenerationBatchOutput.receiptPath(
+                authorization: .init(batchID: snapshot.batch.id, itemID: item.id), assetID: entry.id))
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try GenerationPackageV1.canonicalData(receipt).write(to: target)
+        }
+    }
+
+    private func show(_ stored: Stored, batch: String?, size: NSSize, scale: Double = 1) -> NSWindow {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: VStack(spacing: 0) {
+            GenerationBatchProgressView(editor: stored.editor, batchID: batch)
+            Spacer(minLength: 0)
+        }
+            .environment(stored.editor).environment(\.pipelineAcceptanceProbes, true).environment(\.interfaceScale, scale))
+        host.sizingOptions = []
+        window.contentView = host
+        window.orderFront(nil)
+        return window
+    }
+
+    private func probes(_ id: String, in window: NSWindow) -> [AppRelaunchClickProbeView] {
+        window.contentView.map { AgentActivityColumnAcceptance.shown(in: $0, id: id) } ?? []
+    }
+
+    private func settle(_ window: NSWindow, _ ready: () -> Bool) async throws {
+        for _ in 0..<400 where !ready() {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(ready())
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func color(at point: NSPoint, in window: NSWindow) throws -> NSColor {
+        let view = try #require(window.contentView)
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+        let row = view.isFlipped ? point.y : view.bounds.height - point.y
+        return try #require(bitmap.colorAt(x: Int(point.x * scale), y: Int(row * scale))?.usingColorSpace(.deviceRGB))
+    }
+
+    /// The middle of the 64 pt picture above a tile's name.
+    private func pictureCenter(_ item: GenerationBatch.Item, in window: NSWindow) throws -> NSPoint {
+        let probe = try #require(probes("generation-batch.state." + item.id, in: window).first)
+        let view = try #require(window.contentView)
+        let frame = probe.convert(probe.bounds, to: view)
+        let half = AppTheme.ComponentSize.sheetTileHeight / 2
+        return NSPoint(x: frame.midX, y: view.isFlipped ? frame.minY + half : frame.maxY - half)
+    }
+
+    @Test func eachTileShowsItsOwnDecodedPictureAndNeverAWrongOrBrokenOne() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let red = item(stored.package, title: "Portrait"), blue = item(stored.package, title: "Wide")
+        let swapped = item(stored.package, title: "Swapped"), broken = item(stored.package, title: "Broken")
+        let items = [red, blue, swapped, broken]
+        let value = try snapshot(items.map { ($0, .complete) })
+        func file(_ item: GenerationBatch.Item) -> URL { stored.home.appendingPathComponent("\(Project.mediaDirectoryName)/\(item.id)-0.png") }
+        try write(.red, width: 90, height: 160, to: file(red))
+        try write(.blue, width: 160, height: 90, to: file(blue))
+        try write(.green, width: 90, height: 90, to: file(swapped))
+        try Data("not a picture".utf8).write(to: file(broken))
+        try deliver(red, in: stored, snapshot: value)
+        try deliver(blue, in: stored, snapshot: value)
+        try deliver(swapped, in: stored, snapshot: value, recorded: Data(contentsOf: file(red)))
+        try deliver(broken, in: stored, snapshot: value)
+        stored.editor.generationBatchCoordinator.record(value)
+        let window = show(stored, batch: value.batch.id, size: .init(width: 716, height: 420))
+        defer { window.close() }
+        try await settle(window) {
+            items.allSatisfy { !probes("generation-batch.open.\($0.id)-0", in: window).isEmpty }
+                && probes("preview.reference.image", in: window).filter { $0.acceptanceState == true }.count == 2
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        let first = try color(at: pictureCenter(red, in: window), in: window), second = try color(at: pictureCenter(blue, in: window), in: window)
+        #expect(first.redComponent > 0.7 && first.blueComponent < 0.4, "\(first)")
+        #expect(second.blueComponent > 0.7 && second.redComponent < 0.4, "\(second)")
+        let wrong = try color(at: pictureCenter(swapped, in: window), in: window)
+        #expect(!(wrong.greenComponent > 0.6 && wrong.redComponent < 0.4), "\(wrong)")
+        #expect(probes("preview.reference.image", in: window).filter { $0.acceptanceState != true }.count == 2)
+    }
+
+    @Test func elevenRequestsFitTheDockWithoutScrolling() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let items = (0..<11).map { item(stored.package, title: "Look \($0 + 1)") }
+        let value = try snapshot(items.map { ($0, .queued) }, phase: "bible")
+        stored.editor.generationBatchCoordinator.record(value)
+        // 716 pt dock without its own padding.
+        let window = show(stored, batch: value.batch.id, size: .init(width: 716 - AppTheme.Spacing.md * 2, height: 380))
+        defer { window.close() }
+        let ids = items.map { "generation-batch.state." + $0.id }
+        try await settle(window) { ids.allSatisfy { !probes($0, in: window).isEmpty } }
+        for id in ids {
+            let probe = try #require(probes(id, in: window).first), scroll = try #require(probe.enclosingScrollView)
+            let frame = probe.convert(probe.bounds, to: scroll.contentView)
+            #expect(scroll.contentView.bounds.insetBy(dx: -1, dy: -1).contains(frame), "\(id) \(frame)")
+        }
+    }
+
+    @Test func fiftyRequestsScrollBelowTheirActionsAtTheLargestText() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let long = "The weathered lighthouse keeper of the northern coast"
+        let items = (0..<50).map { item(stored.package, subject: long, view: "view \($0 + 1)") }
+        let value = try snapshot(items.map { ($0, .queued) }, phase: "bible")
+        stored.editor.generationBatchCoordinator.record(value)
+        let window = show(stored, batch: value.batch.id, size: .init(width: 460, height: 300), scale: 1.5)
+        defer { window.close() }
+        let first = "generation-batch.state." + items[0].id, action = "generation-batch.cancel-remaining." + value.batch.id
+        try await settle(window) { !probes(first, in: window).isEmpty && !probes(action, in: window).isEmpty }
+        let button = try #require(probes(action, in: window).first), tile = try #require(probes(first, in: window).first)
+        let view = try #require(window.contentView), scroll = try #require(tile.enclosingScrollView)
+        #expect(button.enclosingScrollView == nil)
+        #expect(view.bounds.contains(button.convert(button.bounds, to: view)))
+        #expect(view.bounds.insetBy(dx: -4, dy: -1).contains(scroll.convert(scroll.bounds, to: view)))
+        let document = try #require(scroll.documentView)
+        #expect(document.frame.height > scroll.contentView.bounds.height)
+        // One line of text below the picture, whatever the name's length.
+        #expect(tile.bounds.height < AppTheme.ComponentSize.sheetTileHeight + AppTheme.Spacing.xs + 1.8 * AppTheme.Typography.metadata * 1.5)
+    }
+
+    @Test func theHistoryListsClosedBatchesNewestFirstAndOpensTheOneThatNeedsAttention() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let older = try snapshot([(item(stored.package, title: "First"), .failed)], phase: "bible")
+        let newer = try snapshot([(item(stored.package, title: "Second"), .complete)], phase: "bible")
+        let coordinator = stored.editor.generationBatchCoordinator
+        coordinator.record(older)
+        coordinator.record(newer)
+        let window = show(stored, batch: nil, size: .init(width: 360, height: 420))
+        defer { window.close() }
+        let rows = [newer, older].map { "generation-batch.row." + $0.batch.id }
+        try await settle(window) { rows.allSatisfy { !probes($0, in: window).isEmpty } }
+        #expect(rows.map { probes($0, in: window).first?.acceptanceText } == ["collapsed", "expanded"])
+        let view = try #require(window.contentView)
+        let tops = rows.compactMap { probes($0, in: window).first.map { probe in
+            let frame = probe.convert(probe.bounds, to: view)
+            return view.isFlipped ? frame.minY : view.bounds.height - frame.maxY
+        } }
+        #expect(tops.count == 2 && tops[0] < tops[1])
+    }
+
+    // MARK: Actions
+
+    @Test func aBlockedContinueNamesItsReason() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let data = stored.home.appendingPathComponent("pipeline")
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        try Data("project: demo\nmode: beat\n".utf8).write(to: data.appendingPathComponent(PipelineLayout.projectFile))
+        let root = try #require(DataRootResolver.dataRoot(of: stored.home))
+        let coordinator = stored.editor.generationBatchCoordinator
+        let value = try snapshot([(item(stored.package), .queued)])
+        #expect(coordinator.canContinue(value, editor: stored.editor))
+        let lease = try #require(stored.editor.pipelinePhaseRunCoordinator.beginMutation(projectRoot: root, label: "Fixture edit"))
+        #expect(coordinator.continueBlockReason(editor: stored.editor) == "Waiting for other pipeline work.")
+        #expect(!coordinator.canContinue(value, editor: stored.editor))
+        stored.editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease)
+        #expect(coordinator.continueBlockReason(editor: stored.editor) == nil)
+    }
+
+    @Test func gridRowsReadLeftToRightAndListRowsTopDown() {
+        let tile = NSRect(x: 0, y: 10, width: 88, height: 80), right = tile.offsetBy(dx: 96, dy: 0), below = tile.offsetBy(dx: 0, dy: 88)
+        #expect(ProductionVisualSourcesDriver.reads(tile, before: right, flipped: true))
+        #expect(!ProductionVisualSourcesDriver.reads(right, before: tile, flipped: true))
+        #expect(ProductionVisualSourcesDriver.reads(right, before: below, flipped: true))
+        #expect(!ProductionVisualSourcesDriver.reads(below, before: right, flipped: true))
+        #expect(ProductionVisualSourcesDriver.reads(below, before: right, flipped: false))
+        #expect(!ProductionVisualSourcesDriver.reads(tile, before: tile, flipped: true))
+    }
+}

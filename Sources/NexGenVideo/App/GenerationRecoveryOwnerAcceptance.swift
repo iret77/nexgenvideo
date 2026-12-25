@@ -220,7 +220,7 @@ enum GenerationRecoveryOwnerAcceptance {
         try await driver.wait("native remaining-request stop persisted") {
             editor.generationBatchCoordinator.snapshots.first { $0.batch.id == batch.id }?.journal.executions.map(\.state) == [.complete, .running, .canceled]
         }
-        let stoppedActivity = try await history(parent: window, driver: driver)
+        let stoppedActivity = try await history(batchID: batch.id, parent: window, driver: driver)
         try await requireVisibleStates([.complete, .running, .canceled], items: items.map(\.id), window: stoppedActivity, driver: driver)
         try driver.capture("remaining-canceled-known-job-retained", target: stoppedActivity)
         guard let home = editor.workingRoot else { throw GateBlocked("The recovery project closed during its batch.") }
@@ -272,7 +272,7 @@ enum GenerationRecoveryOwnerAcceptance {
         try await driver.wait("the accepted audio job completes after actual restart", seconds: 60) {
             editor.generationBatchCoordinator.snapshots.first { $0.batch.id == saved.batchID }?.journal.executions.map(\.state) == [.complete, .complete, .canceled]
         }
-        let activity = try await history(parent: window, driver: driver)
+        let activity = try await history(batchID: saved.batchID, parent: window, driver: driver)
         try await requireVisibleStates([.complete, .complete, .canceled], items: saved.itemIDs, window: activity, driver: driver)
         let snapshot = try GenerationBatchStore.load(id: saved.batchID, home: require(editor.workingRoot))
         guard snapshot.authorityAvailable, snapshot.journal.executions[1].providerRequestID == saved.acceptedRequestID,
@@ -337,7 +337,7 @@ enum GenerationRecoveryOwnerAcceptance {
         try await driver.wait("saved batch is history only on a host without authority") {
             editor.generationBatchCoordinator.snapshots.first { $0.batch.id == saved.batchID }?.authorityAvailable == false
         }
-        let activity = try await history(parent: window, driver: driver)
+        let activity = try await history(batchID: saved.batchID, parent: window, driver: driver)
         let warning = "generation-batch.authority-missing." + saved.batchID
         try await driver.reveal(warning, in: activity)
         try driver.visible([warning], in: activity)
@@ -352,7 +352,7 @@ enum GenerationRecoveryOwnerAcceptance {
         try await driver.wait("history-only completed output opens") { editor.selectedMediaAssetIds == [saved.firstOutputID] }
         let shown: NSWindow
         if activity.isVisible { shown = activity; shown.makeKeyAndOrderFront(nil) }
-        else { shown = try await history(parent: window, driver: driver) }
+        else { shown = try await history(batchID: saved.batchID, parent: window, driver: driver) }
         try await driver.reveal(warning, in: shown)
         try driver.capture("history-without-authority", target: shown)
         let snapshot = try GenerationBatchStore.load(id: saved.batchID, home: require(editor.workingRoot))
@@ -378,11 +378,15 @@ enum GenerationRecoveryOwnerAcceptance {
             "acceptedRequestID": snapshot.journal.executions[1].providerRequestID ?? ""])
     }
 
-    private static func history(parent: NSWindow, driver: ProductionVisualSourcesDriver) async throws -> NSWindow {
+    private static func history(batchID: String, parent: NSWindow, driver: ProductionVisualSourcesDriver) async throws -> NSWindow {
         let window = try await activityWindow(parent: parent, driver: driver, identifier: "generation-batch.history")
         if driver.text("generation-batch.history", in: window) == "closed" {
             try await driver.click("generation-batch.history", in: window)
         }
+        let row = "generation-batch.row." + batchID
+        try await driver.reveal(row, in: window)
+        if driver.text(row, in: window) == "collapsed" { try await driver.click(row, in: window) }
+        try await driver.wait("the batch's row is open") { driver.text(row, in: window) == "expanded" }
         return window
     }
 
