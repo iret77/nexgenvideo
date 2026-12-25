@@ -72,7 +72,7 @@ enum PipelineProductionInputMaterializer {
             }
             let proof = try PipelineRenderRecordWriter.requireCurrentShotProvenance(dataRoot: root, phase: "final", shotID: chain.predecessorShotID)
             var preparedTail: CanonicalArtifactReferenceV1?
-            let path: String, hash: String, job: PipelineProductionInputsWriter.CoreInputJob, mode: String
+            let path: String, hash: String, job: PipelineProductionCoreInputs.CoreInputJob, mode: String
             let modality: AssetPhysicalModalityV1
             if chain.kind == .frameContinuation {
                 guard let frame = selected.selection.lastFrame, let selectedMode = template.coreInputs.predecessorLastFrameModeID,
@@ -97,7 +97,7 @@ enum PipelineProductionInputMaterializer {
                 } else { path = selected.record.output.path; hash = selected.record.output.sha256 }
             }
             _ = try ProjectLocalFile.requireHash(hash, at: path, dataRoot: root)
-            let asset = try PipelineProductionInputsWriter.upsertingAsset(path: path, modality: modality, semanticJobID: job.semanticJobID,
+            let asset = try PipelineProductionCoreInputs.upsertingAsset(path: path, modality: modality, semanticJobID: job.semanticJobID,
                 provenance: .init(kindID: preparedTail == nil ? CoreAssetProvenanceKindIDV1.renderFrame : "core.selected-predecessor-range",
                     sourceShotID: chain.predecessorShotID,
                     sourceRoleID: chain.kind == .frameContinuation ? CoreReferenceSemanticJobIDV1.lastFrame : CoreReferenceSemanticJobIDV1.sourceVideo,
@@ -105,7 +105,7 @@ enum PipelineProductionInputMaterializer {
                     recordedAt: proof.proof.renderEntry.updatedAt ?? ""),
                 durationSeconds: modality == .video ? sourceRange.timebase.seconds(for: sourceRange.endTicks - sourceRange.startTicks) : nil,
                 assetsByPath: &assets, dataRoot: root)
-            demands.append(PipelineProductionInputsWriter.coreDemand(job, shotID: shotID, assetID: asset.id, modeID: mode,
+            demands.append(PipelineProductionCoreInputs.coreDemand(job, shotID: shotID, assetID: asset.id, modeID: mode,
                 durationSeconds: asset.durationSeconds, expectedSourceShotID: chain.kind == .frameContinuation ? chain.predecessorShotID : nil))
             let alias = CanonicalArtifactReferenceV1(id: asset.id, role: job.semanticJobID, path: asset.path, sha256: asset.sha256)
             predecessor = .init(shotID: chain.predecessorShotID, takeID: selected.record.takeID, selectionReceipt: selected.reference,
@@ -118,19 +118,19 @@ enum PipelineProductionInputMaterializer {
                 .init(id: "predecessor-proof", role: "core.render-proof", path: proof.artifact.path, sha256: proof.artifact.sha256)]
             if let frame = predecessor?.lastFrame { inputs.append(frame) }
         }
-        for (role, job, mode) in [("start", PipelineProductionInputsWriter.CoreInputJob.firstFrame, template.coreInputs.firstFrameModeID),
+        for (role, job, mode) in [("start", PipelineProductionCoreInputs.CoreInputJob.firstFrame, template.coreInputs.firstFrameModeID),
                                   ("end", .lastFrame, template.coreInputs.lastFrameModeID)] {
             guard let mode else { continue }
             let proof = try PipelineRenderRecordWriter.requireCurrentShotProvenance(dataRoot: root, phase: "frames", shotID: shotID)
             guard let frame = proof.proof.frames?.frames.first(where: { $0.role == role }),
                   let recordedAt = proof.proof.renderEntry.updatedAt else { throw changed() }
             _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(frame.path, dataRoot: root))
-            let asset = try PipelineProductionInputsWriter.upsertingAsset(path: frame.path, modality: .image,
+            let asset = try PipelineProductionCoreInputs.upsertingAsset(path: frame.path, modality: .image,
                 semanticJobID: job.semanticJobID, provenance: .init(kindID: CoreAssetProvenanceKindIDV1.approvedFrame,
                     sourceShotID: shotID, sourceRoleID: job.semanticJobID,
                     sourceProofPath: proof.artifact.path, sourceProofSHA256: proof.artifact.sha256, recordedAt: recordedAt),
                 assetsByPath: &assets, dataRoot: root)
-            demands.append(PipelineProductionInputsWriter.coreDemand(job, shotID: shotID, assetID: asset.id, modeID: mode))
+            demands.append(PipelineProductionCoreInputs.coreDemand(job, shotID: shotID, assetID: asset.id, modeID: mode))
             inputs.append(.init(id: "frame-proof-" + shotID, role: "core.frame-proof", path: proof.artifact.path, sha256: proof.artifact.sha256))
         }
         var materializedRequirement = requirement
@@ -144,11 +144,11 @@ enum PipelineProductionInputMaterializer {
             try Task.checkCancellation()
             try revalidate?()
             let media = try PlanningWriterIO.read(PipelineProductionInputMedia.Receipt.self, at: mediaRef.path, dataRoot: root)
-            let asset = try PipelineProductionInputsWriter.upsertingAsset(path: media.output.path, modality: .video,
+            let asset = try PipelineProductionCoreInputs.upsertingAsset(path: media.output.path, modality: .video,
                 semanticJobID: CoreReferenceSemanticJobIDV1.sourceVideo,
                 provenance: .init(kindID: "core.selected-source-range", sourceAssetID: selected.source.id, recordedAt: media.recordedAt),
                 durationSeconds: Double(media.durationValue) / Double(media.durationTimescale), assetsByPath: &assets, dataRoot: root)
-            demands.append(PipelineProductionInputsWriter.coreDemand(.sourceVideo, shotID: shotID, assetID: asset.id, modeID: mode,
+            demands.append(PipelineProductionCoreInputs.coreDemand(.sourceVideo, shotID: shotID, assetID: asset.id, modeID: mode,
                 durationSeconds: asset.durationSeconds))
             preparedMedia.append(mediaRef)
             inputs += [selected.source, media.output]

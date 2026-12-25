@@ -1668,7 +1668,7 @@ struct WorkflowToolsTests {
 
         try saveBrief(conceptType: .performance)
         let performanceContext = try PipelineAgentHarness().runtimeContext(
-            dataRoot: dataRoot, declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+            dataRoot: dataRoot, declaredBinding: binding, declaredProductionContract: nil)
         #expect(performanceContext.currentPhase == "shot_planning")
         let performancePrompt = try #require(performanceContext.instructions)
         #expect(performancePrompt.contains("Core production profile: generative_film"))
@@ -1678,7 +1678,7 @@ struct WorkflowToolsTests {
 
         try saveBrief(conceptType: .narrative)
         let narrativeContext = try PipelineAgentHarness().runtimeContext(
-            dataRoot: dataRoot, declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+            dataRoot: dataRoot, declaredBinding: binding, declaredProductionContract: nil)
         #expect(narrativeContext.currentPhase == "shot_planning")
         let narrativePrompt = try #require(narrativeContext.instructions)
         #expect(narrativePrompt.contains("Core production profile: generative_film"))
@@ -1690,7 +1690,7 @@ struct WorkflowToolsTests {
             to: PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
         )
         #expect(throws: ToolError.self) {
-            _ = try PipelineAgentHarness().runtimeContext(dataRoot: dataRoot, declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil).instructions
+            _ = try PipelineAgentHarness().runtimeContext(dataRoot: dataRoot, declaredBinding: binding, declaredProductionContract: nil).instructions
         }
     }
 

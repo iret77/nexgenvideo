@@ -141,7 +141,7 @@ struct TakeReview: Codable, Sendable, Equatable {
         defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
         _ = try ProjectPackGate.requireLiveMutation(projectURL: snapshot.home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         if let asset = try existing() { return asset }
         try ProjectWorkingCopy.markDirty(key: key)
         editor.importMediaAsset(asset)
@@ -155,7 +155,7 @@ struct TakeReview: Codable, Sendable, Equatable {
             throw ToolError("Review the take before selecting it in the active project.")
         }
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let source = try await capture(takeID: take.id, home: home)
         _ = try await retainedAsset(snapshot: source, editor: editor)
         try await PipelineProductionRenderWriter.selectNative(snapshot: source, editor: editor)
@@ -177,7 +177,7 @@ struct TakeReview: Codable, Sendable, Equatable {
         defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
         _ = try ProjectPackGate.requireLiveMutation(projectURL: snapshot.home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let review = Self(schema: "take-review/v1", takeID: snapshot.take.id, outputSHA256: snapshot.take.output.sha256,
             durationValue: snapshot.durationValue, durationTimescale: snapshot.durationTimescale,
             reviewer: "native-user", findings: findings, reviewedAt: currentTimestamp())

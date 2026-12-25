@@ -79,12 +79,12 @@ enum PipelineProductionKnownAudio {
         recordedAt: String, shotID: String, modeID: String, references: [CanonicalArtifactReferenceV1],
         preparedMedia: CanonicalArtifactReferenceV1?, dataRoot: URL) throws -> Input {
         var assets: [String: AssetGraphNodeV1] = [:]
-        let asset = try PipelineProductionInputsWriter.upsertingAsset(path: output.path, modality: .audio,
+        let asset = try PipelineProductionCoreInputs.upsertingAsset(path: output.path, modality: .audio,
             semanticJobID: CoreReferenceSemanticJobIDV1.audioTiming,
             provenance: .init(kindID: "core.audio-timing-segment", sourceAssetID: source.id, recordedAt: recordedAt),
             durationSeconds: seconds, assetsByPath: &assets, dataRoot: dataRoot)
         guard asset.sha256 == output.sha256 else { throw changed() }
-        let demand = PipelineProductionInputsWriter.coreDemand(.audioTiming, shotID: shotID,
+        let demand = PipelineProductionCoreInputs.coreDemand(.audioTiming, shotID: shotID,
             assetID: asset.id, modeID: modeID, durationSeconds: seconds)
         return .init(asset: asset, demand: demand, references: references, preparedMedia: preparedMedia)
     }
