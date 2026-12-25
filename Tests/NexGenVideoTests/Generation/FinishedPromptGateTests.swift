@@ -239,13 +239,23 @@ struct FinishedPromptGateTests {
     // MARK: - Batches
 
     /// One look reference for the obligation `look` of the given shot.
-    private func item(_ prompt: String, shotID: String, editor: EditorViewModel) async throws -> [String: Any] {
+    private func item(_ prompt: String, shotID: String, inputs: CompileRequestInputsV1, editor: EditorViewModel) async throws -> [String: Any] {
         let compiled = try await PromptCompiler.compile(intent: prompt, modelId: Self.model, modality: .image,
-            editor: editor, modelCatalog: catalog())
+            editor: editor, modelCatalog: catalog(), requestInputs: inputs)
         return ["tool": "generate_image", "request": ["prompt": compiled.text, "compileToken": compiled.token,
             "shotId": "none", "model": Self.model, "aspectRatio": "16:9", "numImages": 1,
             "expected": "Soft side light on a wooden stage.", "referenceShotID": shotID, "obligationID": "look",
             "referenceSubject": ["kind": "look", "name": "Side lighting", "view": "wide"]] as [String: Any]]
+    }
+
+    /// What compile_prompt binds beside the prompt for that look reference.
+    private func lookInputs(shotID: String, with executor: ToolExecutor) async throws -> CompileRequestInputsV1 {
+        let result = await executor.execute(name: "compile_prompt", args: ["intent": "A wooden stage in soft side light.",
+            "model": Self.model, "shotId": "none", "referenceShotID": shotID, "obligationID": "look"])
+        let text = ToolHarness.textOf(result)
+        let value = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], "\(text)")
+        let token = try #require(value["compileToken"] as? String), prompt = try #require(value["compiledPrompt"] as? String)
+        return try #require(PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: Self.model)?.requestInputs)
     }
 
     private func prepare(_ items: [[String: Any]], with executor: ToolExecutor) async -> ToolResult {
@@ -280,15 +290,16 @@ struct FinishedPromptGateTests {
         let pricing = Pricing()
         let executor = makeExecutor(editor, pricing: pricing)
         coordinator.startsApprovedBatches = false
+        let inputs = try await lookInputs(shotID: shotID, with: executor)
         _ = try #require(editor.phaseSpendApproval.grant(phase: "bible", editor: editor, coversUnknownPrices: true))
 
-        let refused = await prepare([try await item(Self.easel, shotID: shotID, editor: editor)], with: executor)
+        let refused = await prepare([try await item(Self.easel, shotID: shotID, inputs: inputs, editor: editor)], with: executor)
         #expect(refused.isError)
         #expect(ToolHarness.textOf(refused).contains("painted from behind"), "\(ToolHarness.textOf(refused))")
         #expect(pricing.requests == 0)
         #expect(coordinator.pending == nil && coordinator.autoApprovingPhase == nil)
 
-        let accepted = await prepare([try await item("One fox sits on a wooden stage, warm light.", shotID: shotID, editor: editor)], with: executor)
+        let accepted = await prepare([try await item("One fox sits on a wooden stage, warm light.", shotID: shotID, inputs: inputs, editor: editor)], with: executor)
         #expect(!accepted.isError, "\(ToolHarness.textOf(accepted))")
         #expect(pricing.requests > 0)
         #expect(coordinator.autoApprovingPhase == "bible")

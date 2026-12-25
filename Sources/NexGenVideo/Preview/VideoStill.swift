@@ -10,6 +10,8 @@ enum VideoStill {
         let sha256: String
         var startValue: Int64 = 0
         var startTimescale: Int32 = 1
+        /// The end of the used range; a shorter video cannot supply it.
+        var endValue: Int64? = nil
 
         var start: CMTime { CMTime(value: startValue, timescale: startTimescale) }
         var cacheKey: String { "\(sha256)|\(startValue)/\(startTimescale)|\(VideoStill.maximumPixelSize)" }
@@ -31,8 +33,10 @@ enum VideoStill {
 
     private final class Entry: @unchecked Sendable {
         let image: CGImage
-        let seconds: Double
-        init(image: CGImage, seconds: Double) { self.image = image; self.seconds = seconds }
+        let duration: CMTime
+        /// The time of the first picture in the video.
+        let opening: CMTime
+        init(image: CGImage, duration: CMTime, opening: CMTime) { self.image = image; self.duration = duration; self.opening = opening }
     }
 
     private final class Cache: @unchecked Sendable {
@@ -55,7 +59,8 @@ enum VideoStill {
         let readSeconds = seconds(began.duration(to: clock.now))
         let key = request.cacheKey as NSString
         if let entry = cache.entries.object(forKey: key) {
-            return Loaded(image: entry.image, seconds: entry.seconds, readSeconds: readSeconds, decodeSeconds: 0)
+            try requireRange(request, duration: entry.duration, opening: entry.opening)
+            return Loaded(image: entry.image, seconds: entry.duration.seconds, readSeconds: readSeconds, decodeSeconds: 0)
         }
         let decoding = clock.now
         let asset = AVURLAsset(url: url)
@@ -73,12 +78,22 @@ enum VideoStill {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw ToolError("This video has no readable picture.")
         }
-        let first = try await track.load(.timeRange).start
-        let (image, _) = try await generator.image(at: first.isNumeric ? CMTimeMaximum(request.start, first) : request.start)
+        let start = try await track.load(.timeRange).start
+        let opening = start.isNumeric ? start : .zero
+        try requireRange(request, duration: duration, opening: opening)
+        let (image, _) = try await generator.image(at: CMTimeMaximum(request.start, opening))
         _ = try verified(request)
-        cache.entries.setObject(Entry(image: image, seconds: duration.seconds), forKey: key, cost: image.bytesPerRow * image.height)
+        cache.entries.setObject(Entry(image: image, duration: duration, opening: opening), forKey: key, cost: image.bytesPerRow * image.height)
         return Loaded(image: image, seconds: duration.seconds, readSeconds: readSeconds,
             decodeSeconds: seconds(decoding.duration(to: clock.now)))
+    }
+
+    private static func requireRange(_ request: Request, duration: CMTime, opening: CMTime) throws {
+        guard let endValue = request.endValue else { return }
+        let end = CMTime(value: endValue, timescale: request.startTimescale)
+        guard CMTimeCompare(end, request.start) > 0, CMTimeCompare(end, duration) <= 0, CMTimeCompare(opening, end) < 0 else {
+            throw ToolError("The video does not contain its whole selected range.")
+        }
     }
 
     private static func verified(_ request: Request) throws -> URL {

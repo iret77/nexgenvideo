@@ -119,6 +119,7 @@ struct AudioModelConfig: Identifiable, Sendable {
         if promptLen < minPromptLength {
             return "\(displayName) requires prompt ≥ \(minPromptLength) characters (got \(promptLen))."
         }
+        if voices == nil, params.voice?.isEmpty == false { return "\(displayName) does not accept a voice." }
         if let allowed = voices, let v = params.voice, !v.isEmpty, !allowed.contains(v) {
             let shown = Array(allowed.prefix(6)) + (allowed.count > 6 ? ["…"] : [])
             return unsupportedValue(model: displayName, field: "voice", value: v, allowed: shown)

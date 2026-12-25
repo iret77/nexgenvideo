@@ -143,14 +143,14 @@ enum ProductionBibleEntityAcceptance {
         var requests: [[String: Any]] = []
         var prompts: [String] = []
         for (name, view) in subjects {
+            guard let obligation = shot.obligations.first(where: { $0.subject == name }) else { throw failed("No obligation asks for \(name).") }
             let compiled = try await ProductionStoryboardGenerationAcceptance.object("compile_prompt", args: ["intent":
                 "A controlled red geometric shape reference on a pale plane for \(name), \(view); navigation fixture, not a location-quality claim.",
-                "shotId": "none", "model": model], context: context, session: session)
+                "shotId": "none", "model": model, "referenceShotID": shot.shotID, "obligationID": obligation.id], context: context, session: session)
             guard let prompt = compiled["compiledPrompt"] as? String, let token = compiled["compileToken"] as? String else {
                 throw failed("The actual image compiler returned no token.")
             }
             prompts.append(prompt)
-            guard let obligation = shot.obligations.first(where: { $0.subject == name }) else { throw failed("No obligation asks for \(name).") }
             requests.append(["tool": "generate_image",
                 "request": ["prompt": prompt, "compileToken": token, "shotId": "none", "model": model,
                     "expected": name + " · " + view, "referenceShotID": shot.shotID, "obligationID": obligation.id,

@@ -43,7 +43,8 @@ enum ProductionPictureLoader {
     static func load(_ picture: ProductionPicture, maxPixels: Int) async throws -> Loaded {
         guard picture.isImage else {
             let still = try await VideoStill.load(.init(dataRoot: picture.root, path: picture.path, sha256: picture.sha256,
-                startValue: picture.range?.startTicks ?? 0, startTimescale: picture.range.map { Int32(exactly: $0.timebase.ticksPerSecond) ?? 0 } ?? 1))
+                startValue: picture.range?.startTicks ?? 0, startTimescale: picture.range.map { Int32(exactly: $0.timebase.ticksPerSecond) ?? 0 } ?? 1,
+                endValue: picture.range.map { $0.startTicks + $0.durationTicks }))
             return Loaded(image: still.image, readSeconds: still.readSeconds, decodeSeconds: still.decodeSeconds)
         }
         try await gate.wait()
@@ -158,6 +159,10 @@ struct ProductionPictureOpenButton<Label: View>: View {
     let image: ProductionImage
     let backLabel: String
     let probe: String
+    /// The images the viewer can step through; only this one when empty.
+    var images: [ProductionImage] = []
+    /// What help and VoiceOver say; by default the action and the image's title.
+    var description: String?
     @ViewBuilder let label: () -> Label
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionImagePresenter) private var present
@@ -173,14 +178,14 @@ struct ProductionPictureOpenButton<Label: View>: View {
         .focusEffectDisabled()
         .onKeyPress(keys: [.space, .return]) { _ in open(); return .handled }
         .modifier(ImageViewerFocusReturn(focused: focused, identity: focusIdentity) { focused = true })
-        .accessibilityLabel("Show \(image.title) large")
-        .help("Show \(image.title) large")
+        .accessibilityLabel(description ?? "Show \(image.title) large")
+        .help(description ?? "Show \(image.title) large")
         .reviewAcceptanceProbe(probe, text: image.path)
     }
 
     private func open() {
         focused = true
-        editor.openPicture(image, backLabel: backLabel, returningFocusTo: focusIdentity, presenter: present)
+        editor.openPicture(image, among: images, backLabel: backLabel, returningFocusTo: focusIdentity, presenter: present)
     }
 }
 
@@ -205,11 +210,12 @@ struct ImageViewerFocusReturn: ViewModifier {
 }
 
 extension EditorViewModel {
-    /// Shows one picture large: in the sheet it belongs to, otherwise in the workspace.
-    func openPicture(_ image: ProductionImage, backLabel: String, returningFocusTo identity: UUID,
+    /// Shows a picture large, with the images to step through if there are any: in the sheet it belongs to, otherwise in the workspace.
+    func openPicture(_ image: ProductionImage, among images: [ProductionImage] = [], backLabel: String, returningFocusTo identity: UUID,
                      presenter: (@MainActor ([ProductionImage], String, String) -> Void)?) {
         focusedImageThumbnail = identity
-        if let presenter { presenter([image], image.id, backLabel) }
-        else { showProductionImages([image], selectedID: image.id, backLabel: backLabel) }
+        let shown = images.isEmpty ? [image] : images
+        if let presenter { presenter(shown, image.id, backLabel) }
+        else { showProductionImages(shown, selectedID: image.id, backLabel: backLabel) }
     }
 }

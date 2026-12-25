@@ -5,16 +5,19 @@ import NexGenEngine
 @MainActor
 final class GenerationBatchRecovery {
     let options: [SpendOption]
+    let requiresConfirmation: Bool
     private let pipelineScope: SpendPipelineScope?
     private let prepareOperation: @MainActor (EditorViewModel, SpendOption) async throws -> GenerationPackageV1
 
     init(
         options: [SpendOption],
         pipelineScope: SpendPipelineScope? = nil,
+        requiresConfirmation: Bool = false,
         prepare: @escaping @MainActor (EditorViewModel, SpendOption) async throws -> GenerationPackageV1
     ) {
         self.options = options
         self.pipelineScope = pipelineScope
+        self.requiresConfirmation = requiresConfirmation
         prepareOperation = prepare
     }
 
