@@ -1,3 +1,4 @@
+import contextlib
 import copy
 from contextlib import chdir
 import hashlib
@@ -6,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
@@ -435,6 +437,12 @@ class ReleaseRecoveryTests(unittest.TestCase):
                                timeout=10, env=dict(os.environ, SIGNED_BUILD_RUN=signed, NOTARY_PROGRESS_RUN=notary, NOTARIZE_APP_SEPARATELY="false",
                                                     GITHUB_OUTPUT=str(output)))
                 self.assertEqual(output.read_text(), "pipeline=" + pipeline + "\n")
+                continuation = pipeline == "legacy"
+                builders = [name for name in ("release-tests", "release") for step in jobs[name]["steps"]
+                            if step.get("name") == "Build file dialog XCTest"
+                            and condition_enabled(jobs[name]["if"], True, True, continuation=continuation, internal_image_only=True)
+                            and condition_enabled(step["if"], True, True, continuation=continuation, internal_image_only=True)]
+                self.assertEqual(builders, ["release" if continuation else "release-tests"])
         steps = {step.get("name"): step for step in jobs["release-tests"]["steps"]}
         for name in ("Build the exact release test configuration", "Stage release test runtime inputs",
                      "Test the exact release configuration"):
@@ -741,7 +749,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
         manifest = {'identity': {'build': '141', 'version': '1.8.0'}, 'notaryMode': 'dmg-only',
                     'nativeEvidence': {'schema': checkpoint.SEALED_TESTS, 'sourceSHA': SOURCE, 'runID': 12}}
         seal = {'schema': SCHEMA, 'harnessSourceSHA': SOURCE, 'sourceSHA': SOURCE, 'runID': 12, 'attempt': 1,
-                'signedManifestSHA256': canonical(manifest), 'dmgSHA256': 'a' * 64, 'notaryMode': 'dmg-only',
+                'signedManifestSHA256': canonical(manifest), 'signedManifestRunID': 12, 'dmgSHA256': 'a' * 64, 'notaryMode': 'dmg-only',
                 'identity': {'build': '141', 'version': '1.8.0'}, 'product': {'notaryMode': 'dmg-only'},
                 'tests': {'schema': 'fresh-release-tests/v1', 'suite': suite, 'origin': {'runID': 12}}}
         app = {'NGVSourceCommit': SOURCE, 'CFBundleVersion': '141', 'CFBundleShortVersionString': '1.8.0',
@@ -802,6 +810,156 @@ class ReleaseRecoveryTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         checkpoint.internal_image_evidence(run, {'jobs': jobs}, SOURCE)
 
+    def continued_image(self, root, selector):
+        """Run 123 signs and tests, run 456 continues it with `selector` and is sealed by the real seal."""
+        import candidate_seal
+        from notarization_proof import summary
+        from test_notarization_proof import sample_proof
+        branch, digest = 'iret77/rc-delivery-base-795', 'd' * 64
+        manifest, payload = self.signed(root)
+        responses, payloads, listed = {}, {}, {}
+
+        def add_run(run_id, jobs):
+            run = {'id': run_id, 'head_sha': SOURCE, 'repository': {'full_name': checkpoint.REPOSITORY},
+                   'path': '.github/workflows/release.yml', 'event': 'workflow_dispatch', 'run_attempt': 1,
+                   'actor': {'login': 'iret77'}, 'status': 'completed', 'conclusion': 'failure', 'head_branch': branch}
+            responses[f'actions/runs/{run_id}'] = run
+            responses[f'actions/runs/{run_id}/attempts/1/jobs?per_page=100'] = {'total_count': len(jobs), 'jobs': jobs}
+            listed[run_id] = []
+            return run
+
+        def add_artifact(run_id, identifier, name, members=None, path=None):
+            if path is None:
+                path = root / f'{identifier}.zip'
+                with zipfile.ZipFile(path, 'w') as archive:
+                    for member, value in members.items():
+                        archive.writestr(member, json.dumps(value))
+            item = self.artifact(responses[f'actions/runs/{run_id}'], name, path, identifier)
+            payloads[identifier], responses[f'actions/artifacts/{identifier}'] = path, item
+            listed[run_id].append(item)
+
+        def api(path):
+            if path in responses:
+                return copy.deepcopy(responses[path])
+            run_id, name = int(path.split('/')[2]), path.partition('?name=')[2].partition('&')[0]
+            found = [item for item in listed[run_id] if not name or item['name'] == name]
+            return copy.deepcopy({'total_count': len(found), 'artifacts': found})
+
+        def job(identifier, name, run_id, labels=('macrunner',), steps=()):
+            return dict(self.signer(steps), id=identifier, name=name, run_id=run_id, labels=list(labels), conclusion='success')
+
+        original = [job(3, 'release-tests', 123, steps=(candidate_seal.TEST_STEP,)),
+                    dict(job(5, 'release', 123, steps=checkpoint.SIGNING_STEPS), conclusion='failure')]
+        add_run(123, original)
+        prefix = 'release-signed-input-' + SOURCE
+        add_artifact(123, 100, prefix, path=payload)
+        add_artifact(123, 101, prefix + '-proof', {'manifest.json': manifest})
+        suite = {'sourceSHA': SOURCE, 'completed': True, 'configuration': 'release', 'scope': 'all', 'filter': '', 'phases': []}
+        add_artifact(123, 102, 'release-tests-result', {'suite.json': suite})
+        environment = dict(GITHUB_SHA=SOURCE, GITHUB_REPOSITORY=checkpoint.REPOSITORY, GITHUB_RUN_ID='456', GITHUB_RUN_ATTEMPT='1',
+                           GITHUB_JOB='candidate-seal', RUNNER_TEMP=str(root), GITHUB_OUTPUT=str(root / 'output'), INTERNAL_TEST_RUN='')
+        github = lambda: (patch.dict(os.environ, environment), patch.object(checkpoint, 'api', side_effect=api),
+                          patch.object(candidate_seal, 'api', side_effect=api), *(patch.object(module, 'download',
+                          side_effect=lambda item, path: shutil.copyfile(payloads[item['id']], path)) for module in (checkpoint, candidate_seal)))
+        with contextlib.ExitStack() as stack:
+            for item in github(): stack.enter_context(item)
+            build_run = 123
+            if selector == 'notary_progress_run_id':
+                dmg = root / 'original/NexGenVideo.dmg'
+                dmg.write_bytes(b'dmg-of-a-continuation-that-failed-at-Apple')
+                context = {'schema': 'release-notary-context/v1', 'repository': checkpoint.REPOSITORY, 'sourceSHA': SOURCE,
+                           'buildRunID': 123, 'runID': 321}
+                notary, files, _ = self.notary_run(root / 'notary', 321, context, manifest['appTreeSHA256'], dmg,
+                                                   root / 'original/plugins.tar.gz')
+                responses.update(notary); payloads.update(files)
+                checkpoint.prepare_notary(321, root / 'notary-binding')
+                build_run = int(re.search('^build_run_id=([0-9]+)$', (root / 'output').read_text(), re.M).group(1))
+            checkpoint.prepare(build_run, root / 'binding')
+            restored = json.loads((root / 'binding/binding.json').read_text())['manifest']
+            proof, info = sample_proof(digest), restored['identity']
+            app = {'NGVSourceCommit': SOURCE, 'CFBundleVersion': info['build'], 'CFBundleShortVersionString': info['version'],
+                   'treeSHA256': 'e' * 64}
+            producer = dict.fromkeys(('mountedAppTreeSHA256', 'mountedPackTreeSHA256', 'packTreeSHA256', 'archiveSHA256',
+                                      'runtimeInputSHA256', 'bpySourceReceiptSHA256', 'diagnosticAppTreeSHA256'), 'e' * 64)
+            producer.update(schema='nexgenvideo/release-workspace-producer/1', app=app, packOrigin='mounted-dmg', dmgSHA256=digest,
+                            sourceSHA=SOURCE, runID='456', runAttempt='1', notarization=summary(proof))
+            image = {'schema': 'nexgenvideo/release-image-check/1', 'passed': True, 'dmgSHA256': digest,
+                     'expected': {'build': info['build'], 'version': info['version'], 'sourceSHA': SOURCE, 'notaryMode': 'dmg-only'}}
+            jobs = [job(6, 'release', 456), job(7, 'candidate-seal', 456, labels=('ubuntu-24.04',))]
+            run = add_run(456, jobs)
+            add_artifact(456, 200, 'release-candidate-binding', {'manifest.json': restored, 'release-image-check.json': image,
+                         'release-workspace-producer.json': producer, 'notarization-proof.json': proof})
+            add_artifact(456, 201, 'release-workspace-producer', {'release-workspace-producer.json': producer})
+            sealed = candidate_seal.seal(root / 'seal')
+
+        def bind(change=lambda seal, responses, manifest: None):
+            seal, signed_manifest = copy.deepcopy(sealed), copy.deepcopy(manifest)
+            kept = copy.deepcopy(responses), copy.deepcopy(listed)
+            try:
+                change(seal, responses, signed_manifest)
+                add_artifact(456, 202, 'release-candidate-seal', {'release-candidate-seal.json': seal})
+                if signed_manifest != manifest:
+                    listed[123] = [item for item in listed[123] if item['id'] != 101]
+                    add_artifact(123, 103, prefix + '-proof', {'manifest.json': signed_manifest})
+                with contextlib.ExitStack() as stack:
+                    for item in github(): stack.enter_context(item)
+                    stack.enter_context(patch.object(checkpoint.subprocess, 'check_output', side_effect=[SOURCE, b'']))
+                    return checkpoint.internal_image_evidence(run, {'jobs': jobs}, SOURCE)
+            finally:
+                for current, original in zip((responses, listed), kept):
+                    current.clear(); current.update(original)
+        return bind, sealed
+
+    def test_continued_internal_image_binds_to_the_run_that_signed_and_tested_it(self):
+        for selector in checkpoint.CONTINUATION_INPUTS:
+            with self.subTest(selector=selector), tempfile.TemporaryDirectory() as directory:
+                bind, sealed = self.continued_image(Path(directory), selector)
+                self.assertEqual((sealed['runID'], sealed['signedManifestRunID'], sealed['tests']['origin']['runID']), (456, 123, 123))
+                image = bind()
+                self.assertEqual((image['runID'], image['dmgSHA256']), ('456', 'd' * 64))
+                self.assertEqual({name: (item['runID'], item['jobID']) for name, item in image['evidenceArtifacts'].items()},
+                                 {'release-candidate-seal': (456, 7), 'release-workspace-producer': (456, 6),
+                                  'release-signed-input-' + SOURCE + '-proof': (123, 5)})
+
+    def test_continued_internal_image_rejects_every_foreign_or_failed_original(self):
+        original_jobs = lambda responses: responses['actions/runs/123/attempts/1/jobs?per_page=100']['jobs']
+        def seal_change(path, value):
+            def change(seal, responses, manifest):
+                target = seal
+                for key in path[:-1]: target = target[key]
+                target[path[-1]] = value
+            return change
+        def run_change(**fields): return lambda seal, responses, manifest: responses['actions/runs/123'].update(fields)
+        def job_change(index, **fields): return lambda seal, responses, manifest: original_jobs(responses)[index].update(fields)
+        def image_run_as_builder(seal, responses, manifest):
+            seal['signedManifestRunID'] = seal['tests']['origin']['runID'] = 456
+        tests, run, jobs = 'Fresh Release tests of the exact signed build', 'Candidate run identity', 'Candidate job identity'
+        foreign, signer, manifests = 'foreign signed build run', 'Original signed build did not pass', 'another source or execution'
+        changes = {
+            'tests-of-a-third-run': (seal_change(('tests', 'origin', 'runID'), 999), tests),
+            'tests-of-the-image-run': (seal_change(('tests', 'origin', 'runID'), 456), tests),
+            'tests-of-another-job': (seal_change(('tests', 'origin', 'jobID'), 99), 'tests differ from the signed build run'),
+            'no-build-run': (seal_change(('signedManifestRunID',), None), 'names no signed build run'),
+            'image-run-as-builder': (image_run_as_builder, 'Missing or ambiguous internal image evidence'),
+            'foreign-source': (run_change(head_sha='b' * 40), run), 'second-attempt': (run_change(run_attempt=2), run),
+            'foreign-workflow': (run_change(path='.github/workflows/ci.yml'), run),
+            'foreign-branch': (run_change(head_branch='main'), foreign),
+            'foreign-actor': (run_change(actor={'login': 'someone'}), foreign),
+            'unfinished': (run_change(status='in_progress'), foreign),
+            'failed-tests': (job_change(0, conclusion='failure'), jobs),
+            'tests-on-another-runner': (job_change(0, labels=['ubuntu-24.04']), jobs),
+            'skipped-test-step': (job_change(0, steps=[]), 'tests differ from the signed build run'),
+            'unrecorded-signature': (job_change(1, steps=[]), signer),
+            'signed-on-another-runner': (job_change(1, labels=['ubuntu-24.04']), signer),
+            'proof-outside-the-signing-job': (job_change(1, completed_at='2026-11-02T10:30:00Z'), 'attempt or expiry differs'),
+            'other-manifest': (lambda seal, responses, manifest: manifest.update(appTreeSHA256='f' * 64), 'differs from its signed build record'),
+            'manifest-of-another-run': (lambda seal, responses, manifest: manifest.update(runID=456), manifests)}
+        with tempfile.TemporaryDirectory() as directory:
+            bind, _ = self.continued_image(Path(directory), 'signed_build_run_id')
+            for name, (change, reason) in changes.items():
+                with self.subTest(name), self.assertRaisesRegex(ValueError, reason):
+                    bind(change)
+            bind()
 
     def test_release_stages_keep_all_acceptance_and_publication_guards(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())

@@ -287,6 +287,13 @@ def source_composition(directory, expected_sha, source_run):
     return {'receiptSHA256': expected_sha, 'composition': record}
 
 
+BUILT_INPUT_FIELDS = {
+    'schema', 'sourceSHA', 'runtimeRunID', 'runtimeArtifactID', 'runtimeArtifactDigest', 'runtimeArtifactName',
+    'validatorSHA256', 'sourceComposition', 'runtimeReceiptsArtifactID', 'runtimeReceiptsArtifactDigest',
+    'sourceReuse', 'sourceReuseSHA256', 'planSHA256', 'archiveSHA256', 'appTreeSHA256', 'runtimeInputSHA256',
+    'sourceReceiptSHA256', 'sourceArchiveSHA256', 'sourceManifestSHA256', 'sourceClosure'}
+
+
 def execution_source(identity):
     if identity.get('schema') == 'nexgenvideo/native-input/2':
         harness = identity.get('harnessSourceSHA', '')
@@ -303,8 +310,8 @@ def execution_source(identity):
                 or source.get('sourceSHA') != harness):
             raise ValueError('Retained runtime product and harness identities are incomplete')
         return harness
-    if 'harnessSourceSHA' in identity or 'retainedRelease' in identity:
-        raise ValueError('Retained runtime requires its explicit identity schema')
+    if set(identity) - BUILT_INPUT_FIELDS:
+        raise ValueError('Runtime identity carries fields outside its schema')
     return identity['sourceSHA']
 
 

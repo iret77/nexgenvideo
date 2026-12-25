@@ -231,7 +231,12 @@ packages them. Its manifest names the separately sealed tests instead of embeddi
 them. The Ubuntu `candidate-seal` job accepts the candidate only when both jobs passed
 for the same source; acceptance, pending markers and publication require the seal.
 A continuation restores the signed build in `release` instead of building it; the
-seal then takes the test result of the run that built it.
+seal then takes the test result of the run that built it. Because `release-tests` is
+skipped there, `release` builds the file dialog client, so every image run holds exactly
+one. The acceptance of a continued internal image reads the signed build proof and the
+tests from the run named by `signedManifestRunID`, checked again for source, branch,
+owner, attempt, signing steps and passed tests; the disk image, its notarization and the
+seal must come from the continuation itself.
 
 Only the DMG is submitted to Apple; Apple issues tickets for the DMG and every
 nested code object ("only notarize the outermost container"). The workflow staples

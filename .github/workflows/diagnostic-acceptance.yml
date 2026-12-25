@@ -17,7 +17,7 @@ on:
         type: string
         required: true
       artifact_id:
-        description: "Original app artifact ID"
+        description: "Original artifact ID: diagnostic-release-evidence (app) for signed-release and signed-bpy, release-user-journey-input (DMG) for journey, transport and scene checks"
         type: string
         required: true
       artifact_sha256:

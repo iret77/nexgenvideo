@@ -349,10 +349,14 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
         changed = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z', source, harness], timeout=30)
         require(not set(filter(None, changed.decode().split('\0'))) - set(harness_paths),
                 'Internal image harness changed product inputs')
-    inventory = api(f'actions/runs/{run_id}/artifacts?per_page=100')
-    require(inventory['total_count'] == len(inventory['artifacts']), 'Incomplete internal image inventory')
-
     origins = {}
+
+    def inventory(producer_id):
+        listed = api(f'actions/runs/{producer_id}/artifacts?per_page=100')
+        require(listed['total_count'] == len(listed['artifacts']), 'Incomplete internal image inventory')
+        return listed['artifacts']
+
+    artifacts = inventory(run_id)
 
     def original(job_name, artifact_name, member, byte_limit, labels=('macrunner',)):
         producers = [job for job in jobs['jobs'] if job['name'] == job_name]
@@ -362,13 +366,17 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
                 and job.get('status') == 'completed' and job.get('run_attempt') == 1
                 and job.get('run_id') == run_id and job.get('head_sha') == source,
                 'Internal image producer identity differs')
-        matches = [item for item in inventory['artifacts'] if item['name'] == artifact_name]
+        return evidence(run, job, artifacts, artifact_name, member, byte_limit)
+
+    def evidence(producer, job, available, artifact_name, member, byte_limit):
+        matches = [item for item in available if item['name'] == artifact_name]
         require(len(matches) == 1, 'Missing or ambiguous internal image evidence')
         item = matches[0]
         require(re.fullmatch(r'sha256:[a-f0-9]{64}', item.get('digest', ''))
                 and 0 < item['size_in_bytes'] <= byte_limit, 'Invalid internal image archive')
-        verify_artifact(item, run, job, item['id'], item['digest'][7:], artifact_name)
-        origins[artifact_name] = {'jobID': job['id'], 'artifactID': item['id'], 'sha256': item['digest'][7:]}
+        verify_artifact(item, producer, job, item['id'], item['digest'][7:], artifact_name)
+        origins[artifact_name] = {'runID': producer['id'], 'jobID': job['id'], 'artifactID': item['id'],
+                                  'sha256': item['digest'][7:]}
         with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as temporary:
             path = Path(temporary) / 'original.zip'
             download(item, path)
@@ -377,15 +385,30 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
                 require(archive.namelist() == [member], 'Unexpected internal image evidence entries')
                 return json.loads(archive_bytes(archive, member, byte_limit))
 
-    from candidate_seal import SEAL_LABELS, verify_record
+    from candidate_seal import SEAL_LABELS, TEST_STEP, job_named, release_run, verify_record
     seal = verify_record(original(SEAL_JOB, SEAL_ARTIFACT, SEAL_RECORD, SIGNED_MANIFEST_MAX_BYTES,
                                   labels=SEAL_LABELS), source, run_id)
     from internal_release_tests import SCHEMA as INTERNAL_TESTS
-    if seal['tests']['schema'] != INTERNAL_TESTS:
-        require(seal['tests']['schema'] == 'fresh-release-tests/v1' and seal['tests'].get('origin', {}).get('runID') == run_id,
-                'Fresh Release tests of this exact run required')
-    manifest = verify_manifest(original('release', 'release-signed-input-' + source + '-proof', 'manifest.json',
-                                        SIGNED_MANIFEST_MAX_BYTES), source, run_id)
+    signed_run_id, tests = seal['signedManifestRunID'], seal['tests']
+    require(type(signed_run_id) is int and signed_run_id > 0, 'Sealed candidate names no signed build run')
+    if tests['schema'] == INTERNAL_TESTS:
+        require(signed_run_id == run_id, 'Original test proof requires a new signed product')
+    else:
+        require(tests['schema'] == 'fresh-release-tests/v1' and tests.get('origin', {}).get('runID') == signed_run_id,
+                'Fresh Release tests of the exact signed build run required')
+    proof = 'release-signed-input-' + source + '-proof', 'manifest.json', SIGNED_MANIFEST_MAX_BYTES
+    if signed_run_id == run_id:
+        manifest = original('release', *proof)
+    else:
+        signed_run, signed_jobs = release_run(signed_run_id, source)
+        require(signed_run.get('actor', {}).get('login') == 'iret77' and signed_run.get('status') == 'completed'
+                and signed_run.get('head_branch') == run['head_branch'], 'Continued image has a foreign signed build run')
+        tester = job_named(signed_jobs, 'release-tests', signed_run_id, source, ('macrunner',))
+        require(tester['id'] == tests['origin']['jobID']
+                and {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}.get(TEST_STEP) == 'success',
+                'Sealed Release tests differ from the signed build run')
+        manifest = evidence(signed_run, signed_builder(signed_jobs, source), inventory(signed_run_id), *proof)
+    manifest = verify_manifest(manifest, source, signed_run_id)
     require(manifest['identity'] == seal['identity']
             and hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
             == seal['signedManifestSHA256'], 'Sealed candidate differs from its signed build record')

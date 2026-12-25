@@ -53,6 +53,9 @@ class ReleaseAcceptanceIdentityTests(unittest.TestCase):
         for key in identity.FIELDS:
             with self.subTest(missing=key), self.assertRaises(ValueError):
                 identity.declared_binding({name: value for name, value in self.binding.items() if name != key})
+        for extra in ('producerSourceSHA', 'packagingProvenanceSHA256', 'unknown'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'outside its schema'):
+                identity.validate_producer(self.producer | {extra: 'a' * 40}, self.binding)
         for changed in [self.binding | {'extra': 1}, self.binding | {'runtimeArtifactID': True},
                         self.binding | {'attempt': True}, self.binding | {'runtimeArtifactSHA256': 'short'}]:
             with self.assertRaises(ValueError):

@@ -11,6 +11,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = {'schema', 'sourceSHA', 'runID', 'attempt', 'runtimeArtifactID', 'runtimeArtifactSHA256',
           'producerArtifactID', 'producerArtifactSHA256', 'dmgSHA256', 'appTreeSHA256', 'packTreeSHA256'}
+PRODUCER_FIELDS = {'schema', 'diagnosticAppTreeSHA256', 'sourceSHA', 'runID', 'runAttempt', 'dmgSHA256',
+                   'mountedAppTreeSHA256', 'app', 'archiveSHA256', 'runtimeInputSHA256', 'bpySourceReceiptSHA256',
+                   'packArchive', 'packArchiveSHA256', 'packTreeSHA256', 'packOrigin', 'mountedPackTreeSHA256', 'notarization'}
 
 
 def require(condition, message):
@@ -55,6 +58,7 @@ def declared_binding(value):
 
 def validate_producer(producer, binding, runtime_receipt=None):
     declared_binding(binding)
+    require(not set(producer) - PRODUCER_FIELDS, 'Final DMG producer carries fields outside its schema')
     require(producer.get('schema') == 'nexgenvideo/release-workspace-producer/1'
             and producer.get('sourceSHA') == binding['sourceSHA']
             and producer.get('runID') == str(binding['runID']) and producer.get('runAttempt') == '1'

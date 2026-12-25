@@ -804,7 +804,8 @@ class ExternalTestBundleTests(unittest.TestCase):
         original = copy.deepcopy(fixture.comparison)
         other = {'sha': 'f' * 40}
         for key, value in [('total_commits', 3), ('commits', []), ('commits', [other, other]),
-                           ('commits', [other, {'sha': fixture.current}]), ('files', []), ('files', original['files'][:2]),
+                           ('commits', [other, {'sha': fixture.current}]),
+                           ('commits', original['commits'][::-1]), ('files', []), ('files', original['files'][:2]),
                            ('files', [{**item, 'status': 'added'} for item in original['files']]),
                            ('files', [{**item, 'previous_filename': 'renamed'} for item in original['files']])]:
             fixture.comparison[key] = value
