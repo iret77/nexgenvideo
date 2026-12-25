@@ -158,6 +158,7 @@ extension GenerationController {
         let package = item.package
         try authorization.requireQueued(package: package, editor: editor)
         try await package.requireCurrentContext(editor: editor)
+        try FinishedPromptGate.requireStored(package, home: home)
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
         let parameters = try package.restoreParameters()
         let snapshot = try await GenerationPackageInputs.restore(package: package, editor: editor)

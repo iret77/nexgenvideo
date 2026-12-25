@@ -211,6 +211,9 @@ final class ToolExecutor {
     private var pipelineRepairAttempts = PipelineRepairAttempts()
     private(set) var lastPipelineWriteFailed = false
 
+    /// Refused prompts waiting for their one rewrite, by refusal id.
+    var openPromptRefusals = OpenPromptRefusals()
+
     func resetPipelineRepairAttempts() { pipelineRepairAttempts.reset() }
 
     let imageObservations = ImageObservationCache()
@@ -1051,7 +1054,7 @@ final class ToolExecutor {
         case .showResultSummary: return try showResultSummary(args)
         case .recordPromptTechnique: return try await recordPromptTechnique(editor, args, turn: hostTurnReference)
         case .recordStoryVariants: return try await recordStoryVariantsTool(editor, args)
-        case .compilePrompt: return try await compilePrompt(editor, args)
+        case .compilePrompt: return try await compilePrompt(editor, args, origin: origin)
         case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args, origin: origin)
         case .assignStoryboardSketch: return try assignStoryboardSketchTool(editor, args)
         case .generateVideo:

@@ -1,0 +1,317 @@
+import Foundation
+import NexGenEngine
+import Testing
+@testable import NexGenVideo
+
+/// Pricing is the last step before a provider. Refused prompts never get there, clean ones do (#1572, #1071).
+@MainActor
+@Suite("A finished prompt is checked before anything is spent", .serialized)
+struct FinishedPromptGateTests {
+    private typealias Fixture = ProductionPlanningAcceptanceFixture
+
+    private static let model = "fal-ai/nano-banana-2"
+    private static let easel = "Painter's easel: the fox painted from behind"
+    private static let slabs = "Several stone slabs lie on a sunlit plaza; each slab is 2 cm thick"
+
+    /// Counts the requests that reach pricing and never returns a price, so none goes further.
+    @MainActor
+    private final class Pricing {
+        private(set) var requests = 0
+
+        func quote(_ target: ResolvedGenerationTarget, _ input: GenerationPricingInput) async throws -> GenerationMoney {
+            requests += 1
+            throw CancellationError()
+        }
+
+        func price(_ target: ResolvedGenerationTarget, _ input: GenerationPricingInput) async throws -> GenerationMoney {
+            requests += 1
+            return GenerationPackageFixture.money(0.1)
+        }
+    }
+
+    private static let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
+
+    private func catalog() -> ModelCatalog {
+        let catalog = ModelCatalog()
+        let entries = FalModelRegistry.liveEntries(availableModelIds: [Self.model]).filter { $0.kind == .image }
+        catalog.load(entries: entries)
+        catalog.applyDiscovered(entries, for: .fal)
+        return catalog
+    }
+
+    private func makeExecutor(_ editor: EditorViewModel, pricing: Pricing) -> ToolExecutor {
+        ToolExecutor(editor: editor, providerActivation: { Self.activation }, modelCatalog: catalog(),
+            catalogReadiness: { true }, catalogDiscoveryProgress: { .idle }, modelAvailability: ModelAvailabilityGate(),
+            isModelEnabled: { _ in true }, modelSetupChoices: { ModelSetupChoices() }, generationQuoteLoader: pricing.price)
+    }
+
+    /// Without a revision the project has no pipeline and no pack.
+    private func project(_ revision: ProductionKnowledgeRevisionV1? = nil) throws -> (root: URL, editor: EditorViewModel) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ngv-prompt-\(UUID().uuidString).ngv")
+        if let revision {
+            let dataRoot = try ProjectScaffold.initProject(home: root, name: "prompt-check")
+            if revision.appliesEconomyDoctrine { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot, revision: revision) }
+        }
+        try Fixtures.prepareProjectPackage(at: root)
+        let editor = EditorViewModel()
+        editor.projectURL = root
+        return (root, editor)
+    }
+
+    private func cleanup(_ root: URL) {
+        if let projectKey = ProjectIdentity.existingUUID(for: root),
+           let authority = try? GenerationExecutionAuthorityStore.live(),
+           let records = try? authority.all(projectKey: projectKey) {
+            for record in records { try? authority.removeForTesting(projectKey: projectKey, batchID: record.batch.id) }
+        }
+        if let key = ProjectIdentity.existingKey(for: root) { ProjectWorkingCopy.discard(key: key) }
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func request(_ prompt: String, origin: GenerationRequest.Origin, editor: EditorViewModel) async throws -> GenerationRequest {
+        let models = catalog()
+        let binding = try #require(ProviderManifest.bindings(forModelId: Self.model, catalog: models)
+            .first { Self.activation.isActive($0.provider, $0.transport) })
+        let target = ResolvedGenerationTarget(modelId: Self.model, provider: binding.provider,
+            endpoint: binding.providerRef ?? Self.model, binding: binding)
+        let compiled = try await PromptCompiler.compile(intent: prompt, modelId: Self.model, modality: .image,
+            editor: editor, modelCatalog: models)
+        return GenerationRequest(modality: .image, modelId: Self.model, intent: prompt, aspectRatio: "16:9",
+            placement: .mediaLibrary(folderId: nil), origin: origin, target: target,
+            precompiled: origin == .agentTool ? (text: compiled.text, token: compiled.token, binding: compiled.binding) : nil,
+            submission: .image { text in
+                ImageGenerationSubmission(genInput: .init(prompt: text, model: Self.model, duration: 0, aspectRatio: "16:9"),
+                    references: [], name: "Fixture", numImages: 1, folderId: nil,
+                    buildParams: { slots in
+                        .image(.init(prompt: text, aspectRatio: "16:9", resolution: nil, quality: nil, imageURLs: slots, numImages: 1))
+                    })
+            })
+    }
+
+    private func reachesPricing(_ prompt: String, origin: GenerationRequest.Origin = .agentTool,
+                                editor: EditorViewModel) async throws -> Bool {
+        let pricing = Pricing()
+        let result = await GenerationController.submit(try await request(prompt, origin: origin, editor: editor),
+            editor: editor, quoteLoader: pricing.quote)
+        if case .success = result { Issue.record("Nothing may be submitted in this test: \(prompt)") }
+        #expect(editor.mediaAssets.isEmpty)
+        #expect(editor.generationLog.spendEvents.isEmpty)
+        return pricing.requests > 0
+    }
+
+    // MARK: - One request
+
+    @Test(arguments: [
+        ("Painter's easel: the fox painted from behind", false),
+        ("A singer in front of the poster from the side. The poster shows a red moon.", false),
+        ("A poster hangs on the brick wall, street light.", false),
+        ("The fox stands before a mirror, soft light.", false),
+        ("A hand holds a phone, the screen in the middle of the picture, night light.", false),
+        ("Der Fuchs steht vor der Staffelei und malt ein Bild.", false),
+        ("The fox seen from behind, the camera behind the fox, its face not visible. Loose watercolour style.", true),
+        ("A wooden easel holds a painting that shows the fox from behind. The camera faces the easel.", true),
+        ("The easel photographed from above, soft daylight.", true),
+        ("The fox beside the easel, cool rim light from behind.", true),
+        ("A wooden easel with a blank canvas on it, morning light.", true),
+        ("A shop sign reads “Heute ist der Laden geschlossen und wir sind nicht da”, dusk light.", true),
+    ])
+    func onlyAClearEnglishPromptReachesPricing(prompt: String, passes: Bool) async throws {
+        let (root, editor) = try project()
+        defer { cleanup(root) }
+        #expect(try await reachesPricing(prompt, editor: editor) == passes, "\(prompt)")
+    }
+
+    @Test func aPromptTheUserSendsFromThePanelIsNotChecked() async throws {
+        let (root, editor) = try project()
+        defer { cleanup(root) }
+        #expect(try await reachesPricing(Self.easel, origin: .panel, editor: editor))
+    }
+
+    @Test func theEightStillChecksRefuseOnlyInProjectsOfTheirKnowledge() async throws {
+        for (revision, passes) in [(ProductionKnowledgeRevisionV1.v3_6_0, false), (.legacy, true)] {
+            let (root, editor) = try project(revision)
+            defer { cleanup(root) }
+            #expect(try await reachesPricing(Self.slabs, editor: editor) == passes, "\(revision)")
+        }
+    }
+
+    // MARK: - What counts as the agent's own text
+
+    @Test func approvedTextInAnotherLanguageIsAReadingTaskAndPaintedFromBehindIsAlwaysRefused() throws {
+        let own = "A fox sits on a wooden stage, warm light."
+        let saved = "Der Hintergrund ist ruhig und die Farben sind warm."
+        for source in [FinishedPromptGate.Source.agent(text: own), .plan(step: "Storyboard")] {
+            let review = FinishedPromptGate.review(own + "\n" + saved, modality: .image, modelID: Self.model, source: source, revision: .legacy)
+            #expect(review.refusals.isEmpty)
+            #expect(review.readingTasks.count == 1 && review.readingTasks.first?.contains(saved) == true)
+        }
+        let planned = FinishedPromptGate.review("The fox painted from behind.", modality: .video, modelID: Self.model,
+            source: .plan(step: "Storyboard"), revision: .legacy)
+        #expect(planned.refusals.map(\.code) == ["AMBIGUOUS_DEPICTION"])
+        #expect(planned.summary.contains("approved Storyboard"))
+    }
+
+    // MARK: - compile_prompt
+
+    private func compile(_ intent: String, rewriteOf: String? = nil, with executor: ToolExecutor) async -> ToolResult {
+        var args: [String: Any] = ["intent": intent, "model": Self.model, "shotId": "none"]
+        args["rewriteOf"] = rewriteOf
+        return await executor.execute(name: "compile_prompt", args: args)
+    }
+
+    private func refusalID(_ result: ToolResult) throws -> String {
+        let text = ToolHarness.textOf(result)
+        #expect(result.isError)
+        #expect(!text.contains("compileToken"))
+        return String(text[try #require(text.range(of: "refusal-[0-9a-f]{8}", options: .regularExpression), "\(text)")])
+    }
+
+    @Test func aRewriteThatIsStillAmbiguousAsksTheUserWithBothReadings() async throws {
+        let (root, editor) = try project()
+        defer { cleanup(root) }
+        let executor = makeExecutor(editor, pricing: Pricing())
+        let id = try refusalID(await compile(Self.easel, with: executor))
+        #expect(editor.agentService.pendingDialog == nil)
+
+        let second = await compile("An easel with the fox drawn from behind", rewriteOf: id, with: executor)
+        #expect(second.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(second))")
+        #expect(!ToolHarness.textOf(second).contains("compileToken"))
+        let section = try #require(editor.agentService.pendingDialog?.sections.first)
+        guard case .choices(let options, let multiSelect) = section.kind else {
+            Issue.record("The question has no choices."); return
+        }
+        #expect(options.count == 2 && !multiSelect)
+        #expect(options.map(\.label).allSatisfy { $0.contains("from behind") })
+    }
+
+    @Test func aClearRewriteCompilesWithoutAQuestion() async throws {
+        let (root, editor) = try project()
+        defer { cleanup(root) }
+        let executor = makeExecutor(editor, pricing: Pricing())
+        let id = try refusalID(await compile(Self.easel, with: executor))
+        let second = await compile("The fox seen from behind, the camera behind the fox, its face not visible.", rewriteOf: id, with: executor)
+        #expect(!second.isError, "\(ToolHarness.textOf(second))")
+        #expect(ToolHarness.textOf(second).contains("compileToken"))
+        #expect(editor.agentService.pendingDialog == nil)
+    }
+
+    // MARK: - Batches
+
+    private func item(_ prompt: String, editor: EditorViewModel) async throws -> [String: Any] {
+        let compiled = try await PromptCompiler.compile(intent: prompt, modelId: Self.model, modality: .image,
+            editor: editor, modelCatalog: catalog())
+        return ["tool": "generate_image", "purpose": "Fox", "request": ["prompt": compiled.text, "compileToken": compiled.token,
+            "shotId": "none", "model": Self.model, "aspectRatio": "16:9", "numImages": 1] as [String: Any]]
+    }
+
+    private func prepare(_ items: [[String: Any]], with executor: ToolExecutor) async -> ToolResult {
+        await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString, "items": items])
+    }
+
+    /// The Bible phase of a production allows free images, so the phase can be approved as a whole.
+    @Test func aBatchUnderAnActivePhaseApprovalIsRefusedBeforePricing() async throws {
+        let context = try await Fixture.makeBible()
+        defer { context.document.close() }
+        let editor = context.editor, coordinator = editor.generationBatchCoordinator
+        let pricing = Pricing()
+        let executor = makeExecutor(editor, pricing: pricing)
+        coordinator.startsApprovedBatches = false
+        _ = try #require(editor.phaseSpendApproval.grant(phase: "bible", editor: editor, coversUnknownPrices: true))
+
+        let refused = await prepare([try await item(Self.easel, editor: editor)], with: executor)
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("painted from behind"), "\(ToolHarness.textOf(refused))")
+        #expect(pricing.requests == 0)
+        #expect(coordinator.pending == nil && coordinator.autoApprovingPhase == nil)
+
+        let accepted = await prepare([try await item("One fox sits on a wooden stage, warm light.", editor: editor)], with: executor)
+        #expect(!accepted.isError, "\(ToolHarness.textOf(accepted))")
+        #expect(pricing.requests > 0)
+        #expect(coordinator.autoApprovingPhase == "bible")
+        editor.phaseSpendApproval.withdraw(editor: editor)
+        coordinator.decline(editor: editor)
+    }
+
+    private func storedBatch(_ prompt: String, editor: EditorViewModel) async throws -> GenerationBatch {
+        // Panel requests are not checked, so this is a batch as it was stored before the check existed.
+        let generation = try await GenerationController.prepare(request(prompt, origin: .panel, editor: editor), editor: editor).get()
+        let package = try await GenerationController.prepareReviewPackage(generation, editor: editor,
+            quoteLoader: { _, _ in GenerationPackageFixture.money() })
+        try await GenerationPackageInputs.persist(package: package, snapshot: #require(generation.references), editor: editor)
+        return try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: nil,
+            items: [.init(id: UUID().uuidString, purpose: "Fox", package: package)]))
+    }
+
+    private func waitUntil(_ predicate: () -> Bool) async -> Bool {
+        for _ in 0..<3_000 {
+            if predicate() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return predicate()
+    }
+
+    @Test func aStoredBatchKeepsItsIDsAndOnlyItsClearPromptIsResumed() async throws {
+        for (prompt, passes) in [(Self.easel, false), ("One fox sits on a wooden stage, warm light.", true)] {
+            let (root, editor) = try project()
+            defer { cleanup(root) }
+            let batch = try await storedBatch(prompt, editor: editor)
+            let approved = try await GenerationBatchStore.approve(batch, editor: editor)
+            editor.projectURL = nil
+            editor.projectURL = root
+            let home = try #require(editor.workingRoot)
+            let loaded = try GenerationBatchStore.load(id: batch.id, home: home)
+            #expect(loaded == approved)
+            #expect(loaded.batch.payload.items.map(\.id) == batch.payload.items.map(\.id))
+
+            let pricing = Pricing(), coordinator = editor.generationBatchCoordinator
+            coordinator.catalogReadiness = {}
+            coordinator.modelCatalog = catalog()
+            coordinator.providerActivation = { Self.activation }
+            coordinator.quoteLoader = pricing.quote
+            coordinator.start(batchID: batch.id, editor: editor)
+            try #require(await waitUntil { coordinator.activeBatchID == nil && coordinator.pausedBatches[batch.id] != nil })
+            let pause = try #require(coordinator.pausedBatches[batch.id])
+            #expect(pause.reason == .requestRefused)
+            #expect((pricing.requests > 0) == passes, "\(prompt): \(pause.detail)")
+            #expect(pause.detail.contains("can be read in two ways") == !passes, "\(pause.detail)")
+            #expect(try GenerationBatchStore.load(id: batch.id, home: home) == approved)
+            #expect(editor.mediaAssets.isEmpty && editor.generationLog.spendEvents.isEmpty)
+        }
+    }
+
+    // MARK: - Planning texts
+
+    @Test func planningTextsAreRefusedWhereTheyAreWrittenAndNothingIsSaved() async throws {
+        let context = try await Fixture.makeScript()
+        defer { context.document.close() }
+        try await Fixture.approve("script", in: context)
+        let board = try await Fixture.writeStoryboard(in: context)
+        for (intent, code) in [("The circle painted from behind rests at the edge", "AMBIGUOUS_DEPICTION"),
+                               ("Der Kreis ist rot und liegt auf dem Boden", "PROMPT_NOT_ENGLISH")] {
+            let shots = board.timing.shots.map { shot in
+                PipelineStoryboardBundleWriter.ShotProposal(id: shot.id, primaryStepID: shot.primaryStepID,
+                    additionalStepIDs: shot.additionalStepIDs, startTicks: shot.startTicks, durationTicks: shot.durationTicks,
+                    cameraID: shot.cameraID, framing: shot.framing,
+                    moments: shot.moments.map { .init(id: $0.id, offsetTicks: $0.offsetTicks, intent: intent) })
+            }
+            let proposal = PipelineStoryboardBundleWriter.Proposal(summary: board.storyboard.summary, steps: board.storyboard.steps,
+                bindings: board.causality.bindings, timebase: board.timing.timebase, mode: board.timing.mode,
+                rangeStartTicks: board.timing.rangeStartTicks, rangeDurationTicks: board.timing.rangeDurationTicks, audio: nil, shots: shots)
+            let result = await context.executor.execute(name: "write_storyboard_bundle",
+                args: ["origin": "agentRevision", "proposal": try Fixture.object(proposal)])
+            #expect(result.isError)
+            #expect(ToolHarness.textOf(result).contains(code), "\(ToolHarness.textOf(result))")
+            #expect(try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false).fingerprint == board.fingerprint)
+        }
+
+        try await Fixture.approve("storyboard", in: context)
+        let shots = board.timing.shots.map {
+            ShotPlanningDraftV1.ShotIntent(shotID: $0.id, sourceMode: .generated,
+                camera: .init(framing: $0.framing, movement: .static, blocking: ["The circle painted from behind"]), obligations: [])
+        }
+        let result = await context.executor.execute(name: "write_shot_planning_draft",
+            args: ["origin": "agentProposal", "shots": try Fixture.object(shots)])
+        #expect(result.isError)
+        #expect(ToolHarness.textOf(result).contains("AMBIGUOUS_DEPICTION"), "\(ToolHarness.textOf(result))")
+    }
+}

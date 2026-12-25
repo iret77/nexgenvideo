@@ -784,6 +784,8 @@ extension ToolExecutor {
                     "Raw prompts cannot render a pipeline shot. Compile the current shot first."
                 )
             }
+            // Refused before the spend card; the controller checks the same request again before pricing.
+            try FinishedPromptGate.require(prompt, modality: modality, modelID: modelId, source: .agent(text: nil), home: editor.workingRoot)
             return (nil, true)
         }
         if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -2948,7 +2950,7 @@ extension ToolExecutor {
         return technique
     }
 
-    func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
+    func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
         let intent = try args.requireString("intent")
         let frameRole = args["frameRole"] == nil ? nil : try args.requireString("frameRole")
         let requestedModel = try args.requireString("model")
@@ -2980,12 +2982,22 @@ extension ToolExecutor {
             shotId: shotId, shot: projection, modelCatalog: isImage ? modelCatalog : .shared, frameRole: frameRole,
             beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
             techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]))
+        let source = FinishedPromptGate.source(binding: compiled.binding, modality: modality, isStoryboardSketch: false,
+            recipe: PromptCompiler.rememberedRecipe(token: compiled.token, text: compiled.text, modelId: modelId))
+        let review = FinishedPromptGate.review(compiled.text, modality: modality, modelID: modelId, source: source,
+            revision: try GenerationPackageV1.knowledgeRevision(home: editor.workingRoot))
+        let rewriteOf = args.string("rewriteOf")
+        guard review.refusals.isEmpty else {
+            return try refusePrompt(review, source: source, rewriteOf: rewriteOf, editor: editor, origin: origin)
+        }
+        openPromptRefusals.close(rewriteOf)
         var body: [String: Any] = [
             "compiledPrompt": compiled.text,
             "compileToken": compiled.token,
             "shotId": compiled.binding.shotId,
             "notes": compiled.notes,
         ]
+        if !review.readingTasks.isEmpty { body["readingTasks"] = review.readingTasks }
         if compiled.projection?.techniqueCandidate == true, let technique = compiled.projection?.technique {
             body["techniqueCandidate"] = technique.rawValue
         }
