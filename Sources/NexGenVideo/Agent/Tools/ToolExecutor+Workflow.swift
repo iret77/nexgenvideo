@@ -20,9 +20,9 @@ extension ToolExecutor {
         let explicit = args.string("project_dir").map { URL(fileURLWithPath: $0) }
         let openRoot = editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
         if editor.projectURL != nil, openRoot == nil {
-            throw ToolError(
-                "The project working copy is unavailable. Reopen the project before accessing its pipeline."
-            )
+            throw ToolError(editor.workingRoot == nil
+                ? "The project working copy is unavailable. Reopen the project before accessing its pipeline."
+                : "This project has no production to work on. Start Production in the app first.")
         }
         guard explicit != nil || openRoot != nil else {
             throw ToolError("No project is open and no project_dir was given.")

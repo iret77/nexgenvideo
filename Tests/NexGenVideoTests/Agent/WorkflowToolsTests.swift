@@ -204,6 +204,21 @@ struct WorkflowToolsTests {
 
     // MARK: - get_project_state
 
+    @Test("a plain editing project sends production tools to Start Production, not to a reopen")
+    func plainProjectHasNoProduction() async throws {
+        let h = ToolHarness()
+        let package = FileManager.default.temporaryDirectory.appendingPathComponent("plain-\(UUID().uuidString).ngv", isDirectory: true)
+        try Fixtures.prepareProjectPackage(at: package)
+        h.editor.projectURL = package
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: package)
+        }
+        let result = await h.runRaw("get_project_state")
+        #expect(result.isError)
+        #expect(ToolHarness.textOf(result).contains("Start Production in the app first"), "\(ToolHarness.textOf(result))")
+    }
+
     @Test("get_project_state of a new production carries the state.json golden keys")
     func newProductionState() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
@@ -2231,6 +2246,14 @@ struct WorkflowToolsTests {
             #expect(after.get(phase) == before.get(phase), "gate \(phase) changed")
         }
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: context.dataRoot)
+        let shotIDs = projection.shots.map { "`\($0.id)`" }
+        let scenes = try ProductionPlanningLineageV2.script(dataRoot: context.dataRoot).scenes.map(\.title)
+        for (gate, names) in [("script", scenes), ("storyboard", shotIDs), ("shot_planning", shotIDs),
+                              ("shotlist", shotIDs + projection.shots.map(\.primaryAction))] {
+            let shown = try await project.harness.runOK("show_artifact", args: ["gate": gate]) as? [String: Any]
+            let markdown = try #require(shown?["markdown"] as? String)
+            for name in names { #expect(markdown.contains(name), "\(gate): \(name)") }
+        }
         let promotion = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: context.dataRoot)
         for shot in projection.shots {
             let demands = try PipelineShotPlanningPromotionStore.plannedDemands(for: shot.id, promotion: promotion, dataRoot: context.dataRoot)

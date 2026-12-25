@@ -412,7 +412,10 @@ enum ShowFormatters {
         for scene in script.scenes {
             lines += ["", "### \(scene.title)", ""]
             if !scene.adaptation.isEmpty { lines += [scene.adaptation, ""] }
-            lines += scene.events.map { event in "- \(event.action)" + (event.dialogue.map { " “\($0)”" } ?? "") }
+            for event in scene.events {
+                lines.append("- \(event.action)")
+                if let dialogue = event.dialogue { lines.append("  > “\(dialogue)”") }
+            }
         }
         return lines.joined(separator: "\n")
     }
@@ -437,7 +440,7 @@ enum ShowFormatters {
         var lines = ["## Shot Planning · \(draft.header.projectID) · v\(draft.header.revision)", "", "**\(draft.shots.count) Shots**", ""]
         for shot in draft.shots {
             let camera = [shot.camera.framing.scale, shot.camera.movement.rawValue, shot.camera.movementDetail ?? ""]
-            lines.append("- **`\(shot.shotID)`** · " + ([shot.sourceMode.rawValue] + camera).filter { !$0.isEmpty }.joined(separator: " · "))
+            lines.append(joined(["- **`\(shot.shotID)`**", shot.sourceMode.rawValue] + camera))
             if let predecessor = shot.predecessorShotID, shot.chainKind != .none { lines.append("  - continues `\(predecessor)`") }
             lines += shot.obligations.map { "  - \($0.subject): \($0.requirement)" + ($0.required ? "" : " (optional)") }
         }
@@ -471,14 +474,22 @@ enum ShowFormatters {
         guard !manifest.entries.isEmpty else { throw CocoaError(.fileReadNoSuchFile) }
         let entries = manifest.entries.values.sorted { $0.shotId < $1.shotId }
         let total = entries.reduce(0) { $0 + $1.costEur }
-        return (["## Renders · \(manifest.project)", "", "| Shot | Status | EUR | Output |", "|---|---|---|---|"]
-            + entries.map { "| `\($0.shotId)` | \($0.status.rawValue) | \(String(format: "%.2f", $0.costEur)) | \($0.output.map { "`\($0)`" } ?? "—") |" }
-            + ["", "**Total:** \(String(format: "%.2f", total)) EUR · \(entries.count) Shots"]).joined(separator: "\n")
+        var lines = ["## Renders · \(manifest.project)", "", "| Shot | Status | EUR | Output |", "|---|---|---|---|"]
+        for entry in entries {
+            let cost = String(format: "%.2f", entry.costEur), output = entry.output.map { "`\($0)`" } ?? "—"
+            lines.append("| `\(entry.shotId)` | \(entry.status.rawValue) | \(cost) | \(output) |")
+        }
+        lines += ["", "**Total:** " + String(format: "%.2f", total) + " EUR · \(entries.count) Shots"]
+        return lines.joined(separator: "\n")
     }
 
     private static func shotLine(_ id: String, start: Int64, duration: Int64, timebase: RationalTimebaseV1, details: [String]) -> String {
-        (["- **`\(id)`**", mmSS(timebase.seconds(for: start)), String(format: "%.1fs", timebase.seconds(for: duration))]
-            + details.filter { !$0.isEmpty }).joined(separator: " · ")
+        let length = String(format: "%.1fs", timebase.seconds(for: duration))
+        return joined(["- **`\(id)`**", mmSS(timebase.seconds(for: start)), length] + details)
+    }
+
+    private static func joined(_ parts: [String]) -> String {
+        parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private static func current<T: Decodable>(_ path: String, _ dataRoot: URL) throws -> T {

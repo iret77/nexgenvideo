@@ -936,7 +936,7 @@ final class ToolExecutor {
                     case "render": path = PipelineLayout.renderManifestFile(phase: "final")
                     default: return nil
                     }
-                    return try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
+                    return PipelineLayout.url(path, in: dataRoot)
                 }
             } catch { return nil }
         }

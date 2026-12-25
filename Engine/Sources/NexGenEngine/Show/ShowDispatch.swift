@@ -34,11 +34,7 @@ public enum ShowArtifact {
         }
     }
 
-    /// Mirrors the dispatcher's `except FileNotFoundError`: a formatter whose
-    /// backing artifact is absent is normalized to the gate's "nothing yet"
-    /// note. Only brief/treatment can surface this — the others return their own
-    /// placeholder strings. A *malformed* artifact (not merely missing) surfaces
-    /// a distinct note instead of masquerading as "nothing yet".
+    /// A missing artifact reads "nothing yet"; an unreadable one says so.
     private static func normalizingMissing(_ gate: String, _ body: () throws -> String) -> String {
         do {
             return try body()

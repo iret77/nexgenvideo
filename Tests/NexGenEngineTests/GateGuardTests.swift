@@ -1573,7 +1573,7 @@ struct GateGuardTests {
                 identityName: "Schoolyard", dataRoot: root)
         }
         #expect(try !isConfirmed(as: .character, name: "Schoolyard", slug: "yard"))
-        #expect(try !isConfirmed(as: .location, name: "Different location", slug: "other-yard"))
+        #expect(try !isConfirmed(as: .location, name: "Different location", slug: "yard"))
         #expect(try !isConfirmed(as: .location, name: "Schoolyard", slug: "other-yard"))
         #expect(try isConfirmed(as: .location, name: "Schoolyard", slug: "yard"))
         try Data("changed-after-confirmation".utf8).write(to: image)

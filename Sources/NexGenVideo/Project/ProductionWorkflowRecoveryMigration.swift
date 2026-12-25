@@ -180,10 +180,6 @@ enum ProductionWorkflowRecoveryMigration {
         _ = try outputNamespace(dataRoot: dataRoot)
     }
 
-    nonisolated static func hasOutputNamespace(dataRoot: URL) -> Bool {
-        (try? ProjectLocalFile.resolve(OutputNamespace.relativePath, dataRoot: dataRoot)) != nil
-    }
-
     nonisolated static func isNamespacedOutput(_ path: String, area: String, dataRoot: URL) -> Bool {
         guard outputAreas.contains(area), let namespace = try? outputNamespace(dataRoot: dataRoot) else { return false }
         let prefix = area + "/" + namespace.id + "/"
