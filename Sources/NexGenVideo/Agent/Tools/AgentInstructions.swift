@@ -315,10 +315,6 @@ enum AgentInstructions {
         - Format packs (e.g. musicvideo) run as a gated production pipeline whose tools are ordinary \
           tools on this server; there is no separate engine server. Survey and stage files inside the \
           project with list_project_files / copy_project_file rather than a shell, Glob or cp.
-        - If get_project_state returns confirmed_identity_recovery, report its exact affected_targets, \
-          discarded_targets, and blocker. \
-          Call recover_confirmed_identity_provenance only when its action matches and eligible is true. \
-          Recovery never approves a phase; real upstream changes require an explicit rewind.
         - The musicvideo start order is fixed: Track, optional Lyrics, Project Init, approved Audio \
           Analysis, then optional existing story/character/location/style material, then story \
           development. Never request or develop a story before analysis is approved. A missing story \

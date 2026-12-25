@@ -144,8 +144,7 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
             default: throw GenerationRequestError.gate("The approved batch operation is not supported by this phase.")
             }
             let phase = try editor.pipelineAgentHarness.guardCurrentPhaseWork(
-                tool: tool, dataRoot: root, declaredPack: editor.declaredPluginName,
-                declaredBinding: editor.declaredPluginBinding,
+                tool: tool, dataRoot: root, declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract)
             guard phase == snapshot.batch.payload.phase else {
                 throw GenerationRequestError.gate("The pipeline phase changed after batch approval.")

@@ -8,8 +8,7 @@ enum ExportDataRoot {
         guard declaration.packName == nil, declaration.binding == nil, declaration.productionContract == nil,
               ProjectIdentity.existingUUID(for: home) != nil else { throw unavailable() }
         let fm = FileManager.default
-        for base in [home, home.appendingPathComponent(DataRootResolver.legacyPipelineDirname),
-                     home.appendingPathComponent(DataRootResolver.pipelineDirname)] {
+        for base in [home, home.appendingPathComponent(DataRootResolver.pipelineDirname)] {
             for name in [PipelineLayout.projectFile, PipelineLayout.gatesFile, PipelineLayout.briefFile,
                          ScriptV1.currentPath, StoryboardV2.currentPath, ShotPlanningDraftV1.currentPath] {
                 let path = base.appendingPathComponent(name)
@@ -29,7 +28,7 @@ enum ExportDataRoot {
     }
 
     static func metadata(in root: URL) throws -> ProjectMeta {
-        let home = [DataRootResolver.pipelineDirname, DataRootResolver.legacyPipelineDirname].contains(root.lastPathComponent)
+        let home = root.lastPathComponent == DataRootResolver.pipelineDirname
             ? root.deletingLastPathComponent() : root
         guard try resolve(in: home).standardizedFileURL == root.standardizedFileURL else { throw unavailable() }
         if DataRootResolver.dataRoot(of: home) != nil {

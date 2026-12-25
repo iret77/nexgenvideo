@@ -27,9 +27,7 @@ survives a crash. Modeled on Final Cut Pro (self-contained library) and ACE Stud
 | Render scratch, decode caches, preview proxies, in-flight generation staging, thumbnails/waveforms | `~/Library/Caches/NexGenVideo/…` and `NSTemporaryDirectory()` |
 | Live working copy of the open project (unsaved work) | Recovery store: `~/Library/Application Support/NexGenVideo/Recovery/<projectId>/` |
 
-The engine data root is the directory named **`pipeline`** (formerly `_studio` — renamed:
-no leading underscore, matches the cockpit "Pipeline" vocabulary). Old projects with a
-`_studio` dir are recognized and migrated.
+The engine data root is the directory named **`pipeline`**.
 
 ## Working-copy lifecycle (crash recovery)
 
@@ -58,7 +56,7 @@ file path. It is minted when the project is created and travels with the package
   id, so it can never inherit the old project's pipeline;
 - Save As / duplicate mints a new id for the copy (a distinct project).
 
-Pre-identity packages are migrated (an id is generated and written) on first open.
+A package without an id gets one on first open.
 
 ## Approved generation execution lifetime
 
@@ -85,44 +83,22 @@ forever. On launch NexGenVideo retires Recovery working copies untouched — no 
 write — for more than 14 days, sparing any project that is open or in Recents. It never
 inspects a source path, so a file the user merely moved is never mistaken for deleted.
 
-## Migration (automatic, on open)
+## Production contract on open
 
-- Fold a legacy in-package `_studio/` (or a loose sibling `_studio/`) into `pipeline/`.
-- Move a `project-registry.json` found in the projects folder to Application Support.
-- Remove orphaned `_studio` / `final` / `inbox` / `review` directories left loose in the
-  projects folder by older builds.
-- Drop the vestigial home-level `inbox` / `review` / `final` user dirs (the app never used
-  them).
+`ngv.json` declares what governs a production: a format-pack binding or the host's own production
+contract (`productionContract`). A project that holds production data but declares neither is refused
+at open and stays unchanged: nothing is converted, no working copy is created and no file is written.
+A project without production data needs no declaration and opens as a plain editing project.
 
-### Artifact schemas
-
-Layout is not the only thing that ages. `SchemaMigrator` lifts a project's artifacts to the
-schema the engine writes today (`bible/v4 → v5`, `shotlist/v1|v2|v3 → v4`), driven by the
-`SchemaVersions` matrix. It runs on the **working copy**, so the `.ngv` package is untouched
-until ⌘S — a migration the user never saves is discarded with the copy.
-
-- **Idempotent.** An artifact already on the current schema is not read, written, or backed up.
-- **Backed up.** The pre-migration file stays beside the original as
-  `<name>.pre-<old-schema>.<timestamp>.yaml`, stamped with the version left behind.
-- **Validated by construction.** A migration is decode → re-stamp → `validate()` → encode: the
-  readers already decode older versions tolerantly (new fields default to empty) and the writers
-  emit the current shape, so a file the reader would reject can never be written. As in the Python
-  original, no heuristics — fields a newer schema added stay empty and the sanity pass asks the
-  user to fill them.
-- **Never migrates down.** A project written by a NEWER engine is a hard stop
-  (`projectAheadOfEngine`); the file is left alone rather than stripped of fields this build
-  doesn't know.
-
-### Format-pack binding and schema
+## Format-pack binding and schema
 
 `ngv.json` pins `activePlugin`, `activePluginVersion`, and
 `activePluginProjectSchema`. Updating the global pack library does not change an
 existing project. Old and new pack versions remain installed in parallel, and open/save
 fail closed unless the exact project binding is live.
 
-An id-only legacy project is pinned to the live legacy-schema version in its Recovery
-copy. If only a newer schema is installed, the user must explicitly approve its declared
-legacy migration.
+A project that names a pack without its version and schema is refused.
+
 A cross-schema pack upgrade requires an explicit user action and a migration declared in
 both bundle metadata and the loaded pack runtime; a version-only upgrade on the same
 schema updates only the binding. The host copies the complete Recovery working copy to a
@@ -131,3 +107,5 @@ host-owned project files, and atomically replaces the working copy only when eve
 succeeds. The source `.ngv` is the rollback source and stays byte-for-byte untouched
 until Save. Upgrade intent remains durable until Save; a crash resumes the target
 Recovery copy, while closing without saving cancels the upgrade.
+No earlier Music Video project is upgraded into the production contract of version 0.7.0 or later;
+between those versions the same generic upgrade applies.

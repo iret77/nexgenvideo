@@ -201,15 +201,19 @@ public enum ProductionPlanningLineageV2 {
             evidenceReferences: evidenceReferences)
     }
 
-    public static func projection(dataRoot: URL) throws -> ProductionPlanProjectionV1 {
+    /// nil before the first Shot List was written.
+    public static func latestProjectionRevision(dataRoot: URL) throws -> Int? {
         let directory = dataRoot.appendingPathComponent("shotlist")
         let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true else { throw ProductionPlanningError.invalid("productionPlan.directory") }
-        let versions = try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { name -> Int? in
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { name -> Int? in
             guard name.hasPrefix("v"), name.hasSuffix(".v5.yaml") else { return nil }
             return Int(name.dropFirst().dropLast(".v5.yaml".count))
-        }
-        guard let revision = versions.max(), revision > 0 else { throw ProductionPlanningError.invalid("productionPlan.missing") }
+        }.filter { $0 > 0 }.max()
+    }
+
+    public static func projection(dataRoot: URL) throws -> ProductionPlanProjectionV1 {
+        guard let revision = try latestProjectionRevision(dataRoot: dataRoot) else { throw ProductionPlanningError.invalid("productionPlan.missing") }
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(ProductionPlanProjectionV1.versionPath(revision), dataRoot: dataRoot))
         guard let text = String(data: bytes, encoding: .utf8) else { throw ProductionPlanningError.invalid("productionPlan.utf8") }
         let value = try YAMLCoding.decode(ProductionPlanProjectionV1.self, from: text)

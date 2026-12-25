@@ -356,9 +356,6 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
         }
         // Agent-callable pattern query surface (suggest/get) — the live path to the pattern library.
         registry.registerPatternProvider(MusicvideoPatternProvider())
-        let referencePlanner = MusicvideoReferencePlanProvider()
-        registry.registerReferencePlanProvider(referencePlanner)
-        registry.registerFrameReferencePlanProvider(referencePlanner)
         registry.registerProjectDirs(["audio", "lyrics", "analysis"])
         // The runner resolves the audio decoder from the registry at run time
         // (weak capture — the registry outlives the call; no retain cycle). A

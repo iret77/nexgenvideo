@@ -538,7 +538,7 @@ enum ProductionPlanningAcceptanceFixture {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: context.dataRoot)
         guard projection.shots.allSatisfy({ $0.sourceMode == .imported }) else { throw GateBlocked("This helper only assembles actual imported sources.") }
         try await run("next_render_shot", args: ["phase": "final"], in: context)
-        try await run("assemble_timeline", args: ["phase": "final"], in: context)
+        try await run("assemble_timeline", args: [:], in: context)
         return try PipelineProductionAssemblyWriter.requireCurrent(dataRoot: context.dataRoot)
     }
 
@@ -766,7 +766,7 @@ enum ProductionPlanningAcceptanceFixture {
             try imageBytes(index: index).write(to: context.dataRoot.appendingPathComponent(original))
             try ConfirmedIdentityAssetStoreV1.recordIntake(role: .character, identityName: identity.1,
                 identitySlug: identity.0, paths: [original], dataRoot: context.dataRoot)
-            let destination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible",
+            let destination = try ProductionOutputNamespace.outputPath(area: "bible",
                 leaf: "refs/" + identity.0 + "/front.png", dataRoot: context.dataRoot)
             try await run("copy_project_file", args: ["from": original, "to": destination], in: context)
             destinations.append(destination)

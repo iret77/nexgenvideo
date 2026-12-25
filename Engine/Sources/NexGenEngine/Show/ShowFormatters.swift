@@ -198,163 +198,6 @@ enum ShowFormatters {
         return lines.joined(separator: "\n")
     }
 
-    // MARK: - Shotlist
-
-    static func showShotlist(_ dataRoot: URL) -> String {
-        guard let sl = (try? loadShotlist(dataRoot: dataRoot)) ?? nil else {
-            return "_No shotlist/current.yaml exists._"
-        }
-        let executionPlanURL = dataRoot.appendingPathComponent(
-            PipelineLayout.executionPlanFile
-        )
-        let deliveryModes: [String: ShotDeliveryModeV1] = {
-            guard let data = try? Data(contentsOf: executionPlanURL),
-                  let plan = try? ExecutionPlanCanonicalCodec.decodePlan(data) else {
-                return [:]
-            }
-            return Dictionary(uniqueKeysWithValues: plan.shots.compactMap {
-                guard let mode = ShotDeliveryModeResolverV1.resolve($0) else {
-                    return nil
-                }
-                return ($0.id, mode)
-            })
-        }()
-        var lines: [String] = []
-        lines.append("## Shotlist · \(sl.project) · current · mode=\(sl.mode.rawValue)")
-        lines.append("")
-
-        let durations = sl.shots.map(\.durationS)
-        let asl = durations.isEmpty ? 0.0 : durations.reduce(0, +) / Double(durations.count)
-        let perceived = sl.song.perceivedBpm
-        var bpmStr = "\(String(format: "%.1f", sl.song.bpm)) BPM"
-        if abs(perceived - sl.song.bpm) > 0.1 {
-            let mult = sl.song.tempoMultiplier
-            bpmStr = "\(String(format: "%.1f", perceived)) BPM (×\(g(mult)) from \(String(format: "%.1f", sl.song.bpm)))"
-        }
-        lines.append(
-            "**\(sl.shots.count) Shots** · ASL \(String(format: "%.1f", asl))s · Budget \(String(format: "%.2f", sl.budgetEur)) € "
-            + "· \(bpmStr) · Duration \(mmSS(sl.song.durationS))"
-        )
-        lines.append("")
-
-        // Section grouping preserves first-seen order, matching Python's dict insertion order.
-        var sectionOrder: [String] = []
-        var bySection: [String: [Shot]] = [:]
-        for shot in sl.shots {
-            let key = shot.section ?? "(none)"
-            if bySection[key] == nil { sectionOrder.append(key) }
-            bySection[key, default: []].append(shot)
-        }
-
-        lines.append("### Section overview")
-        lines.append("")
-        lines.append("| Section | Time | Shots | ASL | KF mix |")
-        lines.append("|---|---|---|---|---|")
-        for sec in sectionOrder {
-            let shots = bySection[sec] ?? []
-            let start = mmSS(shots.first!.timeStart)
-            let end = mmSS(shots.last!.timeEnd)
-            let secAsl = shots.map(\.durationS).reduce(0, +) / Double(shots.count)
-            let kfMix = mostCommon(shots.map(\.keyframeStrategy.rawValue))
-                .map { "\($0.key)×\($0.count)" }.joined(separator: " ")
-            lines.append("| `\(sec)` | \(start)–\(end) | \(shots.count) | \(String(format: "%.1f", secAsl))s | \(kfMix) |")
-        }
-        lines.append("")
-
-        let sanityURL = dataRoot.appendingPathComponent("sanity-report.yaml")
-        if FileManager.default.fileExists(atPath: sanityURL.path) {
-            if let text = try? String(contentsOf: sanityURL, encoding: .utf8),
-               case .mapping(let srep)? = try? YAMLCoding.canonical(text) {
-                let nErr = sequenceCount(srep["errors"])
-                let nWarn = sequenceCount(srep["warnings"])
-                let badge = nErr == 0 ? "✓" : "✗"
-                lines.append("**Sanity snapshot:** \(badge) \(nErr) errors · ⚠ \(nWarn) warnings (see sanity-report.yaml)")
-                lines.append("")
-            }
-        }
-
-        lines.append("### Shots")
-        lines.append("")
-        for sec in sectionOrder {
-            let shots = bySection[sec] ?? []
-            lines.append("#### `\(sec)` · \(mmSS(shots.first!.timeStart))–\(mmSS(shots.last!.timeEnd)) · \(shots.count) Shots")
-            lines.append("")
-            for shot in shots {
-                let kf = shot.keyframeStrategy.rawValue
-                let kfBadge = ["none": "–", "start": "▶︎", "start_end": "▶︎▶︎"][kf] ?? kf
-                var flags: [String] = []
-                switch shot.sourceMode {
-                case .generated: break
-                case .imported: flags.append("📥 imported")
-                case .aiEnhanced: flags.append("✨ enhanced")
-                }
-                if shot.redo { flags.append("⟳ redo") }
-                if shot.chainWithPreviousEnd { flags.append("⛓ chain") }
-                if deliveryModes[shot.id] == .timelineAnimatedStill {
-                    flags.append("🖼 animated still")
-                }
-                if let plan = shot.productionPlan {
-                    flags.append("renderability: \(plan.renderability.rawValue)")
-                }
-                let flagStr = flags.isEmpty ? "" : " · " + flags.joined(separator: " · ")
-                lines.append(
-                    "- **`\(shot.id)`** · \(mmSS(shot.timeStart)) · \(String(format: "%.1f", shot.durationS))s "
-                    + "· \(shot.type.rawValue) · KF \(kfBadge)\(flagStr)"
-                )
-
-                var refParts: [String] = []
-                if !shot.characterRefs.isEmpty {
-                    refParts.append("👤 " + shot.characterRefs.joined(separator: ", "))
-                }
-                if let locationRef = shot.locationRef {
-                    var loc = locationRef
-                    if let view = shot.locationView { loc = "\(loc)/\(view)" }
-                    refParts.append("📍 \(loc)")
-                }
-                if !shot.propRefs.isEmpty {
-                    refParts.append("🎒 " + shot.propRefs.joined(separator: ", "))
-                }
-                let mood = shot.mood.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !mood.isEmpty { refParts.append("_\(mood)_") }
-                if !refParts.isEmpty {
-                    lines.append("  " + refParts.joined(separator: " · "))
-                }
-
-                let desc = shot.description.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !desc.isEmpty { lines.append("  > \(shorten(desc, 140))") }
-                if let plan = shot.productionPlan {
-                    var planParts = [
-                        "action: \(plan.primaryAction)",
-                        "camera: \(plan.cameraMovement.rawValue)",
-                    ]
-                    if let beat = plan.narrativeBeat {
-                        planParts.append("beat: \(beat.rawValue)")
-                    }
-                    lines.append("  **Plan:** " + planParts.joined(separator: " · "))
-                    if !plan.risks.isEmpty {
-                        lines.append("  **Risks:** " + plan.risks.map(\.rawValue).joined(separator: ", "))
-                    }
-                    if let rescue = plan.rescueCut {
-                        lines.append("  **Rescue:** \(rescue)")
-                    }
-                    if !plan.continuityLocks.isEmpty {
-                        lines.append("  **Continuity:** " + plan.continuityLocks.joined(separator: "; "))
-                    }
-                }
-                lines.append("")
-            }
-        }
-
-        if let notes = sl.notes, !notes.isEmpty {
-            lines.append("### Notes")
-            lines.append("")
-            lines.append(notes.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        var out = lines.joined(separator: "\n")
-        while let last = out.last, last.isWhitespace { out.removeLast() }
-        return out + "\n"
-    }
-
     // MARK: - Analysis (raw JSON, no typed model)
 
     static func showAnalysis(_ dataRoot: URL) -> String {
@@ -557,142 +400,96 @@ enum ShowFormatters {
         return lines.joined(separator: "\n")
     }
 
-    // MARK: - Storyboard
+    // MARK: - Planning
 
-    static func showStoryboard(_ dataRoot: URL, version: String = "current") -> String {
-        let resolvedVersion: StoryboardStore.Version
-        if version == "current" {
-            resolvedVersion = .current
-        } else if version.hasPrefix("v"), let n = Int(version.dropFirst()) {
-            resolvedVersion = .number(n)
-        } else if let n = Int(version) {
-            resolvedVersion = .number(n)
-        } else {
-            resolvedVersion = .current
-        }
-        guard let sb = (try? StoryboardStore.load(dataRoot: dataRoot, version: resolvedVersion)) ?? nil else {
-            return "_No storyboard `\(version)` exists — Storyboard has not run._"
-        }
-        var lines: [String] = []
-        lines.append("## Storyboard · \(sb.meta.project) · v\(sb.meta.version) · \(sb.meta.origin)")
-        lines.append("")
-        if !sb.meta.summaryOneline.isEmpty {
-            lines.append("> \(sb.meta.summaryOneline)")
-            lines.append("")
-        }
-        let totalSteps = sb.sections.reduce(0) { $0 + $1.steps.count }
-        lines.append("**\(sb.sections.count) Sections · \(totalSteps) Steps**")
-        lines.append("")
-
-        lines.append("### Sections")
-        lines.append("")
-        lines.append("| ID | Label | Energy | Function | Steps | Time |")
-        lines.append("|---|---|---|---|---:|---|")
-        for s in sb.sections {
-            var zeit = ""
-            if s.timeStart != 0 || s.timeEnd != 0 {
-                zeit = "\(mmSS(s.timeStart))-\(mmSS(s.timeEnd))"
+    static func showScript(_ dataRoot: URL) throws -> String {
+        let script: ScriptV1 = try current(ScriptV1.currentPath, dataRoot)
+        var lines = ["## Script · \(script.header.projectID) · v\(script.header.revision)", "", "> \(script.summary)"]
+        for scene in script.scenes {
+            lines += ["", "### \(scene.title)", ""]
+            if !scene.adaptation.isEmpty { lines += [scene.adaptation, ""] }
+            for event in scene.events {
+                lines.append("- \(event.action)")
+                if let dialogue = event.dialogue { lines.append("  > “\(dialogue)”") }
             }
-            let label = s.label.isEmpty ? "—" : s.label
-            let energy = s.energy.isEmpty ? "—" : s.energy
-            let function = s.function.isEmpty ? "—" : s.function
-            lines.append("| `\(s.id)` | \(label) | \(energy) | \(function) | \(s.steps.count) | \(zeit) |")
-        }
-        lines.append("")
-
-        for sec in sb.sections {
-            if sec.steps.isEmpty { continue }
-            lines.append("### Steps · \(sec.id)")
-            lines.append("")
-            lines.append("| Step | Function | Subject | Camera | Location view |")
-            lines.append("|---|---|---|---|---|")
-            for st in sec.steps {
-                let subj = shorten(st.subject, 60)
-                let cam = shorten(st.camera, 50)
-                let view = st.locationViewRequest.isEmpty ? "—" : st.locationViewRequest
-                lines.append("| `\(st.id)` | \(st.function.rawValue) | \(subj) | \(cam) | \(view) |")
-            }
-            lines.append("")
-        }
-
-        let demand = sb.locationViewDemand()
-        if !demand.isEmpty {
-            lines.append("### Bible requirements (location views)")
-            lines.append("")
-            lines.append("| Location hint | Required views |")
-            lines.append("|---|---|")
-            for loc in demand.keys.sorted() {
-                let views = (demand[loc] ?? []).sorted().joined(separator: ", ")
-                lines.append("| `\(loc)` | \(views) |")
-            }
-            lines.append("")
-        }
-
-        if let notes = sb.meta.notes, !notes.isEmpty {
-            lines.append("**Notes:**")
-            lines.append(notes.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return lines.joined(separator: "\n")
     }
 
-    // MARK: - Renders (raw JSON, then YAML fallback)
-
-    static func showRenders(_ dataRoot: URL, phase: String = "preview") -> String {
-        var lines: [String] = []
-        let projectName = displayName(dataRoot)
-        lines.append("## Renders · \(projectName) · \(phase)")
-        lines.append("")
-        let rendersDir = dataRoot.appendingPathComponent("renders")
-        var manifestURL = rendersDir.appendingPathComponent("manifest-\(phase).json")
-        if !FileManager.default.fileExists(atPath: manifestURL.path) {
-            manifestURL = rendersDir.appendingPathComponent("manifest-\(phase).yaml")
+    static func showStoryboard(_ dataRoot: URL) throws -> String {
+        let board = try YAMLArtifactStore(dataRoot: dataRoot).load(StoryboardV2.self, at: StoryboardV2.currentPath)
+        let timing: StoryboardTimingV1 = try current(StoryboardTimingV1.currentPath, dataRoot)
+        let actions = Dictionary(board.steps.map { ($0.id, $0.action) }, uniquingKeysWith: { first, _ in first })
+        var lines = ["## Storyboard · \(board.header.projectID) · v\(board.header.revision)", "", "> \(board.summary)", "",
+            "**\(timing.shots.count) Shots · \(mmSS(timing.timebase.seconds(for: timing.rangeDurationTicks)))**", ""]
+        for shot in timing.shots {
+            lines.append(shotLine(shot.id, start: shot.startTicks, duration: shot.durationTicks, timebase: timing.timebase,
+                details: [shot.framing.scale, shot.framing.cameraView, shot.framing.composition]))
+            lines += shot.stepIDs.compactMap { actions[$0] }.map { "  > \($0)" }
+            lines += shot.moments.map { "  - \($0.asset == nil ? "planned" : "sketched"): \($0.intent)" }
         }
-        if !FileManager.default.fileExists(atPath: manifestURL.path) {
-            let r = phase == "preview" ? "1" : "2"
-            lines.append("_No manifest exists at `renders/manifest-\(phase).*` — render phase R\(r) has not run._")
-            return lines.joined(separator: "\n")
-        }
-
-        let mapping: [String: YAMLValue]
-        if manifestURL.pathExtension == "json" {
-            guard let raw = try? Data(contentsOf: manifestURL),
-                  let parsed = try? JSONSerialization.jsonObject(with: raw) else {
-                lines.append("_Manifest defekt: ValueError_")
-                return lines.joined(separator: "\n")
-            }
-            mapping = jsonToMapping(parsed)
-        } else {
-            guard let text = try? String(contentsOf: manifestURL, encoding: .utf8) else {
-                lines.append("_Manifest defekt: OSError_")
-                return lines.joined(separator: "\n")
-            }
-            if case .mapping(let m)? = (try? YAMLCoding.canonical(text)) {
-                mapping = m
-            } else {
-                mapping = [:]
-            }
-        }
-
-        guard case .sequence(let results)? = mapping["results"], !results.isEmpty else {
-            lines.append("_Manifest leer._")
-            return lines.joined(separator: "\n")
-        }
-        lines.append("| Shot | Status | Model | EUR | Path |")
-        lines.append("|---|---|---|---|---|")
-        var totalEur = 0.0
-        for r in results {
-            guard case .mapping(let row) = r else { continue }
-            let shotId = mappingString(row["shot_id"]) ?? "?"
-            let status = mappingString(row["status"]) ?? "?"
-            let model = mappingString(row["runway_model"]) ?? ""
-            let eur = yamlDouble(row["eur_spent"]) ?? 0.0
-            let outPath = mappingString(row["out_path"]).flatMap { $0.isEmpty ? nil : $0 } ?? "—"
-            totalEur += eur
-            lines.append("| `\(shotId)` | \(status) | \(model) | \(String(format: "%.3f", eur)) | `\(outPath)` |")
-        }
-        lines.append("")
-        lines.append("**Total:** \(String(format: "%.2f", totalEur)) EUR · \(results.count) Shots")
         return lines.joined(separator: "\n")
+    }
+
+    static func showShotPlanning(_ dataRoot: URL) throws -> String {
+        let draft: ShotPlanningDraftV1 = try current(ShotPlanningDraftV1.currentPath, dataRoot)
+        var lines = ["## Shot Planning · \(draft.header.projectID) · v\(draft.header.revision)", "", "**\(draft.shots.count) Shots**", ""]
+        for shot in draft.shots {
+            let camera = [shot.camera.framing.scale, shot.camera.movement.rawValue, shot.camera.movementDetail ?? ""]
+            lines.append(joined(["- **`\(shot.shotID)`**", shot.sourceMode.rawValue] + camera))
+            if let predecessor = shot.predecessorShotID, shot.chainKind != .none { lines.append("  - continues `\(predecessor)`") }
+            lines += shot.obligations.map { "  - \($0.subject): \($0.requirement)" + ($0.required ? "" : " (optional)") }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func showShotlist(_ dataRoot: URL) throws -> String {
+        guard try ProductionPlanningLineageV2.latestProjectionRevision(dataRoot: dataRoot) != nil else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        let plan = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
+        var lines = ["## Shot List · \(plan.header.projectID) · v\(plan.header.revision) · mode=\(plan.mode.rawValue)", "",
+            "**\(plan.shots.count) Shots**", ""]
+        let predecessors = Dictionary(plan.chains.map { ($0.shotID, $0.predecessorShotID) }, uniquingKeysWith: { first, _ in first })
+        for shot in plan.shots {
+            guard let timing = plan.timing(for: shot.id) else { continue }
+            lines.append(shotLine(shot.id, start: timing.startTicks, duration: timing.durationTicks, timebase: plan.timebase,
+                details: [shot.sourceMode.rawValue, shot.camera.framingID ?? "", shot.camera.movementID,
+                          "renderability: \(shot.renderability.rawValue)"]))
+            lines.append("  > \(shot.primaryAction)")
+            if let predecessor = predecessors[shot.id] { lines.append("  - continues `\(predecessor)`") }
+            if !shot.continuityLocks.isEmpty { lines.append("  - continuity: " + shot.continuityLocks.joined(separator: "; ")) }
+            if !shot.risks.isEmpty { lines.append("  - risks: " + shot.risks.joined(separator: ", ")) }
+            if let rescue = shot.rescue { lines.append("  - rescue: \(rescue)") }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func showRenders(_ dataRoot: URL) throws -> String {
+        let manifest = try loadRenderManifest(dataRoot: dataRoot, phase: "final")
+        guard !manifest.entries.isEmpty else { throw CocoaError(.fileReadNoSuchFile) }
+        let entries = manifest.entries.values.sorted { $0.shotId < $1.shotId }
+        let total = entries.reduce(0) { $0 + $1.costEur }
+        var lines = ["## Renders · \(manifest.project)", "", "| Shot | Status | EUR | Output |", "|---|---|---|---|"]
+        for entry in entries {
+            let cost = String(format: "%.2f", entry.costEur), output = entry.output.map { "`\($0)`" } ?? "—"
+            lines.append("| `\(entry.shotId)` | \(entry.status.rawValue) | \(cost) | \(output) |")
+        }
+        lines += ["", "**Total:** " + String(format: "%.2f", total) + " EUR · \(entries.count) Shots"]
+        return lines.joined(separator: "\n")
+    }
+
+    private static func shotLine(_ id: String, start: Int64, duration: Int64, timebase: RationalTimebaseV1, details: [String]) -> String {
+        let length = String(format: "%.1fs", timebase.seconds(for: duration))
+        return joined(["- **`\(id)`**", mmSS(timebase.seconds(for: start)), length] + details)
+    }
+
+    private static func joined(_ parts: [String]) -> String {
+        parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private static func current<T: Decodable>(_ path: String, _ dataRoot: URL) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(contentsOf: PipelineLayout.url(path, in: dataRoot)))
     }
 
     // MARK: - Helpers
@@ -712,25 +509,12 @@ enum ShowFormatters {
             .map { $0.element }
     }
 
-    private static func sequenceCount(_ value: YAMLValue?) -> Int {
-        if case .sequence(let items)? = value { return items.count }
-        return 0
-    }
-
     private static func asDouble(_ value: Any?) -> Double? {
         switch value {
         case let d as Double: return d
         case let i as Int: return Double(i)
         case let n as NSNumber: return n.doubleValue
         case let s as String: return Double(s)
-        default: return nil
-        }
-    }
-
-    private static func yamlDouble(_ value: YAMLValue?) -> Double? {
-        switch value {
-        case .number(let n)?: return n
-        case .string(let s)?: return Double(s)
         default: return nil
         }
     }
@@ -762,10 +546,5 @@ enum ShowFormatters {
         case .string(let s): return s
         case .sequence, .mapping: return ""
         }
-    }
-
-    private static func jsonToMapping(_ parsed: Any) -> [String: YAMLValue] {
-        guard let dict = parsed as? [String: Any] else { return [:] }
-        return dict.mapValues { YAMLValue(any: $0) }
     }
 }

@@ -263,17 +263,14 @@ struct ClaudeCodeLocatorTests {
 
 @Suite("Agent backend preference")
 struct AgentBackendPreferenceTests {
-    @Test func explicitPreferenceAndLegacyValueResolveDeterministically() throws {
+    @Test func onlyASelectablePreferenceReplacesTheDefault() throws {
         let suite = "AgentBackendPreferenceTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         #expect(AgentBackendPreference.selected(in: defaults) == .anthropicAPI)
-        defaults.set(true, forKey: AgentBackendPreference.legacyKey)
+        defaults.set(AgentBackend.claudeCode.rawValue, forKey: AgentBackendPreference.key)
         #expect(AgentBackendPreference.selected(in: defaults) == .claudeCode)
-        defaults.set(AgentBackend.anthropicAPI.rawValue, forKey: AgentBackendPreference.key)
-        #expect(AgentBackendPreference.selected(in: defaults) == .anthropicAPI)
-        defaults.removeObject(forKey: AgentBackendPreference.legacyKey)
         defaults.set(AgentBackend.codexAppServer.rawValue, forKey: AgentBackendPreference.key)
         #expect(AgentBackendPreference.selected(in: defaults) == .anthropicAPI)
         #expect(!AgentBackend.selectableCases.contains(.codexAppServer))

@@ -66,12 +66,15 @@ enum PipelineProductionRenderWriter {
 
     nonisolated static func nextPending(dataRoot: URL) throws -> ExecutionShotV1? {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-        for shot in projection.shots where shot.sourceMode != .imported {
-            if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
-                if (try? requireStill(shotID: shot.id, dataRoot: dataRoot)) == nil { return shot }
-            } else if (try? requireRecorded(shotID: shot.id, dataRoot: dataRoot)) == nil { return shot }
+        return projection.shots.first { $0.sourceMode != .imported && deliveredOutput(of: $0, dataRoot: dataRoot) == nil }
+    }
+
+    /// The current final output of a shot; nil while it still has to be recorded.
+    nonisolated static func deliveredOutput(of shot: ExecutionShotV1, dataRoot: URL) -> CanonicalArtifactReferenceV1? {
+        if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
+            return (try? requireStill(shotID: shot.id, dataRoot: dataRoot))?.record.output
         }
-        return nil
+        return (try? requireRecorded(shotID: shot.id, dataRoot: dataRoot))?.output
     }
 
     nonisolated static func stillPath(_ shotID: String) -> String { "renders/still-deliveries/\(shotID)/current.v1.json" }
@@ -172,11 +175,11 @@ enum PipelineProductionRenderWriter {
         } else {
             let source = try ProjectLocalFile.requireHash(completed.output.sha256, at: completed.output.path, dataRoot: home)
             guard media.url.standardizedFileURL == source.standardizedFileURL else { throw changed() }
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "renders",
+            let path = try ProductionOutputNamespace.outputPath(area: "renders",
                 leaf: takeID + "." + source.pathExtension.lowercased(), dataRoot: root)
             let destination = root.appendingPathComponent(path)
             let duration = try await Task.detached(priority: .userInitiated) {
-                try ProductionWorkflowRecoveryMigration.requireNewOutput(path, dataRoot: root)
+                try ProductionOutputNamespace.requireNewOutput(path, dataRoot: root)
                 _ = try ProjectLocalFile.ensureDirectory((path as NSString).deletingLastPathComponent, dataRoot: root)
                 if !FileManager.default.fileExists(atPath: destination.path) {
                     try FileManager.default.copyItem(at: source, to: destination)
@@ -466,9 +469,9 @@ enum PipelineProductionRenderWriter {
             let bytes = try Data(contentsOf: temporary)
             _ = try FrameRasterizer.loadImage(at: temporary)
             guard try FileDigest.sha256(of: source) == record.output.sha256 else { throw changed() }
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "renders",
+            let path = try ProductionOutputNamespace.outputPath(area: "renders",
                 leaf: record.takeID + ".last_frame.png", dataRoot: dataRoot)
-            try ProductionWorkflowRecoveryMigration.requireNewOutput(path, dataRoot: dataRoot)
+            try ProductionOutputNamespace.requireNewOutput(path, dataRoot: dataRoot)
             let homePath = FrameInventory.relativePath(of: dataRoot.appendingPathComponent(path), to: FrameInventory.projectHome(of: dataRoot))
             return .init(proof: .init(shotID: record.shotID, phase: "final", path: homePath,
                 sha256: FileDigest.sha256(of: bytes), sourceOutput: record.output.path,

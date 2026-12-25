@@ -19,7 +19,6 @@ enum PluginInstaller {
         case download(String)
         case checksumMismatch(expected: String, actual: String)
         case unpack(String)
-        case uninstallMissing(id: String, version: String)
         case uninstallMismatch(id: String, version: String)
         case idMismatch(expected: String, found: String)
         case versionMismatch(expected: String, found: String)
@@ -35,8 +34,6 @@ enum PluginInstaller {
             case .checksumMismatch:
                 return "The download didn't match its checksum and was discarded."
             case .unpack(let detail): return "Couldn't unpack the pack — \(detail)."
-            case .uninstallMissing(let id, let version):
-                return "The installed \(id) \(version) pack could not be found."
             case .uninstallMismatch(let id, let version):
                 return "The selected pack does not match \(id) \(version) and was not removed."
             case .idMismatch(let expected, let found):
@@ -317,30 +314,17 @@ enum PluginInstaller {
         let versioned = versionDirectory
             .appendingPathComponent(version)
             .appendingPathExtension(PluginPaths.bundleExtension)
-        let legacy = installDirectory
-            .appendingPathComponent(id)
-            .appendingPathExtension(PluginPaths.bundleExtension)
+            .standardizedFileURL
         let selected = bundleURL.standardizedFileURL
-        let allowed = [versioned, legacy].map(\.standardizedFileURL)
         // Directory enumeration adds a trailing slash; URL equality treats it as a different URL.
-        guard allowed.contains(where: { $0.path == selected.path }),
+        guard versioned.path == selected.path,
               isContainedInstall(selected, in: installDirectory),
               let selectedInfo = PluginBundleInfo(bundleURL: selected),
               selectedInfo.id == id,
               selectedInfo.version == version else {
             throw InstallError.uninstallMismatch(id: id, version: version)
         }
-        let targets = allowed.filter { candidate in
-            guard isContainedInstall(candidate, in: installDirectory),
-                  let info = PluginBundleInfo(bundleURL: candidate) else { return false }
-            return info.id == id && info.version == version
-        }
-        guard !targets.isEmpty else {
-            throw InstallError.uninstallMissing(id: id, version: version)
-        }
-        for target in targets {
-            try FileManager.default.removeItem(at: target)
-        }
+        try FileManager.default.removeItem(at: versioned)
         if let remaining = try? FileManager.default.contentsOfDirectory(
             at: versionDirectory,
             includingPropertiesForKeys: nil

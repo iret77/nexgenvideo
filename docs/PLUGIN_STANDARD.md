@@ -181,8 +181,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   signature). Only once all pass is the validated bundle **atomically swapped** into
   `~/Library/Application Support/NexGenVideo/Plugins/<id>/<version>.ngvpack`.
   Installed versions are immutable and coexist; a validated update never overwrites or
-  removes the version pinned by an existing project. Legacy flat
-  `Plugins/<id>.ngvpack` installs remain readable as their declared version.
+  removes the version pinned by an existing project.
 - **Removal is exact-version and explicit** — Settings lists every installed version and removes
   only the selected `<id>/<version>.ngvpack`; it never collapses side-by-side installs into an
   id-wide delete. The open project's exact version is protected. Other known projects pinned to
@@ -205,7 +204,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   workflow), persisted in `<project>/ngv.json` as `activePlugin`,
   `activePluginVersion`, and `activePluginProjectSchema`. The active pack's
   `name` threads into the engine paths that consume it: `get_ui_contract` overlays its
-  entries, `init_project` creates its extra dirs, and the agent context line names it.
+  entries, project setup creates its extra dirs, and the agent context line names it.
 - **Opening a project gates on its exact binding.** Before the document is loaded,
   `AppState` reads all three binding fields and checks that exact version/schema is
   installed and live (`ProjectPackGate`).
@@ -220,10 +219,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   phase set with the pack's analysis and gates off — and a save would normalize the project
   to that shape.
   A project arriving from another machine, or a fresh install, is the normal case here.
-  A legacy id-only project opens with the currently live legacy version and pins that
-  exact binding in its Recovery copy. If no legacy-schema version is available, opening
-  requires explicit approval of a target that declares a migration from `<id>/legacy`.
-  In both cases the package remains untouched until Save.
+  A project that names a pack without its version and schema does not open.
 - **New-project freshness is a hard gate.** Catalog checking and update staging finish
   before a selected format project is created. If newer code is already on disk while
   an older dylib is resident, the Home window and title bar show restart-required state
@@ -290,7 +286,7 @@ One always-available MCP server, registered with the embedded claude (see
 - **`nexgen`** (Swift, `127.0.0.1`) — the whole surface: generation + timeline
   (`import_media`, `add_clips`, `generate_video`/`generate_image`/…, `get_timeline`,
   `export_project`) **and** the production-pipeline tools backed by `NexGenEngine`
-  (`get_project_state`, `list_phases`, `run_sanity`, `get_ui_contract`, `init_project`,
+  (`get_project_state`, `list_phases`, `run_sanity`, `get_ui_contract`,
   gates, ledger, render manifest, …). Pack-registered contract entries surface
   through these; the tool surface stays standard so packs are swappable.
 

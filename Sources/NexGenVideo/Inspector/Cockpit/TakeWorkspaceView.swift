@@ -13,7 +13,6 @@ struct TakeWorkspaceView: View {
     @State private var failure: String?
     @State private var loading = false
     @State private var canWrite = false
-    @State private var showsHistory = false
     @State private var loadedHome: URL?
     @State private var loadGeneration = UUID()
     @State private var queue: TakeReviewQueue?
@@ -59,13 +58,6 @@ struct TakeWorkspaceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                Picker("Take history", selection: $showsHistory) {
-                    Text("Current production").tag(false)
-                    Text("Previous workflows").tag(true)
-                }.pickerStyle(.segmented)
-                if showsHistory {
-                    HistoricalTakeView(maxTileHeight: maxTileHeight)
-                } else {
                 if editor.usesProductionPlanningV2 { ProductionAssemblyView() }
                 if editor.usesProductionPlanningV2 { ProductionPerformanceAlignmentView(canWrite: writesAvailable, maxTileHeight: maxTileHeight) }
                 HStack(alignment: .firstTextBaseline) {
@@ -124,7 +116,6 @@ struct TakeWorkspaceView: View {
                         FilmTileGrid { ForEach(group.items) { item in tile(item, group: group.title) } }
                     }
                 }
-                }
             }
             .padding(AppTheme.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -135,7 +126,6 @@ struct TakeWorkspaceView: View {
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
         .task(id: "\(editor.workingRoot?.path ?? ""):\(selectedID):\(attempt)") { await select() }
         .onDisappear { player?.pause() }
-        .onChange(of: showsHistory) { _, _ in player?.pause() }
     }
 
     private var maxTileHeight: CGFloat { max(AppTheme.Spacing.none, viewportHeight - 2 * AppTheme.Spacing.lg) }

@@ -25,7 +25,7 @@ enum PipelineAgentContract {
         "brief": [.recordAffect, .writeBrief],
         "production_design": [.writeProductionDesign],
         "treatment": [.writeTreatment],
-        "storyboard": [.writeStoryboard],
+        "storyboard": [.writeStoryboardBundle],
         "bible": [.extractScene3dPovs, .writeBible],
         "shotlist": [.writeShotlist],
         "sanity": [.runSanity],
@@ -187,7 +187,7 @@ enum PipelineAgentContract {
         let phaseBoundTools = Set(
             ToolName.allCases.filter {
                 $0.advancingPhase(args: [:]) != nil
-                    && !ProductionWorkflowV2.newWriterNames.contains($0.rawValue)
+                    && ($0 == .writeStoryboardBundle || !ProductionWorkflowV2.newWriterNames.contains($0.rawValue))
             }
         ).union([.runPhase])
         let declaredPhaseBoundTools = effectivePhaseBound.values.reduce(

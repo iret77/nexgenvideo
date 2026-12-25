@@ -36,7 +36,7 @@ struct PluginCatalog: Decodable, Equatable {
             headline: String? = nil,
             benefit: String? = nil,
             version: String,
-            projectSchema: String? = nil,
+            projectSchema: String,
             migratesFrom: [String] = [],
             minAppVersion: String,
             engineContract: Int? = nil,
@@ -50,7 +50,7 @@ struct PluginCatalog: Decodable, Equatable {
             self.headline = headline
             self.benefit = benefit
             self.version = version
-            self.projectSchema = projectSchema ?? "\(id)/legacy"
+            self.projectSchema = projectSchema
             self.migratesFrom = migratesFrom
             self.minAppVersion = minAppVersion
             self.engineContract = engineContract
@@ -74,7 +74,7 @@ struct PluginCatalog: Decodable, Equatable {
                 headline: try values.decodeIfPresent(String.self, forKey: .headline),
                 benefit: try values.decodeIfPresent(String.self, forKey: .benefit),
                 version: try values.decode(String.self, forKey: .version),
-                projectSchema: try values.decodeIfPresent(String.self, forKey: .projectSchema),
+                projectSchema: try values.decodeIfPresent(String.self, forKey: .projectSchema) ?? "",
                 migratesFrom: try values.decodeIfPresent(
                     [String].self,
                     forKey: .migratesFrom

@@ -46,6 +46,62 @@ struct AgentDialogSubmissionTests {
         #expect(service.dialogChoiceSelections.isEmpty)
     }
 
+    @Test func storyIntakeTakesAFileOrPastedTextButNotBoth() throws {
+        let service = AgentService(refreshBackendStatusOnInit: false)
+        let dialog = intake("script")
+        try service.presentDialog(dialog)
+        service.submitDialog(dialog, result: .init(selectedLabels: [:], toggles: [:], direction: "Pasted alternative",
+            fileURLs: [URL(fileURLWithPath: "/tmp/story.md")]))
+        #expect(service.dialogSubmissionError == "Choose one story source: a file or pasted text.")
+        #expect(service.pendingDialog?.id == dialog.id && service.submittingDialogID == nil)
+        #expect(service.messages.isEmpty)
+    }
+
+    @Test func workingCopyChangeInvalidatesIdentityIntakeContext() throws {
+        let packages = (0..<2).map { _ in
+            FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ngv")
+        }
+        defer { for package in packages { try? FileManager.default.removeItem(at: package) } }
+        for package in packages { try Fixtures.prepareProjectPackage(at: package) }
+        let service = AgentService(refreshBackendStatusOnInit: false)
+        let editor = EditorViewModel(agentService: service)
+        defer { service.cancel(); editor.releaseWorkingCopy() }
+        editor.projectURL = packages[0]
+        let dialog = intake("character")
+        try service.presentDialog(dialog)
+        let session = service.currentSessionId
+        let context = AgentService.IdentityIntakeContext(editor: editor, service: service)
+        #expect(context.matches(service))
+        editor.projectURL = packages[1]
+        #expect(service.pendingDialog?.id == dialog.id && service.currentSessionId == session)
+        #expect(!context.matches(service))
+    }
+
+    @Test func removingCopiedFilesKeepsFilesThatWereAlreadyInPlace() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("import/characters/lead-singer")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let inPlace = directory.appendingPathComponent("kept.png"), original = root.appendingPathComponent("hero.png")
+        try Data("kept image".utf8).write(to: inPlace)
+        try Data("new image".utf8).write(to: original)
+        let receipt = try AgentService.copyFilesWithReceipt([inPlace, original], into: directory)
+        #expect(receipt.names == ["kept.png", "hero.png"])
+        #expect(receipt.createdURLs == [directory.appendingPathComponent("hero.png")])
+        try receipt.removeCreatedFiles()
+        #expect(try Data(contentsOf: inPlace) == Data("kept image".utf8))
+        #expect(try Data(contentsOf: original) == Data("new image".utf8))
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("hero.png").path))
+    }
+
+    private func intake(_ role: String) -> AgentDialog {
+        AgentDialog(id: "intake-\(role)", title: "Existing material", symbol: "doc", intro: nil, costHint: nil,
+            confirmLabel: "Attach", textField: nil, sections: [],
+            fileIntake: .init(accept: role == "script" ? ["text"] : ["image"], prompt: nil, allowsMultiple: role != "script",
+                attachAs: role, namePrompt: role == "script" ? nil : "Name", required: false, completionLabel: "Done"),
+            purpose: .workflowIntake)
+    }
+
     @Test func malformedDecisionFieldsNeverBecomeAConfirmablePartialDialog() {
         let written: [[String: Any]] = [["id": "ending", "label": "How does it end?", "type": "text"]]
         #expect(throws: Never.self) { try AgentDialog.parse(["title": "Choose", "sections": written]) }

@@ -76,10 +76,9 @@ consumer archive, source and app checks remain in force.
 The original-App `bpy` diagnostic below uses the current harness commit instead.
 
 For `externalgui`, `interface_scale` selects `all`, `1`, `1.25`, or `1.5`. For
-`settings`, `settings_scope` selects all cases, the Settings or Recovery family,
-or one existing case such as `settings125` or `packrecovery100`. Both families use the
-same app artifact and verify the original Music Video 0.5.8 archive against its
-pinned hash. The preparer selects the newest compatible stable baseline when
+`settings`, `settings_scope` selects all cases or one existing case such as
+`settings125`. Every case uses the same app artifact and verifies the original Music
+Video 0.5.8 archive against its pinned hash. The preparer selects the newest compatible stable baseline when
 invoked without an explicit version. Smart Search keeps
 its existing cold-download and warm-layout sequence. Unrelated selectors must stay
 at `all`. Initial mode remains the default and keeps the existing checkbox behavior;
@@ -202,7 +201,7 @@ bundling entry points reach. Acceptance drivers (`Sources/NexGenVideo/App/*Accep
 acceptance scripts are left out, so a correction limited to them keeps green sections valid. The
 drivers that product code calls outside an acceptance switch (the switches and probe hooks in
 `WorkspaceUIAcceptance`, `MusicvideoHostFlowAcceptance` and `GenericNLEAcceptance`, the launch
-switches of the pack-recovery, Settings and Smart Search drivers, and the gate writer's planning
+switches of the Settings and Smart Search drivers, and the gate writer's planning
 diagnostics) count as product; `test_product_fingerprint.py` fails when product code reaches
 another driver or a bundling script reaches an unlisted file. The UI run records the fingerprint in
 its qualification artifact; the gate recomputes it from git for the run's commit and for the

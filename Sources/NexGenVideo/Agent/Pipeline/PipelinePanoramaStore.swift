@@ -185,7 +185,7 @@ enum PipelinePanoramaStore {
             try bytes.write(to: original)
             let images = try PovExtractor.extractSet(panorama: original, to: scratch.appendingPathComponent("povs"), povs: specs)
             let id = UUID().uuidString.lowercased()
-            let directory = (try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "native-panorama-" + id + "/source.panorama", dataRoot: root) as NSString).deletingLastPathComponent
+            let directory = (try ProductionOutputNamespace.outputPath(area: "bible", leaf: "native-panorama-" + id + "/source.panorama", dataRoot: root) as NSString).deletingLastPathComponent
             let panorama = PlanningWriterIO.reference(directory + "/source.panorama", id: "panorama-" + id,
                 role: "core.panorama-geometry", bytes: bytes)
             var files = [(path: panorama.path, bytes: bytes)]
@@ -243,7 +243,7 @@ enum PipelinePanoramaStore {
                 let files = prepared.files + [(path: receiptPath, bytes: receiptBytes)]
                 for file in files {
                     guard !FileManager.default.fileExists(atPath: staging.appendingPathComponent(file.path).path) else { throw changed() }
-                    if !file.path.hasPrefix("bible/native-panorama-selections/") { try ProductionWorkflowRecoveryMigration.requireNewOutput(file.path, dataRoot: staging) }
+                    if !file.path.hasPrefix("bible/native-panorama-selections/") { try ProductionOutputNamespace.requireNewOutput(file.path, dataRoot: staging) }
                     _ = try ProjectLocalFile.ensureDirectory((file.path as NSString).deletingLastPathComponent, dataRoot: staging)
                     try file.bytes.write(to: staging.appendingPathComponent(file.path), options: .atomic)
                 }

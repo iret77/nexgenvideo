@@ -291,14 +291,6 @@ enum PipelineMusicvideoProductionWriter {
         )
     }
 
-    static func referencesShot(
-        _ shotID: String,
-        dataRoot: URL
-    ) throws -> Bool {
-        guard let draft = try loadDraftIfPresent(dataRoot: dataRoot) else { return false }
-        return draft.performanceSegments.contains { $0.shotIDs.contains(shotID) }
-    }
-
     static func materializedSegment(
         for shotID: String,
         dataRoot: URL
@@ -311,46 +303,6 @@ enum PipelineMusicvideoProductionWriter {
             from: read(MusicPerformanceBindingV1.relativePath, dataRoot: dataRoot)
         )
         return performance.segments.first { $0.draft.shotIDs.contains(shotID) }
-    }
-
-    static func promptDirectives(
-        for shotID: String,
-        audioLabel: String?,
-        dataRoot: URL
-    ) throws -> [String] {
-        guard let draft = try loadDraftIfPresent(dataRoot: dataRoot) else { return [] }
-        var directives = visualArcDirectives(
-            visualArc: draft.visualArc,
-            shotID: shotID
-        )
-        directives += coverageDirectives(coverage: draft.coverage, shotID: shotID)
-        guard let segment = try materializedSegment(for: shotID, dataRoot: dataRoot) else {
-            return directives
-        }
-        guard let audioLabel else {
-            throw ToolError(
-                "The exact approved song segment is missing from the generation inputs."
-            )
-        }
-        let segmentDraft = segment.draft
-        directives.append(
-            "\(audioLabel) is the exact approved original-song segment and the only song audio of this performance; use it for \(segmentDraft.purpose.rawValue.replacingOccurrences(of: "_", with: " "))."
-        )
-        if segmentDraft.purpose == .performedSong {
-            for ownership in segmentDraft.mouthOwnership {
-                directives.append(
-                    "From \(format(ownership.timelineStartSeconds))s to \(format(ownership.timelineEndSeconds))s, only performer \(ownership.performerID) mouths voice \(ownership.voiceID)."
-                )
-            }
-            let owners = Set(segmentDraft.mouthOwnership.map(\.performerID))
-            let silent = segmentDraft.performerIDs.filter { !owners.contains($0) }
-            if !silent.isEmpty {
-                directives.append(
-                    "These visible performers keep their mouths closed during this segment: \(silent.joined(separator: ", "))."
-                )
-            }
-        }
-        return directives
     }
 
     static func visualArcDirectives(

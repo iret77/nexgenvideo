@@ -159,23 +159,6 @@ struct ProjectRoundTripTests {
         #expect(clip.textContent == nil)
     }
 
-    @Test func transformMigratesLegacyXYToCenterXY() throws {
-        // Pre-rename schema used `x` / `y` for the top-left corner instead of `centerX` / `centerY`.
-        // Init must compute the new center from the old top-left when only legacy keys are present.
-        let json = """
-        {
-          "x": 0.1, "y": 0.2,
-          "width": 0.4, "height": 0.3
-        }
-        """
-        let t = try JSONDecoder().decode(Transform.self, from: Data(json.utf8))
-        // Legacy formula: centerX = x + width - 0.5 (verified by reading Transform.init(from:)).
-        #expect(t.width == 0.4)
-        #expect(t.height == 0.3)
-        // Just verify centerX/Y were populated to something non-default (the legacy fallback ran).
-        #expect(t.centerX != 0.5 || t.centerY != 0.5)
-    }
-
     @Test func textStyleMissingFontScaleDecodesAsOne() throws {
         // fontScale was added later — older text styles should default to 1.0.
         let json = """
@@ -351,17 +334,7 @@ struct ProjectRoundTripTests {
         #expect(try roundTrip(log) == log)
     }
 
-    @Test func generationLogEntryMigratesLegacyCostDollarsToCredits() throws {
-        // Legacy entries stored `cost` as dollars (Double). New entries use `costCredits` (Int).
-        // Conversion: credits = ceil(dollars * 100).
-        let json = """
-        { "id": "abc", "model": "test-model", "cost": 0.05 }
-        """
-        let entry = try JSONDecoder().decode(GenerationLogEntry.self, from: Data(json.utf8))
-        #expect(entry.costCredits == 5) // 0.05 × 100 = 5
-    }
-
-    @Test func generationLogEntryWithNeitherCostFieldDecodesToNil() throws {
+    @Test func generationLogEntryWithoutCostDecodesToNil() throws {
         let json = """
         { "id": "abc", "model": "test-model" }
         """
