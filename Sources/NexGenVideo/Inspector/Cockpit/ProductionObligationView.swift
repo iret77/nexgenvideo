@@ -162,7 +162,8 @@ private struct ProductionObligationRow: View {
     private var key: String { shot.shotID + "." + obligation.id }
     private var title: String { ProductionReferencePresentation.title(shot: number, obligation: obligation, names: names) }
     private var candidates: [ProductionReferenceCandidate] {
-        ProductionReferencePresentation.candidates(baseline.eligibleAssets(shotID: shot.shotID, obligationID: obligation.id), names: names)
+        ProductionReferencePresentation.candidates(baseline.eligibleAssets(shotID: shot.shotID, obligationID: obligation.id),
+            kind: obligation.kind, names: names)
     }
     private var selected: AssetGraphNodeV1? {
         baseline.eligibleAssets(shotID: shot.shotID, obligationID: obligation.id).first { $0.id == assetID }

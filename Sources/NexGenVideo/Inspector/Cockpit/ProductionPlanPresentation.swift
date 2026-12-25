@@ -7,6 +7,7 @@ enum ProductionPlanPresentation {
         let draft: ShotPlanningDraftV1
         let storyboard: StoryboardBundleSnapshot
         let inventory: PipelineProductionPlanReadStore.Inventory
+        let names: ProductionReferenceNames
 
         func number(_ id: String) -> Int? { projection.shots.firstIndex { $0.id == id }.map { $0 + 1 } }
     }
@@ -29,7 +30,8 @@ enum ProductionPlanPresentation {
         try ProductionPlanProjectionValidatorV1.validate(projection, storyboard: board, draft: draft)
         let inventory = try PipelineProductionPlanReadStore.inventory(dataRoot: dataRoot)
         guard inventory.projection == projection else { throw ToolError("The Shot List changed. Reload it before reviewing.") }
-        return Snapshot(projection: projection, draft: draft, storyboard: board, inventory: inventory)
+        return Snapshot(projection: projection, draft: draft, storyboard: board, inventory: inventory,
+                        names: try ProductionReferenceNames.bible(dataRoot: dataRoot))
     }
 
     static func sourceLabel(_ mode: ExecutionSourceModeV1) -> String {
@@ -193,6 +195,25 @@ extension ProductionPlanPresentation {
     static func footage(_ shot: ExecutionShotV1, projection: ProductionPlanProjectionV1, dataRoot: URL) -> ProductionPicture? {
         guard let source = projection.source(for: shot.id), let range = footageRange(shot, projection: projection) else { return nil }
         return .init(root: dataRoot, path: source.path, sha256: source.sha256, range: range)
+    }
+
+    /// Footage by its role; several different files are numbered in film order.
+    static func footageName(_ shot: ExecutionShotV1, projection: ProductionPlanProjectionV1) -> String? {
+        guard let source = projection.source(for: shot.id) else { return nil }
+        var paths: [String] = []
+        for path in projection.shots.compactMap({ projection.source(for: $0.id)?.path }) where !paths.contains(path) { paths.append(path) }
+        let role = ProductionReferenceNames.role(.sourceFootage)
+        return paths.count > 1 ? "\(role) \((paths.firstIndex(of: source.path) ?? 0) + 1)" : role
+    }
+
+    /// Who is placed where and does what, one line per entry.
+    static func blocking(_ shot: ExecutionShotV1, names: ProductionReferenceNames) -> String {
+        shot.blocking.map { [names.subject($0.entityID), $0.relation, $0.performance].compactMap { $0 }.joined(separator: ": ") }
+            .joined(separator: "\n")
+    }
+
+    static func provider(_ id: String) -> String {
+        GenerationProvider(rawValue: id)?.displayName ?? String(localized: "Unknown")
     }
 
     static func footageRange(_ shot: ExecutionShotV1, projection: ProductionPlanProjectionV1) -> ProductionInputRange? {

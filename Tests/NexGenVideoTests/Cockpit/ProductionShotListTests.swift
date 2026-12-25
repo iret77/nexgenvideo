@@ -91,6 +91,27 @@ struct ProductionShotListTests {
         #expect(ProductionPlanPresentation.footageRange(projection.shots[0], projection: projection) == nil)
     }
 
+    @Test func theInspectorNamesFootagePeopleAndProviderWithoutIDs() {
+        #expect(ProductionPlanPresentation.footageName(Self.projection(3).shots[2], projection: Self.projection(3)) == "Original footage")
+        #expect(ProductionPlanPresentation.footageName(Self.projection(3).shots[0], projection: Self.projection(3)) == nil)
+        func shot(_ id: String, source: String) -> ExecutionShotV1 {
+            .init(id: id, sourceMode: .imported, sourceAssetID: source, startState: .init(summary: "Start"), endState: .init(summary: "End"),
+                  primaryAction: "Action", camera: .init(movementID: "core.static"),
+                  blocking: [.init(entityID: "singer_1", relation: "left of the door", performance: "waits")], renderability: .green)
+        }
+        let shots = [shot("a", source: "one"), shot("b", source: "two"), shot("c", source: "one")]
+        let plan = ProductionPlanProjectionV1(header: .init(projectID: "fixture", revision: 1, origin: .userRevision, inputs: []),
+            timebase: Self.timebase, mode: .generic,
+            executionPlan: .init(id: "fixture", projectID: "fixture", creativeContext: Self.reference("context"), shots: shots), timings: [],
+            sourceBindings: [Self.reference("one"), Self.reference("two")], draftReference: Self.reference("draft"),
+            storyboardReference: Self.reference("board"))
+        #expect(shots.map { ProductionPlanPresentation.footageName($0, projection: plan) }
+            == ["Original footage 1", "Original footage 2", "Original footage 1"])
+        #expect(ProductionPlanPresentation.blocking(shots[0], names: .init(subjects: ["singer_1": "Mara"])) == "Mara: left of the door: waits")
+        #expect(ProductionPlanPresentation.provider("fal") == "fal.ai")
+        #expect(ProductionPlanPresentation.provider("internal-provider") == "Unknown")
+    }
+
     @Test func theCameraReadsAsWords() {
         #expect(ProductionPlanPresentation.camera(.init(movementID: "dolly_in", movementDetail: "slow push in", framingID: "wide")) == "Wide, slow push in")
         #expect(ProductionPlanPresentation.camera(.init(movementID: "core.dolly_in", framingID: "close_up")) == "Close up, dolly in")
