@@ -365,6 +365,70 @@ struct StoryEvidenceTests {
         context.document.close()
     }
 
+    @Test func aRejectedLookDoesNotBlockTheNextImageOfProductionDesign() async throws {
+        let model = "fal-ai/nano-banana-2/edit", finding = "does not match: The light is wrong."
+        let context = try await Fixture.makeScript(presentation: .editorSession, beforeDesignApproval: { context in
+            let editor = context.editor, root = context.dataRoot, executor = makeExecutor(editor, model: model)
+            let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
+            // A staged look the draft does not bind, looked at and rejected.
+            let staged = "production_design/refs/night.png", url = root.appendingPathComponent(staged)
+            try OwnerFlowData.distinctImage(from: Fixture.imageBytes(index: 1)).write(to: url)
+            let sha256 = try FileDigest.sha256(of: url)
+            var made = GenerationInput(prompt: "A wet street.", model: model, duration: 0, aspectRatio: "16:9")
+            made.generationPackageID = "package-night"
+            made.createdAt = Date(timeIntervalSince1970: 60)
+            try StoryEvidenceStore.save(.init(expected: "A wet street under lamps.", look: "Night street light"), id: "package-night", dataRoot: root)
+            let rejected = MediaAsset(id: "night", url: url, type: .image, name: "Night", generationInput: made)
+            editor.mediaAssets.append(rejected)
+            defer { editor.mediaAssets.removeAll { $0.id == rejected.id } }
+            try JSONArtifactStore(dataRoot: root).save(PipelineAssetProof(project: project, scope: "production_design", entries: [
+                staged: PipelineAssetProofEntry(path: staged, sha256: sha256, providerPrompt: "A wet street.", generationModel: model,
+                    sourceMediaId: rejected.id)]), to: PipelineLayout.assetProofFile(scope: "production_design"))
+            var document = try ImageVerdictDocument.load(dataRoot: root)
+            try document.record(ImageVerdictFixture.verdict(media: rejected.id, sha256: sha256,
+                subject: .init(kind: .look, entityID: "Night street light", name: "Night street light"), mismatch: "The light is wrong."))
+            try document.save(dataRoot: root)
+
+            func compile(_ references: [String: Any]) async -> ToolResult {
+                var args = references
+                args["intent"] = "A wet street under lamps at night."
+                args["shotId"] = "none"
+                args["model"] = model
+                return await executor.execute(name: "compile_prompt", args: args)
+            }
+            func compiled(_ result: ToolResult) throws -> (prompt: String, token: String, references: [String]) {
+                try #require(!result.isError, "\(ToolHarness.textOf(result))")
+                let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(result).utf8)) as? [String: Any])
+                let prompt = try #require(value["compiledPrompt"] as? String), token = try #require(value["compileToken"] as? String)
+                let binding = try #require(PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: model))
+                return (prompt, token, binding.requestInputs?.references.map(\.id) ?? [])
+            }
+            // Without a named reference the draft's own one goes along, not every staged file.
+            let unnamed = try compiled(await compile([:]))
+            #expect(unnamed.references == ["pipeline-reference:production_design/refs/lighting.png"])
+            let named = await compile(["referenceProjectPaths": [staged, "production_design/refs/lighting.png"]])
+            #expect(named.isError && ToolHarness.textOf(named).contains("The light is wrong."), "\(ToolHarness.textOf(named))")
+            let broken = "production_design/refs/broken.jpg"
+            try Data([0]).write(to: root.appendingPathComponent(broken))
+            let unreadable = await compile(["referenceProjectPaths": [broken]])
+            #expect(unreadable.isError && ToolHarness.textOf(unreadable).contains(broken), "\(ToolHarness.textOf(unreadable))")
+            try FileManager.default.removeItem(at: root.appendingPathComponent(broken))
+
+            // The rejected look itself is sent only to correct it for the same look.
+            let edit = try compiled(await compile(["referenceMediaRefs": [rejected.id]]))
+            #expect(edit.references == [rejected.id])
+            for (look, isRefused) in [("Dawn haze", true), ("Night street light", false)] {
+                let result = await executor.execute(name: "generate_image", args: ["prompt": edit.prompt, "compileToken": edit.token,
+                    "shotId": "none", "model": model, "aspectRatio": "16:9", "numImages": 1, "expected": "A wet street under lamps.", "look": look,
+                    "referenceMediaRefs": [rejected.id], "retake": ["media": rejected.id, "cause": "wording", "finding": "The light is wrong.",
+                        "change": "Warmer light"]])
+                #expect(ToolHarness.textOf(result).contains(finding) == isRefused, "\(look): \(ToolHarness.textOf(result))")
+                if editor.agentService.pendingSpendApproval != nil { editor.agentService.declineSpend() }
+            }
+        }, stopBeforeTreatment: true)
+        context.document.close()
+    }
+
     @Test func noImageIsSubmittedForWhatIsNotInTheFilmEvenUnderAPhaseApproval() async throws {
         let context = try await approved()
         defer { context.document.close() }

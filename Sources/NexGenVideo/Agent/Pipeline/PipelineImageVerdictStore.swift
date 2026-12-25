@@ -9,25 +9,28 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     }
     enum Kind: String, Codable, Sendable, CaseIterable {
         case character, ensemble, prop, location, look, sketch
+        /// Any generated image, judged only against its own request, so that it may be sent as a reference.
+        case image
 
         static func judged(in phase: String?) -> [Kind] {
             switch phase {
             case "production_design": [.look]
             case "bible": [.character, .ensemble, .prop, .location, .look]
-            case "shotlist": [.sketch]
-            default: []
+            case "shotlist": [.sketch, .image]
+            default: [.image]
             }
         }
-        /// Whether an image generated in this phase needs its look before the user is asked about it; a sketch needs it when it is assigned.
-        static func precedesQuestion(in phase: String?) -> Bool { judged(in: phase).contains { $0 != .sketch } }
+        /// Whether an image generated in this phase needs its look before the user is asked about it. A sketch needs it when it is
+        /// assigned, any other image when it is sent as a reference.
+        static func precedesQuestion(in phase: String?) -> Bool { judged(in: phase).contains(.look) }
     }
     enum Check: String, Codable, Sendable, CaseIterable {
         case subject, depictedContent, state, view, panels, oneSidedDetails
-        func mustApply(to kind: Kind) -> Bool { self == .subject || (self == .view && kind != .look) }
+        func mustApply(to kind: Kind) -> Bool { self == .subject || (self == .view && kind != .look && kind != .image) }
     }
     struct Subject: Codable, Equatable, Sendable {
         let kind: ImageVerdictV1.Kind
-        /// The exact Bible entity, where a state is its own entity; a sketch's moment; a look's name.
+        /// The exact Bible entity, where a state is its own entity; a sketch's moment; a look's name; the media ID of any other image.
         let entityID: String
         let name: String
         var view: String? = nil
@@ -154,7 +157,7 @@ struct ImageVerdictReview {
         case .prop: kind = .prop
         case .look:
             return draft.shots.flatMap { shot in shot.obligations.filter { $0.kind == .look }.map { (shotID: shot.shotID, obligation: $0) } }
-        case .sketch: return []
+        case .sketch, .image: return []
         }
         return BibleAnchorCoverageV1.obligations(namingID: subject.entityID, name: subject.name, kind: kind, in: draft)
     }
@@ -166,6 +169,7 @@ struct ImageVerdictReview {
             || (request.obligationID != nil && request.obligationID != verdict.obligationID)
             || (request.referenceShotID != nil && request.referenceShotID != verdict.referenceShotID) { return false }
         if verdict.subject.kind == .sketch { return moments[verdict.subject.entityID] == verdict.approvedSHA256 }
+        if verdict.subject.kind == .image { return true }
         let serving = obligations(for: .init(kind: verdict.subject.kind, entityID: verdict.subject.entityID, name: name ?? verdict.subject.name))
         guard let shotID = verdict.referenceShotID, let id = verdict.obligationID else {
             return verdict.subject.kind == .look || serving.isEmpty
@@ -255,20 +259,20 @@ struct GeneratedImageGate {
     /// How a request sends its reference images; a mask or an upscale source is no reference.
     static let orderRoles: Set<String> = ["start_frame", "end_frame", "image_reference"]
 
-    /// Refuses an order whose references include an image generated here without a current matching look for any target.
-    /// Only Production Design and Bible record looks at such images; later phases refuse the ones recorded as a mismatch.
+    /// Refuses an order whose references include an image generated here without a current matching look for any target, in every phase.
     /// A mismatching image passes as the source that `edit` corrects.
-    static func requireOrder(_ references: [OrderReference], edit: GenerationEdit?, workflow: HostWorkflowKey, dataRoot: URL) throws {
+    static func requireOrder(_ references: [OrderReference], edit: GenerationEdit?, dataRoot: URL) throws {
         guard !references.isEmpty else { return }
-        let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: PhaseContractRuntime.order(workflow: workflow)).nextPhase
         let gate = try Self(dataRoot: dataRoot)
-        let refusals = try references.compactMap { try gate.refusal($0, edit: edit, needsLook: ImageVerdictV1.Kind.precedesQuestion(in: phase)) }
+        let refusals = try references.compactMap { try gate.refusal($0, edit: edit) }
         guard refusals.isEmpty else {
             throw GateBlocked("A generated image is sent as a reference only with a current matching visual check: "
                 + refusals.joined(separator: "; ")
-                + ". Look at each unchecked image with inspect_media and record all results in one record_image_verdict call. "
-                + "To correct a detail of a mismatching image of References, edit it: send it as a reference image of a repeat for the same "
-                + "obligation and view (name the obligation in compile_prompt too), with retake naming it and the finding to correct. "
+                + ". Look at each unchecked image with inspect_media and record all results in one record_image_verdict call; while Frames "
+                + "is open, a shot's frame gets its look with save_frame_audit. "
+                + "To correct a detail of a mismatching image of Production Design or References, edit it: send it as a reference image of a "
+                + "repeat for the same look, or for the same obligation and view (name the obligation in compile_prompt too), with retake "
+                + "naming it and the finding to correct. "
                 + "For anything else use another reference; if the user wants exactly this one, they send it themselves from the Generation panel.")
         }
     }
@@ -277,7 +281,7 @@ struct GeneratedImageGate {
     /// their Bible, sketch or frame; what the user picks in the Generation panel is their own choice.
     @MainActor
     static func requireOrder(_ generation: GenerationController.PreparedGeneration, package: GenerationPackageV1,
-                             workflow: HostWorkflowKey, dataRoot: URL, editor: EditorViewModel) async throws {
+                             dataRoot: URL, editor: EditorViewModel) async throws {
         let payload = package.payload, input = package.payload.generationInput
         guard generation.request.origin == .agentTool || generation.batchItem != nil, let sources = generation.references?.sources,
               payload.binding.shotId == "none", input.storyboardCompileReceipt == nil, input.frameReferencePlan == nil,
@@ -296,23 +300,48 @@ struct GeneratedImageGate {
                 edit = GenerationRetakeTarget(type: .image, input: input, frameRole: nil, story: story, dataRoot: dataRoot)
                     .map { .requested(retake, target: $0, history: history) }
             }
-            try requireOrder(references, edit: edit, workflow: workflow, dataRoot: dataRoot)
+            try requireOrder(references, edit: edit, dataRoot: dataRoot)
         }.value
     }
 
-    private func refusal(_ reference: OrderReference, edit: GenerationEdit?, needsLook: Bool) throws -> String? {
+    /// The references the design draft binds, without the looks that were rejected since. An unreadable file stays in the list, so the
+    /// request that sends it names the fault.
+    static func designReferences(dataRoot: URL) throws -> [String] {
+        guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(PipelineLayout.productionDesignFile).path) else { return [] }
+        let design = try YAMLArtifactStore(dataRoot: dataRoot).load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
+        let gate = try Self(dataRoot: dataRoot)
+        return try design.refs.map(\.path).filter { path in
+            guard let url = try? ProjectLocalFile.resolve(path, dataRoot: dataRoot), let sha256 = try? FileDigest.sha256(of: url) else { return true }
+            let own = gate.review.document.verdicts.filter { $0.sha256 == sha256 }
+            return try gate.review.deciding(own) == nil || gate.refusal(.init(name: path, url: url, sha256: sha256), edit: nil) == nil
+        }
+    }
+
+    private func refusal(_ reference: OrderReference, edit: GenerationEdit?) throws -> String? {
         let sha256 = reference.sha256
         guard let mediaID = mediaIDs[sha256] else { return nil }
         let own = review.document.verdicts.filter { $0.sha256 == sha256 }
         let targets = Dictionary(grouping: own) { $0.subject.kind.rawValue + ":" + $0.subject.entityID }
+        guard try !targets.values.contains(where: { try review.finding($0) == nil }) else { return nil }
         let isRejected = try review.deciding(own) != nil
-        guard try !targets.values.contains(where: { try review.finding($0) == nil }),
-              needsLook || isRejected, let finding = try review.finding(own),
+        let audits = isRejected ? [] : try Self.frameAudits(sha256: sha256, dataRoot: dataRoot)
+        let blocking = audits.filter { $0.hasBlocking && (try? FrameAuditAcceptanceStoreV1.requireResolved(audit: $0, dataRoot: dataRoot)) == nil }
+        guard audits.isEmpty || !blocking.isEmpty,
+              let finding = try blocking.isEmpty ? review.finding(own) : " has a blocking finding in its frame audit",
               !(isRejected && edit?.corrects(mediaID: mediaID, sha256: sha256) == true),
               try !isUserSupplied(reference.url, sha256: sha256),
               try !ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot).entries.values.contains(where: { $0.sha256 == sha256 }),
               !PipelineStoryboardSketchAssignments.userChose(sha256: sha256, dataRoot: dataRoot) else { return nil }
         return reference.name + " (media \(mediaID))" + finding
+    }
+
+    /// The look save_frame_audit recorded at these bytes, for whatever frame.
+    static func frameAudits(sha256: String, dataRoot: URL) throws -> [FrameAudit] {
+        let folder = dataRoot.appendingPathComponent(PipelineLayout.framesDir, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.hasSuffix("-\(sha256).\(FrameAuditFile.audit.rawValue)") }
+            .map { try YAMLCoding.decode(FrameAudit.self, from: folder.appendingPathComponent($0)) }
     }
 
     private func refusals(_ uses: [Use]) throws -> [String] {
