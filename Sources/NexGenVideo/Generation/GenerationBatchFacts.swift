@@ -42,7 +42,7 @@ struct GenerationBatchFacts: Equatable, Sendable {
     }
 
     /// A shot can need a start and an end frame; `role` tells them apart.
-    static func shotKey(modality: String, shotID: String, role: String? = nil) -> String {
+    static func shotKey(modality: String, shotID: String, role: String?) -> String {
         [modality, shotID, role ?? ""].joined(separator: "|")
     }
 
@@ -103,15 +103,14 @@ struct GenerationBatchFacts: Equatable, Sendable {
             } else if let place = facts.places[item.id], payload.generationInput.storyboardCompileReceipt == nil {
                 let shotID = payload.binding.shotId
                 let role = payload.binding.frameRole
-                let needed = payload.modality == "image"
-                    ? batch.payload.phase == "frames" && !hasFrame(shotID: shotID, role: role, dataRoot: root)
-                        && !(request.singleImages[shotID] ?? []).contains {
-                            (try? GenerationPackageV1.load(id: $0, home: request.home))?.payload.binding.frameRole == role
-                        }
-                    : payload.modality == "video" && batch.payload.phase == "render"
-                // A result without a recorded role may be this one, so it counts.
-                if needed, request.covered.isDisjoint(with: [shotKey(modality: payload.modality, shotID: shotID, role: role),
-                                                             shotKey(modality: payload.modality, shotID: shotID)]) { shots = [place.shot] }
+                let needed: Bool = if batch.payload.phase == "frames", payload.modality == "image", let role {
+                    !hasFrame(shotID: shotID, role: role, dataRoot: root) && !(request.singleImages[shotID] ?? []).contains {
+                        (try? GenerationPackageV1.load(id: $0, home: request.home))?.payload.binding.frameRole == role
+                    }
+                } else {
+                    batch.payload.phase == "render" && payload.modality == "video"
+                }
+                if needed, !request.covered.contains(shotKey(modality: payload.modality, shotID: shotID, role: role)) { shots = [place.shot] }
             }
             if !shots.isEmpty { facts.missing[item.id] = shots }
         }
@@ -132,7 +131,9 @@ struct GenerationBatchFacts: Equatable, Sendable {
         let entity = entities.first { words($0.name) == name || words($0.id) == name }
         if let entity, !entity.sheets.isEmpty || !entity.referenceImages.isEmpty { return [] }
         if let entity, let shots = shotlist?.shots, !shots.isEmpty {
-            return shots.indices.filter { uses(shots[$0], kind: subject.kind, id: entity.id) }.map { $0 + 1 }
+            return shots.indices.filter { index in
+                shots[index].entityRefs.contains { $0.kind.rawValue == subject.kind.rawValue && $0.id == entity.id }
+            }.map { $0 + 1 }
         }
         let kinds: Set<ShotPlanningDraftV1.Obligation.Kind> = switch subject.kind {
         case .character, .ensemble: [.characterIdentity, .stateVariant]
@@ -149,22 +150,8 @@ struct GenerationBatchFacts: Equatable, Sendable {
         }.map { $0 + 1 }
     }
 
-    private static func uses(_ shot: ShotSummary, kind: GenerationSheetSubject.Kind, id: String) -> Bool {
-        if shot.entityRefs.contains(where: { $0.kind.rawValue == kind.rawValue && $0.id == id }) { return true }
-        return switch kind {
-        case .character, .ensemble: shot.characterRefs.contains(id)
-        case .prop: shot.propRefs.contains(id)
-        case .location: shot.locationRef == id
-        }
-    }
-
-    private static func hasFrame(shotID: String, role: String?, dataRoot: URL) -> Bool {
-        if let role {
-            return (try? loadFramesManifest(dataRoot: dataRoot))?.shot(shotID)?.frames.contains { $0.role == role } ?? false
-        }
-        let directory = dataRoot.appendingPathComponent(PipelineLayout.framesDir).appendingPathComponent(shotID)
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.contains { FrameInventory.imageSuffixes.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }
+    private static func hasFrame(shotID: String, role: String, dataRoot: URL) -> Bool {
+        (try? loadFramesManifest(dataRoot: dataRoot))?.shot(shotID)?.frames.contains { $0.role == role } ?? false
     }
 
     private static func words(_ text: String) -> [String] {
@@ -192,10 +179,10 @@ extension GenerationBatchFacts.Request {
             if let package = input.generationPackageID { covered.insert(package) }
             if let receipt = input.storyboardCompileReceipt { sketches.insert(receipt) }
             guard let shot = input.promptShotId else { continue }
-            if asset.type == .image, let package = input.generationPackageID {
-                singleImages[shot, default: []].insert(package)
+            if asset.type == .image {
+                if let package = input.generationPackageID { singleImages[shot, default: []].insert(package) }
             } else {
-                covered.insert(GenerationBatchFacts.shotKey(modality: asset.type.rawValue, shotID: shot))
+                covered.insert(GenerationBatchFacts.shotKey(modality: asset.type.rawValue, shotID: shot, role: nil))
             }
         }
         for other in coordinator.snapshots where other.batch.payload.projectKey == editor.projectId {

@@ -177,7 +177,7 @@ struct GenerationBatchTilesTests {
         func bible(sheets: String) throws -> BibleData {
             try JSONDecoder().decode(BibleData.self, from: Data(#"{"props":[{"id":"red-lantern","name":"Red Lantern","sheets":\#(sheets)}]}"#.utf8))
         }
-        let shots = try JSONDecoder().decode(ShotlistData.self, from: Data(#"{"shots":[{"id":"a"},{"id":"b","prop_refs":["red-lantern"]},{"id":"c","entity_refs":[{"kind":"prop","id":"red-lantern"}]}]}"#.utf8))
+        let shots = try JSONDecoder().decode(ShotlistData.self, from: Data(#"{"shots":[{"id":"a"},{"id":"b","entity_refs":[{"kind":"prop","id":"red-lantern"}]},{"id":"c","entity_refs":[{"kind":"prop","id":"red-lantern"}]}]}"#.utf8))
         let subject = GenerationSheetSubject(kind: .prop, name: "red lantern", view: "front")
         #expect(GenerationBatchFacts.shots(needing: subject, shotlist: shots, bible: try bible(sheets: "{}"), draft: nil) == [2, 3])
         #expect(GenerationBatchFacts.shots(needing: subject, shotlist: shots, bible: try bible(sheets: #"{"front":"bible/lantern.png"}"#), draft: nil).isEmpty)
@@ -240,26 +240,15 @@ struct GenerationBatchTilesTests {
 
     // MARK: Title
 
-    @Test func batchesStoredBeforeTitlesKeepTheirBytesAndRepricingKeepsATitle() async throws {
-        struct FormerItem: Encodable { let id: String; let purpose: String; let package: GenerationPackageV1; let sheetSubject: GenerationSheetSubject? }
-        struct FormerPayload: Encodable { let nonce: UUID; let projectKey: String; let phase: String?; let items: [FormerItem]; let requestSHA256: String? }
+    @Test func repricingKeepsATitleAndASubject() async throws {
         let stored = try await project()
         defer { cleanup(stored) }
         let plain = item(stored.package, subject: "Red lantern"), titled = item(stored.package, title: "Night palette")
-        let nonce = UUID(), key = stored.package.payload.binding.projectKey
-        let batch = try GenerationBatch(payload: .init(nonce: nonce, projectKey: key, phase: "bible", items: [plain]))
-        let former = try GenerationPackageV1.canonicalData(FormerPayload(nonce: nonce, projectKey: key, phase: "bible",
-            items: [.init(id: plain.id, purpose: plain.purpose, package: plain.package, sheetSubject: plain.sheetSubject)], requestSHA256: nil))
-        #expect(batch.id == FileDigest.sha256(of: former))
-        let payload = try JSONDecoder().decode(GenerationBatch.Payload.self, from: former)
-        #expect(try GenerationBatch(payload: payload) == batch)
-        #expect(payload.items[0].title == nil)
-
         let repriced = try stored.package.replacingPricing(estimate: GenerationPackageFixture.money(0.4), failure: nil)
-        let changed = try GenerationBatch(payload: .init(nonce: nonce, projectKey: key, phase: nil, items: [titled, plain]))
-            .replacingPackage(itemID: titled.id, with: repriced)
+        let changed = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: stored.package.payload.binding.projectKey, phase: nil, items: [titled, plain]))
+            .replacingPackage(itemID: titled.id, with: repriced).replacingPackage(itemID: plain.id, with: repriced)
         #expect(changed.payload.items.map(\.title) == ["Night palette", nil])
-        #expect(changed.payload.items[1].sheetSubject == plain.sheetSubject)
+        #expect(changed.payload.items.map(\.sheetSubject) == [nil, plain.sheetSubject])
     }
 
     @Test func aTitleIsOneLineOfAtMostThirtyTwoCharacters() throws {

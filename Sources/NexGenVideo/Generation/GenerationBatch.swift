@@ -7,7 +7,7 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
         let purpose: String
         let package: GenerationPackageV1
         var sheetSubject: GenerationSheetSubject? = nil
-        /// Short result name for a request without a sheet subject or shot; absent in batches stored before it existed.
+        /// Short result name for a request without a sheet subject or shot.
         var title: String? = nil
 
         static let titleMaxLength = 32
