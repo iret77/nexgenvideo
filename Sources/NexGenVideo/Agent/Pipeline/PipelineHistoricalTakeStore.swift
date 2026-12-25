@@ -9,12 +9,38 @@ enum PipelineHistoricalTakeStore {
         let media: CanonicalArtifactReferenceV1
         let shotLabel: String
         let shotName: String?
+        /// "Take 2" or "Draft 1" within its shot, counting takes whose video is unavailable.
+        let title: String
+        let shotNumber: Int?
+        /// Whether the workflow archived a production plan with the take.
+        let hasPlan: Bool
         var id: String { historyID + ":" + take.phase + ":" + take.id }
     }
 
     struct Snapshot: Sendable {
         let items: [Item]
         let unavailableCount: Int
+    }
+
+    /// One group per archived plan in film order; takes without a plan are grouped by the day they were recorded. Newest group first.
+    static func groups(_ items: [Item]) -> [TakeTilePresentation.Group<Item>] {
+        let newest = TakeTilePresentation.newestFirst(items) { .init($0.take) }
+        var order: [String] = []
+        let grouped = Dictionary(grouping: newest) { item -> String in
+            let key = item.hasPlan ? "plan:" + item.historyID : "day:" + TakeTilePresentation.day(item.take.recordedAt)
+            if !order.contains(key) { order.append(key) }
+            return key
+        }
+        let names = TakeTilePresentation.numbered(order.map { key -> String in
+            guard let first = grouped[key]?.first else { return "" }
+            let day = TakeTilePresentation.day(first.take.recordedAt)
+            return first.hasPlan ? String(localized: "Previous plan · \(day)") : day
+        })
+        return zip(order, names).map { key, name in
+            let shots = TakeTilePresentation.shotGroups(grouped[key] ?? [], recording: { .init($0.take) },
+                shotNumber: \.shotNumber, unplannedTitle: { $0 })
+            return .init(id: key, title: name, items: shots.flatMap(\.items))
+        }
     }
 
     static func load(home: URL) throws -> Snapshot {
@@ -47,8 +73,10 @@ enum PipelineHistoricalTakeStore {
                 let indexURL = try ProjectLocalFile.resolve(indexPath, dataRoot: archive)
                 let stored = try JSONDecoder().decode(PipelineTakeIndexV1.self, from: Data(contentsOf: indexURL))
                 let index = try PipelineRenderTakeStore.load(dataRoot: archive, project: stored.project, phase: phase)
-                for id in index.takeIDs {
-                    let take = try PipelineRenderTakeStore.take(id: id, dataRoot: archive, phase: phase)
+                let takes = try index.takeIDs.map { try PipelineRenderTakeStore.take(id: $0, dataRoot: archive, phase: phase) }
+                let titles = TakeTilePresentation.titles(takes.map { .init($0) })
+                let selected = index.selected
+                for take in takes {
                     let originalPath = DataRootResolver.pipelineDirname + "/" + take.output.path
                     guard let recorded = history.intent.files.first(where: { $0.path == originalPath }),
                           recorded.sha256 == take.output.sha256 else {
@@ -64,10 +92,11 @@ enum PipelineHistoricalTakeStore {
                     }
                     let number = projection?.shots.firstIndex { $0.id == take.shotID }
                     items.append(.init(historyID: history.intent.fingerprint, take: take,
-                        previouslySelected: index.selected[take.shotID] == take.id,
+                        previouslySelected: selected[take.shotID] == take.id,
                         media: .init(id: take.id, role: "historical.video-take", path: path, sha256: recorded.sha256),
                         shotLabel: number.map { "Shot \($0 + 1)" } ?? take.shotID,
-                        shotName: number.flatMap { projection?.shots[$0].primaryAction }))
+                        shotName: number.flatMap { projection?.shots[$0].primaryAction },
+                        title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 }, hasPlan: projection != nil))
                 }
             }
         }
