@@ -84,6 +84,25 @@ struct PipelineAgentDecisionContextTests {
         #expect(changed.map(\.answer) == ["No", "No"])
     }
 
+    @Test func existingStoryboardIsNotOfferedForCreationAgain() async throws {
+        let context = try await CurrentMusicvideoFixture.makeStoryboard()
+        defer {
+            context.document.close()
+            context.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: context.packageURL)
+        }
+        let dialog = try AgentDialog.parse(["title": "Storyboard setup", "workflowDecision": "storyboard_mode", "sections": [
+            ["id": "storyboard_mode", "label": "Who writes the step sequences?", "type": "choices", "allowsCustom": true, "options": [
+                ["id": "agent_created", "label": "I write them"], ["id": "user_supplied", "label": "I supply it"]]],
+        ]])
+        do {
+            try context.editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: context.editor)
+            Issue.record("An existing Storyboard was offered for creation again")
+        } catch let error as ToolError {
+            #expect(error.message.contains("A Storyboard already exists."))
+        }
+    }
+
     @Test func changedCoreDeclarationCannotFallBackToAnUnrestrictedDialog() throws {
         let fixture = try makeCore()
         defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }

@@ -404,12 +404,12 @@ struct AgentTranscriptProjectionTests {
         ])
         let rejectedWrite = AgentMessage(role: .assistant, blocks: [
             .text("The storyboard is written and ready."),
-            .toolUse(id: "rejected", name: "write_storyboard", inputJSON: "{}"),
+            .toolUse(id: "rejected", name: "write_storyboard_bundle", inputJSON: "{}"),
         ])
         let draftState = hostStateMessage(.init(
             state: .draft,
             phase: "storyboard",
-            toolName: "write_storyboard",
+            toolName: "write_storyboard_bundle",
             action: .none,
             artifactPath: "storyboard/current.yaml",
             byteComparison: nil,
@@ -419,7 +419,7 @@ struct AgentTranscriptProjectionTests {
         let rejectedState = hostStateMessage(.init(
             state: .writeRejected,
             phase: "storyboard",
-            toolName: "write_storyboard",
+            toolName: "write_storyboard_bundle",
             action: .reviewChangedSource,
             artifactPath: "storyboard/current.yaml",
             byteComparison: nil,
@@ -435,12 +435,12 @@ struct AgentTranscriptProjectionTests {
         ])
         let zoneRepair = AgentMessage(role: .assistant, blocks: [
             .text("Repairing visible zones."),
-            .toolUse(id: "zone", name: "write_storyboard", inputJSON: "{}"),
+            .toolUse(id: "zone", name: "write_storyboard_bundle", inputJSON: "{}"),
         ])
         let zoneState = hostStateMessage(.init(
             state: .writeRejected,
             phase: "storyboard",
-            toolName: "write_storyboard",
+            toolName: "write_storyboard_bundle",
             action: .agentCorrection,
             artifactPath: "storyboard/current.yaml",
             byteComparison: nil,
@@ -456,13 +456,13 @@ struct AgentTranscriptProjectionTests {
         ])
         let successfulWrite = AgentMessage(role: .assistant, blocks: [
             .text("The recovery is complete."),
-            .toolUse(id: "written", name: "write_storyboard", inputJSON: "{}"),
+            .toolUse(id: "written", name: "write_storyboard_bundle", inputJSON: "{}"),
             .toolUse(id: "checked", name: "approve_gate", inputJSON: #"{"phase":"storyboard"}"#),
         ])
         let persistedState = hostStateMessage(.init(
             state: .persisted,
             phase: "storyboard",
-            toolName: "write_storyboard",
+            toolName: "write_storyboard_bundle",
             action: .reviewForApproval,
             artifactPath: "storyboard/current.yaml",
             byteComparison: .changed,
@@ -571,7 +571,7 @@ struct AgentTranscriptProjectionTests {
             toolUseID: "saved",
             state: .persisted,
             phase: "storyboard",
-            toolName: "write_storyboard",
+            toolName: "write_storyboard_bundle",
             action: .reviewForApproval,
             artifactPath: "storyboard/current.yaml",
             byteComparison: .changed,
@@ -582,7 +582,7 @@ struct AgentTranscriptProjectionTests {
             toolUseID: "retry",
             state: .writeRejected,
             phase: "storyboard",
-            toolName: "write_storyboard",
+            toolName: "write_storyboard_bundle",
             action: .agentCorrection,
             artifactPath: "storyboard/current.yaml",
             byteComparison: .unchanged,
@@ -592,7 +592,7 @@ struct AgentTranscriptProjectionTests {
         let messages = [
             AgentMessage(
                 role: .assistant,
-                blocks: [.toolUse(id: "saved", name: "write_storyboard", inputJSON: "{}")],
+                blocks: [.toolUse(id: "saved", name: "write_storyboard_bundle", inputJSON: "{}")],
                 hostStateRecords: [persisted]
             ),
             AgentMessage(role: .user, blocks: [
@@ -600,7 +600,7 @@ struct AgentTranscriptProjectionTests {
             ]),
             AgentMessage(
                 role: .assistant,
-                blocks: [.toolUse(id: "retry", name: "write_storyboard", inputJSON: "{}")],
+                blocks: [.toolUse(id: "retry", name: "write_storyboard_bundle", inputJSON: "{}")],
                 hostStateRecords: [rejected]
             ),
         ]
@@ -676,7 +676,7 @@ struct AgentTranscriptProjectionTests {
             toolUseID: toolUseID,
             state: state,
             phase: "storyboard",
-            toolName: "write_storyboard",
+            toolName: "write_storyboard_bundle",
             action: state == .persisted ? .reviewForApproval : .agentCorrection,
             artifactPath: "storyboard/current.yaml",
             byteComparison: state == .writeOutcomeUnavailable ? .unavailable : .changed,

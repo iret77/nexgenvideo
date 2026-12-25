@@ -54,8 +54,8 @@ extension ToolExecutor {
         guard editor.workingRoot == home else { throw ToolError("The project changed while its images were read. Judge the open project's images.") }
         // Read after the last suspension, so the open phase is still open when the verdicts are saved.
         try requirePhaseIdle(editor, dataRoot: root)
-        let prepared = try PipelinePhaseAccess.prepare(dataRoot: root, declaredPack: editor.declaredPluginName,
-            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        let prepared = try PipelinePhaseAccess.prepare(dataRoot: root, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract)
         let openPhase = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: prepared.order).nextPhase
         let kinds = ImageVerdictV1.Kind.judged(in: openPhase)
         guard let phase = openPhase, !kinds.isEmpty else {

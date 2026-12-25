@@ -4,7 +4,7 @@
 
 ## Which revision a project uses
 
-The project's pin decides: `production-knowledge-pin.json` in the project's engine data. Starting a production (the cockpit's Start production or the agent's `init_project`) writes it once, for 3.6.0. A project without a pin, such as a production started before pins existed, stays on 3.1.1 with unchanged behavior and compiled prompts. Opening a project never writes or changes its pin, and every production-knowledge read uses the pinned revision, so one project never mixes revisions.
+The project's pin decides: `production-knowledge-pin.json` in the project's engine data. Starting a production writes it once, for 3.6.0. A project without a pin, such as a production started before pins existed, stays on 3.1.1 with unchanged behavior and compiled prompts. Opening a project never writes or changes its pin, and every production-knowledge read uses the pinned revision, so one project never mixes revisions.
 
 ## What changes in a 3.6.0 project
 

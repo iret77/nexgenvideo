@@ -141,7 +141,7 @@ struct TakeReview: Codable, Sendable, Equatable {
         defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
         _ = try ProjectPackGate.requireLiveMutation(projectURL: snapshot.home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         if let asset = try existing() { return asset }
         try ProjectWorkingCopy.markDirty(key: key)
         editor.importMediaAsset(asset)
@@ -155,27 +155,10 @@ struct TakeReview: Codable, Sendable, Equatable {
             throw ToolError("Review the take before selecting it in the active project.")
         }
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let source = try await capture(takeID: take.id, home: home)
         _ = try await retainedAsset(snapshot: source, editor: editor)
-        let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
-            binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
-        if try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)?.isProductionV2 == true {
-            try await PipelineProductionRenderWriter.selectNative(snapshot: source, editor: editor)
-            return
-        }
-        let proof = try JSONDecoder().decode(RenderShotProvenanceProofV1.self,
-            from: Data(contentsOf: ProjectLocalFile.requireHash(take.provenance.sha256, at: take.provenance.path, dataRoot: root)))
-        let result = await ToolExecutor(editor: editor).execute(name: ToolName.recordRender.rawValue, args: [
-            "project_dir": root.path, "phase": take.phase, "shot_id": take.shotID,
-            "output": take.generationEventID, "expected_take_id": take.id, "cost_eur": proof.renderEntry.costEur,
-        ])
-        if result.isError {
-            throw ToolError(result.content.compactMap { block in
-                if case .text(let text) = block { return text }; return nil
-            }.joined(separator: "\n"))
-        }
+        try await PipelineProductionRenderWriter.selectNative(snapshot: source, editor: editor)
     }
 
     @MainActor
@@ -194,7 +177,7 @@ struct TakeReview: Codable, Sendable, Equatable {
         defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
         _ = try ProjectPackGate.requireLiveMutation(projectURL: snapshot.home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let review = Self(schema: "take-review/v1", takeID: snapshot.take.id, outputSHA256: snapshot.take.output.sha256,
             durationValue: snapshot.durationValue, durationTimescale: snapshot.durationTimescale,
             reviewer: "native-user", findings: findings, reviewedAt: currentTimestamp())

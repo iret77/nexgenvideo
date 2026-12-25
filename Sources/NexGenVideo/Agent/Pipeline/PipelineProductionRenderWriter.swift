@@ -66,12 +66,15 @@ enum PipelineProductionRenderWriter {
 
     nonisolated static func nextPending(dataRoot: URL) throws -> ExecutionShotV1? {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-        for shot in projection.shots where shot.sourceMode != .imported {
-            if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
-                if (try? requireStill(shotID: shot.id, dataRoot: dataRoot)) == nil { return shot }
-            } else if (try? requireRecorded(shotID: shot.id, dataRoot: dataRoot)) == nil { return shot }
+        return projection.shots.first { $0.sourceMode != .imported && deliveredOutput(of: $0, dataRoot: dataRoot) == nil }
+    }
+
+    /// The current final output of a shot; nil while it still has to be recorded.
+    nonisolated static func deliveredOutput(of shot: ExecutionShotV1, dataRoot: URL) -> CanonicalArtifactReferenceV1? {
+        if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
+            return (try? requireStill(shotID: shot.id, dataRoot: dataRoot))?.record.output
         }
-        return nil
+        return (try? requireRecorded(shotID: shot.id, dataRoot: dataRoot))?.output
     }
 
     nonisolated static func stillPath(_ shotID: String) -> String { "renders/still-deliveries/\(shotID)/current.v1.json" }

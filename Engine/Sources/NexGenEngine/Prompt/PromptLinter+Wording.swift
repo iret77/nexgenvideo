@@ -209,6 +209,14 @@ extension PromptLinter {
     private static let editRE = word("remove|delete|erase|replace|keep|preserve|leave|without|no|change|swap|crop|restore|same")
     private static let referenceRE = Rx.compile(#"@\w|\b(?:image|reference|photo)\s+\d"#, caseInsensitive: true)
     private static let continuationRE = Rx.compile(#"^(?:It|Its|On it|In it|The (?:picture|image|reflection))\b"#)
+    /// "The mirror glass is clean and shows a pale wall": the sentence describes a part of the surface.
+    private static let surfacePartRE = Rx.compile(
+        #"\b(\#(surfaces))(?:['’]s)?\s+(?:glass|surface|face|pane|picture|image|reflection)\b(.*)"#, caseInsensitive: true
+    )
+    /// "The painted picture shows a fox": a later sentence describes a picture without naming the surface.
+    private static let laterPictureRE = Rx.compile(
+        #"^(?:The|Its)\s+(?:[\w'’-]+\s+){0,2}?(picture|image|artwork|reflection|painting)\b(.*)"#
+    )
     /// "a photo" and "a painting" also name the style; these words make them an object in the scene.
     private static let objectAfterRE = word(
         #"hangs?|hanging|pinned|taped|leans|leaning|lies|lying|stands|propped|mounted"#
@@ -221,7 +229,7 @@ extension PromptLinter {
 
     private static func picturesWithoutContent(_ prompt: String) -> [WordingFinding] {
         let sentences = VideoPromptLintV1.sentences(prompt)
-        var mentions: [(surface: String, sentence: String, maybeBlank: Bool)] = []
+        var mentions: [(surface: String, index: Int, maybeBlank: Bool)] = []
         var stated = Set<String>()
         var introduced: [String: Int] = [:]
         for (index, sentence) in sentences.enumerated() {
@@ -244,7 +252,7 @@ extension PromptLinter {
                     continue
                 }
                 if indefinite.contains(article) || Rx.search(modifiers, ordinalRE) { introduced[surface, default: 0] += 1 }
-                mentions.append((surface, sentence, Rx.search(after, blankRE)))
+                mentions.append((surface, index, Rx.search(after, blankRE)))
             }
         }
         // Certain only when nothing in the prompt says what the surface shows. With several of them the
@@ -252,8 +260,23 @@ extension PromptLinter {
         return mentions.compactMap { mention in
             let isStated = stated.contains(mention.surface)
             if isStated, introduced[mention.surface, default: 0] < 2 { return nil }
-            return WordingFinding(check: .pictureContent, passage: mention.sentence, subject: mention.surface,
-                                  isCertain: !isStated && !mention.maybeBlank)
+            let isDescribed = isDescribedElsewhere(mention.surface, at: mention.index, in: sentences)
+            return WordingFinding(check: .pictureContent, passage: sentences[mention.index], subject: mention.surface,
+                                  isCertain: !isStated && !mention.maybeBlank && !isDescribed)
+        }
+    }
+
+    /// Another sentence seems to say what the surface shows. Whether it means this one is for the reader.
+    private static func isDescribedElsewhere(_ surface: String, at index: Int, in sentences: [String]) -> Bool {
+        func describes(_ sentence: String, _ expression: NSRegularExpression, _ accepts: (String) -> Bool) -> Bool {
+            Rx.allMatches(sentence, expression).contains { match in
+                accepts((Rx.group(match, 1, in: sentence) ?? "").lowercased())
+                    && Rx.search(Rx.group(match, 2, in: sentence) ?? "", contentRE)
+            }
+        }
+        return sentences.enumerated().contains { position, sentence in
+            describes(sentence, surfacePartRE) { $0 == surface }
+                || position > index && describes(sentence, laterPictureRE) { $0 != "painting" || surface == "canvas" }
         }
     }
 

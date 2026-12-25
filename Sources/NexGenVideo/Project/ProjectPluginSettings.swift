@@ -121,31 +121,6 @@ enum ProjectPluginSettings {
         return name
     }
 
-    static func resolvedPlugin(
-        projectURL: URL?,
-        declaredPack: String?
-    ) throws -> String? {
-        switch resolution(projectURL: projectURL) {
-        case .absent:
-            if let declaredPack {
-                throw ProjectPluginResolutionError.missing(
-                    declared: declaredPack
-                )
-            }
-            return nil
-        case .active(let name):
-            if let declaredPack, declaredPack != name {
-                throw ProjectPluginResolutionError.mismatch(
-                    declared: declaredPack,
-                    resolved: name
-                )
-            }
-            return name
-        case .unreadable:
-            throw ProjectPluginResolutionError.unreadable
-        }
-    }
-
     static func setActivePlugin(
         _ binding: ProjectPackBinding?,
         projectURL: URL
@@ -175,25 +150,6 @@ enum ProjectPluginSettings {
                 name: .projectPackBindingChanged,
                 object: projectURL
             )
-        }
-    }
-}
-
-enum ProjectPluginResolutionError: LocalizedError {
-    case unreadable
-    case missing(declared: String)
-    case mismatch(declared: String, resolved: String)
-
-    var errorDescription: String? {
-        switch self {
-        case .unreadable:
-            "The project format settings are unreadable. Repair or restore ngv.json."
-        case .missing(let declared):
-            "The project declares the \(declared) format, but its live working copy "
-                + "has no format settings. Reopen or restore the project."
-        case .mismatch(let declared, let resolved):
-            "The project declares the \(declared) format, but its live working copy "
-                + "resolves \(resolved). Reopen or restore the project."
         }
     }
 }

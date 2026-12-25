@@ -346,11 +346,7 @@ struct PipelineRenderRecordWriterTests {
                 ),
             ]
         )
-        let generation = try #require(
-            PipelineProductionRoutingTests.generationInput(
-                requirement: PipelineProductionRoutingTests.requirement()
-            ).productionRouting
-        )
+        let generation = try validGenerationProof(shotID: shotID, predecessor: nil, dataRoot: fixture.dataRoot)
         let routing = PipelineRenderRoutingProofManifestV1(
             project: "project-001",
             phase: "preview",
@@ -518,7 +514,7 @@ struct PipelineRenderRecordWriterTests {
             )
             var assets = [item.path: existing]
 
-            let refreshed = try PipelineProductionInputsWriter.upsertingAsset(
+            let refreshed = try PipelineProductionCoreInputs.upsertingAsset(
                 path: item.path,
                 modality: .image,
                 semanticJobID: item.roleID,
@@ -532,163 +528,6 @@ struct PipelineRenderRecordWriterTests {
             #expect(refreshed.provenance == currentProvenance)
             #expect(assets[item.path]?.provenance == currentProvenance)
         }
-    }
-
-    @Test("Phase preparation reconciles Frames through a fresh atomic publication")
-    func phasePreparationReconcilesFramesTransactionally() throws {
-        let fixture = try makeDataRoot()
-        defer { try? FileManager.default.removeItem(at: fixture.cleanup) }
-        try Data("frame".utf8).write(
-            to: PipelineLayout.url("frame.png", in: fixture.dataRoot),
-            options: .atomic
-        )
-        var manifest = RenderManifest(project: "demo", phase: "frames")
-        record(
-            &manifest,
-            shotId: "s001",
-            output: "frame.png",
-            costEur: 0.1,
-            phase: "frames"
-        )
-        let frames = FramesManifest(
-            project: "demo",
-            generated: "2026-08-31T00:00:00Z",
-            shots: [
-                ShotFrames(
-                    shotId: "s001",
-                    keyframeStrategy: "start",
-                    frames: [FrameEntry(role: "start", path: "frame.png")]
-                ),
-            ]
-        )
-        let before = try PipelineRenderRecordWriter.publish(
-            manifest: manifest,
-            proof: nil,
-            routingProof: nil,
-            framesManifest: frames,
-            replacingShotID: "s001",
-            preparedLastFrame: nil,
-            expectedPublicationTransactionID: nil,
-            dataRoot: fixture.dataRoot,
-            declaredProductionContract: nil
-        )
-
-        let after = try PipelineRenderRecordWriter.reconcilePhasePreparation(
-            shotlist: try importedOnlyShotlist(),
-            phase: "frames",
-            dataRoot: fixture.dataRoot,
-            declaredProductionContract: nil
-        )
-
-        #expect(after.transactionID != before.transactionID)
-        #expect(try loadFramesManifest(dataRoot: fixture.dataRoot).shots.isEmpty)
-        #expect(
-            try loadRenderManifest(
-                dataRoot: fixture.dataRoot,
-                phase: "frames"
-            ).entries.isEmpty
-        )
-        #expect(
-            try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(
-                dataRoot: fixture.dataRoot,
-                phase: "frames"
-            ) == after
-        )
-    }
-
-    @Test("Final preparation filters render and routing proofs in one publication")
-    func finalPreparationReconcilesRoutingTransactionally() throws {
-        let fixture = try makeDataRoot(project: "project-001")
-        defer { try? FileManager.default.removeItem(at: fixture.cleanup) }
-        let outputPath = "render.mov"
-        let outputData = Data("render-output".utf8)
-        try outputData.write(
-            to: fixture.home.appendingPathComponent(outputPath),
-            options: .atomic
-        )
-        let outputSHA256 = FileDigest.sha256(of: outputData)
-        var manifest = RenderManifest(project: "project-001", phase: "final")
-        record(
-            &manifest,
-            shotId: "shot-001",
-            output: outputPath,
-            costEur: 0.2,
-            phase: "final"
-        )
-        let proof = RenderProofManifest(
-            project: "project-001",
-            phase: "final",
-            entries: [
-                "shot-001": RenderProofEntry(
-                    shotId: "shot-001",
-                    output: outputPath,
-                    outputSha256: outputSHA256,
-                    providerPrompt: "Compiled prompt.",
-                    generationModel: "fixture-model"
-                ),
-            ]
-        )
-        let generation = try #require(
-            PipelineProductionRoutingTests.generationInput(
-                requirement: PipelineProductionRoutingTests.requirement()
-            ).productionRouting
-        )
-        let routing = PipelineRenderRoutingProofManifestV1(
-            project: "project-001",
-            phase: "final",
-            entries: [
-                "shot-001": PipelineRenderRoutingProofEntryV1(
-                    shotID: "shot-001",
-                    output: outputPath,
-                    outputSHA256: outputSHA256,
-                    generation: generation
-                ),
-            ]
-        )
-        let before = try PipelineRenderRecordWriter.publish(
-            manifest: manifest,
-            proof: proof,
-            routingProof: routing,
-            framesManifest: nil,
-            replacingShotID: "shot-001",
-            preparedLastFrame: nil,
-            expectedPublicationTransactionID: nil,
-            dataRoot: fixture.dataRoot,
-            declaredProductionContract: nil
-        )
-
-        let after = try PipelineRenderRecordWriter.reconcilePhasePreparation(
-            shotlist: try importedOnlyShotlist(project: "project-001"),
-            phase: "final",
-            dataRoot: fixture.dataRoot,
-            declaredProductionContract: nil
-        )
-
-        #expect(after.transactionID != before.transactionID)
-        #expect(
-            try loadRenderManifest(
-                dataRoot: fixture.dataRoot,
-                phase: "final"
-            ).entries.isEmpty
-        )
-        #expect(
-            try loadRenderProofManifest(
-                dataRoot: fixture.dataRoot,
-                phase: "final"
-            ).entries.isEmpty
-        )
-        #expect(
-            try PipelineRenderRoutingProofStore.load(
-                dataRoot: fixture.dataRoot,
-                phase: "final"
-            ).entries.isEmpty
-        )
-        #expect(
-            try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(
-                dataRoot: fixture.dataRoot,
-                phase: "final"
-            ) == after
-        )
     }
 
     @Test("An empty but actively locked transaction is never recovered")
@@ -752,86 +591,6 @@ struct PipelineRenderRecordWriterTests {
         #expect(!FileManager.default.fileExists(atPath: lockURL.path))
     }
 
-    @Test("Final preparation refuses a rendered predecessor without its required last-frame proof")
-    func finalPreparationRequiresChainedPredecessorProof() throws {
-        let fixture = try makeDataRoot(project: "project-001")
-        defer { try? FileManager.default.removeItem(at: fixture.cleanup) }
-        let outputPath = "render.mov"
-        let outputData = Data("render-output".utf8)
-        try outputData.write(
-            to: fixture.home.appendingPathComponent(outputPath),
-            options: .atomic
-        )
-        let outputSHA256 = FileDigest.sha256(of: outputData)
-        let shotID = "s001"
-        var manifest = RenderManifest(project: "project-001", phase: "final")
-        record(
-            &manifest,
-            shotId: shotID,
-            output: outputPath,
-            costEur: 0.2,
-            phase: "final"
-        )
-        let generation = try #require(
-            PipelineProductionRoutingTests.generationInput(
-                requirement: PipelineProductionRoutingTests.requirement(),
-                projectID: "project-001",
-                shotID: shotID
-            ).productionRouting
-        )
-        let proof = RenderProofManifest(
-            project: "project-001",
-            phase: "final",
-            entries: [
-                shotID: RenderProofEntry(
-                    shotId: shotID,
-                    output: outputPath,
-                    outputSha256: outputSHA256,
-                    providerPrompt: "Compiled prompt.",
-                    generationModel: generation.modelID
-                ),
-            ]
-        )
-        let routing = PipelineRenderRoutingProofManifestV1(
-            project: "project-001",
-            phase: "final",
-            entries: [
-                shotID: PipelineRenderRoutingProofEntryV1(
-                    shotID: shotID,
-                    output: outputPath,
-                    outputSHA256: outputSHA256,
-                    generation: generation
-                ),
-            ]
-        )
-        let publication = try PipelineRenderRecordWriter.publish(
-            manifest: manifest,
-            proof: proof,
-            routingProof: routing,
-            framesManifest: nil,
-            replacingShotID: shotID,
-            preparedLastFrame: nil,
-            expectedPublicationTransactionID: nil,
-            dataRoot: fixture.dataRoot,
-            declaredProductionContract: nil
-        )
-
-        #expect(throws: PipelineRenderRecordError.self) {
-            _ = try PipelineRenderRecordWriter.reconcilePhasePreparation(
-                shotlist: try chainedShotlist(),
-                phase: "final",
-                dataRoot: fixture.dataRoot,
-                declaredProductionContract: nil
-            )
-        }
-        #expect(
-            try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(
-                dataRoot: fixture.dataRoot,
-                phase: "final"
-            ) == publication
-        )
-    }
-
     @Test("Three chained renders retain immutable predecessor provenance")
     func threeChainedRendersRetainImmutablePredecessorProvenance() throws {
         let fixture = try makeDataRoot(project: "project-001")
@@ -860,7 +619,8 @@ struct PipelineRenderRecordWriterTests {
                 shotID: shotID,
                 predecessor: index == 1
                     ? nil
-                    : predecessorAssets[String(format: "shot-%03d", index - 1)]
+                    : predecessorAssets[String(format: "shot-%03d", index - 1)],
+                dataRoot: fixture.dataRoot
             )
             record(
                 &manifest,
@@ -1059,50 +819,30 @@ struct PipelineRenderRecordWriterTests {
     func historicalMaterializationCannotSubstituteTheGraph() throws {
         let fixture = try makeDataRoot(project: "project-001")
         defer { try? FileManager.default.removeItem(at: fixture.cleanup) }
-        _ = try ProjectIdentity.key(for: fixture.home)
-        let projectKey = try #require(ProjectIdentity.existingUUID(for: fixture.home))
-        let original = try validGenerationProof(shotID: "shot-001", predecessor: nil)
-        let graph = try #require(original.historicalAssetGraph)
-        let originalDemands = try #require(original.historicalDemandSet)
-        let contentID = String(repeating: "a", count: 64)
-        let directory = "execution/materialized/shot-001/" + contentID
-        _ = try ProjectLocalFile.ensureDirectory(directory, dataRoot: fixture.dataRoot)
-        func write<T: Encodable>(_ value: T, file: String, id: String, role: String) throws -> CanonicalArtifactReferenceV1 {
-            let bytes = try ReferencePlanCanonicalCodecV2.encode(value)
-            let path = directory + "/" + file
-            try bytes.write(to: fixture.dataRoot.appendingPathComponent(path))
-            return .init(id: id, role: role, path: path, sha256: FileDigest.sha256(of: bytes))
-        }
-        let graphRef = try write(graph, file: "asset-graph.v1.json", id: graph.id, role: AssetGraphV1.artifactRole)
-        let demands = ReferenceDemandSetV1(id: originalDemands.id, projectID: originalDemands.projectID,
-            shotID: originalDemands.shotID, assetGraph: graphRef, demands: originalDemands.demands)
-        let demandsRef = try write(demands, file: "demands.v1.json", id: demands.id, role: ReferenceDemandSetV1.artifactRole)
-        let plan = ReferencePlanV2(id: original.referencePlan.id, projectID: original.projectID,
-            shotID: original.shotID, demandSet: demandsRef, route: original.referencePlan.route,
-            budget: original.referencePlan.budget, bindings: original.referencePlan.bindings,
-            optionalDrops: original.referencePlan.optionalDrops)
-        let planRef = try write(plan, file: "reference-plan.v1.json", id: plan.id, role: "reference-plan")
-        let routeRef = try write(original.route, file: "route.v1.json", id: original.route.id, role: "route")
-        func proof(receiptGraph: CanonicalArtifactReferenceV1) throws -> ProductionGenerationRoutingProofV1 {
-            let receipt = PipelineProductionInputMaterializer.Receipt(schema: "production-input-materialization/v1",
-                workflow: try .core(.current), projectKey: projectKey, shotID: original.shotID,
-                projection: routeRef, promotion: routeRef, plannedRoute: routeRef,
-                graph: receiptGraph, demands: demandsRef, route: routeRef, referencePlan: planRef,
-                requirement: original.requirement, sourceMedia: [], inputs: [], predecessor: nil)
-            let receiptRef = try write(receipt, file: "receipt.v1.json", id: contentID, role: "host.production-input-materialization")
-            var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
-            object["historical_demand_set"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(demands))
-            object["reference_plan"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(plan))
-            object["reference_plan_sha256"] = planRef.sha256
-            object["production_materialization"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(receiptRef))
-            return try JSONDecoder().decode(ProductionGenerationRoutingProofV1.self, from: JSONSerialization.data(withJSONObject: object))
-        }
-        try PipelineProductionRouting.validateHistoricalProof(proof(receiptGraph: graphRef), dataRoot: fixture.dataRoot)
+        let proof = try validGenerationProof(shotID: "shot-001", predecessor: nil, dataRoot: fixture.dataRoot)
+        try PipelineProductionRouting.validateHistoricalProof(proof, dataRoot: fixture.dataRoot)
+
+        let reference = try #require(proof.productionMaterialization)
+        let receiptURL = fixture.dataRoot.appendingPathComponent(reference.path)
         let foreign = AssetGraphV1(id: try AssetGraphContentAddressV1.graphID(projectID: "another-project", assets: []),
             projectID: "another-project", assets: [])
-        let changed = try write(foreign, file: "asset-graph.v1.json", id: graphRef.id, role: graphRef.role)
-        #expect(throws: PipelineProductionRoutingError.self) {
-            try PipelineProductionRouting.validateHistoricalProof(proof(receiptGraph: changed), dataRoot: fixture.dataRoot)
+        let foreignBytes = try ReferencePlanCanonicalCodecV2.encode(foreign)
+        try foreignBytes.write(to: receiptURL.deletingLastPathComponent().appendingPathComponent("asset-graph.v1.json"))
+        var receipt = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: receiptURL)) as? [String: Any])
+        var graph = try #require(receipt["graph"] as? [String: Any])
+        graph["sha256"] = FileDigest.sha256(of: foreignBytes)
+        receipt["graph"] = graph
+        let receiptBytes = try JSONSerialization.data(withJSONObject: receipt)
+        try receiptBytes.write(to: receiptURL)
+        let changed = CanonicalArtifactReferenceV1(id: reference.id, role: reference.role, path: reference.path,
+            sha256: FileDigest.sha256(of: receiptBytes))
+        #expect(throws: PipelineProductionRoutingError.publicationInvalid(
+            "The historical production materialization differs from the actual submitted route and input plan.")) {
+            try PipelineProductionRouting.validateHistoricalProof(copy(of: proof, materialization: changed), dataRoot: fixture.dataRoot)
+        }
+        #expect(throws: PipelineProductionRoutingError.publicationInvalid(
+            "The historical generation proof has no production materialization.")) {
+            try PipelineProductionRouting.validateHistoricalProof(copy(of: proof, materialization: nil), dataRoot: fixture.dataRoot)
         }
     }
 
@@ -1110,10 +850,7 @@ struct PipelineRenderRecordWriterTests {
     func historicalRoutingRejectsDivergentOfferingContract() throws {
         let fixture = try makeDataRoot()
         defer { try? FileManager.default.removeItem(at: fixture.cleanup) }
-        let proof = try validGenerationProof(
-            shotID: "shot-001",
-            predecessor: nil
-        )
+        let proof = try validGenerationProof(shotID: "shot-001", predecessor: nil, dataRoot: fixture.dataRoot)
         try PipelineProductionRouting.validateHistoricalProof(
             proof,
             dataRoot: fixture.dataRoot
@@ -1125,44 +862,14 @@ struct PipelineRenderRecordWriterTests {
         let divergentCapabilitiesData = try ReferencePlanCanonicalCodecV2.encode(
             divergentCapabilities
         )
-        func replacingCapabilities(
-            sha256: String
-        ) -> ProductionGenerationRoutingProofV1 {
-            ProductionGenerationRoutingProofV1(
-                projectID: proof.projectID,
-                shotID: proof.shotID,
-                modelID: proof.modelID,
-                providerID: proof.providerID,
-                transportID: proof.transportID,
-                endpointID: proof.endpointID,
-                modelParam: proof.modelParam,
-                offeringID: proof.offeringID,
-                requirement: proof.requirement,
-                route: proof.route,
-                referencePlan: proof.referencePlan,
-                routeArtifactSHA256: proof.routeArtifactSHA256,
-                requirementSHA256: proof.requirementSHA256,
-                capabilitiesSHA256: proof.capabilitiesSHA256,
-                routeSHA256: proof.routeSHA256,
-                referencePlanSHA256: proof.referencePlanSHA256,
-                orderedBindingsSHA256: proof.orderedBindingsSHA256,
-                orderedBindings: proof.orderedBindings,
-                offeringCapabilities: divergentCapabilities,
-                offeringCapabilitiesSHA256: sha256,
-                historicalAssetGraph: proof.historicalAssetGraph,
-                historicalDemandSet: proof.historicalDemandSet
-            )
-        }
-
         #expect(throws: PipelineProductionRoutingError.self) {
             try PipelineProductionRouting.validateHistoricalProof(
-                replacingCapabilities(sha256: proof.offeringCapabilitiesSHA256),
+                copy(of: proof, capabilitiesSHA256: String(repeating: "0", count: 64), materialization: proof.productionMaterialization),
                 dataRoot: fixture.dataRoot
             )
         }
-        let divergentProof = replacingCapabilities(
-            sha256: FileDigest.sha256(of: divergentCapabilitiesData)
-        )
+        let divergentProof = copy(of: proof, capabilities: divergentCapabilities,
+            capabilitiesSHA256: FileDigest.sha256(of: divergentCapabilitiesData), materialization: proof.productionMaterialization)
 
         #expect(throws: PipelineProductionRoutingError.self) {
             try PipelineProductionRouting.validateHistoricalProof(
@@ -1172,9 +879,43 @@ struct PipelineRenderRecordWriterTests {
         }
     }
 
+    private func copy(
+        of proof: ProductionGenerationRoutingProofV1,
+        capabilities: ResolvedVideoOfferingCapabilitiesV1? = nil,
+        capabilitiesSHA256: String? = nil,
+        materialization: CanonicalArtifactReferenceV1?
+    ) -> ProductionGenerationRoutingProofV1 {
+        ProductionGenerationRoutingProofV1(
+            projectID: proof.projectID,
+            shotID: proof.shotID,
+            modelID: proof.modelID,
+            providerID: proof.providerID,
+            transportID: proof.transportID,
+            endpointID: proof.endpointID,
+            modelParam: proof.modelParam,
+            offeringID: proof.offeringID,
+            requirement: proof.requirement,
+            route: proof.route,
+            referencePlan: proof.referencePlan,
+            routeArtifactSHA256: proof.routeArtifactSHA256,
+            requirementSHA256: proof.requirementSHA256,
+            capabilitiesSHA256: proof.capabilitiesSHA256,
+            routeSHA256: proof.routeSHA256,
+            referencePlanSHA256: proof.referencePlanSHA256,
+            orderedBindingsSHA256: proof.orderedBindingsSHA256,
+            orderedBindings: proof.orderedBindings,
+            offeringCapabilities: capabilities ?? proof.offeringCapabilities,
+            offeringCapabilitiesSHA256: capabilitiesSHA256 ?? proof.offeringCapabilitiesSHA256,
+            historicalAssetGraph: proof.historicalAssetGraph,
+            historicalDemandSet: proof.historicalDemandSet,
+            productionMaterialization: materialization
+        )
+    }
+
     private func validGenerationProof(
         shotID: String,
-        predecessor: AssetGraphNodeV1?
+        predecessor: AssetGraphNodeV1?,
+        dataRoot: URL
     ) throws -> ProductionGenerationRoutingProofV1 {
         let modelID = "fixture-model"
         let providerID = GenerationProvider.fal.rawValue
@@ -1358,32 +1099,30 @@ struct PipelineRenderRecordWriterTests {
             projectID: "project-001",
             assets: historicalAssets
         )
-        let graphData = try AssetGraphCanonicalCodecV1.encode(historicalGraph)
+        let contentID = String(repeating: "a", count: 64)
+        let directory = "execution/materialized/\(shotID)/\(contentID)"
+        _ = try ProjectLocalFile.ensureDirectory(directory, dataRoot: dataRoot)
+        func write<T: Encodable>(_ value: T, file: String, id: String, role: String) throws -> CanonicalArtifactReferenceV1 {
+            let bytes = try ReferencePlanCanonicalCodecV2.encode(value)
+            let path = directory + "/" + file
+            try bytes.write(to: dataRoot.appendingPathComponent(path))
+            return .init(id: id, role: role, path: path, sha256: FileDigest.sha256(of: bytes))
+        }
+        let graphRef = try write(historicalGraph, file: "asset-graph.v1.json", id: historicalGraph.id, role: AssetGraphV1.artifactRole)
         let historicalDemandSet = ReferenceDemandSetV1(
             id: "demand-set-\(shotID)",
             projectID: "project-001",
             shotID: shotID,
-            assetGraph: CanonicalArtifactReferenceV1(
-                id: historicalGraph.id,
-                role: AssetGraphV1.artifactRole,
-                path: PipelineLayout.assetGraphFile,
-                sha256: FileDigest.sha256(of: graphData)
-            ),
+            assetGraph: graphRef,
             demands: demands
         )
-        let demandData = try AssetGraphCanonicalCodecV1.encode(
-            historicalDemandSet
-        )
+        let demandsRef = try write(historicalDemandSet, file: "demands.v1.json", id: historicalDemandSet.id,
+            role: ReferenceDemandSetV1.artifactRole)
         let plan = ReferencePlanV2(
             id: "reference-plan-\(shotID)",
             projectID: "project-001",
             shotID: shotID,
-            demandSet: CanonicalArtifactReferenceV1(
-                id: historicalDemandSet.id,
-                role: ReferenceDemandSetV1.artifactRole,
-                path: PipelineLayout.referenceDemandSetFile(shotID: shotID),
-                sha256: FileDigest.sha256(of: demandData)
-            ),
+            demandSet: demandsRef,
             route: ReferencePlanRouteBindingV2(
                 offering: offering,
                 requirementSHA256: route.requirementSHA256,
@@ -1400,6 +1139,16 @@ struct PipelineRenderRecordWriterTests {
             bindings: bindings,
             optionalDrops: []
         )
+        let planRef = try write(plan, file: "reference-plan.v1.json", id: plan.id, role: "reference-plan")
+        let routeRef = try write(route, file: "route.v1.json", id: route.id, role: "route")
+        let home = FrameInventory.projectHome(of: dataRoot)
+        _ = try ProjectIdentity.key(for: home)
+        let receipt = PipelineProductionInputMaterializer.Receipt(schema: "production-input-materialization/v1",
+            workflow: try .core(.current), projectKey: try #require(ProjectIdentity.existingUUID(for: home)), shotID: shotID,
+            projection: routeRef, promotion: routeRef, plannedRoute: routeRef,
+            graph: graphRef, demands: demandsRef, route: routeRef, referencePlan: planRef,
+            requirement: requirement, sourceMedia: [], inputs: [], predecessor: nil)
+        let receiptRef = try write(receipt, file: "receipt.v1.json", id: contentID, role: "host.production-input-materialization")
         return ProductionGenerationRoutingProofV1(
             projectID: "project-001",
             shotID: shotID,
@@ -1412,15 +1161,11 @@ struct PipelineRenderRecordWriterTests {
             requirement: requirement,
             route: route,
             referencePlan: plan,
-            routeArtifactSHA256: FileDigest.sha256(
-                of: try ReferencePlanCanonicalCodecV2.encode(route)
-            ),
+            routeArtifactSHA256: routeRef.sha256,
             requirementSHA256: route.requirementSHA256,
             capabilitiesSHA256: route.capabilitiesSHA256,
             routeSHA256: route.routeSHA256,
-            referencePlanSHA256: FileDigest.sha256(
-                of: try ReferencePlanCanonicalCodecV2.encode(plan)
-            ),
+            referencePlanSHA256: planRef.sha256,
             orderedBindingsSHA256: FileDigest.sha256(
                 of: try ReferencePlanCanonicalCodecV2.encode(bindings)
             ),
@@ -1428,84 +1173,8 @@ struct PipelineRenderRecordWriterTests {
             offeringCapabilities: base.offeringCapabilities,
             offeringCapabilitiesSHA256: base.offeringCapabilitiesSHA256,
             historicalAssetGraph: historicalGraph,
-            historicalDemandSet: historicalDemandSet
-        )
-    }
-
-    private func importedOnlyShotlist(project: String = "demo") throws -> Shotlist {
-        let song = try Song(
-            title: "song",
-            audioPath: "audio/song.wav",
-            analysisPath: "analysis/song.json",
-            bpm: 120,
-            durationS: 4
-        )
-        let shot = try Shot(
-            id: "s001",
-            section: "intro",
-            timeStart: 0,
-            timeEnd: 4,
-            durationS: 4,
-            type: .performance,
-            sourceMode: .imported,
-            description: "Imported footage.",
-            visualPrompt: "Imported footage.",
-            mood: "restrained",
-            keyframeStrategy: .none
-        )
-        return try Shotlist(
-            schema_: shotlistSchemaVersion,
-            mode: .section,
-            project: project,
-            song: song,
-            generated: "2026-08-31T00:00:00Z",
-            generator: "test",
-            shots: [shot]
-        )
-    }
-
-    private func chainedShotlist() throws -> Shotlist {
-        let song = try Song(
-            title: "song",
-            audioPath: "audio/song.wav",
-            analysisPath: "analysis/song.json",
-            bpm: 120,
-            durationS: 8
-        )
-        let first = try Shot(
-            id: "s001",
-            section: "intro",
-            timeStart: 0,
-            timeEnd: 4,
-            durationS: 4,
-            type: .performance,
-            description: "First shot.",
-            visualPrompt: "First shot.",
-            mood: "restrained",
-            keyframeStrategy: .start
-        )
-        let successor = try Shot(
-            id: "s002",
-            section: "verse",
-            timeStart: 4,
-            timeEnd: 8,
-            durationS: 4,
-            type: .performance,
-            description: "Continue the composition.",
-            visualPrompt: "Continue the composition.",
-            mood: "restrained",
-            keyframeStrategy: .none,
-            seedanceInputMode: .keyframe,
-            chainWithPreviousEnd: true
-        )
-        return try Shotlist(
-            schema_: shotlistSchemaVersion,
-            mode: .section,
-            project: "project-001",
-            song: song,
-            generated: "2026-08-31T00:00:00Z",
-            generator: "test",
-            shots: [first, successor]
+            historicalDemandSet: historicalDemandSet,
+            productionMaterialization: receiptRef
         )
     }
 

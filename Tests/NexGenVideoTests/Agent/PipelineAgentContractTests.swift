@@ -13,7 +13,7 @@ struct PipelineAgentContractTests {
         }
     }
 
-    private func scaffold(activateCurrent: Bool = true) throws -> (URL, URL) {
+    private func scaffold() throws -> (URL, URL) {
         let cleanup = FileManager.default.temporaryDirectory
             .appendingPathComponent(
                 "pipeline-contract-\(UUID().uuidString)",
@@ -26,7 +26,7 @@ struct PipelineAgentContractTests {
             mode: .beat,
             extraDirs: ["audio", "lyrics", "analysis"]
         )
-        if activateCurrent { try CurrentMusicvideoFixture.activate(at: home) }
+        try CurrentMusicvideoFixture.activate(at: home)
         return (dataRoot, cleanup)
     }
 
@@ -103,11 +103,11 @@ struct PipelineAgentContractTests {
         let manifest = try #require(HardStepManifest.load(pack: pack))
         let failures = PipelineAgentContract.failures(
             registry: registry, manifest: manifest,
-            phaseBoundCapabilities: ["brief": [.writeStoryboard]],
+            phaseBoundCapabilities: ["brief": [.writeStoryboardBundle]],
             supportingCapabilities: ["bible": [.writeBrief]],
             phaseDocument: { _ in ToolName.allCases.map(\.rawValue).joined(separator: " ") }
         )
-        #expect(failures.contains("write_storyboard is not hard-gated to brief"))
+        #expect(failures.contains("write_storyboard_bundle is not hard-gated to brief"))
         #expect(failures.contains("bible grants write_brief, which isn't guarded as a current-phase tool"))
         #expect(failures.contains { $0.contains("phase-bound tool coverage differs") && $0.contains("write_brief") })
     }
@@ -289,7 +289,6 @@ struct PipelineAgentContractTests {
         #expect(try harness.guardCurrentPhaseWork(
             tool: .generateImage,
             dataRoot: dataRoot,
-            declaredPack: "musicvideo",
             declaredBinding: try binding,
             declaredProductionContract: nil
         ) == nil)
@@ -297,7 +296,6 @@ struct PipelineAgentContractTests {
             _ = try harness.guardCurrentPhaseWork(
                 tool: .generateVideo,
                 dataRoot: dataRoot,
-                declaredPack: "musicvideo",
                 declaredBinding: try binding,
                 declaredProductionContract: nil
             )
@@ -314,10 +312,10 @@ struct PipelineAgentContractTests {
         _ = try CurrentMusicvideoFixture.seedAnalysis(dataRoot: dataRoot, readableTrack: true)
         let harness = PipelineAgentHarness()
         try harness.guardPhaseWork(phase: "project_init", dataRoot: dataRoot,
-            declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+            declaredBinding: binding, declaredProductionContract: nil)
         #expect(throws: ToolError.self) {
             _ = try harness.guardCurrentPhaseWork(tool: .generateImage, dataRoot: dataRoot,
-                declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+                declaredBinding: binding, declaredProductionContract: nil)
         }
     }
 
@@ -328,11 +326,12 @@ struct PipelineAgentContractTests {
         _ = try CurrentMusicvideoFixture.seedAnalysis(dataRoot: dataRoot, readableTrack: true)
         let harness = PipelineAgentHarness()
         try harness.guardPhaseWork(phase: "project_init", dataRoot: dataRoot,
-            declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
-        #expect(throws: GateBlocked.self) {
+            declaredBinding: binding, declaredProductionContract: nil)
+        let refusal = #expect(throws: ToolError.self) {
             try harness.guardPhaseWork(phase: "analysis", dataRoot: dataRoot,
-                declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+                declaredBinding: binding, declaredProductionContract: nil)
         }
+        #expect(refusal?.kind == .agentCorrection)
     }
 
     @Test("a phase-bound tool must belong to the current phase contract")
@@ -342,10 +341,10 @@ struct PipelineAgentContractTests {
         _ = try CurrentMusicvideoFixture.seedAnalysis(dataRoot: dataRoot, readableTrack: true)
         let harness = PipelineAgentHarness()
         try harness.guardPhaseWork(phase: "project_init", dataRoot: dataRoot,
-            declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+            declaredBinding: binding, declaredProductionContract: nil)
         #expect(throws: ToolError.self) {
             try harness.guardPhaseWork(tool: .runPhase, phase: "project_init", dataRoot: dataRoot,
-                declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+                declaredBinding: binding, declaredProductionContract: nil)
         }
     }
 
@@ -356,11 +355,12 @@ struct PipelineAgentContractTests {
         _ = try CurrentMusicvideoFixture.seedAnalysis(dataRoot: dataRoot, readableTrack: true)
         let harness = PipelineAgentHarness()
         try harness.guardPhaseWork(phase: "project_init", dataRoot: dataRoot,
-            declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
-        #expect(throws: GateBlocked.self) {
+            declaredBinding: binding, declaredProductionContract: nil)
+        let refusal = #expect(throws: ToolError.self) {
             try harness.guardPhaseWork(phase: "invented_phase", dataRoot: dataRoot,
-                declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+                declaredBinding: binding, declaredProductionContract: nil)
         }
+        #expect(refusal?.kind == .agentCorrection)
     }
 
     @Test("unreadable project format settings block every harness entry")
@@ -372,91 +372,24 @@ struct PipelineAgentContractTests {
         let original = try Data(contentsOf: settings)
         let harness = PipelineAgentHarness()
         try harness.guardPhaseWork(phase: "project_init", dataRoot: dataRoot,
-            declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+            declaredBinding: binding, declaredProductionContract: nil)
         try Data("{broken".utf8).write(to: settings, options: .atomic)
         #expect(throws: PhaseContractError.self) {
             try harness.guardPhaseWork(phase: "project_init", dataRoot: dataRoot,
-                declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+                declaredBinding: binding, declaredProductionContract: nil)
         }
         #expect(throws: PhaseContractError.self) {
             _ = try harness.guardCurrentPhaseWork(tool: .generateImage, dataRoot: dataRoot,
-                declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+                declaredBinding: binding, declaredProductionContract: nil)
         }
         try FileManager.default.removeItem(at: settings)
         #expect(throws: PhaseContractError.self) {
             try harness.guardPhaseWork(phase: "project_init", dataRoot: dataRoot,
-                declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+                declaredBinding: binding, declaredProductionContract: nil)
         }
         try original.write(to: settings, options: .atomic)
         try harness.guardPhaseWork(phase: "project_init", dataRoot: dataRoot,
-            declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
-    }
-
-    @Test("the canonical shot-list writer rejects contradictory chain state before versioning")
-    func shotlistWriterEnforcesChainContract() throws {
-        let (dataRoot, cleanup) = try scaffold(activateCurrent: false)
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let first = try Shot(
-            id: "s001",
-            section: "verse",
-            timeStart: 0,
-            timeEnd: 4,
-            durationS: 4,
-            type: .performance,
-            description: "Opening shot.",
-            visualPrompt: "A locked opening composition.",
-            mood: "measured",
-            keyframeStrategy: .start
-        )
-        let chained = try Shot(
-            id: "s002",
-            section: "verse",
-            timeStart: 4,
-            timeEnd: 8,
-            durationS: 4,
-            type: .performance,
-            description: "Continue from the prior frame.",
-            visualPrompt: "The prior composition continues.",
-            mood: "measured",
-            keyframeStrategy: .none,
-            seedanceInputMode: .keyframe,
-            chainWithPreviousEnd: true
-        )
-        let song = try Song(
-            title: "Track",
-            audioPath: "audio/track.wav",
-            analysisPath: "analysis/track.json",
-            bpm: 120,
-            durationS: 8
-        )
-        var shotlist = try Shotlist(
-            schema_: shotlistSchemaVersion,
-            mode: .section,
-            project: "pipeline-contract",
-            song: song,
-            generated: "2026-07-26T00:00:00Z",
-            generator: "test",
-            shots: [first, chained]
-        )
-
-        _ = try PipelineShotlistWriter.write(
-            shotlist,
-            dataRoot: dataRoot,
-            declaredPack: nil,
-            declaredProductionContract: nil
-        )
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == 1)
-
-        shotlist.shots[1].keyframeStrategy = .start
-        #expect(throws: ToolError.self) {
-            _ = try PipelineShotlistWriter.write(
-                shotlist,
-                dataRoot: dataRoot,
-                declaredPack: nil,
-                declaredProductionContract: nil
-            )
-        }
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == 1)
+            declaredBinding: binding, declaredProductionContract: nil)
     }
 
     @Test("current-phase tools require an explicit rewind after completion")
@@ -481,7 +414,6 @@ struct PipelineAgentContractTests {
             _ = try PipelineAgentHarness().guardCurrentPhaseWork(
                 tool: .generateVideo,
                 dataRoot: dataRoot,
-                declaredPack: "musicvideo",
                 declaredBinding: try binding,
                 declaredProductionContract: nil
             )
@@ -550,13 +482,14 @@ struct PipelineAgentContractTests {
         }
         let harness = PipelineAgentHarness()
         try harness.guardPhaseWork(phase: "brief", dataRoot: context.dataRoot,
-            declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+            declaredBinding: binding, declaredProductionContract: nil)
         let song = try #require(AudioProjectLayout.songFiles(dataRoot: context.dataRoot).first)
         try Data("song-v2".utf8).write(to: song)
-        #expect(throws: GateBlocked.self) {
+        let refusal = #expect(throws: ToolError.self) {
             try harness.guardPhaseWork(phase: "brief", dataRoot: context.dataRoot,
-                declaredPack: "musicvideo", declaredBinding: binding, declaredProductionContract: nil)
+                declaredBinding: binding, declaredProductionContract: nil)
         }
+        #expect(refusal?.kind == .reviewChangedSource)
     }
 
 }

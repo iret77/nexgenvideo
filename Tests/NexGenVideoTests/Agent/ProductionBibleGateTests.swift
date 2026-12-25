@@ -12,7 +12,7 @@ struct ProductionBibleGateTests {
     private func guardedPhase(_ tool: ToolName, _ context: Fixture.Context) throws -> String? {
         let editor = context.editor
         return try editor.pipelineAgentHarness.guardCurrentPhaseWork(tool: tool, dataRoot: context.dataRoot,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract)
     }
 

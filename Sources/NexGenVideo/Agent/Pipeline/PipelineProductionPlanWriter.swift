@@ -245,11 +245,13 @@ enum PipelineProductionPlanWriter {
                         throw GateBlocked("Animated-still delivery uses the accepted Frames image. It has no final video route or provider duration.")
                     }
                 } else {
-                    guard let selectedModes = input.coreInputs,
-                          let selected = selectedCandidate(input, in: candidates),
-                          selected.candidate.providerActivated, selected.candidate.liveAvailable else {
-                        throw GateBlocked("Choose an actually available model from an enabled provider for this shot.")
+                    guard let selectedModes = input.coreInputs, let selectedModel = input.selectedModelID,
+                          let offering = input.selectedOffering else {
+                        throw GateBlocked("Choose a model, its offering and its input modes for this shot.")
                     }
+                    let selected = selectedCandidate(input, in: candidates)
+                    _ = try PipelineProductionRouting.requireLive(modelID: selectedModel, providerID: offering.providerID,
+                        candidate: selected?.candidate, target: selected?.target)
                     modes = selectedModes
                     candidate = selected
                 }
@@ -386,7 +388,7 @@ enum PipelineProductionPlanWriter {
     }
 
     nonisolated static func selectedCandidate(_ input: ShotProposal, in candidates: [CandidateInput]) -> CandidateInput? {
-        candidates.first { $0.modelID == input.selectedModelID && $0.candidate.capabilities.offering == input.selectedOffering && $0.target != nil }
+        candidates.first { $0.modelID == input.selectedModelID && $0.candidate.capabilities.offering == input.selectedOffering }
     }
 
     nonisolated private static func sourceAsset(intent: ShotPlanningDraftV1.ShotIntent, assets: [String: AssetGraphNodeV1],
@@ -422,7 +424,7 @@ enum PipelineProductionPlanWriter {
                                sourceDurationSeconds: Double?, audioDurationSeconds: Double? = nil) -> ReferenceDemandSetV1 {
         var demands = real.demands
         let modes = template.coreInputs
-        for (job, mode) in [(PipelineProductionInputsWriter.CoreInputJob.firstFrame, modes.firstFrameModeID),
+        for (job, mode) in [(PipelineProductionCoreInputs.CoreInputJob.firstFrame, modes.firstFrameModeID),
                             (.lastFrame, modes.lastFrameModeID), (.predecessorLastFrame, modes.predecessorLastFrameModeID),
                             (.sourceVideo, modes.sourceVideoModeID), (.audioTiming, modes.audioTimingModeID)] {
             guard let mode else { continue }
@@ -432,7 +434,7 @@ enum PipelineProductionPlanWriter {
             else { duration = nil }
             let assetID = job == .sourceVideo ? (requirement.sourceVideoAssetID ?? "invalid-source-recipe")
                 : "recipe." + job.semanticJobID + "." + intent.shotID
-            demands.append(PipelineProductionInputsWriter.coreDemand(job, shotID: intent.shotID, assetID: assetID,
+            demands.append(PipelineProductionCoreInputs.coreDemand(job, shotID: intent.shotID, assetID: assetID,
                 modeID: mode, durationSeconds: duration, expectedSourceShotID: job == .predecessorLastFrame ? intent.predecessorShotID : nil))
         }
         return .init(id: real.id, projectID: real.projectID, shotID: real.shotID, assetGraph: real.assetGraph, demands: demands)

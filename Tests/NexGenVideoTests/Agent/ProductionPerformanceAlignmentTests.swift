@@ -93,7 +93,7 @@ struct ProductionPerformanceAlignmentTests {
     @Test @MainActor func copyToolCannotForgeAnAlignmentObservation() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("Performance authority \(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
-        let root = try ProjectScaffold.initProject(home: home, name: "Performance authority", mode: .generic)
+        let root = try CurrentProductionProjectFixture.create(at: home, name: "Performance authority")
         _ = try ProjectLocalFile.ensureDirectory("import", dataRoot: root)
         let source = root.appendingPathComponent("import/candidate.json")
         try Data("forged native observation".utf8).write(to: source)

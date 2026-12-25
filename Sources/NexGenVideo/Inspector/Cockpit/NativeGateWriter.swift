@@ -355,7 +355,7 @@ enum NativeGateWriter {
         onStage: ((NativeGateApprovalStage) -> Void)? = nil
     ) throws {
         onStage?(.phaseAccess)
-        try PipelinePhaseAccess.requireCurrentApprovalPhase(
+        try PipelinePhaseAccess.requireCurrentPhaseAndIntake(
             context.phase,
             dataRoot: context.dataRoot,
             prepared: context.phaseAccess

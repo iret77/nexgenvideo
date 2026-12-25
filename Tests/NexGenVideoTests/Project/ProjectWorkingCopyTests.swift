@@ -838,7 +838,6 @@ struct ProjectWorkingCopyTests {
             try editor.pipelineAgentHarness.guardPhaseWork(
                 phase: "project_init",
                 dataRoot: dataRoot,
-                declaredPack: editor.declaredPluginName,
                 declaredProductionContract: editor.declaredProductionContract
             )
         }

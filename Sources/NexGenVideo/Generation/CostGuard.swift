@@ -210,7 +210,6 @@ extension SpendPipelineScope {
         let currentPhase = try editor.pipelineAgentHarness.guardCurrentPhaseWork(
             tool: tool,
             dataRoot: expectedRoot,
-            declaredPack: declaredPack,
             declaredBinding: declaredBinding,
             declaredProductionContract: declaredProductionContract
         )

@@ -1113,7 +1113,6 @@ def validate_plugin_version(release_version: str, published_catalog: Path) -> No
     migrates_from = manifest.get("migratesFrom")
     if (
         not isinstance(migrates_from, list)
-        or not migrates_from
         or not all(
             isinstance(value, str)
             and re.fullmatch(

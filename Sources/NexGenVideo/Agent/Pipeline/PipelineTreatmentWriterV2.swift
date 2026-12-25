@@ -22,6 +22,14 @@ enum PipelineTreatmentWriterV2 {
         let root = access.dataRoot
         let revision = TreatmentStore.nextVersion(dataRoot: root)
         guard treatment.meta.version == revision else { throw GateBlocked("Treatment revisions cannot overwrite history.") }
+        guard !treatment.meta.summaryOneline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw GateBlocked("summary_oneline is empty. Say in one line what the film shows.")
+        }
+        let look = try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile)
+            .visualMediumNotes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard look.isEmpty || treatment.bodyMarkdown.localizedCaseInsensitiveContains(look) else {
+            throw GateBlocked("body_markdown must carry the Brief's visual_medium_notes word for word: \"\(look)\"")
+        }
         let previous = try TreatmentCausalityStoreV2.history(dataRoot: root, through: revision - 1)
         let source = try PlanningWriterIO.read(StorySourceV1.self, at: StorySourceV1.currentPath, dataRoot: root)
         try PipelineStorySourceWriter.requireConfirmed(source, workflowID: access.workflow.contractID, dataRoot: root)

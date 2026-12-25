@@ -21,7 +21,7 @@
         "record_story_variants": 1, "rewind": 1, "run_phase": 1, "send_feedback": 1, "show_artifact": 12,
         "show_blocks": 2, "show_dialog": 19, "show_result_summary": 7, "suggest_patterns": 1,
         "write_analysis_interpretation": 1, "write_bible": 3, "write_brief": 4, "write_production_design": 1,
-        "write_storyboard": 3, "write_treatment": 4
+        "write_storyboard_bundle": 3, "write_treatment": 4
       },
       "resultSummaries": [
         {"kind": "projectInit", "factStates": {"info": 1, "ok": 2}},

@@ -247,7 +247,7 @@ enum ProductionFramesOwnerAcceptance {
         guard Set(uploaded.keys).isSubset(of: Set(inputs)) else { throw failed("An uploaded reference is not used by the provider request.") }
         for (file, bytes) in uploaded { uploadedFrameInputs[file, default: []].insert(FileDigest.sha256(of: bytes)) }
         _ = try await ProductionStoryboardGenerationAcceptance.result("record_render", args: ["phase": "frames", "shot_id": shotID,
-            "role": role, "status": "rendered", "output": id], context: context, session: session)
+            "role": role, "output": id], context: context, session: session)
         let after = try await snapshot(shotID: shotID, role: role, context: context)
         guard let value = after.items.first(where: { $0.candidate.receipt.generation.assetID == id }), value.unavailable == nil else { throw failed("The actual completed image has no verifiable candidate.") }
         try driver.record("actual generated frame", fields: ["shotID": shotID, "role": role, "candidateID": value.id,

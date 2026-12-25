@@ -38,15 +38,6 @@ public enum ProductionSheetOrderGateV1 {
         return out
     }
 
-    /// Per storyboard v1 step, the character and prop IDs it requests.
-    public static func subjects(in storyboard: Storyboard) -> [String: [String]] {
-        var out: [String: [String]] = [:]
-        for step in storyboard.allSteps() {
-            out[step.id, default: []] += Array(step.characterViewRequest.keys) + step.propRequest
-        }
-        return out
-    }
-
     /// The planned shots each Bible character, ensemble and prop appears in, keyed by entity ID. A shot shows an
     /// element when one of its subjects names the element's ID or name as a whole-word run ("the old lamp" names
     /// `old_lamp`). An identity variant and its base share their shots: they are one element in two states.

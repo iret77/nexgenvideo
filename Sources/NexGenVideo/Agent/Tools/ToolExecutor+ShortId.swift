@@ -13,7 +13,7 @@ extension ToolExecutor {
         "sourceVideoMediaRef", "videoSourceMediaRef", "subtitleMediaRef", "maskMediaRef",
         "folderId", "parentFolderId",
         "markerId",
-        "media",
+        "media", "output",
     ]
     private static let arrayIdKeys: Set<String> = [
         "clipIds", "targetClipIds", "assetIds", "folderIds",

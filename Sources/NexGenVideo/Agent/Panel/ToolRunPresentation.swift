@@ -103,7 +103,6 @@ enum ToolRunPresentation {
         "get_production_knowledge": "Reading production guidance",
         "resolve_model": "Choosing the right model",
         // Production pipeline
-        "init_project": "Setting up the production pipeline",
         "get_project_state": "Checking the production state",
         "list_phases": "Reading the phase plan",
         "get_ui_contract": "Reading the phase's interaction plan",
@@ -112,7 +111,7 @@ enum ToolRunPresentation {
         "write_brief": "Saving the brief",
         "write_production_design": "Saving production design",
         "write_treatment": "Saving the treatment",
-        "write_storyboard": "Saving the storyboard",
+        "write_storyboard_bundle": "Saving the storyboard",
         "write_bible": "Saving the Bible",
         "write_shotlist": "Saving the shot list",
         "write_phase_extension": "Saving phase work",

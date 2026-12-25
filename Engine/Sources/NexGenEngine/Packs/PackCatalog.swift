@@ -7,7 +7,7 @@ import Foundation
 /// `PluginLoader`), and registers itself here via `register(_:)`. The compiled-in
 /// list is therefore EMPTY — every pack comes from the plugin library. The read
 /// surface (`all`, `pack(named:)`, `registry(activePack:)`, `projectDirs`) is
-/// unchanged, so the app-side wiring (get_ui_contract, init_project)
+/// unchanged, so the app-side wiring (get_ui_contract)
 /// keeps resolving the active pack the same way; it just sees whatever is loaded.
 public enum PackCatalog {
     /// Thread-safe backing store — the app registers packs on the main thread at

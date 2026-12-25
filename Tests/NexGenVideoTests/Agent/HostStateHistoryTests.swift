@@ -180,10 +180,10 @@ struct HostStateHistoryTests {
         #expect(PipelineRepairAttempts.noProgress(isError: false, errorText: "", byteComparison: .unchanged) != nil)
         #expect(PipelineRepairAttempts.noProgress(isError: false, errorText: "", byteComparison: .changed) == nil)
         #expect(PipelineRepairAttempts.noProgress(isError: false, errorText: "", byteComparison: .created) == nil)
-        #expect(PipelineRepairAttempts.scope(projectRoot: "/p", phase: "storyboard", tool: "write_storyboard")
+        #expect(PipelineRepairAttempts.scope(projectRoot: "/p", phase: "storyboard", tool: "write_storyboard_bundle")
             == PipelineRepairAttempts.scope(projectRoot: "/p", phase: "storyboard", tool: "write_phase_extension"))
-        #expect(PipelineRepairAttempts.scope(projectRoot: "/p", phase: "storyboard", tool: "write_storyboard")
-            != PipelineRepairAttempts.scope(projectRoot: "/p", phase: "bible", tool: "write_storyboard"))
+        #expect(PipelineRepairAttempts.scope(projectRoot: "/p", phase: "storyboard", tool: "write_storyboard_bundle")
+            != PipelineRepairAttempts.scope(projectRoot: "/p", phase: "bible", tool: "write_storyboard_bundle"))
     }
 
     @Test("line changes against the prior approval use host-verified texts only")

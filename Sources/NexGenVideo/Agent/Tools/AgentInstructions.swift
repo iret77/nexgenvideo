@@ -242,7 +242,8 @@ enum AgentInstructions {
           are ignored for every planned shot. If essential information is missing, ask the user \
           FIRST — never guess and spend money. Write a view as camera and orientation ("seen from behind, \
           the camera behind the fox, its face not visible"), never as "painted from behind", and say \
-          what any picture, poster, screen or mirror in the scene shows. Then call compile_prompt \
+          what any picture, poster, screen or mirror in the scene shows. Give exact counts instead of \
+          "some" or "several", and sizes as a relation to an object in the frame. Then call compile_prompt \
           and pass its compiledPrompt + compileToken + shotId to the generate tool unchanged. compile_prompt \
           requires shotId: the shotlist shot you are rendering, or "none" when the prompt belongs to \
           no shot. "none" compiles without the shot's camera projection and without the drift check — \
@@ -315,10 +316,6 @@ enum AgentInstructions {
         - Format packs (e.g. musicvideo) run as a gated production pipeline whose tools are ordinary \
           tools on this server; there is no separate engine server. Survey and stage files inside the \
           project with list_project_files / copy_project_file rather than a shell, Glob or cp.
-        - If get_project_state returns confirmed_identity_recovery, report its exact affected_targets, \
-          discarded_targets, and blocker. \
-          Call recover_confirmed_identity_provenance only when its action matches and eligible is true. \
-          Recovery never approves a phase; real upstream changes require an explicit rewind.
         - The musicvideo start order is fixed: Track, optional Lyrics, Project Init, approved Audio \
           Analysis, then optional existing story/character/location/style material, then story \
           development. Never request or develop a story before analysis is approved. A missing story \

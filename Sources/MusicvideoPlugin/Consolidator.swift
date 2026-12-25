@@ -18,11 +18,6 @@ public enum Consolidator {
         public let detail: String
     }
 
-    public struct ConsolidationResult: Sendable, Equatable {
-        public let sections: [AnalysisSection]
-        public let anomalies: [Anomaly]
-    }
-
     enum ResolutionStatus: String, Codable, Sendable {
         case resolved
         case reviewRequired = "review_required"
@@ -112,59 +107,6 @@ public enum Consolidator {
         let group: BoundaryGroup
         let kind: BoundaryEvidenceKind
         let lyricMarker: String?
-    }
-
-    static func clusterBoundaries(
-        _ boundaries: [(t: Double, source: String)], tolerance: Double
-    ) -> [(t: Double, sources: [String])] {
-        groupedBoundaryRecords(boundaries, tolerance: tolerance).map { group in
-            let mean = group.reduce(0.0) { $0 + $1.t } / Double(group.count)
-            return (mean, group.map(\.source))
-        }
-    }
-
-    static func snap(_ time: Double, downbeats: [Double]) -> Double {
-        guard let closest = downbeats.min(by: { abs($0 - time) < abs($1 - time) }) else {
-            return time
-        }
-        return abs(closest - time) <= downbeatSnapS ? closest : time
-    }
-
-    public static func consolidate(
-        candidates: [[AnalysisSection]], alignment: [AlignmentLine]?, downbeats: [Double], durationS: Double
-    ) -> ConsolidationResult {
-        let detailed = consolidateDetailed(
-            candidates: candidates,
-            alignment: alignment,
-            alignmentReport: nil,
-            downbeats: downbeats,
-            durationS: durationS
-        )
-        return ConsolidationResult(sections: detailed.sections, anomalies: detailed.anomalies)
-    }
-
-    static func consolidateDetailed(
-        candidates: [[AnalysisSection]],
-        alignment: [AlignmentLine]?,
-        alignmentReport: LyricsAlignment.Result?,
-        downbeats: [Double],
-        durationS: Double,
-        musicUnderstanding: MusicUnderstandingMeasurement? = nil
-    ) -> DetailedResult {
-        let series = candidates.map { sections in
-            CandidateSeries(
-                source: sections.compactMap(\.source).first ?? "unknown",
-                sections: sections
-            )
-        }
-        return consolidateDetailed(
-            candidateSeries: series,
-            alignment: alignment,
-            alignmentReport: alignmentReport,
-            downbeats: downbeats,
-            durationS: durationS,
-            musicUnderstanding: musicUnderstanding
-        )
     }
 
     static func consolidateDetailed(
@@ -762,7 +704,7 @@ public enum Consolidator {
         lhs.t == rhs.t ? lhs.source < rhs.source : lhs.t < rhs.t
     }
 
-    private static func groupedBoundaryRecords(
+    static func groupedBoundaryRecords(
         _ boundaries: [(t: Double, source: String)], tolerance: Double
     ) -> [[(t: Double, source: String)]] {
         guard !boundaries.isEmpty else { return [] }
