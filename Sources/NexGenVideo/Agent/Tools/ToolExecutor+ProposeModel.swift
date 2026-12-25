@@ -53,7 +53,7 @@ extension ToolExecutor {
             + "arrives as the next user turn and names the model to use; do not generate until then.")
     }
 
-    private func requireDialogOrigin(_ origin: ToolCallOrigin) throws {
+    func requireDialogOrigin(_ origin: ToolCallOrigin) throws {
         guard case .externalMCP = origin else { return }
         throw ToolError(
             "External MCP sessions cannot own an in-app dialog. Ask in the MCP client or start the request from an in-app chat."

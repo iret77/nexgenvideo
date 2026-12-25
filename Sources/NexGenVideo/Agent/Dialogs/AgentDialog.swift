@@ -273,6 +273,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         case mediaOrganization
         case captionRevision
         case modelChoice
+        case storyDecision
     }
 
     enum WorkflowDecision: String, Equatable, Hashable, Sendable, Codable {
@@ -489,6 +490,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     let mediaOrganization: MediaOrganizationPlan?
     let captionRevision: CaptionRevisionPlan?
     let modelChoice: ProjectModelChoicePlan?
+    let storyDecision: StoryDecisionPlan?
     var generatedImageQuestion: GeneratedImageQuestion? = nil
     let imageBatchID: String?
 
@@ -498,7 +500,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
          projection: Projection = Projection(), purpose: Purpose = .chatClarification,
          workflowDecision: WorkflowDecision? = nil, mediaOrganization: MediaOrganizationPlan? = nil,
          captionRevision: CaptionRevisionPlan? = nil, modelChoice: ProjectModelChoicePlan? = nil,
-         imageBatchID: String? = nil) {
+         storyDecision: StoryDecisionPlan? = nil, imageBatchID: String? = nil) {
         self.id = id
         self.title = title
         self.symbol = symbol
@@ -514,6 +516,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         self.mediaOrganization = mediaOrganization
         self.captionRevision = captionRevision
         self.modelChoice = modelChoice
+        self.storyDecision = storyDecision
         self.imageBatchID = imageBatchID
     }
 
@@ -522,7 +525,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             costHint: costHint, confirmLabel: confirmLabel, textField: textField,
             sections: sections, fileIntake: fileIntake, projection: projection,
             purpose: purpose, workflowDecision: workflowDecision, mediaOrganization: mediaOrganization, captionRevision: captionRevision,
-            modelChoice: modelChoice, imageBatchID: imageBatchID)
+            modelChoice: modelChoice, storyDecision: storyDecision, imageBatchID: imageBatchID)
         candidate.generatedImageQuestion = generatedImageQuestion
         return candidate == other
     }
