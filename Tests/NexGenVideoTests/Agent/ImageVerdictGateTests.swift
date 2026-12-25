@@ -188,10 +188,11 @@ struct ImageVerdictGateTests {
             let approved = try bible(references: [reference])
             try YAMLArtifactStore(dataRoot: root).save(approved, to: PipelineLayout.bibleFile)
             try approveBible(true, root)
-            try Data("other bytes".utf8).write(to: root.appendingPathComponent(reference))
+            let other = try Data(contentsOf: root.appendingPathComponent(sheet))
+            try other.write(to: root.appendingPathComponent(reference))
             try BibleImageVerdictGate.keepApproved(dataRoot: root)
             try approveBible(false, root)
-            #expect(refusal(approved, root)?.contains("changed after it was staged") == true)
+            #expect(refusal(approved, root)?.contains("has no recorded visual check") == true)
         }
     }
 
@@ -255,6 +256,10 @@ struct ImageVerdictGateTests {
             #expect(throws: ToolError.self) {
                 try record(ImageVerdictFixture.verdict(sha256: image, subject: front, serving: (shotID: "s001", obligation: scar)), root)
             }
+            var viewOnly = try ImageVerdictFixture.verdict(sha256: image, subject: front, serving: (shotID: "s001", obligation: scar), mismatch: "Seen from the side.")
+            viewOnly.checks[ImageVerdictV1.Check.oneSidedDetails.rawValue] = .match
+            viewOnly.checks[ImageVerdictV1.Check.view.rawValue] = .mismatch
+            #expect(throws: ToolError.self) { try record(viewOnly, root) }
             let changed = ShotPlanningDraftV1.Obligation(id: scar.id, kind: scar.kind, subject: scar.subject, requirement: "Any cheek.", required: true)
             try record(ImageVerdictFixture.verdict(sha256: image, subject: front, serving: (shotID: "s001", obligation: changed)), root)
         }
