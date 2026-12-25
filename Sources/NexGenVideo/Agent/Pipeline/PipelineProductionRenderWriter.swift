@@ -65,16 +65,36 @@ enum PipelineProductionRenderWriter {
     }
 
     nonisolated static func nextPending(dataRoot: URL) throws -> ExecutionShotV1? {
-        let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-        return projection.shots.first { $0.sourceMode != .imported && deliveredOutput(of: $0, dataRoot: dataRoot) == nil }
+        try PipelineRenderRecordWriter.reading {
+            let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
+            _ = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: dataRoot, phase: "final")
+            return projection.shots.first {
+                guard $0.sourceMode != .imported else { return false }
+                if case .delivered = delivery(of: $0, dataRoot: dataRoot) { return false }
+                return true
+            }
+        }
     }
 
-    /// The current final output of a shot; nil while it still has to be recorded.
-    nonisolated static func deliveredOutput(of shot: ExecutionShotV1, dataRoot: URL) -> CanonicalArtifactReferenceV1? {
-        if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
-            return (try? requireStill(shotID: shot.id, dataRoot: dataRoot))?.record.output
-        }
-        return (try? requireRecorded(shotID: shot.id, dataRoot: dataRoot))?.output
+    enum Delivery {
+        case missing
+        /// Something is recorded, but its record, evidence or output no longer matches.
+        case invalid(String)
+        case delivered(CanonicalArtifactReferenceV1)
+    }
+
+    /// What is recorded for a shot itself. The caller checks the publication all shots share, once.
+    nonisolated static func delivery(of shot: ExecutionShotV1, dataRoot: URL) -> Delivery {
+        let still = ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill
+        do {
+            let path = still ? stillPath(shot.id) : currentPath(shot.id)
+            guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) else {
+                guard try loadRenderManifest(dataRoot: dataRoot, phase: "final").entries[shot.id]?.status == .rendered else { return .missing }
+                return .invalid("This shot was rendered, but the record of its result is missing.")
+            }
+            return .delivered(still ? try recordedStill(shotID: shot.id, dataRoot: dataRoot).record.output
+                : try recorded(shotID: shot.id, dataRoot: dataRoot).output)
+        } catch { return .invalid(error.localizedDescription) }
     }
 
     nonisolated static func stillPath(_ shotID: String) -> String { "renders/still-deliveries/\(shotID)/current.v1.json" }
@@ -111,6 +131,12 @@ enum PipelineProductionRenderWriter {
     }
 
     nonisolated static func requireStill(shotID: String, dataRoot: URL) throws -> (record: StillRecord, reference: CanonicalArtifactReferenceV1) {
+        let still = try recordedStill(shotID: shotID, dataRoot: dataRoot)
+        _ = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: dataRoot, phase: "final")
+        return still
+    }
+
+    nonisolated private static func recordedStill(shotID: String, dataRoot: URL) throws -> (record: StillRecord, reference: CanonicalArtifactReferenceV1) {
         let expected = try stillCandidate(shotID: shotID, dataRoot: dataRoot)
         let bytes = try PlanningWriterIO.json(expected)
         let hash = FileDigest.sha256(of: bytes)
@@ -118,7 +144,6 @@ enum PipelineProductionRenderWriter {
         guard try Data(contentsOf: ProjectLocalFile.resolve(stillPath(shotID), dataRoot: dataRoot)) == bytes,
               try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)) == bytes,
               try loadRenderManifest(dataRoot: dataRoot, phase: "final").entries[shotID]?.output == expected.output.path else { throw changed() }
-        _ = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: dataRoot, phase: "final")
         return (expected, .init(id: hash, role: "host.approved-still-delivery", path: path, sha256: hash))
     }
 
@@ -337,6 +362,12 @@ enum PipelineProductionRenderWriter {
     }
 
     nonisolated static func requireRecorded(shotID: String, dataRoot: URL) throws -> Record {
+        let record = try recorded(shotID: shotID, dataRoot: dataRoot)
+        _ = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: dataRoot, phase: "final")
+        return record
+    }
+
+    nonisolated private static func recorded(shotID: String, dataRoot: URL) throws -> Record {
         let ref = try PlanningWriterIO.read(CanonicalArtifactReferenceV1.self, at: currentPath(shotID), dataRoot: dataRoot)
         guard ref.path == recordPath(ref.id) else { throw changed() }
         _ = try ProjectLocalFile.requireHash(ref.sha256, at: ref.path, dataRoot: dataRoot)
@@ -344,7 +375,6 @@ enum PipelineProductionRenderWriter {
         let manifest = try loadRenderManifest(dataRoot: dataRoot, phase: "final")
         guard record.shotID == shotID, manifest.entries[shotID]?.output == record.output.path,
               manifest.entries[shotID]?.status == .rendered else { throw changed() }
-        _ = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: dataRoot, phase: "final")
         return record
     }
 
@@ -454,11 +484,13 @@ enum PipelineProductionRenderWriter {
             declaredProductionContract: access.declaration.productionContract)
     }
 
-    nonisolated private static func prepareLastFrame(record: Record, dataRoot: URL) async throws -> PipelineRenderRecordWriter.PreparedLastFrame {
+    nonisolated static func prepareLastFrame(record: Record, dataRoot: URL) async throws -> PipelineRenderRecordWriter.PreparedLastFrame {
         let source = try ProjectLocalFile.requireHash(record.output.sha256, at: record.output.path, dataRoot: dataRoot)
-        if let publication = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: dataRoot, phase: "final"),
-           let frame = publication.lastFrames[record.shotID], frame.sourceOutput == record.output.path,
-           frame.sourceOutputSHA256 == record.output.sha256, frame.extractor == RenderLastFrameProofV1.extractorID {
+        let proofPath = PipelineRenderTakeStore.lastFrameProofPath(id: record.takeID)
+        if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(proofPath).path) {
+            let frame = try PlanningWriterIO.read(RenderLastFrameProofV1.self, at: proofPath, dataRoot: dataRoot)
+            guard frame.shotID == record.shotID, frame.sourceOutput == record.output.path,
+                  frame.sourceOutputSHA256 == record.output.sha256, frame.extractor == RenderLastFrameProofV1.extractorID else { throw changed() }
             let bytes = try Data(contentsOf: ProjectLocalFile.requireHash(frame.sha256, at: frame.path, dataRoot: dataRoot))
             return .init(proof: frame, data: bytes)
         }

@@ -99,6 +99,30 @@ enum PipelineRenderRecordWriter {
         }
     }
 
+    private final class VerifiedPublications: @unchecked Sendable {
+        private struct Key: Hashable { let url: URL; let bytes: Data }
+        private let lock = NSLock()
+        private var results: [Key: Result<RenderRecordPublicationV1, any Error>] = [:]
+
+        func result(url: URL, bytes: Data, verify: () throws -> RenderRecordPublicationV1) throws -> RenderRecordPublicationV1 {
+            let key = Key(url: url, bytes: bytes)
+            if let known = lock.withLock({ results[key] }) { return try known.get() }
+            let result = Result(catching: verify)
+            lock.withLock { results[key] = result }
+            return try result.get()
+        }
+    }
+
+    @TaskLocal private static var verifiedPublications: VerifiedPublications?
+
+    /// One read of the recorded renders: every file is hashed once and every publication verified once,
+    /// however many shots and predecessors ask for it. Never wrap a write.
+    static func reading<T>(_ body: () throws -> T) throws -> T {
+        try $verifiedPublications.withValue(VerifiedPublications()) {
+            try FileDigest.$readinessCache.withValue(FileDigestReadinessCache(capacity: 16_384), operation: body)
+        }
+    }
+
     static func publish(
         manifest: RenderManifest,
         proof: RenderProofManifest?,
@@ -252,6 +276,12 @@ enum PipelineRenderRecordWriter {
             for item in take.files {
                 try requireSafeDataRootPath(item.path, dataRoot: dataRoot)
                 relativeData.append((item.path, item.data, .takeHistory))
+            }
+            if let completedTake, let preparedLastFrame {
+                let path = PipelineRenderTakeStore.lastFrameProofPath(id: PipelineRenderTakeStore.identity(
+                    eventID: completedTake.eventID, outputSHA256: preparedLastFrame.proof.sourceOutputSHA256))
+                try requireSafeDataRootPath(path, dataRoot: dataRoot)
+                relativeData.append((path, try PlanningWriterIO.json(preparedLastFrame.proof), .takeHistory))
             }
         }
         for (path, data) in additionalArtifacts.sorted(by: {
@@ -688,26 +718,12 @@ enum PipelineRenderRecordWriter {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
             let before = try Data(contentsOf: url)
-            let publication = try JSONDecoder().decode(
-                RenderRecordPublicationV1.self,
-                from: before
-            )
-            guard publication.phase == phase else {
-                throw PipelineRenderRecordError.invalidArtifact(
-                    "The \(phase) render-record publication has the wrong phase identity."
-                )
+            if let verifiedPublications {
+                return try verifiedPublications.result(url: url, bytes: before) {
+                    try verifiedPublication(before, at: url, dataRoot: dataRoot, phase: phase)
+                }
             }
-            try verifyPublication(
-                publication,
-                expectedData: before,
-                dataRoot: dataRoot
-            )
-            guard try Data(contentsOf: url) == before else {
-                throw PipelineRenderRecordError.invalidArtifact(
-                    "The \(phase) render-record publication changed while it was read."
-                )
-            }
-            return publication
+            return try verifiedPublication(before, at: url, dataRoot: dataRoot, phase: phase)
         } catch let error as PipelineRenderRecordError {
             throw error
         } catch {
@@ -715,6 +731,34 @@ enum PipelineRenderRecordWriter {
                 "The \(phase) render-record publication is unreadable: \(error.localizedDescription)"
             )
         }
+    }
+
+    private static func verifiedPublication(
+        _ before: Data,
+        at url: URL,
+        dataRoot: URL,
+        phase: String
+    ) throws -> RenderRecordPublicationV1 {
+        let publication = try JSONDecoder().decode(
+            RenderRecordPublicationV1.self,
+            from: before
+        )
+        guard publication.phase == phase else {
+            throw PipelineRenderRecordError.invalidArtifact(
+                "The \(phase) render-record publication has the wrong phase identity."
+            )
+        }
+        try verifyPublication(
+            publication,
+            expectedData: before,
+            dataRoot: dataRoot
+        )
+        guard try Data(contentsOf: url) == before else {
+            throw PipelineRenderRecordError.invalidArtifact(
+                "The \(phase) render-record publication changed while it was read."
+            )
+        }
+        return publication
     }
 
     private static func validateArtifacts(

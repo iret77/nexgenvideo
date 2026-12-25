@@ -537,7 +537,7 @@ final class AgentService {
         var dialog = dialog
         if dialog.purpose == .chatClarification, let batchID = dialog.imageBatchID, let editor {
             guard dialog.fileIntake == nil, dialog.workflowDecision == nil,
-                  let question = try GeneratedImageQuestion.latest(editor: editor, batchID: batchID) else {
+                  let question = dialog.generatedImageQuestion, question.batchID == batchID else {
                 throw ToolError("This image question needs a completed image batch in the current project and phase.")
             }
             dialog = AgentDialog(id: dialog.id, title: dialog.title, symbol: dialog.symbol, intro: dialog.intro,
@@ -722,10 +722,25 @@ final class AgentService {
             dialogSubmissionError = "Choose one story source: a file or pasted text."
             return
         }
-        if let question = dialog.generatedImageQuestion, let editor {
-            do { try question.validate(editor: editor, selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []) }
-            catch { dialogSubmissionError = error.localizedDescription; return }
+        guard let question = dialog.generatedImageQuestion, let editor else {
+            submitVerifiedDialog(dialog, result: result)
+            return
         }
+        submittingDialogID = dialog.id
+        let context = IdentityIntakeContext(editor: editor, service: self)
+        Task { [weak self] in
+            var failure: String?
+            do { try await question.validate(editor: editor, selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []) }
+            catch { failure = error.localizedDescription }
+            guard let self, self.submittingDialogID == dialog.id else { return }
+            let isCurrent = context.matches(self)
+            self.submittingDialogID = nil
+            guard isCurrent else { return }
+            if let failure { self.dialogSubmissionError = failure } else { self.submitVerifiedDialog(dialog, result: result) }
+        }
+    }
+
+    private func submitVerifiedDialog(_ dialog: AgentDialog, result: AgentDialogResult) {
         if dialog.purpose == .captionRevision {
             guard let plan = dialog.captionRevision, let editor else { return }
             let session = currentSessionId
@@ -835,6 +850,10 @@ final class AgentService {
                 )
                 var answered = result
                 answered.selectedOptionIDs = selectedOptionIDs
+                if dialog.sections.contains(where: { $0.picture != nil }) {
+                    guard let toolExecutor else { return }
+                    try toolExecutor.recordPictureAnswers(dialog, result: answered, editor: editor)
+                }
                 try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
                 if let question = dialog.generatedImageQuestion,
                    let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {

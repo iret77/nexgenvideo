@@ -102,10 +102,11 @@ extension ToolExecutor {
     private func readFrameAudit(
         dataRoot: URL,
         shotId: String,
-        role: String
+        role: String,
+        image: URL
     ) throws -> FrameAudit? {
         do {
-            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: role)
+            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: role, sha256: FileDigest.sha256(of: image))
         } catch {
             throw ToolError(
                 "Couldn't read the frame audit for \(shotId)-\(role). "
@@ -1462,12 +1463,8 @@ extension ToolExecutor {
         }
         try PipelineRenderReviewWriter.requireCurrent(review, root)
         let approved = try ProductionCompiledPromptStore.load(ref, dataRoot: root)
-        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-        guard let timing = projection.timing(for: shot.id) else { throw ToolError("The final shot has no canonical timing.") }
         let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: approved.modelID,
-            modality: .video, aspectRatio: shot.generationRequirement?.aspectRatio ?? "",
-            durationSeconds: projection.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks),
-            editor: editor, shotId: shot.id,
+            modality: .video, editor: editor, shotId: shot.id,
             shot: PipelineProductionPromptCompiler.shotProjection(shotID: shot.id, dataRoot: root),
             modelCatalog: editor.generationBatchCoordinator.modelCatalog)
         guard compiled.text == approved.text, compiled.binding == approved.binding else {
@@ -1520,17 +1517,39 @@ extension ToolExecutor {
             "output": value.output.path, "take_id": value.takeID, "selected": false])
     }
 
-    func getRenderManifestTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
+    func getRenderManifestTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let phase = try renderPhase(args)
         _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        let requestedTake = args.string("take_id")
+        let report = Task.detached(priority: .userInitiated) {
+            let publication = root.appendingPathComponent(RenderRecordPublicationV1.artifactPath(phase: phase))
+            let before = try? Data(contentsOf: publication)
+            let result = try PipelineRenderRecordWriter.reading {
+                try Self.renderManifestReport(phase: phase, requestedTake: requestedTake, dataRoot: root)
+            }
+            guard (try? Data(contentsOf: publication)) == before else {
+                throw ToolError("The recorded renders changed while they were read. Call get_render_manifest again.")
+            }
+            return result
+        }
+        return try await withTaskCancellationHandler { try await report.value } onCancel: { report.cancel() }
+    }
+
+    nonisolated private static func renderManifestReport(phase: String, requestedTake: String?, dataRoot root: URL) throws -> ToolResult {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
         let project = projection.header.projectID
-        let shots = phase == "frames" ? frameRows(projection: projection, dataRoot: root)
+        var publicationError: String?
+        if phase == "final" {
+            do { try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: root, phase: phase) } catch {
+                publicationError = error.localizedDescription
+            }
+        }
+        let shots = try phase == "frames" ? frameRows(projection: projection, dataRoot: root)
             : deliveryRows(projection: projection, dataRoot: root)
-        let missing = shots.filter { $0["status"] as? String != "rendered" }.compactMap { $0["shot_id"] as? String }
+        let shotIDs = { (status: String) in shots.filter { $0["status"] as? String == status }.compactMap { $0["shot_id"] as? String } }
+        let missing = shotIDs("pending"), invalid = shotIDs("invalid")
         let takeIndex = try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: phase)
-        let requestedTake = args.string("take_id")
         if let requestedTake, !takeIndex.takeIDs.contains(requestedTake) { throw ToolError("The requested take is not recorded in this render phase.") }
         let takes: [[String: Any]] = try takeIndex.takeIDs.filter { requestedTake == nil || $0 == requestedTake }.map { id in
             let take = try PipelineRenderTakeStore.take(id: id, dataRoot: root)
@@ -1584,23 +1603,27 @@ extension ToolExecutor {
             "phase": phase,
             "shots": shots,
             "missing": missing,
+            "invalid": invalid,
             "takes": takes,
             "iteration_decisions": iterationDecisions,
             "iteration_decision_errors": iterationDecisionErrors,
             "summary": [
                 "total": shots.count,
-                "rendered": shots.count - missing.count,
+                "rendered": shots.count - missing.count - invalid.count,
                 "pending": missing.count,
+                "invalid": invalid.count,
             ],
         ]
+        if let publicationError { payload["publication_error"] = publicationError }
         payload.merge(try PipelineProductionTakeGate.manifestReport(phase: phase, shotIDs: shots.compactMap { $0["shot_id"] as? String },
             takeShotIDs: Set(takes.compactMap { $0["shot_id"] as? String }), project: project, dataRoot: root)) { current, _ in current }
-        return try jsonResult(payload)
+        return .ok(String(decoding: try NativeCockpitReader.serialize(payload), as: UTF8.self))
     }
 
     /// The plan's shots that need images, in plan order, each with the start and end images it needs and has.
-    private func frameRows(projection: ProductionPlanProjectionV1, dataRoot: URL) -> [[String: Any]] {
-        projection.shots.compactMap { shot -> [String: Any]? in
+    nonisolated private static func frameRows(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> [[String: Any]] {
+        try projection.shots.compactMap { shot -> [String: Any]? in
+            try Task.checkCancellation()
             let roles = projection.requiredFrameRoles(for: shot.id)
             guard !roles.isEmpty else { return nil }
             var outputs: [String: String] = [:], missing: [String] = [], changed: [String: String] = [:]
@@ -1610,20 +1633,30 @@ extension ToolExecutor {
                         projection: projection, dataRoot: dataRoot) { outputs[role] = frame.path } else { missing.append(role) }
                 } catch { changed[role] = error.localizedDescription }
             }
+            let status = !changed.isEmpty ? "invalid" : missing.isEmpty ? "rendered" : "pending"
             return ["shot_id": shot.id, "required_roles": roles, "outputs": outputs, "missing_roles": missing,
-                "changed_roles": changed, "status": outputs.count == roles.count ? "rendered" : "pending"]
+                "changed_roles": changed, "status": status]
         }
     }
 
     /// The plan's shots that need a final render, in plan order; imported footage needs none.
-    private func deliveryRows(projection: ProductionPlanProjectionV1, dataRoot: URL) -> [[String: Any]] {
-        projection.shots.filter { $0.sourceMode != .imported }.map { shot -> [String: Any] in
-            let output = PipelineProductionRenderWriter.deliveredOutput(of: shot, dataRoot: dataRoot)
-            return ["shot_id": shot.id, "required_roles": projection.requiredFrameRoles(for: shot.id),
+    nonisolated private static func deliveryRows(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> [[String: Any]] {
+        try projection.shots.filter { $0.sourceMode != .imported }.map { shot -> [String: Any] in
+            try Task.checkCancellation()
+            var row: [String: Any] = ["shot_id": shot.id, "required_roles": projection.requiredFrameRoles(for: shot.id),
                 "delivery_mode": ShotDeliveryModeResolverV1.resolve(shot).map { $0.rawValue as Any } ?? NSNull(),
-                "output": output.map { $0.path as Any } ?? NSNull(),
-                "output_sha256": output.map { $0.sha256 as Any } ?? NSNull(),
-                "status": output == nil ? "pending" : "rendered"]
+                "output": NSNull(), "output_sha256": NSNull()]
+            switch PipelineProductionRenderWriter.delivery(of: shot, dataRoot: dataRoot) {
+            case .missing: row["status"] = "pending"
+            case .invalid(let reason):
+                row["status"] = "invalid"
+                row["invalid_reason"] = reason
+            case .delivered(let output):
+                row["status"] = "rendered"
+                row["output"] = output.path
+                row["output_sha256"] = output.sha256
+            }
+            return row
         }
     }
 
@@ -1655,17 +1688,9 @@ extension ToolExecutor {
                     home: home,
                     dataRoot: root
                 )
-                let digest = resolved.flatMap { item -> String? in
-                    guard let data = try? Data(contentsOf: item.fileURL) else { return nil }
-                    return SHA256.hash(data: data)
-                        .map { String(format: "%02x", $0) }
-                        .joined()
+                let audit = try resolved.flatMap {
+                    try readFrameAudit(dataRoot: root, shotId: shot.shotId, role: frame.role, image: $0.fileURL)
                 }
-                let audit = try readFrameAudit(
-                    dataRoot: root,
-                    shotId: shot.shotId,
-                    role: frame.role
-                )
                 let mediaRef = resolved.flatMap { item in
                     editor.mediaAssets.first {
                         $0.url.standardizedFileURL.resolvingSymlinksInPath()
@@ -1681,14 +1706,7 @@ extension ToolExecutor {
                     "provider_prompt": frame.providerPrompt,
                     "model": frame.runwayModel,
                 ]
-                if let audit {
-                    var auditBody = frameAuditJSON(audit, exists: true, dataRoot: root)
-                    auditBody["current_image"] = digest == audit.renderSha256
-                        && resolved != nil
-                    body["audit"] = auditBody
-                } else {
-                    body["audit"] = ["exists": false, "current_image": false]
-                }
+                body["audit"] = audit.map { frameAuditJSON($0, exists: true, dataRoot: root) } ?? ["exists": false]
                 return body
             }
             return [
@@ -1826,7 +1844,7 @@ extension ToolExecutor {
             throw ToolError("Frame audit rejected: \(frameAuditViolation(e)). Fix and re-call.")
         }
         do {
-            let paths = [frameAuditPath(dataRoot: root, shotId: shotId, role: role)]
+            let paths = [root.appendingPathComponent(FrameAuditFile.audit.path(shotId: shotId, role: role, sha256: sha))]
                 + [".json", ".image"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
             try ArtifactTransaction.perform(paths: paths, dataRoot: root) {
                 _ = try FrameObservationStoreV1.persist(observation.receipt, transmittedImage: observation.bytes, dataRoot: root)
@@ -1845,11 +1863,10 @@ extension ToolExecutor {
         guard role == "start" || role == "end" else {
             throw ToolError("Unknown frame audit role. Expected start or end.")
         }
-        let audit = try readFrameAudit(
-            dataRoot: root,
-            shotId: shotId,
-            role: role
-        )
+        let image = resolveAuditedFrame(shotId: shotId, role: role, explicitPath: args.string("path"),
+            home: FrameInventory.projectHome(of: root), dataRoot: root)
+        guard image != nil || args.string("path") == nil else { throw ToolError("There is no image at this path in the project.") }
+        let audit = try image.flatMap { try readFrameAudit(dataRoot: root, shotId: shotId, role: role, image: $0.fileURL) }
         var body = audit.map { frameAuditJSON($0, exists: true, dataRoot: root) }
             ?? ["exists": false, "shot_id": shotId, "role": role]
         do {

@@ -79,7 +79,7 @@ extension OwnerFlowData {
         }
         let compilerShot = try PromptCompiler.currentShotProjection(editor: editor, shotId: shot.id)
         let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: modelID,
-            modality: .video, aspectRatio: "16:9", durationSeconds: 8, editor: editor, shotId: shot.id,
+            modality: .video, editor: editor, shotId: shot.id,
             shot: compilerShot, modelCatalog: route.catalog)
         let inspected = try await PipelineRenderReviewWriter.capture(editor: editor)
         guard let reviewedShot = inspected.shots.first(where: { $0.shotID == shot.id }),

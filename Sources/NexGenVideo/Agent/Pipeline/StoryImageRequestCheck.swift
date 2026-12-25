@@ -205,23 +205,59 @@ struct StoryImageRequestCheck: Sendable {
                     || input.kind == .prop && StoryPictureSurface.isCarried(by: input.expected) else { return nil }
             throw ToolError("depicts: say what the picture on this object shows, or \"blank\". Name it in expected as well.")
         }
-        let words = StoryNameMatcher.contentWords(depicts)
+        let key = Self.pictureKey(depicts), present = Self.present(in: depicts).joined(separator: ", ")
+        let words = StoryNameMatcher.contentWords(present.isEmpty ? depicts : present)
+        let said = userWords(open, unlessRefusedLater: key)
         if StoryPictureSurface.isBlank(depicts) {
             guard StoryPictureSurface.describesPicture(obligation.requirement), !StoryPictureSurface.isBlank(obligation.requirement) else { return nil }
+            if said.contains(where: StoryPictureSurface.isBlank) { return nil }
         } else {
             guard words.contains(where: { StoryNameMatcher.contains(word: $0, in: input.expected) }) else {
                 throw ToolError("expected does not say what the picture shows. depicts is \"\(depicts)\"; name it in expected.")
             }
-            let approved = facts(for: open)
-            if words.allSatisfy({ word in StoryPictureSurface.isCarried(by: word) || approved.contains { StoryNameMatcher.contains(word: word, in: $0) } }) {
-                return nil
-            }
+            if Self.addsNothing(words, of: present, to: facts(for: open) + said) { return nil }
         }
-        switch answer(.picture, open: open, valueKey: Self.pictureKey(depicts)) {
+        switch answer(.picture, open: open, valueKey: key) {
         case .keep: return nil
         case .leaveOut: throw ToolError("The user refused \"\(depicts)\" as the picture on \"\(obligation.subject)\". Ask what it shows instead.")
         case nil: return depicts
         }
+    }
+
+    /// The picture names only what the texts already name. A count, a posture the texts leave open or the same view is nothing new.
+    private static func addsNothing(_ words: [String], of depicts: String, to texts: [String]) -> Bool {
+        func isNamed(_ word: String) -> Bool { texts.contains { StoryNameMatcher.contains(word: word, in: $0) } }
+        let figures = words.filter { !StoryPictureSurface.isCarried(by: $0) && !StoryNameMatcher.isPosture($0) }
+        guard figures.allSatisfy(isNamed) else { return false }
+        let passages = texts.flatMap { $0.components(separatedBy: CharacterSet(charactersIn: ".;!?\n")) }
+            .compactMap { StoryNameMatcher.tail(of: $0, from: figures) }
+        if words.contains(where: { StoryNameMatcher.isPosture($0) && !isNamed($0) }), passages.contains(where: StoryNameMatcher.statesAction) {
+            return false
+        }
+        guard let view = Viewpoint.pictured(in: depicts) else { return true }
+        let planned = passages.compactMap(Viewpoint.pictured)
+        return planned.isEmpty || planned.contains(view)
+    }
+
+    /// What the user last chose or wrote about the picture on this subject, without what they ruled out in that answer.
+    private func userWords(_ open: StoryContext.Open, unlessRefusedLater key: String) -> [String] {
+        let own = decisions.filter { $0.topic == .picture && $0.subjectKey == open.key }
+        guard let index = own.lastIndex(where: { $0.valueKey == nil && $0.answer == .keep }), let text = own[index].value,
+              !own[index...].contains(where: { $0.valueKey == key && $0.answer == .leaveOut }) else { return [] }
+        return Self.present(in: text)
+    }
+
+    /// The clauses that say what is there: "a red moon, without any text" says "a red moon", "its face not visible" says nothing.
+    private static func present(in text: String) -> [String] {
+        let absent = "\\b(not|nicht) (visible|seen|shown|sichtbar|zu sehen)\\b"
+        return text.replacingOccurrences(of: "\\b(but|aber|sondern)\\b", with: ",", options: [.regularExpression, .caseInsensitive])
+            .components(separatedBy: CharacterSet(charactersIn: ",.;:!?()\n"))
+            .filter { $0.range(of: absent, options: [.regularExpression, .caseInsensitive]) == nil }
+            .map {
+                $0.replacingOccurrences(of: "\\b(no|not|never|without|except|instead of|don['’]t|kein\\w*|nicht|nie|ohne|statt)\\b.*$", with: "",
+                    options: [.regularExpression, .caseInsensitive])
+            }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     /// The approved texts of every shot that needs this subject.
@@ -276,6 +312,12 @@ struct StoryImageRequestCheck: Sendable {
             let words = view.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "-" }.map(String.init)
             let own = words.filter { !["a", "the", "view", "seen", "from", "von", "gesehen"].contains($0) }
             return own.count == 1 ? stated(in: words.joined(separator: " ")) : nil
+        }
+
+        /// The view of a figure in a picture, where "from behind" says nothing about the light.
+        static func pictured(in text: String) -> Self? {
+            stated(in: text.lowercased().replacingOccurrences(of: "\\bfrom (behind|the back)\\b", with: "seen from behind", options: .regularExpression)
+                .replacingOccurrences(of: "von hinten", with: "von hinten gesehen"))
         }
 
         /// The one viewpoint a text states; nil when it states none or several. "Lit from above" says nothing about it.

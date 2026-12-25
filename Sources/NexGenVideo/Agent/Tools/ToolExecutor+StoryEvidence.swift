@@ -48,11 +48,49 @@ extension ToolExecutor {
         throws -> (value: ShotPlanningDraftV1.Obligation, subjects: [LedgerDirectives.ShotRefs])? {
         guard args.string("shotId") == "none", let shotID = args.string("referenceShotID"), let id = args.string("obligationID"),
               let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        let (context, value) = try plannedObligation(shotID: shotID, id: id, editor: editor)
+        return (value, try context.ledgerSubjects(of: value, dataRoot: root))
+    }
+
+    func plannedObligation(shotID: String, id: String, editor: EditorViewModel)
+        throws -> (context: StoryContext, value: ShotPlanningDraftV1.Obligation) {
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
+            throw ToolError("Open the project before naming an obligation.")
+        }
         let context = try StoryContext.load(dataRoot: root)
         guard let value = context.draft.shots.first(where: { $0.shotID == shotID })?.obligations.first(where: { $0.id == id }) else {
             throw ToolError("referenceShotID and obligationID name no obligation of the current Shot Planning.")
         }
-        return (value, try context.ledgerSubjects(of: value, dataRoot: root))
+        return (context, value)
+    }
+
+    /// Saves what the user chose or wrote in the agent's own dialog as the decision about that picture. It replaces the
+    /// user's earlier words about the same subject; an answer to the host's question about one picture stays.
+    func recordPictureAnswers(_ dialog: AgentDialog, result: AgentDialogResult, editor: EditorViewModel) throws {
+        let answers = dialog.sections.compactMap { section -> (picture: AgentDialog.Section.Picture, words: String)? in
+            guard let picture = section.picture,
+                  let words = section.userWords(selections: result.selectedOptionIDs, customValues: result.customValues) else { return nil }
+            return (picture, words)
+        }
+        guard !answers.isEmpty else { return }
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }), let key = editor.openWorkingCopyKey else {
+            throw ToolError(String(localized: "Reopen the project, then answer again."))
+        }
+        guard let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2,
+              let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: PhaseContractRuntime.order(workflow: workflow)).nextPhase
+        else { return }
+        let lease = try reservePipelineMutation(label: "Story decision", dataRoot: root, editor: editor)
+        defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
+        let decidedAt = ISO8601DateFormatter().string(from: Date())
+        let decisions = try answers.map { answer -> StoryEvidenceV1.Decision in
+            let (context, value) = try plannedObligation(shotID: answer.picture.shotID, id: answer.picture.obligationID, editor: editor)
+            return .init(topic: .picture, subject: value.subject, subjectKey: StoryNameMatcher.normalized(value.subject), value: answer.words,
+                valueKey: nil, quote: nil, shotID: answer.picture.shotID, obligationID: value.id,
+                draftRevision: context.draft.header.revision, answer: .keep, decidedAt: decidedAt)
+        }
+        let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: mutationPackDeclaration(editor, dataRoot: root), phase: phase)
+        try ProjectWorkingCopy.markDirty(key: key)
+        try StoryEvidenceStore.record(StoryContext.load(dataRoot: root), adding: decisions, access: access)
     }
 
     func presentStoryDecision(_ plan: StoryDecisionPlan, editor: EditorViewModel, origin: ToolCallOrigin) throws -> ToolResult {

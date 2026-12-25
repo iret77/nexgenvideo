@@ -286,7 +286,7 @@ struct ProductionPlanInspector: View {
             field("Start state", shot.startState.summary)
             field("End state", shot.endState.summary)
             if !shot.blocking.isEmpty {
-                field("Blocking", shot.blocking.map { [$0.entityID, $0.relation, $0.performance].compactMap { $0 }.joined(separator: ": ") }.joined(separator: "\n"))
+                field("Blocking", ProductionPlanPresentation.blocking(shot, names: snapshot.names))
             }
             if let placement = shot.camera.placement { field("Camera placement", placement) }
             if let endpoint = shot.camera.endpoint { field("Camera end", endpoint) }
@@ -310,9 +310,7 @@ struct ProductionPlanInspector: View {
         if let chain = projection.chains.first(where: { $0.shotID == shot.id }) {
             field("Predecessor", "\(chain.kind == .frameContinuation ? "Continues the last frame of" : "Extends the video from") Shot \(snapshot.number(chain.predecessorShotID) ?? 0)")
         }
-        if let source = projection.source(for: shot.id) {
-            field("Source file", (source.path as NSString).lastPathComponent)
-        }
+        if let footage = ProductionPlanPresentation.footageName(shot, projection: projection) { field("Footage", footage) }
         if let range = ProductionPlanPresentation.footageRange(shot, projection: projection) {
             field("Source range", span(range.startTicks, range.durationTicks, range.timebase))
         }
@@ -321,10 +319,10 @@ struct ProductionPlanInspector: View {
             field("Used range", span(timing.sourceInTicks, timing.durationTicks, projection.timebase))
         }
         ForEach(snapshot.draft.shots.first { $0.shotID == shot.id }?.obligations ?? [], id: \.id) { obligation in
-            field(obligation.subject, obligation.requirement)
+            field(snapshot.names.subject(obligation.subject), obligation.requirement)
         }
         if let route = routing?.route {
-            field("Provider", "\(route.offering.providerID) · \(route.offering.catalogModelID)")
+            field("Provider", ProductionPlanPresentation.provider(route.offering.providerID))
             Text("Generation cost is not quoted in this plan. Each prepared generation request shows its estimate or an explicit unknown price before you approve generation.")
                 .foregroundStyle(AppTheme.Text.secondaryColor).fixedSize(horizontal: false, vertical: true)
                 .reviewAcceptanceProbe("production.plan.cost." + shot.id, state: true, text: "not-quoted")

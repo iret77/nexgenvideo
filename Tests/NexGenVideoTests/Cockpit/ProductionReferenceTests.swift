@@ -36,30 +36,45 @@ struct ProductionReferenceTests {
               })
     }
 
-    @Test func aCandidateIsNamedByItsViewThenItsFileAndEqualNamesAreNumbered() {
-        let names = ProductionReferenceNames(subjects: ["singer": "Mara", "dancer": "Ilka"], views: ["bible/side.png": "side"], files: [:])
+    @Test func aCandidateIsNamedByItsViewThenItsRoleAndEqualNamesAreNumbered() {
+        let names = ProductionReferenceNames(subjects: ["singer": "Mara", "dancer": "Ilka"], views: ["bible/side.png": "side"],
+                                             files: ["design/stored.png": "Evening street.png"])
         let candidates = ProductionReferencePresentation.candidates([
             Self.asset("1", path: "bible/one.png", entity: "singer", view: "front"),
             Self.asset("2", path: "bible/side.png", entity: "singer"),
-            Self.asset("3", path: "design/Evening street.png"),
+            Self.asset("3", path: "design/stored.png"),
             Self.asset("4", path: "bible/two.png", entity: "dancer", view: "front"),
             Self.asset("5", path: "bible/three.png", view: "left_wall"),
-        ], names: names)
-        #expect(candidates.map(\.name) == ["Front 1", "Side", "Evening street.png", "Front 2", "Left wall"])
-        #expect(candidates.map(\.id) == ["1", "2", "3", "4", "5"])
+            Self.asset("6", path: "design/other.png"),
+        ], kind: .look, names: names)
+        #expect(candidates.map(\.name) == ["Front 1", "Side", "Look 1", "Front 2", "Left wall", "Look 2"])
+        #expect(candidates.map(\.id) == ["1", "2", "3", "4", "5", "6"])
         // Help and VoiceOver tell the two fronts apart.
-        #expect(candidates[0].details == ["Mara", "one.png"])
-        #expect(candidates[3].details == ["Ilka", "two.png"])
-        #expect(candidates[2].details.isEmpty)
+        #expect(candidates[0].details == ["Mara"])
+        #expect(candidates[3].details == ["Ilka"])
+        // The name a file arrived with is an addition, never the tile's name; a storage name appears nowhere.
+        #expect(candidates[2].details == ["Evening street.png"])
+        #expect(candidates[5].details.isEmpty)
+    }
+
+    @Test func footageWithoutAViewIsNamedByItsRole() {
+        let videos = [Self.asset("1", path: "storyboard/source-media/a/source.mov", modality: .video),
+                      Self.asset("2", path: "storyboard/source-media/b/source.mov", modality: .video)]
+        #expect(ProductionReferencePresentation.candidates(videos, kind: .sourceFootage, names: .init()).map(\.name)
+            == ["Original footage 1", "Original footage 2"])
+        #expect(ProductionReferencePresentation.candidates([videos[0]], kind: .sourceFootage, names: .init()).map(\.name) == ["Original footage"])
     }
 
     @Test func aCardNamesTheBibleEntityInsteadOfItsID() {
         let names = ProductionReferenceNames(subjects: ["main-office": "Office"])
         #expect(ProductionReferencePresentation.title(shot: 2, obligation: Self.obligation("a", subject: "main_office"), names: names) == "Shot 2 · Office")
         #expect(ProductionReferencePresentation.title(shot: 1, obligation: Self.obligation("a", subject: "Soft side light"), names: names) == "Shot 1 · Soft side light")
+        // An ID the Bible does not name reads as words.
+        #expect(names.subject("back_door") == "Back door")
+        #expect(names.subject("old-harbour") == "Old harbour")
     }
 
-    @Test func namesComeFromTheProjectAndNeverShowAStorageHash() throws {
+    @Test func namesComeFromTheProjectAndNeverShowAStoredFile() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("references-\(UUID().uuidString)")
         let source = root.appendingPathComponent("storyboard/source-media/one")
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
@@ -75,7 +90,23 @@ struct ProductionReferenceTests {
         let library = [ProductionReferenceNames.LibraryItem(url: URL(fileURLWithPath: "/media/\(known).png"), name: "Harbour.png")]
         let names = try ProductionReferenceNames.read(assets, library: library, dataRoot: root)
         #expect(names.subject("singer") == "Mara")
-        #expect(assets.map(names.title) == ["Front", "Harbour.png", "Media file.png", "Rehearsal.mov"])
+        #expect(assets.map { names.title($0, kind: .look) } == ["Front", "Look", "Look", "Look"])
+        #expect(assets.map { names.files[$0.path] } == [nil, "Harbour.png", nil, "Rehearsal.mov"])
+    }
+
+    @Test func anEntityStateIsNamedAfterItsEntity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("states-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("bible"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bible = try Bible(project: "fixture", generated: "2026-12-25", generator: "fixture", characters: [
+            Character(id: "singer", name: "Mara", visualPrompt: "A singer")])
+        try YAMLArtifactStore(dataRoot: root).save(bible, to: PipelineLayout.bibleFile)
+        try JSONArtifactStore(dataRoot: root).save(BibleEntityStatesV1(project: "fixture", revision: 1, states: [
+            .init(stateID: "singer", entityID: "singer", description: "Dry coat", condition: "dry"),
+            .init(stateID: "singer_wet", entityID: "singer", description: "Soaked coat", condition: "soaked")]), to: PipelineLayout.bibleEntityStatesFile)
+        let names = try ProductionReferenceNames.bible(dataRoot: root)
+        #expect(names.subject("singer") == "Mara")
+        #expect(names.subject("singer_wet") == "Mara, soaked")
     }
 
     @Test func onlyADifferenceFromTheRecordedStateNeedsAConfirmation() {
@@ -113,7 +144,7 @@ struct ProductionReferenceTests {
         let root = URL(fileURLWithPath: "/fixture")
         let range = ProductionInputRange(timebase: Self.timebase, startTicks: 48, durationTicks: 120)
         let candidates = ProductionReferencePresentation.candidates([Self.asset("v", path: "clip.mov", modality: .video),
-            Self.asset("g", path: "scene.glb", modality: .geometry), Self.asset("i", path: "still.png")], names: .init())
+            Self.asset("g", path: "scene.glb", modality: .geometry), Self.asset("i", path: "still.png")], kind: .look, names: .init())
         #expect(candidates[0].picture(root: root, range: range) == .picture(.init(root: root, path: "clip.mov", sha256: candidates[0].asset.sha256, range: range)))
         #expect(candidates[1].picture(root: root, range: nil) == .missing)
         #expect(candidates[2].picture(root: root, range: range) == .picture(.init(root: root, path: "still.png", sha256: candidates[2].asset.sha256)))

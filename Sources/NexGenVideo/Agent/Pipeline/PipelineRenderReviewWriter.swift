@@ -150,7 +150,7 @@ enum PipelineRenderReviewWriter {
             captureDiagnostic("capture.projection.before")
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
             captureDiagnostic("capture.projection.after")
-            let board = try PlanningWriterIO.storyboard(dataRoot: root)
+            let sketches = try storyboardEvidence(dataRoot: root)
             captureDiagnostic("capture.storyboard.after")
             let frames = try ProductionPlanFramesV1.requireCurrent(projection: projection, dataRoot: root)
             captureDiagnostic("capture.frames.after")
@@ -160,9 +160,9 @@ enum PipelineRenderReviewWriter {
             let refs = try ProductionPlanFramesV1.artifactReferences(projection: projection, dataRoot: root)
                 + ProductionPlanAuditV1.artifactReferences(projection: projection, dataRoot: root)
                 + [reference(PipelineLayout.sanityReportFile, root: root)]
-            return (projection, board, frames, projectionRef, refs)
+            return (projection, sketches, frames, projectionRef, refs)
         }
-        let (projection, board, frames, projectionRef, initialRefs) = try await withTaskCancellationHandler {
+        let (projection, sketches, frames, projectionRef, initialRefs) = try await withTaskCancellationHandler {
             try await preparation.value
         } onCancel: { preparation.cancel() }
         try validatePreparation()
@@ -173,9 +173,7 @@ enum PipelineRenderReviewWriter {
             try access.revalidate()
             var evidence = [projectionRef]
             if let source = projection.source(for: shot.id) { evidence.append(source) }
-            if let planned = board.timing.shots.first(where: { $0.id == shot.id }) {
-                evidence += planned.moments.compactMap(\.asset).flatMap { [$0.image, $0.proof] }
-            }
+            evidence += sketches[shot.id] ?? []
             let framePaths = (frames.shot(shot.id)?.frames ?? []).map(\.path)
             evidence += try await background { try framePaths.map { try reference($0, root: root) } }
             try validatePreparation()
@@ -254,12 +252,9 @@ enum PipelineRenderReviewWriter {
                 }
                 let inputs = try PipelineProductionPromptCompiler.videoInputs(shotID: shot.id, dataRoot: root,
                     editor: editor, catalog: editor.generationBatchCoordinator.modelCatalog)
-                guard let timing = projection.timing(for: shot.id) else { throw GateBlocked("The production shot has no exact timing.") }
                 try ProjectWorkingCopy.markDirty(key: workingCopyKey)
                 let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: inputs.modelID,
-                    modality: .video, aspectRatio: shot.generationRequirement?.aspectRatio ?? "",
-                    durationSeconds: projection.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks),
-                    editor: editor, shotId: shot.id,
+                    modality: .video, editor: editor, shotId: shot.id,
                     shot: PipelineProductionPromptCompiler.shotProjection(shotID: shot.id, dataRoot: root),
                     modelCatalog: editor.generationBatchCoordinator.modelCatalog, revalidate: validatePreparation)
                 try validatePreparation()
@@ -294,7 +289,7 @@ enum PipelineRenderReviewWriter {
                 compiledPrompt: promptText, modelID: modelID, sourceInput: sourceInput, sourceInputRange: sourceRange, review: reviewed))
         }
         var absent: [String] = []
-        for path in [PipelineLayout.ledgerFile, ResolvedProductionStyleV1.relativePath] {
+        for path in [PipelineLayout.ledgerFile, ResolvedProductionStyleV1.relativePath, PipelineStoryboardSketchAssignments.path] {
             let candidate = root.appendingPathComponent(path)
             if FileManager.default.fileExists(atPath: candidate.path)
                 || (try? FileManager.default.destinationOfSymbolicLink(atPath: candidate.path)) != nil {
@@ -316,6 +311,17 @@ enum PipelineRenderReviewWriter {
         guard editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root,
               editor.projectId == projectKey else { throw GateBlocked("The active project changed while preparing the review.") }
         return snapshot
+    }
+
+    /// The sketches the user sees for each shot with their proofs, later sketch assignments included.
+    nonisolated static func storyboardEvidence(dataRoot: URL) throws -> [String: [CanonicalArtifactReferenceV1]] {
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: dataRoot)
+        guard board.sketchProblems.isEmpty else {
+            throw GateBlocked("A Storyboard sketch is missing or changed. Replace it in the Storyboard, then prepare the review again.")
+        }
+        return Dictionary(uniqueKeysWithValues: board.timing.shots.map { shot in
+            (shot.id, shot.moments.compactMap(\.asset).flatMap { [$0.image, $0.proof] })
+        })
     }
 
     static func recordNativeReview(snapshot: Snapshot, findings: [RenderReviewV1.Finding],

@@ -82,4 +82,21 @@ struct StoryboardSketchAssignmentTests {
         #expect(shown.timing.shots[0].moments[0].asset == nil)
         #expect(shown.sketchProblems["moment-1"] == nil)
     }
+
+    @Test func renderReviewTakesTheSketchThatReplacedAnEarlierOne() async throws {
+        let context = try await Fixture.makePromotion(attachingSketches: false)
+        defer { context.document.close() }
+        let root = context.dataRoot
+        let shots = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false).timing.shots
+        let first = try #require(try await choose("moment-1", shotID: shots[0].id, index: 0, in: context).timing.shots[0].moments[0].asset)
+        #expect(try PipelineRenderReviewWriter.storyboardEvidence(dataRoot: root)[shots[0].id] == [first.image, first.proof])
+
+        let second = try #require(try await choose("moment-1", shotID: shots[0].id, index: 1, in: context).timing.shots[0].moments[0].asset)
+        #expect(second != first)
+        #expect(try PipelineRenderReviewWriter.storyboardEvidence(dataRoot: root)[shots[0].id] == [second.image, second.proof])
+
+        // A sketch whose bytes changed is no basis for a review.
+        try Data("changed".utf8).write(to: root.appendingPathComponent(second.image.path))
+        #expect(throws: GateBlocked.self) { try PipelineRenderReviewWriter.storyboardEvidence(dataRoot: root) }
+    }
 }

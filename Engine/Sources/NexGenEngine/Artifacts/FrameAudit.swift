@@ -6,8 +6,7 @@ import Foundation
 /// fed into the expensive image-to-video step before anyone notices. A vision model inspects the
 /// rendered frame against the shot spec and emits a structured, machine-validated verdict per
 /// audit point; routing then follows deterministically from `verdict`. Port of
-/// `frames/audit_schema.py::FrameAudit`. One YAML per audited frame at
-/// `<data-root>/frames/<shot_id>-<role>.audit.yaml`.
+/// `frames/audit_schema.py::FrameAudit`. One YAML per audited image, see `FrameAuditFile`.
 public let frameAuditSchemaVersion = "frame_audit/v1"
 
 /// Auto-re-render budget before the user takes over. Port of `MAX_AUTO_RERENDER_ATTEMPTS`.
@@ -214,27 +213,37 @@ public struct FrameAudit: Codable, Sendable, Equatable {
     }
 }
 
-/// The audit YAML path for a shot+role under a data root. Port of `audit_schema.py::audit_path`.
-public func frameAuditPath(dataRoot: URL, shotId: String, role: String = "start") -> URL {
-    dataRoot
-        .appendingPathComponent(PipelineLayout.framesDir)
-        .appendingPathComponent("\(shotId)-\(role).audit.yaml")
+/// What is kept about one exact image a shot shows at a boundary. An audit belongs to the image: judging another candidate
+/// leaves it and the user's acceptance untouched.
+public enum FrameAuditFile: String, Sendable, CaseIterable {
+    case audit = "audit.yaml"
+    case acceptance = "acceptance.json"
+
+    /// Relative to the data root.
+    public func path(shotId: String, role: String, sha256: String) -> String {
+        PipelineLayout.framesDir + "/\(shotId)-\(role)-\(sha256).\(rawValue)"
+    }
 }
 
-/// Load a frame audit, or nil when the file is absent. Throws on a corrupt / schema-invalid file
+/// The audit of the image with these bytes, or nil when it has none. Throws on a corrupt / schema-invalid file
 /// (the bridge surfaces that as a warning). Port of `audit_schema.py::load`.
-public func loadFrameAudit(dataRoot: URL, shotId: String, role: String = "start") throws -> FrameAudit? {
-    let url = frameAuditPath(dataRoot: dataRoot, shotId: shotId, role: role)
+public func loadFrameAudit(dataRoot: URL, shotId: String, role: String, sha256: String) throws -> FrameAudit? {
+    let url = dataRoot.appendingPathComponent(FrameAuditFile.audit.path(shotId: shotId, role: role, sha256: sha256))
     guard FileManager.default.fileExists(atPath: url.path) else { return nil }
     let text = try String(contentsOf: url, encoding: .utf8)
     return try YAMLCoding.decode(FrameAudit.self, from: text)
 }
 
-/// Persist a frame audit to `<data-root>/frames/<shot>-<role>.audit.yaml` (atomic, parent-dir
-/// created). Port of `audit_schema.py::save`.
+/// The audit of the image this frame shows now.
+public func loadFrameAudit(dataRoot: URL, shotId: String, frame: FrameEntry) throws -> FrameAudit? {
+    let sha256 = try FileDigest.sha256(of: ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot))
+    return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: frame.role, sha256: sha256)
+}
+
+/// Persist a frame audit under its image (atomic, parent-dir created). Port of `audit_schema.py::save`.
 @discardableResult
 public func saveFrameAudit(_ audit: FrameAudit, dataRoot: URL) throws -> URL {
-    let url = frameAuditPath(dataRoot: dataRoot, shotId: audit.shotId, role: audit.role)
+    let url = dataRoot.appendingPathComponent(FrameAuditFile.audit.path(shotId: audit.shotId, role: audit.role, sha256: audit.renderSha256))
     try FileManager.default.createDirectory(
         at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let yaml = try YAMLCoding.encode(audit)

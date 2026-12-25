@@ -164,7 +164,8 @@ public enum ProductionPlanningLineageV2 {
                     guard receipt.schema == "production-frame-receipt/v1" else { throw ProductionPlanningError.invalid("lineage.frameReceipt") }
                     for input in receipt.inputs { _ = try ProjectLocalFile.requireHash(input.sha256, at: input.path, dataRoot: dataRoot) }
                     paths += [receiptPath, FrameReferenceUsageStoreV1.path(shotID: shot.shotId, role: frame.role)] + receipt.inputs.map(\.path)
-                    paths += optional(["frames/\(shot.shotId)-\(frame.role).audit.yaml", "frames/\(shot.shotId)-\(frame.role).acceptance.json"], dataRoot: dataRoot)
+                    let image = try FileDigest.sha256(of: ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot))
+                    paths += optional(FrameAuditFile.allCases.map { $0.path(shotId: shot.shotId, role: frame.role, sha256: image) }, dataRoot: dataRoot)
                 }
             }
         case "render_review":

@@ -622,6 +622,38 @@ struct StoryboardSketchRequestTests {
         #expect(service.pendingSpendResultPhase == nil)
     }
 
+    @Test func aSketchOfAnEarlierMomentTextIsJudgedAndRepeatedButNotAssigned() async throws {
+        let context = try await shotListProject()
+        defer { context.document.close() }
+        let editor = context.editor, root = context.dataRoot
+        let shot = try #require(PlanningWriterIO.sketchedStoryboard(dataRoot: root).timing.shots.first)
+        var input = GenerationInput(prompt: "The circle rests.", model: "fixture-image", duration: 0, aspectRatio: "16:9")
+        input.promptShotId = "none"
+        input.storyboardCompileReceipt = try PipelineStoryboardSketchGeneration.CompileSelection.store(shotID: shot.id, momentID: "moment-1",
+            intentSHA256: FileDigest.sha256(of: Data("The circle rests".utf8)), dataRoot: root)
+        let url = try #require(editor.workingRoot).appendingPathComponent(Project.mediaDirectoryName).appendingPathComponent("earlier-sketch.png")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Fixture.imageBytes(index: 0).write(to: url)
+        let sha256 = try FileDigest.sha256(of: url)
+        editor.mediaAssets.append(MediaAsset(id: "earlier-sketch", url: url, type: .image, name: "Sketch", generationInput: input))
+
+        var next = input
+        next.prompt = "The circle leaves."
+        next.retake = GenerationRetake(previousAssetID: "earlier-sketch", previousSHA256: sha256, cause: .wording,
+            finding: "The sketch shows the earlier moment.", change: "The new moment text.")
+        func check() throws {
+            try GenerationRetake.requireChecked(target: .moment(shotID: shot.id, momentID: "moment-1"), input: next,
+                history: #require(GenerationRunHistory(editor: editor)))
+        }
+        #expect(throws: GenerationRequestError.self) { try check() }
+        try await ImageVerdictFixture.recordMatches([(media: "earlier-sketch",
+            subject: .init(kind: .sketch, entityID: "moment-1", name: "moment-1"))], in: context)
+        try check()
+        #expect(throws: GateBlocked.self) {
+            try ImageVerdictReview.load(dataRoot: root).requireSketch(sha256: sha256, mediaID: "earlier-sketch", shotID: shot.id, momentID: "moment-1")
+        }
+    }
+
     @Test func aPreparedSketchIsNotSentOnceTheUserChoseThatMomentsImage() async throws {
         let followUps = HostFollowUps()
         let context = try await shotListProject(agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,

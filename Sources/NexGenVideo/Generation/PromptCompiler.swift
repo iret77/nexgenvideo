@@ -256,6 +256,7 @@ enum PromptCompiler {
         }
         var productionShot = shot
         var frameRole: String?
+        var aspectRatio = aspectRatio, durationSeconds = durationSeconds
         if workflowBefore != nil, shotId != "none", case .image = modality,
            let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
@@ -275,6 +276,12 @@ enum PromptCompiler {
         if workflowBefore != nil, shotId != "none", case .video = modality, let editor,
            let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             let plan = try ProductionPlanningLineageV2.projection(dataRoot: root)
+            guard let planned = plan.shots.first(where: { $0.id == shotId }), let timing = plan.timing(for: shotId) else {
+                throw ToolError("The production shot has no exact timing.")
+            }
+            // Every caller compiles a planned video with the format and length of the plan.
+            aspectRatio = planned.generationRequirement?.aspectRatio ?? ""
+            durationSeconds = plan.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks)
             if plan.chains.allSatisfy({ $0.shotID != shotId }) {
                 _ = try await PipelineProductionInputMaterializer.prepare(shotID: shotId, editor: editor, catalog: modelCatalog,
                     revalidate: revalidate)

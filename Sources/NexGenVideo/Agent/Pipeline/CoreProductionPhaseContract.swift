@@ -119,7 +119,7 @@ enum HostProductionPhaseGate {
             let frames = try loadFramesManifest(dataRoot: dataRoot)
             for shot in frames.shots {
                 for frame in shot.frames {
-                    guard let audit = try loadFrameAudit(dataRoot: dataRoot, shotId: shot.shotId, role: frame.role) else {
+                    guard let audit = try loadFrameAudit(dataRoot: dataRoot, shotId: shot.shotId, frame: frame) else {
                         throw GateBlocked("Inspect and audit each actual current production frame before approval.")
                     }
                     try FrameAuditExpectations.requireCurrent(audit, dataRoot: dataRoot)

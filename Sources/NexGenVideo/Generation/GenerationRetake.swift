@@ -243,27 +243,29 @@ extension GenerationRetake {
     }
 
     /// Whether an approval that covers a whole phase or an amount is not enough: the user decides about each of these requests.
-    /// Two repeats of a frame with an open finding may start on their own.
+    /// Two repeats of a frame whose checked result has a blocking finding may start on their own; a sketch is never repeated without the user.
     @MainActor
     static func needUserDecision(_ packages: [GenerationPackageV1], editor: EditorViewModel) async -> Bool {
         guard let history = GenerationRunHistory(editor: editor) else { return false }
         return await Task.detached(priority: .utility) {
-            let requests = packages.compactMap { package -> (target: GenerationRetakeTarget, plan: String?)? in
+            let requests = packages.compactMap { package -> (target: GenerationRetakeTarget, plan: String?, checked: String?)? in
                 let input = package.payload.generationInput
                 guard let type = ClipType(rawValue: package.payload.modality),
                       let target = GenerationRetakeTarget(type: type, input: input, frameRole: package.payload.binding.frameRole,
                         story: nil, dataRoot: history.dataRoot) else { return nil }
-                return (target, input.promptShotFingerprint)
+                return (target, input.promptShotFingerprint, input.retake?.previousSHA256)
             }
             return needUserDecision(requests, history: history)
         }.value
     }
 
-    static func needUserDecision(_ requests: [(target: GenerationRetakeTarget, plan: String?)], history: GenerationRunHistory) -> Bool {
+    static func needUserDecision(_ requests: [(target: GenerationRetakeTarget, plan: String?, checked: String?)], history: GenerationRunHistory) -> Bool {
         var planned: [GenerationRetakeTarget] = []
-        for request in requests {
-            guard case .frame(let shotID, let role) = request.target, !history.newestResults(for: request.target).isEmpty else { continue }
-            guard var audit = try? loadFrameAudit(dataRoot: history.dataRoot, shotId: shotID, role: role) else { return true }
+        for request in requests where !history.newestResults(for: request.target).isEmpty {
+            if case .moment = request.target { return true }
+            guard case .frame(let shotID, let role) = request.target else { continue }
+            guard let checked = request.checked,
+                  var audit = try? loadFrameAudit(dataRoot: history.dataRoot, shotId: shotID, role: role, sha256: checked) else { return true }
             audit.autoRerenderAttempt = history.startedRepeats(of: request.target, plan: request.plan)
                 + planned.filter { $0 == request.target }.count
             guard audit.needsRerender, !isAccepted(shotID: shotID, role: role, dataRoot: history.dataRoot) else { return true }
@@ -289,7 +291,7 @@ extension GenerationRetake {
                 throw refused(unseen)
             }
         case .frame(let shotID, let role):
-            guard try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role)?.renderSha256 == retake.previousSHA256 else {
+            guard try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role, sha256: retake.previousSHA256) != nil else {
                 throw refused(unseen)
             }
         case .take(let shotID):
