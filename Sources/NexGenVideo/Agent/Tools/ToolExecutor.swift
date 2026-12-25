@@ -1128,7 +1128,7 @@ final class ToolExecutor {
         case .attachSong:           return try await attachSongTool(editor, args)
         case .nextRenderShot:       return try await nextRenderShotTool(editor, args)
         case .recordRender:         return try await recordRenderTool(editor, args)
-        case .getRenderManifest:    return try getRenderManifestTool(editor, args)
+        case .getRenderManifest:    return try await getRenderManifestTool(editor, args)
         case .getFramesManifest:    return try getFramesManifestTool(editor, args)
         case .saveFrameAudit:       return try await saveFrameAuditTool(editor, args)
         case .getFrameAudit:        return try getFrameAuditTool(editor, args)
