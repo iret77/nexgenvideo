@@ -77,20 +77,27 @@ struct PromptEconomyTests {
         #expect(!violations("ACTION: Ari turns toward Bea. Single controlled tilt.", nil).isEmpty)
     }
 
-    @Test("a steered camera states one movement: a planned detail that names a second one is refused", arguments: [
-        (.pan, "slowly toward the singer holding a handheld microphone", true),
-        (.pan, "pan right, then the camera rises above the crowd", false),
-        (.pan, "pan left, then pan right", false),
-        (.pan, "slow, then the camera tilts up", false),
-        (.crane, "the camera rises vertically over the roofs", true),
-        (.static, "then the camera drifts", false),
-        (.other, "single pedestal rise", true),
-        (.other, "single pedestal rise, then zoom in", false),
-    ] as [(CameraMovement, String, Bool)])
-    func plannedDetailNamesOneMovement(movement: CameraMovement, detail: String, accepted: Bool) {
-        let violations = ProductionPromptPolicy.videoPromptViolations(
-            "ACTION: Ari waits. \(movement.promptProse(detail: detail)).",
-            expectedMovement: movement, expectedMovementDetail: detail, projectsCamera: true)
-        #expect(violations.isEmpty == accepted)
+    @Test("a steered camera's planned detail is taken as written, whatever it names", arguments: [
+        "Pan right to the statue on a marble pedestal.",
+        "Pan right as the singer tilts up her chin.",
+        "The camera follows the singer in one slow pan right.",
+    ])
+    func plannedDetailIsNotSearched(detail: String) {
+        func violations(_ rest: String) -> [String] {
+            ProductionPromptPolicy.videoPromptViolations(
+                "\(CameraMovement.pan.promptProse(detail: detail)) \(rest)",
+                expectedMovement: .pan, expectedMovementDetail: detail, projectsCamera: true)
+        }
+        #expect(violations("ACTION: Ari waits.").isEmpty)
+        #expect(!violations("ACTION: Ari waits. The camera tilts up.").isEmpty)
+    }
+
+    @Test("a handheld prop is no camera movement, a handheld camera is one")
+    func handheldProp() {
+        func violations(_ prompt: String) -> [String] {
+            ProductionPromptPolicy.videoPromptViolations(prompt, expectedMovement: .pan, expectedMovementDetail: nil, projectsCamera: false)
+        }
+        #expect(violations("ACTION: Ari sings into a handheld microphone.").isEmpty)
+        #expect(!violations("ACTION: Ari sings. Handheld camera.").isEmpty)
     }
 }
