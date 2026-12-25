@@ -177,6 +177,8 @@ enum GenerationController {
         /// Compile-time facts for the Render Slate of a prompt in a 3.6.0 project (intent, crew
         /// choices, prompt-package revision). WP4 sets this from its compile result before review.
         var renderSlateFacts: RenderSlateCompileFactsV1?
+        /// What a single agent image must show; a batch item keeps it beside its batch.
+        var storyRequest: StoryImageRequestV1?
         private var submitted = false
 
         init(request: GenerationRequest, submission: PreparedSubmission, target: ResolvedGenerationTarget,
@@ -383,7 +385,7 @@ enum GenerationController {
     }
 
     static func prepare(
-        _ request: GenerationRequest, editor: EditorViewModel, preflight: Preflight? = nil
+        _ request: GenerationRequest, editor: EditorViewModel, preflight: Preflight? = nil, storyRequest: StoryImageRequestV1? = nil
     ) async -> Result<PreparedGeneration, GenerationRequestError> {
         let requestHome = editor.workingRoot
         let musicTimeline = request.modality == .music ? editor.timeline : nil
@@ -534,7 +536,8 @@ enum GenerationController {
                 var input = image.genInput
                 input.compileRecipe = recipe
                 input.referenceReceipts = referenceSnapshot?.receipts
-                repairPlanID = try await TakeRepairPlan.requireForGeneration(input: input, type: .image, frameRole: binding.frameRole, editor: editor)
+                repairPlanID = try await TakeRepairPlan.requireForGeneration(input: input, type: .image, frameRole: binding.frameRole,
+                    story: storyRequest, editor: editor)
             } else { repairPlanID = nil }
             guard editor.workingRoot == requestHome,
                   try await PromptCompiler.currentBinding(editor: editor, shotId: binding.shotId,
@@ -553,6 +556,7 @@ enum GenerationController {
                 recipe: recipe, repairPlanID: repairPlanID, references: referenceSnapshot, preflight: effectivePreflight, replacementTarget: replacementTarget)
             generation.renderSlateFacts = try GenerationController.renderSlateFacts(request, compiledPrompt: compiled, binding: binding,
                 recipe: recipe, home: requestHome)
+            generation.storyRequest = storyRequest
             return .success(generation)
         } catch let error as GenerationRequestError { return .failure(error) }
         catch { return .failure(.gate(error.localizedDescription)) }
@@ -587,6 +591,7 @@ enum GenerationController {
                 return .failure(.gate("The approved direction changed. Prepare and review the generation again."))
             }
             try await referenceSnapshot?.requireUnchanged()
+            try await StoryImageRequestCheck.requireCurrent(generation, editor: editor)
             if case .video(let video, _) = prepared {
                 try referenceSnapshot?.requireIdentity(video.references)
                 var input = video.genInput
@@ -602,7 +607,7 @@ enum GenerationController {
                 input.compileRecipe = generation.recipe
                 input.referenceReceipts = referenceSnapshot?.receipts
                 _ = try await TakeRepairPlan.requireForGeneration(input: input, type: .image, frameRole: generation.binding.frameRole,
-                    batch: generation.batchItem, editor: editor)
+                    story: generation.storyRequest, packageID: generation.reviewedPackage?.id, batch: generation.batchItem, editor: editor)
             } else if case .audio(let audio, _) = prepared {
                 try referenceSnapshot?.requireIdentity(audio.references)
             } else if case .preparedUpscale(let upscale, _) = prepared {

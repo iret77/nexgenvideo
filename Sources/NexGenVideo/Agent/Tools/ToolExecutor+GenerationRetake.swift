@@ -18,14 +18,17 @@ extension ToolExecutor {
     /// Reads the check from the tool arguments and proves its facts. Whether it is enough is decided in one place,
     /// `TakeRepairPlan.requireForGeneration`.
     func retakeRequest(_ args: [String: Any], type: ClipType, shotID: String?, frameRole: String? = nil, sketchPath: String? = nil,
+                       story: StoryImageRequestV1? = nil,
                        editor: EditorViewModel) async throws -> RetakeRequest {
         let history = GenerationRunHistory(editor: editor)
-        let target = history.flatMap { history in
+        let entry = GenerationBatchPreparation.current
+        let request = story ?? entry?.story, subject = entry?.sheetSubject
+        let target = history.flatMap { history -> GenerationRetakeTarget? in
             var probe = GenerationInput(prompt: "", model: "", duration: 0, aspectRatio: "")
             probe.promptShotId = shotID
             probe.storyboardCompileReceipt = sketchPath
-            return GenerationRetakeTarget(type: type, input: probe, frameRole: frameRole,
-                subject: GenerationBatchPreparation.current?.sheetSubject, dataRoot: history.dataRoot)
+            return GenerationRetakeTarget(type: type, input: probe, frameRole: frameRole, story: request,
+                subject: subject, dataRoot: history.dataRoot)
         }
         var isRepeat = false
         if let history, let target {
@@ -33,7 +36,7 @@ extension ToolExecutor {
         }
         guard let raw = args["retake"] else { return .init(retake: nil, isRepeat: isRepeat) }
         guard let history, target != nil else {
-            throw ToolError("retake belongs to a repeated sketch, frame, reference sheet or shot video. Leave it out for free library media; for a reference include its sheetSubject.")
+            throw ToolError("retake belongs to a repeated sketch, frame, reference sheet or shot video. Leave it out for free library media; for a reference name its obligation.")
         }
         guard let fields = raw as? [String: Any] else { throw ToolError("retake is an object with media, cause, finding and change.") }
         try validateUnknownKeys(fields, allowed: ["media", "cause", "finding", "change", "observationReceipt"], path: "retake")

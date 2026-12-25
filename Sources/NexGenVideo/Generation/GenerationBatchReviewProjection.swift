@@ -110,7 +110,7 @@ struct GenerationBatchReviewProjection: Equatable {
                 id: value.id,
                 manifestIndex: index,
                 purpose: value.purpose,
-                group: Group.classify(value.purpose),
+                group: value.sheetSubject.map { Group.classify($0.kind.rawValue) } ?? Group.classify(value.purpose),
                 routeID: routeID,
                 routeLabel: routeLabels[routeID]!,
                 outputCount: value.package.payload.outputCount,

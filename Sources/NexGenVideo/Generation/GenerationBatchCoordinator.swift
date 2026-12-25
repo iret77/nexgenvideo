@@ -41,8 +41,9 @@ final class GenerationBatchRecovery {
 final class GenerationBatchPreparation {
     @TaskLocal static var current: GenerationBatchPreparation?
     var entries: [(package: GenerationPackageV1, recovery: GenerationBatchRecovery)] = []
-    /// The sheet the entry being prepared stands for.
+    /// What the entry being prepared stands for.
     var sheetSubject: GenerationSheetSubject?
+    var story: StoryImageRequestV1?
 }
 
 @MainActor

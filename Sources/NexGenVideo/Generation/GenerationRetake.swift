@@ -31,10 +31,35 @@ enum GenerationRetakeTarget: Sendable, Equatable {
     case moment(shotID: String, momentID: String)
     case frame(shotID: String, role: String)
     case take(shotID: String)
-    case reference(kind: GenerationSheetSubject.Kind, name: String, view: String)
+    case reference(Reference)
+
+    /// One view of one subject; the approved obligation it fulfils decides, whatever the request calls the subject.
+    struct Reference: Sendable, Equatable {
+        let kind: String
+        let name: String
+        let state: String
+        let view: String
+        let obligation: String?
+
+        init?(story: StoryImageRequestV1?, subject: GenerationSheetSubject?) {
+            if let story, story.isReference {
+                kind = story.kind ?? ""; name = Self.normalized(story.name ?? story.subject ?? ""); view = Self.normalized(story.view ?? "")
+                state = Self.normalized(story.stateID ?? "")
+                obligation = story.obligationID.map { (story.referenceShotID ?? "") + ":" + $0 }
+            } else if let subject {
+                kind = subject.kind.rawValue; name = Self.normalized(subject.name); view = Self.normalized(subject.view)
+                state = ""; obligation = nil
+            } else { return nil }
+        }
+
+        private static func normalized(_ text: String) -> String {
+            text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+    }
 
     /// Nil for free library media, upscales and audio.
-    init?(type: ClipType, input: GenerationInput, frameRole: @autoclosure () -> String?, subject: GenerationSheetSubject?, dataRoot: URL) {
+    init?(type: ClipType, input: GenerationInput, frameRole: @autoclosure () -> String?, story: @autoclosure () -> StoryImageRequestV1?,
+          subject: GenerationSheetSubject?, dataRoot: URL) {
         let shotID = input.promptShotId.flatMap { ["", "none"].contains($0) ? nil : $0 }
         switch type {
         case .image:
@@ -43,8 +68,8 @@ enum GenerationRetakeTarget: Sendable, Equatable {
                 self = .moment(shotID: selection.shotID, momentID: selection.momentID)
             } else if let shotID {
                 self = .frame(shotID: shotID, role: frameRole() ?? "start")
-            } else if let subject {
-                self = .reference(kind: subject.kind, name: Self.normalized(subject.name), view: Self.normalized(subject.view))
+            } else if let reference = Reference(story: story(), subject: subject) {
+                self = .reference(reference)
             } else { return nil }
         case .video:
             guard let shotID else { return nil }
@@ -58,12 +83,15 @@ enum GenerationRetakeTarget: Sendable, Equatable {
         case .moment(let shotID, let momentID): "the sketch of moment \(momentID) in shot \(shotID)"
         case .frame(let shotID, let role): "the \(role) frame of shot \(shotID)"
         case .take(let shotID): "the video of shot \(shotID)"
-        case .reference(let kind, let name, let view): "the \(kind.rawValue) reference \(name), view \(view)"
+        case .reference(let value): "the \(value.kind) reference \(value.name), view \(value.view)"
         }
     }
 
-    private static func normalized(_ text: String) -> String {
-        text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    /// Two shots can ask for the same view of the same subject.
+    func isSame(as other: Self) -> Bool {
+        guard case .reference(let mine) = self, case .reference(let theirs) = other else { return self == other }
+        return mine.view == theirs.view && (mine.obligation != nil && mine.obligation == theirs.obligation
+            || mine.kind == theirs.kind && mine.name == theirs.name && mine.state == theirs.state)
     }
 }
 
@@ -78,6 +106,7 @@ struct GenerationRunHistory: Sendable {
         let input: GenerationInput
         let package: GenerationPackageV1?
         let subject: GenerationSheetSubject?
+        var batchItem: GenerationBatchAuthorization? = nil
         /// The request reached the provider, whatever became of it.
         let started: Bool
         let outputs: [Output]
@@ -85,15 +114,17 @@ struct GenerationRunHistory: Sendable {
         func target(home: URL, dataRoot: URL) -> GenerationRetakeTarget? {
             GenerationRetakeTarget(type: type, input: input, frameRole: (package ?? input.generationPackageID.flatMap {
                 try? GenerationPackageV1.load(id: $0, home: home)
-            })?.payload.binding.frameRole, subject: subject, dataRoot: dataRoot)
+            })?.payload.binding.frameRole, story: (package?.id ?? input.generationPackageID).flatMap {
+                try? StoryEvidenceStore.imageRequest(packageID: $0, batch: batchItem, dataRoot: dataRoot)
+            }, subject: subject, dataRoot: dataRoot)
         }
     }
 
     let home: URL
     let dataRoot: URL
-    private let runs: [Run]
+    private let recorded: [Run]
 
-    init(home: URL, dataRoot: URL, runs: [Run]) { self.home = home; self.dataRoot = dataRoot; self.runs = runs }
+    init(home: URL, dataRoot: URL, runs: [Run]) { self.home = home; self.dataRoot = dataRoot; recorded = runs }
 
     /// Nil without an open pipeline project. The results of `batchID` are variants of the same order, not earlier results.
     @MainActor
@@ -118,6 +149,7 @@ struct GenerationRunHistory: Sendable {
             let outputs = assets.filter { $0.generationStatus == .none }.map { Output(assetID: $0.id, url: $0.url) }
             runs.append(Run(order: ordered?.batchID ?? transaction, createdAt: input.createdAt ?? ordered?.approvedAt ?? .distantPast,
                 type: first.type, input: input, package: ordered?.item.package, subject: ordered?.item.sheetSubject,
+                batchItem: ordered.map { .init(batchID: $0.batchID, itemID: $0.item.id) },
                 started: !outputs.isEmpty || submitted.contains(transaction), outputs: outputs))
         }
         // A run whose files the library no longer holds still happened.
@@ -125,25 +157,26 @@ struct GenerationRunHistory: Sendable {
             guard let type = ClipType(rawValue: ordered.item.package.payload.modality) else { continue }
             runs.append(Run(order: ordered.batchID, createdAt: ordered.approvedAt, type: type,
                 input: ordered.item.package.payload.generationInput, package: ordered.item.package, subject: ordered.item.sheetSubject,
+                batchItem: .init(batchID: ordered.batchID, itemID: ordered.item.id),
                 started: true, outputs: []))
         }
         self.init(home: home, dataRoot: dataRoot, runs: runs)
     }
 
     private func runs(for target: GenerationRetakeTarget) -> [Run] {
-        runs.filter { run in
+        recorded.filter { run in
             switch target {
             case .frame(let shotID, _), .take(let shotID): guard run.input.promptShotId == shotID else { return false }
             case .moment: guard run.input.storyboardCompileReceipt != nil else { return false }
             case .reference: break
             }
-            return run.target(home: home, dataRoot: dataRoot) == target
+            return run.target(home: home, dataRoot: dataRoot)?.isSame(as: target) == true
         }
     }
 
     /// What this result stands for in the production; nil for free library media.
     func target(ofAsset id: String) -> GenerationRetakeTarget? {
-        runs.first { $0.outputs.contains { $0.assetID == id } }?.target(home: home, dataRoot: dataRoot)
+        recorded.first { $0.outputs.contains { $0.assetID == id } }?.target(home: home, dataRoot: dataRoot)
     }
 
     /// Every usable output of the newest order for this target; empty before the first result.
@@ -163,9 +196,9 @@ struct GenerationRunHistory: Sendable {
 
     /// Provider runs started after the first result of this target under the same shot plan.
     func startedRepeats(of target: GenerationRetakeTarget, plan: String?) -> Int {
-        let runs = runs(for: target).filter { $0.input.promptShotFingerprint == plan }
-        guard let first = runs.filter({ !$0.outputs.isEmpty }).min(by: { $0.createdAt < $1.createdAt }) else { return 0 }
-        return runs.filter { $0.started && $0.order != first.order && $0.createdAt > first.createdAt }.count
+        let attempts = runs(for: target).filter { $0.input.promptShotFingerprint == plan }
+        guard let first = attempts.filter({ !$0.outputs.isEmpty }).min(by: { $0.createdAt < $1.createdAt }) else { return 0 }
+        return attempts.filter { $0.started && $0.order != first.order && $0.createdAt > first.createdAt }.count
     }
 }
 
@@ -215,21 +248,27 @@ extension GenerationRetake {
     @MainActor
     static func needUserDecision(_ packages: [GenerationPackageV1], editor: EditorViewModel) async -> Bool {
         guard let history = GenerationRunHistory(editor: editor) else { return false }
-        return await Task.detached(priority: .utility) { needUserDecision(packages, history: history) }.value
+        return await Task.detached(priority: .utility) {
+            let requests = packages.compactMap { package -> (target: GenerationRetakeTarget, plan: String?)? in
+                let input = package.payload.generationInput
+                guard let type = ClipType(rawValue: package.payload.modality),
+                      let target = GenerationRetakeTarget(type: type, input: input, frameRole: package.payload.binding.frameRole,
+                        story: nil, subject: nil, dataRoot: history.dataRoot) else { return nil }
+                return (target, input.promptShotFingerprint)
+            }
+            return needUserDecision(requests, history: history)
+        }.value
     }
 
-    static func needUserDecision(_ packages: [GenerationPackageV1], history: GenerationRunHistory) -> Bool {
+    static func needUserDecision(_ requests: [(target: GenerationRetakeTarget, plan: String?)], history: GenerationRunHistory) -> Bool {
         var planned: [GenerationRetakeTarget] = []
-        for package in packages {
-            guard let type = ClipType(rawValue: package.payload.modality),
-                  let target = GenerationRetakeTarget(type: type, input: package.payload.generationInput,
-                    frameRole: package.payload.binding.frameRole, subject: nil, dataRoot: history.dataRoot),
-                  case .frame(let shotID, let role) = target, !history.newestResults(for: target).isEmpty else { continue }
+        for request in requests {
+            guard case .frame(let shotID, let role) = request.target, !history.newestResults(for: request.target).isEmpty else { continue }
             guard var audit = try? loadFrameAudit(dataRoot: history.dataRoot, shotId: shotID, role: role) else { return true }
-            audit.autoRerenderAttempt = history.startedRepeats(of: target, plan: package.payload.generationInput.promptShotFingerprint)
-                + planned.filter { $0 == target }.count
+            audit.autoRerenderAttempt = history.startedRepeats(of: request.target, plan: request.plan)
+                + planned.filter { $0 == request.target }.count
             guard audit.needsRerender, !isAccepted(shotID: shotID, role: role, dataRoot: history.dataRoot) else { return true }
-            planned.append(target)
+            planned.append(request.target)
         }
         return false
     }

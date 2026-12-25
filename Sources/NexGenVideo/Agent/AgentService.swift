@@ -833,6 +833,16 @@ final class AgentService {
             } catch { dialogSubmissionError = error.localizedDescription }
             return
         }
+        if dialog.purpose == .storyDecision {
+            guard let plan = dialog.storyDecision, let editor, let toolExecutor else { return }
+            do {
+                let context = try toolExecutor.applyStoryDecision(plan, selections: result.selectedOptionIDs, editor: editor)
+                dialogSubmissionError = nil
+                pendingDialog = nil
+                sendDialogResponse(dialog, result: result, agentContext: context)
+            } catch { dialogSubmissionError = error.localizedDescription }
+            return
+        }
         if dialog.purpose == .workflowIntake,
            let role = dialog.fileIntake?.attachAs,
            let conflict = intakeRoleConflict(role, urls: result.fileURLs) {
@@ -916,7 +926,7 @@ final class AgentService {
                     agentContext: imported.failureContext
                 )
             }
-        case .generationIntent, .mediaOrganization, .captionRevision, .modelChoice:
+        case .generationIntent, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision:
             break
         case .workflowIntake:
             completeWorkflowIntake(
@@ -2076,7 +2086,7 @@ final class AgentService {
         dialogSubmissionError = nil
         pendingDialog = nil
         if dialog?.purpose == .captionRevision, origin == .direct { return }
-        if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice].contains(dialog.purpose) {
+        if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision].contains(dialog.purpose) {
             sendDialogTurn(
                 text: dialog.purpose == .mediaOrganization
                     ? "The user dismissed the media organization proposal. Do not propose it again unless the user asks."
@@ -4977,7 +4987,7 @@ final class AgentService {
     private func restoreDecision(for id: UUID) {
         guard pendingDialog == nil,
               let saved = sessions.first(where: { $0.id == id })?.decision,
-              saved.belongs(to: id), [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice].contains(saved.dialog.purpose) else { return }
+              saved.belongs(to: id), [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision].contains(saved.dialog.purpose) else { return }
         let wasRestoring = isRestoringComposer
         isRestoringComposer = true
         defer { isRestoringComposer = wasRestoring }

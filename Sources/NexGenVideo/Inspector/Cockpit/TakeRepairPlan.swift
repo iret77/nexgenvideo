@@ -268,16 +268,21 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
     /// The one check before a request is sent: the user's iteration decision for a routed video, then for every image and
     /// video of a shot or reference the check of the previous result. Returns the decision the request runs under.
     @MainActor
-    static func requireForGeneration(input: GenerationInput, type: ClipType, frameRole: String? = nil,
-                                     batch: GenerationBatchAuthorization? = nil, editor: EditorViewModel) async throws -> String? {
+    static func requireForGeneration(input: GenerationInput, type: ClipType, frameRole: String? = nil, story: StoryImageRequestV1? = nil,
+                                     packageID: String? = nil, batch: GenerationBatchAuthorization? = nil, editor: EditorViewModel) async throws -> String? {
         guard let history = GenerationRunHistory(editor: editor, excluding: batch?.batchID) else { return nil }
         let subject = batch.flatMap { batch in
             editor.generationBatchCoordinator.snapshots.first { $0.batch.id == batch.batchID }?
                 .batch.payload.items.first { $0.id == batch.itemID }?.sheetSubject
         } ?? GenerationBatchPreparation.current?.sheetSubject
+        let prepared = story ?? GenerationBatchPreparation.current?.story
         return try await Task.detached(priority: .utility) {
             let decision = try requireDecision(input: input, root: history.dataRoot)
-            if let target = GenerationRetakeTarget(type: type, input: input, frameRole: frameRole, subject: subject, dataRoot: history.dataRoot) {
+            let request = try prepared ?? packageID.flatMap {
+                try StoryEvidenceStore.imageRequest(packageID: $0, batch: batch, dataRoot: history.dataRoot)
+            }
+            if let target = GenerationRetakeTarget(type: type, input: input, frameRole: frameRole, story: request, subject: subject,
+                                                   dataRoot: history.dataRoot) {
                 try GenerationRetake.requireChecked(target: target, input: input, history: history)
             }
             return decision
