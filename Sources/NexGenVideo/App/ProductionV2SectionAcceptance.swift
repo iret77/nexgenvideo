@@ -255,8 +255,8 @@ enum ProductionV2SectionAcceptance {
             let runtime = MusicvideoHostFlowAcceptance.RecordingRuntime(backend: .claudeCode)
             recordedPhases = { runtime.phases }
             original = try await MusicvideoStartupAcceptance.makeScript(analysis: .native, finalResolution: .res720p,
-                makeExecutor: { generation.executor(editor: $0) }, presentation: .nativeWindow, pinsCurrentKnowledge: true,
-                recordsPromptTechnique: true, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
+                makeExecutor: { generation.executor(editor: $0) }, presentation: .nativeWindow,
+                directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
                 agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
                     runtimeAdapterFactory: { _ in runtime }, runtimeReadinessOverride: { nil }))
             // The native Music Video approvals run through the runtime registered for this editor.
@@ -265,8 +265,7 @@ enum ProductionV2SectionAcceptance {
             let runtime = ProductionV2RecordingRuntime()
             recordedPhases = { runtime.phases }
             original = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: runtime.service(),
-                presentation: .nativeWindow, beforeTreatmentApproval: { try await OwnerFlowData.recordPromptTechnique(in: $0) },
-                pinsCurrentKnowledge: true, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle)
+                presentation: .nativeWindow, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle)
         }
         let editor = original.editor
         generation.configure(editor: editor)

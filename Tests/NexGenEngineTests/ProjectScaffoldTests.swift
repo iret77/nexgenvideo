@@ -47,6 +47,8 @@ struct ProjectScaffoldTests {
         #expect(meta.project == "demo")
         #expect(meta.budgetEur == 50.0)
         #expect(fm.fileExists(atPath: dataRoot.appendingPathComponent(PipelineLayout.gatesFile).path))
+        // Every pipeline is pinned at its start; nothing else has to pin it.
+        #expect(try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot)?.revision == .v3_6_0)
     }
 
     @Test("init_project on an existing project throws alreadyAProject")

@@ -5,7 +5,6 @@ import Foundation
 public enum ProductionKnowledgePhaseRulesV1 {
     public static func rules(revision: ProductionKnowledgeRevisionV1, knowledgePhase: String) -> [String] {
         switch revision {
-        case .v3_1_1: return []
         case .v3_6_0: return v3_6_0[knowledgePhase] ?? []
         }
     }

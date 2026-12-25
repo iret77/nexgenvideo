@@ -2,15 +2,11 @@ import Foundation
 
 /// The ai-film-production source revision that a project's production knowledge comes from.
 ///
-/// A project without a pin runs on `legacy` (3.1.1, the revision every project used before pins
-/// existed). New projects pin `current` when their pipeline is created. Opening a project never
-/// rewrites its pin.
+/// `ProjectScaffold.initProject` pins `current` in every new pipeline. Opening a project never
+/// rewrites its pin, and a pipeline without a pin is refused.
 public enum ProductionKnowledgeRevisionV1: String, Codable, Sendable, CaseIterable {
-    case v3_1_1 = "3.1.1"
     case v3_6_0 = "3.6.0"
 
-    /// The revision of every project that has no pin.
-    public static let legacy: Self = .v3_1_1
     /// The revision new projects pin.
     public static let current: Self = .v3_6_0
 
@@ -18,7 +14,6 @@ public enum ProductionKnowledgeRevisionV1: String, Codable, Sendable, CaseIterab
     /// 3.6.0 was supplied as an archive; its files are identical to tag v3.6.0 at this commit.
     public var sourceCommit: String {
         switch self {
-        case .v3_1_1: return "0333751214c7af17977dd33f0ba88ba9c352421e"
         case .v3_6_0: return "46a02f2038df1944ff58ff435fb406010f76b3e8"
         }
     }
@@ -26,15 +21,8 @@ public enum ProductionKnowledgeRevisionV1: String, Codable, Sendable, CaseIterab
     /// SHA256 of the supplied skill archive, when the revision was supplied as one.
     public var sourceArchiveSHA256: String? {
         switch self {
-        case .v3_1_1: return nil
         case .v3_6_0: return "f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4"
         }
-    }
-
-    /// True when prompts follow the economy doctrine: plan directives enter a prompt only with a
-    /// recorded reason instead of being projected into every prompt.
-    public var appliesEconomyDoctrine: Bool {
-        self != .v3_1_1
     }
 }
 
@@ -96,13 +84,15 @@ public enum ProductionKnowledgePinStoreV1 {
         return pin
     }
 
-    /// The revision the project runs on: its pin, or `legacy` when it has none.
+    /// The revision the project runs on. A project without a pin is refused.
     public static func revision(dataRoot: URL) throws -> ProductionKnowledgeRevisionV1 {
-        try load(dataRoot: dataRoot)?.revision ?? .legacy
+        guard let pin = try load(dataRoot: dataRoot) else {
+            throw ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)
+        }
+        return pin.revision
     }
 
-    /// Pin a newly created project. Call only right after its pipeline was created; an existing
-    /// pin is returned unchanged and never overwritten.
+    /// Pin a newly created project; an existing pin is returned unchanged and never overwritten.
     @discardableResult
     public static func pinNewProject(
         dataRoot: URL,
@@ -139,20 +129,18 @@ final class ProductionKnowledgeRevisionCatalogCache: @unchecked Sendable {
 private let revisionCatalogCache = ProductionKnowledgeRevisionCatalogCache()
 
 extension EngineProductionKnowledgeResourcesV1 {
-    /// Directory of a non-legacy revision's libraries, below the knowledge root.
+    /// Directory of a revision's libraries, below the knowledge root.
     public static func revisionRootURL(_ revision: ProductionKnowledgeRevisionV1) throws -> URL {
         try rootURL()
             .appendingPathComponent("versions", isDirectory: true)
             .appendingPathComponent(revision.rawValue, isDirectory: true)
     }
 
-    /// The catalog of one knowledge revision. `legacy` is the catalog `loadCatalog()` returns.
-    /// Any other revision keeps the profiles and NGV libraries and replaces every
-    /// `film-production-*` library with that revision's libraries.
+    /// The catalog of one knowledge revision: the profiles and NGV libraries of `loadBaseCatalog()` plus
+    /// that revision's `film-production-*` libraries.
     public static func loadCatalog(revision: ProductionKnowledgeRevisionV1) throws -> ProductionKnowledgeCatalogV1 {
-        if revision == .legacy { return try loadCatalog() }
-        return try revisionCatalogCache.load(revision) {
-            let base = try loadCatalog()
+        try revisionCatalogCache.load(revision) {
+            let base = try loadBaseCatalog()
             let overlay = try ProductionKnowledgeLoaderV1(rootURL: revisionRootURL(revision)).load()
             guard overlay.profiles.isEmpty, !overlay.libraries.isEmpty,
                   overlay.libraries.allSatisfy({
@@ -165,12 +153,11 @@ extension EngineProductionKnowledgeResourcesV1 {
                     reason: "a revision may only contain its own \(sourceLibraryPrefix)* libraries"
                 )
             }
-            let kept = base.libraries.filter { !$0.id.rawValue.hasPrefix(sourceLibraryPrefix) }
-            return try ProductionKnowledgeCatalogV1(profiles: base.profiles, libraries: kept + overlay.libraries)
+            return try ProductionKnowledgeCatalogV1(profiles: base.profiles, libraries: base.libraries + overlay.libraries)
         }
     }
 
-    /// The catalog of the project's pinned revision (`legacy` when it has no pin).
+    /// The catalog of the project's pinned revision.
     public static func loadCatalog(dataRoot: URL) throws -> ProductionKnowledgeCatalogV1 {
         try loadCatalog(revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
     }

@@ -6,7 +6,7 @@ import Testing
 struct ResolvedProductionStyleTests {
     @Test("every recipe's original Verify clauses have typed evidence bindings")
     func completeCriterionCoverage() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let library = try #require(catalog.library(id: "film-production-blueprints"))
         for entry in library.entries {
             let prefix = "Blueprint verification: "
@@ -25,7 +25,7 @@ struct ResolvedProductionStyleTests {
 
     @Test("a color signature leaves the director's camera and composition intact")
     func dimensionOverride() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let director = "director-wes-anderson-symmetry-deadpan"
         let base = try ResolvedProductionStyleV1.resolve(.init(directorID: director), catalog: catalog)
         let selected = try ResolvedProductionStyleV1.resolve(.init(
@@ -50,7 +50,7 @@ struct ResolvedProductionStyleTests {
 
     @Test("source criteria retain temporal and sequence scope")
     func temporalScope() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let anderson = try ResolvedProductionStyleV1.resolve(.init(directorID: "director-wes-anderson-symmetry-deadpan"), catalog: catalog)
         let hold = try #require(anderson.criteria.first { $0.source.sourceClause.contains("deadpan hold") })
         #expect(hold.source.scope == .shot)
@@ -66,7 +66,7 @@ struct ResolvedProductionStyleTests {
             directorID: "director-wes-anderson-symmetry-deadpan",
             overrides: [.init(dimension: .camera, value: "A slow continuous dolly approaches the subject.",
                               reason: "The approach replaces the frontal static setup.")]
-        ), catalog: EngineProductionKnowledgeResourcesV1.loadCatalog())
+        ), catalog: EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current))
         let camera = try #require(style.criteria.first { $0.source.dimension == .camera })
         #expect(camera.source.scope == .frame)
         #expect(camera.scope == .sequence)
@@ -75,7 +75,7 @@ struct ResolvedProductionStyleTests {
 
     @Test("selecting a director never silently adds a cinematographer")
     func noImplicitSignature() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let style = try ResolvedProductionStyleV1.resolve(
             .init(directorID: "director-david-fincher-surgical-control"), catalog: catalog
         )
@@ -85,7 +85,7 @@ struct ResolvedProductionStyleTests {
 
     @Test("unlabelled signature dimensions require an explicit source-bound interpretation")
     func noInventedDimension() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         #expect(throws: ProductionKnowledgeErrorV1.self) {
             _ = try ResolvedProductionStyleV1.resolve(.init(
                 directorID: "director-wes-anderson-symmetry-deadpan",
@@ -98,7 +98,7 @@ struct ResolvedProductionStyleTests {
         let style = try ResolvedProductionStyleV1.resolve(.init(directorID: "director-wes-anderson-symmetry-deadpan",
             overrides: [.init(dimension: .color, value: "Cobalt and amber", reason: "Approved palette",
                 verification: .init(scope: .frame, evidenceKind: .image, criterion: "Cobalt shadows and amber highlights are visible."))]),
-            catalog: EngineProductionKnowledgeResourcesV1.loadCatalog())
+            catalog: EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current))
         let color = try #require(style.criteria.first { $0.source.dimension == .color })
         #expect(color.scope == .frame)
         #expect(color.evidenceKind == .image)

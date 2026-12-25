@@ -76,12 +76,10 @@ projects, inherit approvals, or invent missing plans; changing workflow requires
 Recovery-copy transaction. The shared profile constraints below still apply to the approved plan.
 
 `compile_prompt(shotId:)` ignores caller-supplied action, setting, lighting, and style for a planned
-video and projects the approved action as a deterministic single-action directive, plus camera movement, blocking anchors,
-continuity locks, the match-action cue, and any declared rescue cut, into video prompts. Still-image
-prompts retain only the caller's concrete t=0 subject plus structured camera, blocking anchors, and
-continuity locks; a shared engine policy rejects camera-motion language during compilation and again at
-Frames approval. The same policy rejects
-video camera movement outside the current plan during compilation and Render approval.
+video and projects the approved plan. Still-image prompts retain only the caller's concrete t=0
+subject plus structured camera, blocking anchors, and continuity locks; a shared engine policy
+rejects camera-motion language during compilation and again at Frames approval. The same policy
+rejects video camera movement outside the current plan during compilation and Render approval.
 `next_render_shot` returns the same plan, including the rescue cut, so rendering cannot silently
 substitute an improvised execution strategy.
 The compile token is bound to the open project, shot id, and exact current shot-plan fingerprint;
@@ -89,9 +87,7 @@ generation preserves all three binding values in media provenance, `record_rende
 shot, or plan reassignment, and the Frames/Render gates independently require the current plan's
 deterministic directives in the stored provider prompt.
 
-The two paragraphs above hold for projects pinned to production knowledge 3.1.1, which includes
-every project without a knowledge pin. Projects pinned to 3.6.0 follow the skill's economy doctrine
-for video prompts:
+Video prompts follow the skill's economy doctrine:
 
 - The plan stays complete and approved: primary action, camera movement, blocking anchors,
   continuity locks, match-action cue and rescue cut are still planned, validated and approved.

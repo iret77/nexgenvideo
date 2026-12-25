@@ -7,7 +7,7 @@ import Testing
 @Suite("Production knowledge 3.6.0 dated evidence")
 struct ProductionKnowledgeEvidenceTests {
     private func archive() throws -> ProductionKnowledgeArchiveV1 {
-        try #require(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0))
+        try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
     }
 
     @Test("every dated-evidence record belongs to a domain and none is executable")
