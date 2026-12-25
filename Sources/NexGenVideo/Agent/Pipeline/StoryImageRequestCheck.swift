@@ -281,7 +281,7 @@ struct StoryImageRequestCheck: Sendable {
         guard let package = generation.reviewedPackage, ["image", "video"].contains(package.payload.modality), let home = generation.home,
               let root = DataRootResolver.dataRoot(of: home),
               let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else { return }
-        try await GeneratedImageGate.requireOrder(generation, package: package, workflow: workflow, dataRoot: root)
+        try await GeneratedImageGate.requireOrder(generation, package: package, workflow: workflow, dataRoot: root, editor: editor)
         guard package.payload.modality == "image" else { return }
         let single = generation.storyRequest, item = generation.batchItem
         try await Task.detached(priority: .userInitiated) {

@@ -227,6 +227,26 @@ struct GenerationRunHistory: Sendable {
     }
 }
 
+/// The one case in which a rejected image is sent: a repeat for the same reference edits it to correct what its check found.
+enum GenerationEdit: Sendable {
+    /// compile_prompt knows only the obligation; the request it is compiled for passes the full check.
+    case compiled(obligation: String?, history: GenerationRunHistory)
+    case requested(GenerationRetake, target: GenerationRetakeTarget, history: GenerationRunHistory)
+
+    /// Whether this generated image is the newest result of what the request makes again, and so its source.
+    func corrects(mediaID: String, sha256: String) -> Bool {
+        switch self {
+        case .compiled(let obligation, let history):
+            guard let made = history.target(ofAsset: mediaID), case .reference(let reference) = made,
+                  reference.obligation == obligation else { return false }
+            return history.newestResults(for: made).contains { $0.output.assetID == mediaID }
+        case .requested(let retake, let target, let history):
+            guard case .reference = target, retake.previousSHA256 == sha256 else { return false }
+            return history.newestResults(for: target).contains { $0.output.assetID == retake.previousAssetID }
+        }
+    }
+}
+
 /// The check before a repeated run. `TakeRepairPlan.requireForGeneration` is its only caller before a request is sent.
 extension GenerationRetake {
     static func requireChecked(target: GenerationRetakeTarget, input: GenerationInput, history: GenerationRunHistory) throws {

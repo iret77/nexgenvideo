@@ -6,6 +6,8 @@ extension ToolExecutor {
     struct RetakeRequest {
         let retake: GenerationRetake?
         let isRepeat: Bool
+        /// The previous result this request may send to correct it.
+        var edit: GenerationEdit?
 
         /// `routeChosenByUser` is true when the approval runs another model or route than the agent asked for.
         func recorded(routeChosenByUser: Bool) -> GenerationRetake? {
@@ -33,7 +35,7 @@ extension ToolExecutor {
             isRepeat = await Task.detached(priority: .utility) { !history.newestResults(for: target).isEmpty }.value
         }
         guard let raw = args["retake"] else { return .init(retake: nil, isRepeat: isRepeat) }
-        guard let history, target != nil else {
+        guard let history, let target else {
             throw ToolError("retake belongs to a repeated sketch, frame, reference sheet or shot video. Leave it out for free library media; for a reference name its obligation.")
         }
         guard let fields = raw as? [String: Any] else { throw ToolError("retake is an object with media, cause, finding and change.") }
@@ -58,9 +60,10 @@ extension ToolExecutor {
         }
         let receiptID = try fields["observationReceipt"] == nil ? nil : fields.requireString("observationReceipt")
         if let receiptID { _ = try imageObservations.require(receiptID, project: history.home, sourceSHA256: sha256) }
-        return .init(retake: GenerationRetake(previousAssetID: previous.id, previousSHA256: sha256, cause: cause,
+        let retake = GenerationRetake(previousAssetID: previous.id, previousSHA256: sha256, cause: cause,
             finding: try line("finding", limit: GenerationRetake.maximumFindingLength),
             change: try cause == .chance ? nil : line("change", limit: GenerationRetake.maximumChangeLength),
-            observationReceiptID: receiptID), isRepeat: isRepeat)
+            observationReceiptID: receiptID)
+        return .init(retake: retake, isRepeat: isRepeat, edit: .requested(retake, target: target, history: history))
     }
 }
