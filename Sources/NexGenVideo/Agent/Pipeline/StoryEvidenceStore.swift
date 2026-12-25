@@ -59,6 +59,11 @@ struct StoryEvidenceV1: Codable, Sendable, Equatable {
     let decisions: [Decision]
 }
 
+/// The question or answer belongs to an earlier Shot Planning draft; nothing was saved.
+struct StoryPlanChanged: LocalizedError {
+    var errorDescription: String? { String(localized: "Shot Planning changed in the meantime. Submit the answer again.") }
+}
+
 /// What one image request must show, stored beside the generation batch so the batch keeps its bytes and ID.
 struct StoryImageRequestV1: Codable, Sendable, Equatable {
     static let schemaVersion = "story-image-request/v1"
@@ -102,6 +107,7 @@ enum StoryEvidenceStore {
         let all = earlier.filter { old in !decisions.contains { $0.isSameQuestion(as: old) } } + decisions
         let value = StoryEvidenceV1(schema: StoryEvidenceV1.schemaVersion, projectID: context.projectID,
             draft: context.draftReference, draftRevision: context.draft.header.revision, rows: context.rows(decisions: all), decisions: all)
+        guard try context.isCurrent(dataRoot: access.dataRoot) else { throw StoryPlanChanged() }
         try access.publishSupporting([(StoryEvidenceV1.path, try PlanningWriterIO.json(value))]) {
             guard try load(projectID: context.projectID, dataRoot: access.dataRoot) == value else {
                 throw GateBlocked("The story evidence could not be saved.")
@@ -180,6 +186,18 @@ struct StoryContext: Sendable {
             passages: passages(script: script, board: board), appearances: appearances,
             planned: (PipelineContinuityStore.shotRows(draft, dataRoot: dataRoot) ?? []).flatMap { $0.shows + $0.ends },
             confirmed: ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot).entries.values.sorted { $0.id < $1.id })
+    }
+
+    /// The draft on disk is still the one this context was read from.
+    func isCurrent(dataRoot: URL) throws -> Bool {
+        try FileDigest.sha256(of: ProjectLocalFile.resolve(ShotPlanningDraftV1.currentPath, dataRoot: dataRoot)) == draftReference.sha256
+    }
+
+    func obligation(shotID: String, id: String) throws -> ShotPlanningDraftV1.Obligation {
+        guard let value = draft.shots.first(where: { $0.shotID == shotID })?.obligations.first(where: { $0.id == id }) else {
+            throw ToolError("referenceShotID and obligationID name no obligation of the current Shot Planning.")
+        }
+        return value
     }
 
     static func passages(script: ScriptV1, board: StoryboardBundleSnapshot) -> [Passage] {
