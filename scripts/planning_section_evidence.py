@@ -5,7 +5,6 @@ from workspace_native_evidence import valid_image
 from workspace_ui_sections import SECTIONS as REGISTERED, label
 
 SECTIONS = REGISTERED['planning']
-LOCATIONS = (('main_street', 9), ('sheriff_office', 9), ('desert_cliff', 8))
 APPROVED_BEFORE_SHOT_PLANNING = ['project_init', 'brief', 'production_design', 'treatment', 'script', 'storyboard']
 
 
@@ -20,30 +19,6 @@ def sha256_string(value):
 def rect(value):
     values = [value.get(key) for key in ('x', 'y', 'width', 'height')] if isinstance(value, dict) else []
     return values if len(values) == 4 and all(type(v) in (int, float) for v in values) and values[2] > 0 and values[3] > 0 else None
-
-
-def legacy_location(row, output, scale):
-    images = [f'scale-{label(scale)}-legacy-locations-{location}.png' for location, _ in LOCATIONS]
-    mappings = row.get('renderedMappings')
-    if not isinstance(mappings, list) or len(mappings) != len(LOCATIONS):
-        return False, []
-    for mapping, (location, count) in zip(mappings, LOCATIONS):
-        expected = [f'{location}_angle_{number}' for number in range(1, count + 1)]
-        text = ''.join(c for c in mapping.get('recognizedText', '').lower() if not c.isspace() and c != '_')
-        frame = mapping.get('frame', {})
-        if (mapping.get('location') != location or mapping.get('settings') != expected
-                or 'storyboardsettings' not in text or not all(item.replace('_', '') in text for item in expected)
-                or not all(type(frame.get(key)) in (int, float) and frame[key] > 0 for key in ('width', 'height'))):
-            return False, []
-    viewport = row.get('viewport', {})
-    valid = (viewport.get('width') == 960 and viewport.get('height') == 640
-             and row.get('writer') == 'write_bible' and row.get('nativeApproval') == 'pipeline.overview.approve.bible'
-             and row.get('bothSideColumnsOpen') is True and row.get('storyboardApprovalUnchanged') is True
-             and sha256_string(row.get('storyboardSHA256Before'))
-             and row.get('storyboardSHA256After') == row['storyboardSHA256Before'] and row.get('nextPhase') == 'shotlist'
-             and row.get('legacyPackGateExercised') is False and row.get('screenshots') == images
-             and images_present(output, images))
-    return valid, images
 
 
 def documents(row, output, scale):
@@ -107,13 +82,8 @@ def validate(section, rows, output, scale):
     if (len(completions) != 1 or completions[0].get('case') != 'planning' or completions[0].get('scale') != scale
             or any(row.get('event') == 'failed' for row in rows)):
         return False, []
-    legacy = [row for row in rows if row.get('event') == 'legacy-location-mapping']
     sections = [row for row in rows if row.get('event') == 'planning-section']
-    if section == 'legacylocation':
-        if len(legacy) != 1 or sections or legacy[0].get('scale') != scale:
-            return False, []
-        return legacy_location(legacy[0], output, scale)
-    if len(sections) != 1 or legacy:
+    if len(sections) != 1:
         return False, []
     row = sections[0]
     if row.get('section') != section or row.get('scale') != scale or row.get('workflow') != 'core.production.v2':

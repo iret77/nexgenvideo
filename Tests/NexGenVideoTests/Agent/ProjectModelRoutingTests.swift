@@ -219,13 +219,21 @@ struct ProjectModelRoutingTests {
         let tools = try harness()
         func pick(_ requested: String? = nil, task: GenerationTask? = .videoFromText,
                   available: [String] = ProjectModelRoutingTests.modelIDs) -> String? {
-            tools.executor.generationModelID(
+            tools.executor.generationModel(
                 requested: requested, task: task, editor: tools.editor, origin: .direct, available: available,
-                fallback: "catalog-first")
+                fallback: "catalog-first")?.id
+        }
+        func replaced(_ requested: String?) -> String? {
+            tools.executor.generationModel(
+                requested: requested, task: .videoFromText, editor: tools.editor, origin: .direct,
+                available: Self.modelIDs, fallback: nil)?.replacedChoice?.modelId
         }
         #expect(pick() == Self.automatic[0], "setup default without a project preference")
+        #expect(replaced(Self.automatic[1]) == nil, "a setup default is not the user's choice")
 
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/veo3"])
+        #expect(replaced(Self.automatic[1]) == "fal-ai/veo3", "the agent's model replaces the user's choice")
+        #expect(replaced(nil) == nil && replaced("fal-ai/veo3") == nil)
         #expect(pick() == "fal-ai/veo3", "the project preference comes first")
         #expect(tools.executor.routedModelID(for: .videoFromText, editor: tools.editor) == "fal-ai/veo3")
         #expect(pick(Self.automatic[1]) == Self.automatic[1], "an explicit model wins")
@@ -262,9 +270,9 @@ struct ProjectModelRoutingTests {
                  handOff: Bool = false) async throws -> String? {
             var picked: String?
             _ = try await tools.executor.finishingOneTimeModelChoices(tools.editor) {
-                picked = tools.executor.generationModelID(
+                picked = tools.executor.generationModel(
                     requested: nil, task: .videoFromText, editor: tools.editor, origin: origin,
-                    available: Self.modelIDs, fallback: nil)
+                    available: Self.modelIDs, fallback: nil)?.id
                 if handOff { OneTimeModelJob.current?.isHandedOff = true }
                 return result
             }
@@ -300,9 +308,9 @@ struct ProjectModelRoutingTests {
         /// A generate call that takes the one-time model and opens the spend card for it.
         func openCard() async throws {
             let result = try await tools.executor.finishingOneTimeModelChoices(tools.editor) {
-                #expect(tools.executor.generationModelID(
+                #expect(tools.executor.generationModel(
                     requested: nil, task: .videoFromText, editor: tools.editor, origin: origin,
-                    available: Self.modelIDs, fallback: nil) == kling)
+                    available: Self.modelIDs, fallback: nil)?.id == kling)
                 return try await tools.executor.withSpendApproval(
                     tools.editor, currentModelId: kling, currentModelName: "Kling", actionLabel: "Generate video",
                     selectionScope: .video, pipelineTool: .generateVideo, origin: origin,
@@ -442,6 +450,19 @@ struct ProjectModelRoutingTests {
         }
         #expect(start(startFrame: false) == "kling/v3-pro")
         #expect(start(startFrame: true) == "seedance/2.5", "a start frame switches to the start-frame preference")
+    }
+
+    @Test("a video input the chosen operation would not send is refused")
+    func videoInputsAreSent() throws {
+        let frames = ["startFrameMediaRef": "a", "endFrameMediaRef": "b"], source = ["sourceVideoMediaRef": "clip"]
+        try ToolExecutor.requireVideoInputsAreSent(frames, editsSource: false, modelName: "Fixture")
+        try ToolExecutor.requireVideoInputsAreSent(source, editsSource: true, modelName: "Fixture")
+        for (args, editsSource) in [(["endFrameMediaRef": "b"], false), (source, false),
+                                    (source.merging(["endFrameMediaRef": "b"]) { $1 }, true)] {
+            #expect(throws: ToolError.self) {
+                try ToolExecutor.requireVideoInputsAreSent(args, editsSource: editsSource, modelName: "Fixture")
+            }
+        }
     }
 
     @Test("a request's inputs name the use case whose model it defaults to")

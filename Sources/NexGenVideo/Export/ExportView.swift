@@ -15,7 +15,6 @@ struct ExportView: View {
     @State private var fcpxmlVersion: FCPXMLVersion = .default
     @State private var fcpxmlTarget: FCPXMLTarget = .default
     @State private var deliveryTarget = DeliveryTargetKindV1.master
-    @State private var requireSequenceReview = false
     @State private var preparation = ExportPreparation(cancelJob: { ExportQueue.shared.cancel(jobID: $0) })
     private var preparingDelivery: Bool { preparation.isPreparing }
     @State private var destinationPanel: NSSavePanel?
@@ -201,19 +200,15 @@ struct ExportView: View {
                         settingDivider
                     }
 
-                    settingNote {
-                        if editor.usesProductionPlanningV2 {
+                    if editor.usesProductionPlanningV2 {
+                        settingNote {
                             Text("A current film review is required before export.")
                                 .foregroundStyle(AppTheme.Text.secondaryColor)
                                 .reviewAcceptanceProbe("export.require-sequence", state: true)
-                        } else {
-                            Toggle("Require current sequence review", isOn: $requireSequenceReview)
-                                .accessibilityIdentifier("export.require-sequence")
-                                .reviewAcceptanceProbe("export.require-sequence", state: requireSequenceReview)
                         }
-                    }
 
-                    settingDivider
+                        settingDivider
+                    }
 
                     settingNote {
                         Text("Exports the current timeline and checks the saved video's format, duration, and media files.")
@@ -804,7 +799,6 @@ struct ExportView: View {
         let codec = self.codec
         let resolution = self.resolution
         let deliveryTarget = self.deliveryTarget
-        let requireSequenceReview = editor.usesProductionPlanningV2 || self.requireSequenceReview
         let fcpxmlVersion = self.fcpxmlVersion
         let fcpxmlTarget = self.fcpxmlTarget
         let artworkSelection = mode == .video ? self.artworkSelection : nil
@@ -866,10 +860,7 @@ struct ExportView: View {
                     ngvResult = "Queued · \(job.id.prefix(8))"
                     return
                 }
-                _ = try await PipelineDeliveryStore.adoptCurrentTimeline(
-                    editor: editor,
-                    requireSequenceReview: requireSequenceReview
-                )
+                _ = try await PipelineDeliveryStore.adoptCurrentTimeline(editor: editor)
                 try Task.checkCancellation()
                 let target = deliveryTarget == .master ? "master" : "derivative"
                 let artworkRefs: [String]
@@ -882,7 +873,6 @@ struct ExportView: View {
                     timeline: editor.timeline,
                     format: format,
                     resolution: resolution,
-                    requireSequenceReview: requireSequenceReview,
                     extensionRefs: artworkRefs
                 )
                 let job = try await queue.enqueueDelivery(

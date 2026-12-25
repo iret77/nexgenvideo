@@ -265,6 +265,10 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
             try PipelineStoryboardSketchGeneration.requireCurrentRequest(path: receipt, plan: payload.generationInput.frameReferencePlan,
                 editor: editor)
         }
+        if let source = payload.generationInput.frameUpscaleSource {
+            guard let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { throw GenerationRequestError.gate("The project of this frame is not open.") }
+            try PipelineProductionFrameUpscale.requireCurrent(source, references: payload.references, dataRoot: root)
+        }
         try payload.destination.requireCurrent(editor: editor)
         try Task.checkCancellation()
     }

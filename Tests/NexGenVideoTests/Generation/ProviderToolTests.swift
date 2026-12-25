@@ -7,87 +7,41 @@ import MCP
 @Suite("run_provider_tool — capability tool-calls, both gates held (M4)")
 struct ProviderToolTests {
 
-    @Test func generationVerbsAreRefused() {
-        // Must go through the gated generate_* / upscale paths, not the generic tool passthrough.
-        for name in ["generate_video", "text_to_speech", "img2img", "t2v", "video_upscale",
-                     "outpaint_image", "inpaint", "dream_shaper", "elevenlabs_tts"] {
-            #expect(ToolExecutor.looksLikeGeneration(name), "\(name) should be refused")
+    private func tool(_ name: String, _ schema: String) throws -> MCPProviderClient.DiscoveredTool {
+        .init(name: name, description: "", inputSchema: try JSONDecoder().decode(Value.self, from: Data(schema.utf8)))
+    }
+
+    private let removeBackground = #"{"type":"object","properties":{"params":{"type":"object","properties":{"media_id":{"type":"string"},"media_type":{"type":"string","enum":["image","video"]},"run_id":{"type":"string"}},"required":["media_id","media_type"],"additionalProperties":false}},"required":["params"]}"#
+
+    @Test func onlyACheckedOperationWithItsCheckedSchemaRuns() throws {
+        #expect(ProviderOperation.runnable([try tool("remove_background", removeBackground)], provider: .higgsfield).map(\.name) == ["remove_background"])
+        // Same name, but the provider now takes a prompt, requires another field or changed a type.
+        for changed in [
+            removeBackground.replacingOccurrences(of: #""run_id":{"#, with: #""text":{"type":"string"},"run_id":{"#),
+            removeBackground.replacingOccurrences(of: #"["media_id","media_type"]"#, with: #"["media_id","media_type","run_id"]"#),
+            removeBackground.replacingOccurrences(of: #""media_id":{"type":"string"}"#, with: #""media_id":{"type":"array"}"#),
+            removeBackground.replacingOccurrences(of: #"["image","video"]"#, with: #"["image","video","scene"]"#),
+        ] {
+            #expect(changed != removeBackground)
+            #expect(ProviderOperation.runnable([try tool("remove_background", changed)], provider: .higgsfield).isEmpty)
         }
+        #expect(ProviderOperation.runnable([try tool("remove_background", removeBackground)], provider: .openart).isEmpty)
+        #expect(ProviderOperation.runnable([try tool("make_scene", #"{"type":"object","properties":{}}"#)], provider: .higgsfield).isEmpty)
     }
 
-    @Test func refusalsNameOnlyPathsThatPerformTheOperation() {
-        let inpaint = ToolExecutor.generationRefusal(for: "inpaint")
-        #expect(inpaint.contains("generate_image"))
-        #expect(inpaint.contains("supportsMask=true"))
-        #expect(inpaint.contains("maskMediaRef"))
-        #expect(inpaint.contains("Video inpainting has no gated NexGenVideo path"))
-        #expect(!inpaint.contains("generate_video"))
-        #expect(!inpaint.contains("upscale_media"))
-
-        let outpaint = ToolExecutor.generationRefusal(for: "outpaint_image")
-        #expect(outpaint.contains("Outpainting has no gated NexGenVideo path"))
-        #expect(!outpaint.contains("generate_"))
-        #expect(!outpaint.contains("upscale_media"))
-
-        let upscale = ToolExecutor.generationRefusal(for: "video_upscale")
-        #expect(upscale.contains("upscale_media"))
-        #expect(!upscale.contains("generate_"))
-
-        let generation = ToolExecutor.generationRefusal(for: "text_to_speech")
-        #expect(generation.contains("generate_audio"))
-        #expect(!generation.contains("upscale_media"))
+    @Test func publishedUploadSchemasStayRunnable() throws {
+        #expect(ProviderOperation.runnable(HiggsfieldMCPSurface.mediaUploadTools, provider: .higgsfield).map(\.name)
+            == ["media_upload", "media_confirm"])
     }
 
-    @Test func workflowToolsPass() {
-        for name in ["reframe", "remove_background", "roto", "reference_upload",
-                     "lookup_character", "get_project", "extend_clip"] {
-            #expect(ToolExecutor.looksLikeGeneration(name) == false, "\(name) should pass")
+    @Test func argumentsOutsideTheCheckedShapeAreRefused() throws {
+        let operation = try #require(ProviderOperation.all.first { $0.name == "remove_background" })
+        let sent = try operation.arguments(["params": #"{"media_id":"m1","media_type":"image"}"#])
+        #expect(sent == ["params": .object(["media_id": .string("m1"), "media_type": .string("image")])])
+        #expect(try operation.arguments(["params": ["media_id": "m1", "media_type": "image"]]) == sent)
+        for refused in [[:], ["params": ["media_id": "m1"]], ["params": ["media_id": "m1", "media_type": "scene"]],
+                                       ["params": ["media_id": "m1", "media_type": "image", "instructions": "a neon city"]]] as [[String: Any]] {
+            #expect(throws: ToolError.self) { try operation.arguments(refused) }
         }
-    }
-
-    @Test func argumentsPreserveMCPTypes() {
-        let out = ToolExecutor.mcpArguments([
-            "image_url": "https://x/y.png",
-            "count": 3,
-            "ratio": 1.5,
-            "hd": true,
-            "params": ["model": "x", "count": 1],
-        ])
-        #expect(out["image_url"] == .string("https://x/y.png"))
-        #expect(out["count"] == .int(3))
-        #expect(out["ratio"] == .double(1.5))
-        #expect(out["hd"] == .bool(true))
-        guard case .object(let params)? = out["params"] else {
-            Issue.record("Expected nested params object")
-            return
-        }
-        #expect(params["model"] == .string("x"))
-        #expect(params["count"] == .int(1))
-    }
-
-    @Test func nonObjectArgumentsAreEmpty() {
-        #expect(ToolExecutor.mcpArguments(nil).isEmpty)
-        #expect(ToolExecutor.mcpArguments("nope").isEmpty)
-    }
-
-    // Prompt-engine gate: a tool whose schema exposes a creative prompt is generation (refused here);
-    // a prompt-free workflow tool passes. Shapes mirror the real Higgsfield MCP (nested under params).
-    @Test func advertisesPromptDetectsNestedPromptField() throws {
-        let generation = #"{"type":"object","properties":{"params":{"type":"object","properties":{"model":{"type":"string"},"prompt":{"type":"string"}}}}}"#
-        let workflow = #"{"type":"object","properties":{"params":{"type":"object","properties":{"aspect_ratio":{"type":"string"},"media_id":{"type":"string"}}}}}"#
-        let gen = try JSONDecoder().decode(Value.self, from: Data(generation.utf8))
-        let wf = try JSONDecoder().decode(Value.self, from: Data(workflow.utf8))
-        #expect(ToolExecutor.advertisesPrompt(gen))
-        #expect(ToolExecutor.advertisesPrompt(wf) == false)
-    }
-
-    @Test func argumentsCarryingAPromptAreRefused() {
-        #expect(ToolExecutor.argumentsCarryPrompt(["prompt": "a neon city"]))
-        #expect(ToolExecutor.argumentsCarryPrompt(["lyrics": "la la la"]))
-        #expect(ToolExecutor.argumentsCarryPrompt(["aspect_ratio": "16:9", "media_id": "abc"]) == false)
-        // Nested and stringified-JSON prompts must not slip past.
-        #expect(ToolExecutor.argumentsCarryPrompt(["params": ["prompt": "x"]]))
-        #expect(ToolExecutor.argumentsCarryPrompt(["params": #"{"prompt":"x"}"#]))
-        #expect(ToolExecutor.argumentsCarryPrompt(nil) == false)
     }
 }

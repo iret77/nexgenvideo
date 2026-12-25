@@ -38,7 +38,7 @@ class InternalTestSelectionTests(unittest.TestCase):
     document = 'Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift'
     peer_tests = 'Tests/NexGenVideoTests/UI/SidebarTests.swift'
     # Planning runs as its sections; each carries the reason of its case and scale.
-    planning = sorted(f'planning.{section}-{scale}' for section in ('legacylocation', 'documents', 'script', 'storyboard', 'board')
+    planning = sorted(f'planning.{section}-{scale}' for section in ('documents', 'script', 'storyboard', 'board')
                       for scale in ('100', '125', '150'))
 
     def app(self, **fields):

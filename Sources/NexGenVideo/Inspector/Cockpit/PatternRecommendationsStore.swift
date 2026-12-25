@@ -202,7 +202,7 @@ enum PatternRecommendationsStore {
                 brief.directorPattern = id; brief.generated = ISO8601DateFormatter().string(from: Date())
                 brief.generator = "brief-native@pattern-selection/" + decisionID
                 var range: PlaybackRangeV1?
-                if verified.workflow.isProductionV2, verified.workflow.packID == "musicvideo" {
+                if verified.workflow.packID == "musicvideo" {
                     range = try PlanningWriterIO.read(PlaybackRangeV1.self, at: PlaybackRangeV1.currentPath, dataRoot: staging)
                     try PipelinePlaybackRangeWriter.requireCanonicalCurrent(range!, dataRoot: staging, workflowID: verified.workflow.contractID)
                 }
@@ -333,30 +333,20 @@ enum PatternRecommendationsStore {
             ("brief/pattern-selections/\(decision.id).recommendations.json", resultBytes),
             ("brief/pattern-selections/\(decision.id).brief.yaml", briefBytes)]
         if let patternBytes { files.append(("brief/pattern-selections/\(decision.id).pattern.json", patternBytes)) }
-        if workflow.isProductionV2 {
-            let access = try PipelinePlanningWriteAccess(dataRoot: dataRoot, declaration: declaration, phase: "brief")
-            let source = try PipelineStorySourceWriter.bindCurrentSelection(access: access)
-            files.append((StorySourceV1.currentPath, try PlanningWriterIO.json(source)))
-            if let range = priorRange {
-                let currentBrief = try PlanningWriterIO.reference(PipelineLayout.briefFile, id: "brief", role: "core.brief", dataRoot: dataRoot)
-                let inputs = range.header.inputs.map { $0.path == PipelineLayout.briefFile ? currentBrief : $0 }
-                let rebound = PlaybackRangeV1(header: .init(projectID: brief.project, revision: range.header.revision,
-                    origin: .userRevision, inputs: inputs), kind: range.kind, analysis: range.analysis,
-                    timebase: range.timebase, audioDurationTicks: range.audioDurationTicks, startTicks: range.startTicks,
-                    durationTicks: range.durationTicks, selectionReceipt: range.selectionReceipt)
-                try rebound.validate()
-                files.append((PlaybackRangeV1.currentPath, try PlanningWriterIO.json(rebound)))
-            }
-            try access.publish(files) { try HostProductionPhaseGate.requireCurrent(phase: "brief", dataRoot: dataRoot, workflow: workflow) }
-        } else {
-            for (path, bytes) in files {
-                _ = try ProjectLocalFile.ensureDirectory((path as NSString).deletingLastPathComponent, dataRoot: dataRoot)
-                try bytes.write(to: dataRoot.appendingPathComponent(path), options: .atomic)
-            }
-            try PipelinePhaseMutationRecorder.record(phase: "brief", dataRoot: dataRoot, captureLineage: true,
-                declaredPack: declaration.packName, declaredBinding: declaration.binding,
-                declaredProductionContract: declaration.productionContract)
+        let access = try PipelinePlanningWriteAccess(dataRoot: dataRoot, declaration: declaration, phase: "brief")
+        let source = try PipelineStorySourceWriter.bindCurrentSelection(access: access)
+        files.append((StorySourceV1.currentPath, try PlanningWriterIO.json(source)))
+        if let range = priorRange {
+            let currentBrief = try PlanningWriterIO.reference(PipelineLayout.briefFile, id: "brief", role: "core.brief", dataRoot: dataRoot)
+            let inputs = range.header.inputs.map { $0.path == PipelineLayout.briefFile ? currentBrief : $0 }
+            let rebound = PlaybackRangeV1(header: .init(projectID: brief.project, revision: range.header.revision,
+                origin: .userRevision, inputs: inputs), kind: range.kind, analysis: range.analysis,
+                timebase: range.timebase, audioDurationTicks: range.audioDurationTicks, startTicks: range.startTicks,
+                durationTicks: range.durationTicks, selectionReceipt: range.selectionReceipt)
+            try rebound.validate()
+            files.append((PlaybackRangeV1.currentPath, try PlanningWriterIO.json(rebound)))
         }
+        try access.publish(files) { try HostProductionPhaseGate.requireCurrent(phase: "brief", dataRoot: dataRoot, workflow: workflow) }
     }
 
     nonisolated private static func changed() -> GateBlocked {

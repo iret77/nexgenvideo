@@ -1,6 +1,6 @@
 # Storyboard
 
-Write the complete action/adaptation/timing draft with write_storyboard_bundle. It allocates stable shot UUIDs and returns the current fingerprint. A moment is a visual instant inside a shot, not another cut. The approved Script and selected playback range remain authoritative. Preserve native edits and exact framing.
+Write the complete action/adaptation/timing draft with write_storyboard_bundle. It allocates stable shot UUIDs and returns the current fingerprint. A moment is a visual instant inside a shot, not another cut. The approved Script and selected playback range remain authoritative. Preserve native edits and exact framing. Use every Script event in a step; name each event you leave out with one reason in proposal.unusedEvents, which the user sees in the approval.
 
 This phase plans in words and structure; it makes no image. Give every shot its required moments with a concrete visible intent, exact offset and framing, and name the recurring characters, places, props and their visible states with the same words everywhere. Shot Planning and the Bible turn these names into approved anchors. The host refuses every image and video generation for Storyboard, Frames or Render until the Bible is approved. Sketches of these moments follow in Shot List with those anchors; they do not reopen this phase.
 
@@ -10,7 +10,7 @@ Give every moment one continuity row in proposal.continuity: the exact character
 
 ## Visual construction
 
-Translate approved Script scenes into stable planned shots with explicit adaptation links, visible action, framing and intra-shot moments. Every required Script action must be covered or have its explicitly reviewable adaptation decision. Keep world chronology/causality separate from display order. Use native reorder/duplicate/split/delete/timing edits as genuine new canonical revisions; never overwrite a native decision with an older agent draft.
+Translate approved Script scenes into stable planned shots with explicit adaptation links, visible action, framing and intra-shot moments. Keep world chronology/causality separate from display order. Use native reorder/duplicate/split/delete/timing edits as genuine new canonical revisions; never overwrite a native decision with an older agent draft.
 
 Give each shot one readable primary action, concrete start/end state and a deliberate camera/framing intent. Vary shot size, axis and height with purpose; consecutive shots of one subject need an intentional size or angle change, or an explicit jump-cut intent. Establish a new location unless deliberately withholding orientation. Resolve figure entrances/exits, eyelines, screen direction, positions, prop ownership, floor contact and visible world zones. Additional required image moments make changes inspectable inside a long shot.
 
