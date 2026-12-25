@@ -3044,6 +3044,32 @@ struct WorkflowToolsTests {
         #expect(h.editor.clipFor(id: placed.id) == (history == "undone" ? nil : edited))
     }
 
+    @Test("another song starts where an insert moved the song clip the app placed")
+    func attachSongKeepsTheShiftedStart() async throws {
+        let (h, savedRoot, cleanup) = try scaffold()
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: cleanup)
+        }
+        let dataRoot = try h.openProject(dataRoot: savedRoot)
+        let first = cleanup.appendingPathComponent("first.wav")
+        let second = cleanup.appendingPathComponent("second.wav")
+        try writeStub(first, frequency: 220)
+        try writeStub(second, frequency: 880)
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": first.path])
+        let placed = try #require(h.editor.mediaManifest.songAnchorClip)
+        let effect = MediaAsset(url: cleanup.appendingPathComponent("effect.wav"), type: .audio, name: "Effect", duration: 1)
+        let track = h.editor.insertTrack(at: h.editor.timeline.tracks.count, type: .audio)
+        let inserted = h.editor.rippleInsertClips(specs: [.init(asset: effect, durationFrames: 30, trimStartFrame: nil, trimEndFrame: nil)],
+            trackIndex: track, atFrame: 0)
+        #expect(h.editor.clipFor(id: placed.id)?.startFrame == 30)
+
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": second.path, "replace": true])
+        let current = try #require(h.editor.mediaManifest.songAnchorClip)
+        #expect(current.id != placed.id && h.editor.clipFor(id: current.id)?.startFrame == 30)
+        #expect(Set(h.editor.timeline.tracks.flatMap(\.clips).map(\.id)) == Set(inserted + [current.id]))
+    }
+
     @Test("a new frame rate leaves the song clip the app's own", arguments: [false, true])
     func attachSongAfterFrameRateChange(undone: Bool) async throws {
         let (h, savedRoot, cleanup) = try scaffold()
