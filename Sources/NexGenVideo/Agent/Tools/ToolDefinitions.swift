@@ -257,6 +257,19 @@ enum ToolDefinitions {
             inputSchema: objectSchema(properties: ["batchID": ["type": "string", "description": "Optional. Read this exact manifest and journal; omit for compact progress across batches."]]))
     ]
 
+    /// The check of the previous result a repeated image or video carries.
+    private static let retakeSchema: [String: Any] = {
+        var schema = objectSchema(properties: [
+            "media": ["type": "string", "description": "Asset ID of the newest result of this target. A check of an older result does not count."],
+            "cause": ["type": "string", "enum": GenerationRetake.Cause.allCases.map(\.rawValue), "description": "Why that result does not fit: wording, reference, model, or chance. One or two failures are chance. For chance send the same prompt, references and model; otherwise change what caused it."],
+            "finding": ["type": "string", "minLength": 1, "maxLength": GenerationRetake.maximumFindingLength, "description": "One sentence: what the previous result shows compared with what it should show and the user's reason. If the user reviewed the take, quote the rejected finding word for word."],
+            "change": ["type": "string", "minLength": 1, "maxLength": GenerationRetake.maximumChangeLength, "description": "One short line in the interface language that tells the user everything that changes in this run. Leave out for chance."],
+            "observationReceipt": ["type": "string", "description": "Video only, when the user has not reviewed that take: the receipt inspect_media returned for it."],
+        ], required: ["media", "cause", "finding"])
+        schema["description"] = "Required from the second run on for the same storyboard moment, shot frame, reference sheet or shot video, also in a batch. First look at the newest result and record it: record_image_verdict for sketches and references, save_frame_audit for frames, inspect_media for videos. If the cause is in approved Storyboard, Shot Planning or Shot List text, do not generate; tell the user and offer the step back. Omit for a first run, after a run without a result, and for free library media."
+        return schema
+    }()
+
     private static let base: [AgentTool] = [
         AgentTool(
             name: .getProductionKnowledge,
@@ -1001,6 +1014,7 @@ enum ToolDefinitions {
                     "referenceAudioMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of audio references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
                     "draftTakeId": ["type": "string", "description": "Optional, final phase of a project on knowledge 3.6.0 only. The draft_take_id that get_render_manifest reports under production_take draft_to_final: renders that approved draft roll as its final (Draft→Final) at a final resolution. Prompt, references, duration and aspect ratio must equal the draft's. Omit for every other generation."],
+                    "retake": retakeSchema,
                 ],
                 required: ["prompt", "shotId"]
             )
@@ -1028,6 +1042,7 @@ enum ToolDefinitions {
                     "storyboardCompileReceipt": ["type": "string", "description": "Required for every image in Shot List: this request's exact host receipt path returned by compile_storyboard_sketch. Pass its compiledPrompt as prompt, compileToken and shotId unchanged, use the same model, and set numImages=1."],
                     "referenceProjectPaths": ["type": "array", "items": ["type": "string"], "description": "Project-local image paths under pipeline/ for free or design-sheet generation. Production Design and format-pack Frames shots attach their host-owned sets automatically; omit this field there."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
+                    "retake": retakeSchema,
                 ],
                 required: ["prompt", "shotId"]
             )
@@ -1756,7 +1771,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .saveFrameAudit,
-            description: "Record a vision-audit verdict for a rendered keyframe and get the routing decision. WRITES.\n\nCall this AFTER record_render for a keyframe and BEFORE surfacing it to the user: inspect the rendered image against the shot spec (framing, character count, gaze, blocking at t=0, forbidden elements, visible zones, proportion anchor) and report one status per audit point. The result's `verdict` routes deterministically — APPROVE (clean) → surface for approval; RERENDER (blocking, budget left) → repair the owning artifact when the patch identifies a spec defect, otherwise recompile the unchanged current shot and rerender; USER_DECIDES (minor, or blocking with budget spent) → surface the findings and let the user decide. Never inject the patch into a provider prompt and never exceed 2 auto re-renders per shot+role.\n\nYou judge; the machine measures. Supply only `status`/`observed`/`note` per check plus `overall`, `auditor`, and (when blocking) `auto_rerender_patch`. The executor fills `render_sha256`, `generated`, each `expected` (from the shot spec), and the `auto_rerender_attempt` counter — values you pass for those are ignored. All 10 standard check keys are required; extra keys are allowed. Strictly validated: `overall` must match the worst check status (a blocking check with a non-blocking overall is rejected), `pending` is never a valid end state — fix and re-call on any violation. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Record a vision-audit verdict for a rendered keyframe and get the routing decision. WRITES.\n\nCall this AFTER record_render for a keyframe and BEFORE surfacing it to the user: inspect the rendered image against the shot spec (framing, character count, gaze, blocking at t=0, forbidden elements, visible zones, proportion anchor) and report one status per audit point. The result's `verdict` routes deterministically — APPROVE (clean) → surface for approval; RERENDER (blocking, budget left) → repair the owning artifact when the patch identifies a spec defect, otherwise recompile the unchanged current shot and rerender; USER_DECIDES (minor, or blocking with budget spent) → surface the findings and let the user decide. Never inject the patch into a provider prompt and never exceed 2 auto re-renders per shot+role: after two started repeats, or for a frame the user chose, the host asks the user about each further run.\n\nYou judge; the machine measures. Supply only `status`/`observed`/`note` per check plus `overall`, `auditor`, and (when blocking) `auto_rerender_patch`. The executor fills `render_sha256`, `generated`, each `expected` (from the shot spec), and the `auto_rerender_attempt` counter — values you pass for those are ignored. All 10 standard check keys are required; extra keys are allowed. Strictly validated: `overall` must match the worst check status (a blocking check with a non-blocking overall is rejected), `pending` is never a valid end state — fix and re-call on any violation. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "observation_receipt": ["type": "string", "description": "Receipt returned with the current image by inspect_media. Required when the project has a selected production style."],

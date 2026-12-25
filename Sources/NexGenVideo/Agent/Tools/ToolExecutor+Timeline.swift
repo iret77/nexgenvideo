@@ -523,6 +523,11 @@ extension ToolExecutor {
         meta["hasAudio"] = asset.hasAudio
         if let range { meta["timeRange"] = [range.lowerBound, range.upperBound] }
 
+        // A generated video of a pipeline project can be judged later; the receipt says which bytes and frames were shown.
+        let judged = asset.generationInput == nil ? nil : editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) == nil ? nil : $0 }
+        let source = asset.url
+        let before = judged == nil ? nil : try await Task.detached(priority: .utility) { try FileDigest.sha256(of: source) }.value
+
         // Frames/overview and transcription touch independent subsystems — run them concurrently
         let url = asset.url
         let hasAudio = asset.hasAudio
@@ -541,11 +546,14 @@ extension ToolExecutor {
         }()
 
         var imageBlocks: [ToolResult.Block] = []
+        let shown: Data
         switch try await visualTask {
         case .overview(let jpeg, let timestamps):
+            shown = jpeg
             meta["overview"] = ["tileTimestamps": timestamps.map { $0.jsonRounded(toPlaces: 3) }]
             imageBlocks = [.image(base64: jpeg.base64EncodedString(), mediaType: "image/jpeg")]
         case .frames(let frames):
+            shown = frames.reduce(into: Data()) { $0.append($1.jpeg) }
             meta["frameTimestamps"] = frames.map { $0.timestamp.jsonRounded(toPlaces: 3) }
             if coordinateGrid { meta["coordinateGrid"] = InspectFrameGrid.metadata }
             imageBlocks = frames.map { .image(base64: $0.jpeg.base64EncodedString(), mediaType: "image/jpeg") }
@@ -563,6 +571,14 @@ extension ToolExecutor {
             break
         }
         if let mapping { meta["timelineMapping"] = Self.timelineMappingMeta(clip: mapping.clip, fps: mapping.fps) }
+        if let judged, let before {
+            guard try await Task.detached(priority: .utility, operation: { try FileDigest.sha256(of: source) }).value == before,
+                  editor.workingRoot == judged else {
+                throw ToolError("The video or its project changed during inspection. Inspect it again.")
+            }
+            meta["observationReceipt"] = try imageObservations.observe(project: judged, sourceSHA256: before, image: shown, mediaID: asset.id).id
+            meta["observationNote"] = "This receipt identifies the video frames supplied in this tool result; it is not a visual verdict."
+        }
 
         guard let metaJSON = Self.jsonString(roundJSONFloatingPointNumbers(meta, toPlaces: 3)) else {
             throw ToolError("Failed to encode metadata")

@@ -293,7 +293,8 @@ final class GenerationService {
                     uploadedReferences: uploaded
                 )
 
-                let currentRepairPlan = try await TakeRepairPlan.requireForGeneration(input: finalGenInput, home: projectURL)
+                let currentRepairPlan = try await TakeRepairPlan.requireForGeneration(input: finalGenInput, type: assetType,
+                    frameRole: authorization.generationPackage?.payload.binding.frameRole, batch: authorization.batchItem, editor: editor)
                 guard currentRepairPlan == authorization.takeRepairPlanID else {
                     throw ToolError("The iteration decision changed before submission. Review the current request again.")
                 }

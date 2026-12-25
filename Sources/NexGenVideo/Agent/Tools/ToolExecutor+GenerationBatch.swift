@@ -108,6 +108,11 @@ extension ToolExecutor {
                         if !items.isEmpty, actualPhase != phase { throw ToolError("One generation batch cannot cross pipeline phases.") }
                         phase = actualPhase
                     }
+                    let subject = try GenerationSheetSubject.parse(entry["sheetSubject"])
+                    guard subject == nil || (phase == "bible" && tool == .generateImage) else {
+                        throw ToolError("Sheet subjects belong to References image requests.")
+                    }
+                    collector.sheetSubject = subject
                     let request = try expandingIdPrefixes(in: rawRequest, editor: editor)
                     let count = collector.entries.count
                     let itemID = UUID().uuidString
@@ -120,10 +125,6 @@ extension ToolExecutor {
                         throw ToolError("The batch item did not produce exactly one prepared request.")
                     }
                     try scope.requireCurrent(editor: editor)
-                    let subject = try GenerationSheetSubject.parse(entry["sheetSubject"])
-                    guard subject == nil || (phase == "bible" && tool == .generateImage) else {
-                        throw ToolError("Sheet subjects belong to References image requests.")
-                    }
                     items.append(.init(id: itemID, purpose: purpose, package: prepared.package, sheetSubject: subject))
                     recoveries[itemID] = prepared.recovery
                 }

@@ -2413,6 +2413,7 @@ final class AgentService {
                       prepared.generationPackage != nil else { return }
                 selected = prepared
             }
+            if let package = selected.generationPackage, await GenerationRetake.needUserDecision([package], editor: editor) { return }
             // The grant may have ended while this task waited, or not cover an unknown price; then the card decides.
             guard self.pendingSpendApproval?.id == approvalID,
                   PhaseSpendApprovalController.covers(grant, priceKnown: selected.generationPackage?.payload.estimate != nil),

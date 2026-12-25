@@ -44,8 +44,15 @@ enum ProductionTakeRepairAcceptance {
               stopped.plan.takeID == snapshot.take.id, stopped.plan.reviewSHA256 == reviewSHA, stopped.plan.policy == policy,
               stopped.plan.decidedBy == "native-user" else { throw failed("The saved stop decision differs from its actual native fields.") }
         let stoppedTurn = try await continueDecision(stopped.plan, editor: editor, driver: driver, sheet: sheet)
+        // The same request again, with the check of the reviewed take it repeats.
+        guard let review = try await Task.detached(operation: { try TakeReview.load(take: snapshot.take, dataRoot: root) }).value else {
+            throw failed("The reviewed take has no recorded review.")
+        }
+        var request = snapshot.take.generationInput
+        request.retake = GenerationRetake(previousAssetID: snapshot.take.generationEventID, previousSHA256: snapshot.take.output.sha256,
+            cause: .chance, finding: review.findings.first { $0.verdict == .rejected }?.observation ?? "The take misses the planned action.", change: nil)
         var denied = false
-        do { _ = try await TakeRepairPlan.requireForGeneration(input: snapshot.take.generationInput, home: snapshot.home) }
+        do { _ = try await TakeRepairPlan.requireForGeneration(input: request, type: .video, editor: editor) }
         catch { denied = error.localizedDescription.contains("Generation is paused by the recorded decision") }
         guard denied, MusicvideoGenerationHTTP.requests.count == requests, editor.generationLog.spendEvents.count == spends else {
             throw failed("The real generation guard did not preserve the native stop decision without spending or dispatch.")
@@ -79,7 +86,7 @@ enum ProductionTakeRepairAcceptance {
             let turn = try await continueDecision(choice.plan, editor: editor, driver: driver, sheet: sheet)
             let guardResult: String
             do {
-                let accepted = try await TakeRepairPlan.requireForGeneration(input: snapshot.take.generationInput, home: snapshot.home)
+                let accepted = try await TakeRepairPlan.requireForGeneration(input: request, type: .video, editor: editor)
                 guard operation == .reroll, accepted == choice.id else { throw failed("An unchanged request bypassed the native repair decision.") }
                 guardResult = "unchanged-reroll-allowed"
             } catch {
@@ -113,7 +120,7 @@ enum ProductionTakeRepairAcceptance {
         }
         let rescueTurn = try await continueDecision(rescue.plan, editor: editor, driver: driver, sheet: sheet)
         do {
-            _ = try await TakeRepairPlan.requireForGeneration(input: snapshot.take.generationInput, home: snapshot.home)
+            _ = try await TakeRepairPlan.requireForGeneration(input: request, type: .video, editor: editor)
             throw failed("A rescue decision permitted an unchanged generation request.")
         } catch {
             guard error.localizedDescription.contains("Generation is paused by the recorded decision") else { throw error }

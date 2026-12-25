@@ -838,6 +838,7 @@ extension ToolExecutor {
         modelRequirement: SpendModelRequirementInput? = nil,
         modelTask: GenerationTask? = nil,
         storyboardSketch: Bool = false,
+        isRepeat: Bool = false,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
         execute: (@MainActor (EditorViewModel, SpendOption) async throws -> ToolResult)? = nil
@@ -983,21 +984,25 @@ extension ToolExecutor {
         }
         // Only the reviewed live quote of the exact route can skip the card; unpriced routes always ask.
         let autoApproveLimit = CostGuard.autoApproveLimitCents(defaults: spendApprovalDefaults)
-        if let recommended, prepare != nil, autoApproveLimit > 0 {
+        // A repeat is prepared before the card, so the agent hears about a missing check and not the user.
+        if let recommended, prepare != nil, autoApproveLimit > 0 || isRepeat {
             var selected = recommended
             do {
                 selected.generationPackage = try await prepareSelected(editor, selected)
             } catch {
+                if case GenerationRequestError.retake = error { cancel(editor); throw error }
                 if error is CancellationError || Task.isCancelled {
                     cancel(editor)
                     throw error
                 }
                 // The card prepares again and shows why this check failed.
             }
-            if !CostGuard.needsApproval(
+            let underLimit = !CostGuard.needsApproval(
                 estimate: selected.generationPackage?.payload.estimate,
                 limitCents: autoApproveLimit
-            ) {
+            )
+            if underLimit, let package = selected.generationPackage,
+               await !GenerationRetake.needUserDecision([package], editor: editor) {
                 do {
                     return try await executeSelected(editor, selected)
                 } catch {
@@ -1408,6 +1413,7 @@ extension ToolExecutor {
         } else {
             exactOptions = nil
         }
+        let retake = try await retakeRequest(args, type: .video, shotID: precompiled?.binding.shotId, editor: editor)
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
             actionLabel: "Generate edit",
@@ -1446,6 +1452,7 @@ extension ToolExecutor {
                 startFrame: false, endFrame: false, references: false, sourceVideo: true,
                 extendsSource: offeringCapabilities.inputPolicy.sourceOperation.map { $0 != .transform } ?? false
             ) : nil,
+            isRepeat: retake.isRepeat,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1541,6 +1548,7 @@ extension ToolExecutor {
                         genInput.promptProjectKey = approvedPrompt?.binding.projectKey
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
+                        genInput.retake = retake.recorded(routeChosenByUser: approved.target != initialTarget)
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,
@@ -1687,6 +1695,7 @@ extension ToolExecutor {
         } else {
             exactOptions = nil
         }
+        let retake = try await retakeRequest(args, type: .video, shotID: precompiled?.binding.shotId, editor: editor)
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
             actionLabel: "Generate video",
@@ -1733,6 +1742,7 @@ extension ToolExecutor {
                 ) == nil
             },
             modelTask: productionRouting == nil ? Self.videoRequestTask(args) : nil,
+            isRepeat: retake.isRepeat,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1841,6 +1851,7 @@ extension ToolExecutor {
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
                         genInput.draftTakeID = draftTakeID
+                        genInput.retake = retake.recorded(routeChosenByUser: approved.target != initialTarget)
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,
@@ -1951,6 +1962,8 @@ extension ToolExecutor {
                 modelID: model.id, plan: sketchPlan(model), editor: editor)
         }
         let shotId = precompiled?.binding.shotId ?? "none"
+        let retake = try await retakeRequest(args, type: .image, shotID: shotId, frameRole: precompiled?.binding.frameRole,
+            sketchPath: sketch?.path, editor: editor)
         let initialFramePlan: FrameReferencePlanV1?
         if sketch != nil {
             initialFramePlan = sketchPlan(model)
@@ -2095,6 +2108,7 @@ extension ToolExecutor {
             modelRequirement: modelRequirement,
             modelTask: imageTask,
             storyboardSketch: sketch != nil,
+            isRepeat: retake.isRepeat,
             prepare: { editor, approved in
                 var verifiedProductionDesignRoot: URL?
                 if let productionDesignSnapshot {
@@ -2216,6 +2230,7 @@ extension ToolExecutor {
                         input.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         input.frameReferencePlan = framePlan
                         input.storyboardCompileReceipt = sketch?.path
+                        input.retake = retake.recorded(routeChosenByUser: finalModelID != originalModelId)
                         input.numImages = numImages
                         input.imageBackground = background
                         input.imageOutputFormat = finalOutputFormat

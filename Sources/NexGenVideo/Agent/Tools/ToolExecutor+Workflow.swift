@@ -3178,15 +3178,8 @@ extension ToolExecutor {
                 + "All 10 must be present (use status \"n/a\" where the spec doesn't constrain it).")
         }
 
-        // auto_rerender_attempt is machine-owned: bump only when a PRIOR blocking audit is being
-        // replaced by a genuinely different render (new sha). Same sha, or a non-blocking prior,
-        // preserves the counter. The model never touches it.
-        let prior = try readFrameAudit(dataRoot: root, shotId: shotId, role: role)
-        let attempt: Int = {
-            guard let prior else { return 0 }
-            let reRendered = prior.hasBlocking && prior.renderSha256 != sha
-            return prior.autoRerenderAttempt + (reRendered ? 1 : 0)
-        }()
+        // auto_rerender_attempt is machine-owned: the repeats started for this frame, whether or not each was audited.
+        let attempt = GenerationRunHistory(editor: editor)?.startedRepeats(of: .frame(shotID: shotId, role: role), sha256: sha) ?? 0
 
         let audit: FrameAudit
         do {

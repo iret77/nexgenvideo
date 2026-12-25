@@ -410,7 +410,7 @@ enum PipelineStoryboardSketchGeneration {
         }
     }
 
-    nonisolated private static func recordedSelection(path: String, dataRoot: URL) throws -> CompileSelection {
+    nonisolated static func recordedSelection(path: String, dataRoot: URL) throws -> CompileSelection {
         let value = try PlanningWriterIO.read(CompileSelection.self, at: path, dataRoot: dataRoot)
         guard path == "storyboard/sketch-compilations/" + FileDigest.sha256(of: try PlanningWriterIO.json(value)) + ".v1.json" else { throw changed() }
         return value

@@ -216,7 +216,7 @@ enum PipelineRenderTakeStore {
         var revision = input
         revision.createdAt = nil; revision.spendTransactionId = nil; revision.imageURLs = nil
         revision.referenceImageURLs = nil; revision.referenceVideoURLs = nil; revision.referenceAudioURLs = nil
-        revision.takeRepairPlanID = nil
+        revision.takeRepairPlanID = nil; revision.retake = nil
         revision.compileRecipe = nil; revision.intent = nil
         revision.referenceReceipts = nil
         revision.generationPackageID = nil

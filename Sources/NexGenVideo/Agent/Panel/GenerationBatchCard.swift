@@ -518,6 +518,12 @@ private struct GenerationBatchItemRow: View {
                 .interfaceFont(size: AppTheme.FontSize.xs, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.primaryColor)
                 .fixedSize(horizontal: false, vertical: true)
+            if let retake = item.retakeLine {
+                Text(retake)
+                    .interfaceFont(size: AppTheme.FontSize.xxs)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let summary {
                 Text(summary)
                     .interfaceFont(size: AppTheme.FontSize.xxs)

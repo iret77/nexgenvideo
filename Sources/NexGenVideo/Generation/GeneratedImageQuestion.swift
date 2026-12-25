@@ -139,6 +139,7 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
                 + (output.keptAsMismatch(selected) ? ", stays in the library, does not become a reference" : "")
         }.joined(separator: "\n")
         return "Host image decision for batch \(batchID): \(action). No generation was submitted by this answer; further paid work uses the normal approval.\n" + images
+            + (selected.isEmpty ? "" : "\n" + GenerationRetake.instruction)
     }
 }
 

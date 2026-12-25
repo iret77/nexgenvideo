@@ -122,6 +122,8 @@ enum GenerationRequestError: LocalizedError {
     case gate(String)
     case storage(String)
     case budget(String)
+    /// A repeat without a valid check of the previous result; the agent has to act before the user is asked.
+    case retake(String)
 
     var errorDescription: String? {
         switch self {
@@ -131,6 +133,7 @@ enum GenerationRequestError: LocalizedError {
         case .gate(let m): return m
         case .storage(let m): return m
         case .budget(let m): return m
+        case .retake(let m): return m
         }
     }
 }
@@ -525,8 +528,13 @@ enum GenerationController {
                 var input = video.genInput
                 input.compileRecipe = recipe
                 input.referenceReceipts = referenceSnapshot?.receipts
-                repairPlanID = try await TakeRepairPlan.requireForGeneration(input: input, home: requestHome)
+                repairPlanID = try await TakeRepairPlan.requireForGeneration(input: input, type: .video, editor: editor)
                 try await PipelineProductionTakeGate.requireForGeneration(input: input, home: requestHome)
+            } else if case .image(let image, _) = prepared {
+                var input = image.genInput
+                input.compileRecipe = recipe
+                input.referenceReceipts = referenceSnapshot?.receipts
+                repairPlanID = try await TakeRepairPlan.requireForGeneration(input: input, type: .image, frameRole: binding.frameRole, editor: editor)
             } else { repairPlanID = nil }
             guard editor.workingRoot == requestHome,
                   try await PromptCompiler.currentBinding(editor: editor, shotId: binding.shotId,
@@ -546,7 +554,8 @@ enum GenerationController {
             generation.renderSlateFacts = try GenerationController.renderSlateFacts(request, compiledPrompt: compiled, binding: binding,
                 recipe: recipe, home: requestHome)
             return .success(generation)
-        } catch { return .failure(.gate(error.localizedDescription)) }
+        } catch let error as GenerationRequestError { return .failure(error) }
+        catch { return .failure(.gate(error.localizedDescription)) }
     }
 
     @discardableResult
@@ -583,11 +592,17 @@ enum GenerationController {
                 var input = video.genInput
                 input.compileRecipe = generation.recipe
                 input.referenceReceipts = referenceSnapshot?.receipts
-                guard try await TakeRepairPlan.requireForGeneration(input: input, home: requestHome) == generation.repairPlanID else {
+                guard try await TakeRepairPlan.requireForGeneration(input: input, type: .video, batch: generation.batchItem,
+                    editor: editor) == generation.repairPlanID else {
                     return .failure(.gate("The iteration decision changed. Review the generation again."))
                 }
             } else if case .image(let image, _) = prepared {
                 try referenceSnapshot?.requireIdentity(image.references)
+                var input = image.genInput
+                input.compileRecipe = generation.recipe
+                input.referenceReceipts = referenceSnapshot?.receipts
+                _ = try await TakeRepairPlan.requireForGeneration(input: input, type: .image, frameRole: generation.binding.frameRole,
+                    batch: generation.batchItem, editor: editor)
             } else if case .audio(let audio, _) = prepared {
                 try referenceSnapshot?.requireIdentity(audio.references)
             } else if case .preparedUpscale(let upscale, _) = prepared {
