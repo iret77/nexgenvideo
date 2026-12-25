@@ -24,7 +24,7 @@ struct PromptComposerShotTests {
                  productionPlan: productionPlan)
     }
 
-    private static func project(
+    static func project(
         shots: [Shot],
         ledger: Ledger,
         brief: Brief? = nil
@@ -65,7 +65,7 @@ struct PromptComposerShotTests {
         return home
     }
 
-    private static func removeProject(_ project: URL, editor: EditorViewModel) {
+    static func removeProject(_ project: URL, editor: EditorViewModel) {
         editor.releaseWorkingCopy()
         if let key = ProjectIdentity.existingKey(for: project) {
             ProjectWorkingCopy.discard(key: key)

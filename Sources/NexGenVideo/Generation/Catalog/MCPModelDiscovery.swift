@@ -143,7 +143,7 @@ enum MCPModelDiscovery {
 
     /// Whether a discovered tool *creates* content (vs. edits existing media). Only creators become
     /// catalog models; editors (upscale/outpaint/reframe/remove-background/motion-control) are workflow
-    /// `.tool`s reached via `run_provider_tool`, not the model picker.
+    /// `.tool`s, not the model picker. `run_provider_tool` runs only the ones in `ProviderOperation.all`.
     static func isGenerative(name: String, description: String?) -> Bool {
         let hay = (name + " " + (description ?? "")).lowercased()
         let signals = ["generate", "create", "text-to", "text2", "txt2", "t2v", "t2i", "i2v", "animate", "synthesi"]

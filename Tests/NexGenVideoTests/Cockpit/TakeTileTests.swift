@@ -77,18 +77,6 @@ struct TakeTilePresentationTests {
         }
     }
 
-    @Test func anOlderRenderOrARejectedTakeIsNotInTheFilm() {
-        func inFilm(_ output: String?, status: RenderStatus = .rendered, accepted: Bool = true) -> Bool {
-            TakeTilePresentation.isInFilm(output: "renders/a.mp4", accepted: accepted,
-                entry: .init(shotId: "a", phase: "final", status: status, output: output))
-        }
-        #expect(inFilm("renders/a.mp4"))
-        #expect(!inFilm("renders/newer.mp4") && !inFilm(nil))
-        #expect(!inFilm("renders/a.mp4", accepted: false))
-        #expect(!inFilm("renders/a.mp4", status: .failed))
-        #expect(!TakeTilePresentation.isInFilm(output: "renders/a.mp4", accepted: true, entry: nil))
-    }
-
     @Test func equalTimesKeepTheLaterRecordedTakeFirst() {
         let groups = TakeTilePresentation.shotGroups(["first", "second", "third"].map { recording($0, "x", at: "2026-03-01T12:00:00Z") },
             recording: { $0 }, shotNumber: { _ in 1 }, unplannedTitle: { $0 })

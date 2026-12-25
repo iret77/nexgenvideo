@@ -122,6 +122,9 @@ struct PipelineContinuityTests {
         let unknown = try deficits(shot(start: ["mara", "kitchen", "parcel", "parcel_burnt"]))
         #expect(unknown.map(\.entityID) == ["parcel_burnt"])
         #expect(try deficits(shot(blocking: [])).map(\.entityID) == ["mara", "jon"])
+        let stranger = try deficits(shot(blocking: ["mara", "jon", "bystander"]))
+        #expect(stranger.map(\.entityID) == ["bystander"])
+        #expect(stranger.first?.detail.contains("no element or state of the Bible") == true)
         // Leaving out the holder at a boundary names it as the holder of its prop.
         let holder = try deficits(shot(end: ["mara", "kitchen", "parcel_torn"]))
         #expect(holder.map(\.entityID) == ["jon"])

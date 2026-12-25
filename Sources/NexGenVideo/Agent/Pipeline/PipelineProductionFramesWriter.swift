@@ -18,6 +18,8 @@ enum PipelineProductionFramesWriter {
         let generation: GenerationOutputReceipt
         let inputs: [CanonicalArtifactReferenceV1]
         let frame: FrameEntry
+        /// The candidate this image is the paid upscale of.
+        var upscaleSource: CanonicalArtifactReferenceV1? = nil
     }
 
     nonisolated static func receiptPath(shotID: String, role: String) -> String {
@@ -118,31 +120,21 @@ enum PipelineProductionFramesWriter {
                        editor: EditorViewModel) async throws -> RecordResult {
         guard access.phase == "frames", media.type == .image, media.generationStatus == .none,
               editor.mediaAssets.contains(where: { $0 === media }), let input = media.generationInput,
-              let packageID = input.generationPackageID, let plan = input.frameReferencePlan else { throw changed() }
+              let packageID = input.generationPackageID else { throw changed() }
         let root = access.dataRoot
         let home = FrameInventory.projectHome(of: root)
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
         guard let shot = projection.shots.first(where: { $0.id == shotID }), projection.requiredFrameRoles(for: shotID).contains(role) else { throw changed() }
         let completed = try GenerationOutputReceipt.load(assetID: media.id, home: home)
         let package = try GenerationPackageV1.load(id: packageID, home: home)
-        let compiledPath = try ProductionCompiledPromptStore.path(binding: package.payload.binding,
-            modelID: input.model, text: input.prompt)
-        let compilation = try PlanningWriterIO.reference(compiledPath, id: "frame-compiler-" + shotID,
-            role: "host.production-compiled-prompt", dataRoot: root)
-        let compiled = try ProductionCompiledPromptStore.load(compilation, dataRoot: root)
-        let fingerprint = FileDigest.sha256(of: try PlanningWriterIO.json(projection))
         guard completed.input == GenerationPackageV1.normalized(input), completed.modality == "image",
-              compiled.modality == "image", compiled.binding == package.payload.binding,
-              compiled.binding.projectKey == editor.projectId, compiled.binding.shotId == shotID,
-              compiled.binding.shotFingerprint == fingerprint, compiled.binding.frameRole == role,
-              compiled.binding.frameReferencePlanSHA256 == plan.fingerprint,
               package.payload.outputCount == 1, package.payload.modality == "image", package.payload.generationInput == completed.input,
-              package.payload.references == input.referenceReceipts,
-              package.payload.references.count == plan.bindings.count,
-              zip(package.payload.references, plan.bindings).allSatisfy({ $0.0.sourceSHA256 == $0.1.sha256 && $0.0.submittedSHA256 == $0.1.sha256 }),
-              try compilerSubject(compiled) == boundaryIntent(shot: shot, role: role, endBoundary: projection.endFrameBoundaries[shot.id]),
-              try await PipelineProductionPromptCompiler.framePlan(shotID: shotID, modelID: input.model,
-                dataRoot: root, catalog: editor.generationBatchCoordinator.modelCatalog, frameRole: role, anchors: .recorded(plan)) == plan else { throw changed() }
+              package.payload.references == input.referenceReceipts else { throw changed() }
+        var compiledFrame: (plan: FrameReferencePlanV1, compilation: CanonicalArtifactReferenceV1)?
+        if input.frameUpscaleSource == nil {
+            compiledFrame = try await self.compiledFrame(input: input, package: package, shot: shot, role: role,
+                projection: projection, dataRoot: root, editor: editor)
+        }
         try access.revalidate()
         guard editor.workingRoot == home, media.generationInput == input,
               try ProductionPlanningLineageV2.projection(dataRoot: root) == projection else { throw changed() }
@@ -163,24 +155,33 @@ enum PipelineProductionFramesWriter {
         guard FileDigest.sha256(of: bytes) == completed.output.sha256 else { throw changed() }
         let output = try ProductionOutputNamespace.outputPath(area: "frames",
             leaf: "\(shotID)-\(role)-\(UUID().uuidString.lowercased()).\(source.pathExtension.lowercased())", dataRoot: root)
-        let frame = FrameEntry(role: role, path: output, prompt: input.intent ?? "", runwayModel: input.model,
-            providerPrompt: input.prompt, multiRefHints: PromptComposer.frameReferenceHints(plan.bindings))
-        let reference = try PlanningWriterIO.reference(ProductionPlanProjectionV1.versionPath(projection.header.revision),
-            id: "production-plan", role: "core.production-plan", dataRoot: root)
         let generationRef = try PlanningWriterIO.reference(GenerationOutputReceipt.path(assetID: completed.assetID),
             id: completed.assetID, role: "host.generation-output-receipt", dataRoot: home)
         let evidence = try PipelineGenerationEvidenceSnapshot.capture(completed: completed, receipt: generationRef, home: home, area: .frames)
         let evidenceFiles = try evidence.unpublishedFiles(dataRoot: root)
-        let iteration = try PipelineProductionFrameCandidates.currentIteration(shotID: shotID, role: role, dataRoot: root)
-        let iterationInputs = try iteration.map { [try PipelineProductionFrameCandidates.iterationReference($0)] + $0.sources.map(\.candidate) } ?? []
-        let inputs = [reference, compilation] + evidence.references + iterationInputs
-            + plan.bindings.map { CanonicalArtifactReferenceV1(id: $0.entityID + "." + $0.viewID,
-                role: $0.role, path: $0.path, sha256: $0.sha256) }
-        let receipt = Receipt(schema: "production-frame-receipt/v1", shotID: shotID, role: role,
-            projection: reference, compilation: compilation, generation: completed, inputs: inputs, frame: frame)
-        let usage = FrameReferenceUsageV1(shotID: shotID, role: role, outputPath: output,
-            outputSHA256: completed.output.sha256, modelID: input.model, generationPackageID: packageID, plan: plan)
-        let candidate = PipelineProductionFrameCandidates.Candidate(receipt: receipt, usage: usage)
+        let candidate: PipelineProductionFrameCandidates.Candidate
+        if let compiledFrame {
+            let plan = compiledFrame.plan
+            let frame = FrameEntry(role: role, path: output, prompt: input.intent ?? "", runwayModel: input.model,
+                providerPrompt: input.prompt, multiRefHints: PromptComposer.frameReferenceHints(plan.bindings))
+            let reference = try PlanningWriterIO.reference(ProductionPlanProjectionV1.versionPath(projection.header.revision),
+                id: "production-plan", role: "core.production-plan", dataRoot: root)
+            let iteration = try PipelineProductionFrameCandidates.currentIteration(shotID: shotID, role: role, dataRoot: root)
+            let iterationInputs = try iteration.map { [try PipelineProductionFrameCandidates.iterationReference($0)] + $0.sources.map(\.candidate) } ?? []
+            let inputs = [reference, compiledFrame.compilation] + evidence.references + iterationInputs
+                + plan.bindings.map { CanonicalArtifactReferenceV1(id: $0.entityID + "." + $0.viewID,
+                    role: $0.role, path: $0.path, sha256: $0.sha256) }
+            candidate = .init(receipt: Receipt(schema: "production-frame-receipt/v1", shotID: shotID, role: role,
+                    projection: reference, compilation: compiledFrame.compilation, generation: completed, inputs: inputs, frame: frame),
+                usage: FrameReferenceUsageV1(shotID: shotID, role: role, outputPath: output,
+                    outputSHA256: completed.output.sha256, modelID: input.model, generationPackageID: packageID, plan: plan))
+        } else {
+            guard let upscale = input.frameUpscaleSource, upscale.shotID == shotID, upscale.role == role,
+                  candidateIndex.candidates.contains(upscale.candidate) else { throw changed() }
+            candidate = PipelineProductionFrameUpscale.candidate(
+                of: try PipelineProductionFrameCandidates.candidate(upscale.candidate, index: candidateIndex, dataRoot: root),
+                source: upscale.candidate, completed: completed, evidence: evidence.references, output: output)
+        }
         let candidateFiles = try PipelineProductionFrameCandidates.archive(candidate, index: &candidateIndex, dataRoot: root)
         let files = candidateFiles + evidenceFiles
         let canonical = [manifestPath(), PipelineLayout.framesManifestFile,
@@ -196,13 +197,35 @@ enum PipelineProductionFramesWriter {
                 try publish(candidate: candidate, files: files, access: access)
             } else {
                 try access.publish(files) {
-                    _ = try requireEvidence(receipt: receipt, usage: usage, projection: projection, dataRoot: root)
+                    _ = try requireEvidence(receipt: candidate.receipt, usage: candidate.usage, projection: projection, dataRoot: root)
                     _ = try PipelineProductionFrameCandidates.load(shotID: shotID, role: role,
                         project: projection.header.projectID, dataRoot: root)
                 }
             }
         }
-        return .init(frame: frame, candidateID: try candidate.id, isActive: candidateIndex.active == (try candidate.id))
+        return .init(frame: candidate.receipt.frame, candidateID: try candidate.id, isActive: candidateIndex.active == (try candidate.id))
+    }
+
+    private static func compiledFrame(input: GenerationInput, package: GenerationPackageV1, shot: ExecutionShotV1, role: String,
+                                      projection: ProductionPlanProjectionV1, dataRoot root: URL, editor: EditorViewModel)
+        async throws -> (plan: FrameReferencePlanV1, compilation: CanonicalArtifactReferenceV1) {
+        guard let plan = input.frameReferencePlan else { throw changed() }
+        let compiledPath = try ProductionCompiledPromptStore.path(binding: package.payload.binding,
+            modelID: input.model, text: input.prompt)
+        let compilation = try PlanningWriterIO.reference(compiledPath, id: "frame-compiler-" + shot.id,
+            role: "host.production-compiled-prompt", dataRoot: root)
+        let compiled = try ProductionCompiledPromptStore.load(compilation, dataRoot: root)
+        let fingerprint = FileDigest.sha256(of: try PlanningWriterIO.json(projection))
+        guard compiled.modality == "image", compiled.binding == package.payload.binding,
+              compiled.binding.projectKey == editor.projectId, compiled.binding.shotId == shot.id,
+              compiled.binding.shotFingerprint == fingerprint, compiled.binding.frameRole == role,
+              compiled.binding.frameReferencePlanSHA256 == plan.fingerprint,
+              package.payload.references.count == plan.bindings.count,
+              zip(package.payload.references, plan.bindings).allSatisfy({ $0.0.sourceSHA256 == $0.1.sha256 && $0.0.submittedSHA256 == $0.1.sha256 }),
+              try compilerSubject(compiled) == boundaryIntent(shot: shot, role: role, endBoundary: projection.endFrameBoundaries[shot.id]),
+              try await PipelineProductionPromptCompiler.framePlan(shotID: shot.id, modelID: input.model,
+                dataRoot: root, catalog: editor.generationBatchCoordinator.modelCatalog, frameRole: role, anchors: .recorded(plan)) == plan else { throw changed() }
+        return (plan, compilation)
     }
 
     nonisolated static func publish(candidate: PipelineProductionFrameCandidates.Candidate,
@@ -262,6 +285,10 @@ enum PipelineProductionFramesWriter {
 
     nonisolated static func requireEvidence(receipt: Receipt, usage: FrameReferenceUsageV1,
         projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> FrameEntry {
+        if let source = receipt.upscaleSource {
+            return try PipelineProductionFrameUpscale.requireEvidence(receipt: receipt, source: source, usage: usage,
+                projection: projection, dataRoot: dataRoot)
+        }
         let shotID = receipt.shotID, role = receipt.role, frame = receipt.frame
         guard let shot = projection.shots.first(where: { $0.id == shotID }),
               projection.requiredFrameRoles(for: shotID).contains(role) else { throw changed() }
