@@ -621,23 +621,6 @@ public enum AssetGraphValidatorV1 {
         }
     }
 
-    public static func validate(
-        _ demandSet: ReferenceDemandSetV1,
-        against graph: AssetGraphV1,
-        immediatePredecessorShotID: String?
-    ) throws {
-        try validate(demandSet, against: graph)
-        guard let predecessor = demandSet.demands.first(where: {
-            ProductionIdentifierNormalizerV1.matches(
-                $0.semanticJobID,
-                CoreReferenceSemanticJobIDV1.predecessorLastFrame
-            )
-        }) else { return }
-        guard predecessor.expectedSourceShotID == immediatePredecessorShotID else {
-            throw AssetGraphValidationError.invalidChainedReferencePlan
-        }
-    }
-
     public static func validateProjectFiles(
         _ graph: AssetGraphV1,
         dataRoot: URL
@@ -982,14 +965,5 @@ public enum AssetGraphCanonicalCodecV1 {
         let graph = try JSONDecoder().decode(AssetGraphV1.self, from: data)
         try AssetGraphValidatorV1.validate(graph)
         return graph
-    }
-
-    public static func decodeDemandSet(
-        _ data: Data,
-        graph: AssetGraphV1
-    ) throws -> ReferenceDemandSetV1 {
-        let demandSet = try JSONDecoder().decode(ReferenceDemandSetV1.self, from: data)
-        try AssetGraphValidatorV1.validate(demandSet, against: graph)
-        return demandSet
     }
 }

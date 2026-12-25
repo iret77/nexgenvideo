@@ -74,29 +74,6 @@ struct FrameRasterizerTests {
         }
     }
 
-    @Test("generates a pan pair with both crops present at the planned size")
-    func generatePanPairWritesBothPNGs() throws {
-        let dir = try Self.tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let master = dir.appendingPathComponent("master.png")
-        try FrameRasterizer.savePNG(Self.solidColorImage(width: 128, height: 36), to: master)
-
-        let startDest = dir.appendingPathComponent("start.png")
-        let endDest = dir.appendingPathComponent("end.png")
-        let plan = try FrameRasterizer.generatePanPair(
-            masterPath: master, startDest: startDest, endDest: endDest, targetAspect: "16:9",
-            direction: .right, travelPct: 100.0
-        )
-
-        #expect(FileManager.default.fileExists(atPath: startDest.path))
-        #expect(FileManager.default.fileExists(atPath: endDest.path))
-        let start = try FrameRasterizer.loadImage(at: startDest)
-        let end = try FrameRasterizer.loadImage(at: endDest)
-        #expect(start.width == plan.targetSize.width && start.height == plan.targetSize.height)
-        #expect(end.width == plan.targetSize.width && end.height == plan.targetSize.height)
-    }
-
     @Test("missing master file raises masterNotFound")
     func generateCropMissingMasterThrows() throws {
         let dir = try Self.tempDir()

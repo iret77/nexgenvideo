@@ -39,6 +39,21 @@ private let otherNames: [(String, String, StoryNameMatcher.Kind, Bool)] = [
     ("Street musician", "Street vendor", .character, false),
 ]
 
+/// A picture on the fox painting, the approved text about it, and whether the user has to decide.
+private let paintedPictures: [(String, String, Bool)] = [
+    ("One fox seen from behind, looking at the sea", foxPainting, false),
+    ("One fox seen from behind, its face not visible, looking at the sea", foxPainting, false),
+    ("A single fox, visible from behind, sitting", foxPainting, false),
+    ("A fox looking at the sea, without any text", foxPainting, false),
+    ("A crab at the sea", foxPainting, true),
+    ("The fox and a boat", foxPainting, true),
+    ("Two foxes seen from behind", foxPainting, true),
+    ("The fox seen from the front", foxPainting, true),
+    ("The fox running at the sea", foxPainting, true),
+    ("The fox sitting at the sea", "The painting shows the fox running along the sea.", true),
+]
+private let foxPainting = "Show the finished painting from the front. The painting shows the fox from behind, looking at the sea."
+
 @MainActor
 @Suite("Only what the film shows gets a reference image")
 struct StoryEvidenceTests {
@@ -192,6 +207,12 @@ struct StoryEvidenceTests {
         #expect(try outcome(check(plan, story: "The easel stands ready.", decisions: decisions), other).questions.count == 1)
     }
 
+    @Test(arguments: paintedPictures) func onlyNewPictureContentIsDecided(depicts: String, requirement: String, isAsked: Bool) throws {
+        let plan = check([obligation("painting", .prop, "Fox painting", requirement)], story: "The attic is quiet.")
+        let args = request("painting", "prop", "Fox painting", view: "front", expected: "Fox painting from the front: \(depicts).", extra: ["depicts": depicts])
+        #expect(try outcome(plan, args).questions.map(\.topic) == (isAsked ? [.picture] : []))
+    }
+
     @Test func aQuoteCountsOnlyWordForWord() throws {
         let plan = check([obligation("easel", .prop, "Easel")], story: "Die Malerin stellt die Staffelei ans Fenster.")
         #expect(plan.context.open.map(\.subject) == ["Easel"])
@@ -210,8 +231,8 @@ struct StoryEvidenceTests {
     // MARK: - The tools in a production
 
     /// Cleo, the sealed letter and Main Street are in the story; the easel is there in another language, the gramophone is not.
-    private func planned() async throws -> Fixture.Context {
-        let context = try await Fixture.makeScript()
+    private func planned(agentService: AgentService? = nil) async throws -> Fixture.Context {
+        let context = try await Fixture.makeScript(agentService: agentService)
         var ready = false
         defer { if !ready { context.document.close() } }
         let scenes: [ScriptV1.Scene] = [
@@ -314,8 +335,8 @@ struct StoryEvidenceTests {
     }
 
     /// The user kept the easel and the gramophone, and Shot Planning is approved.
-    private func approved() async throws -> Fixture.Context {
-        let context = try await planned()
+    private func approved(agentService: AgentService? = nil) async throws -> Fixture.Context {
+        let context = try await planned(agentService: agentService)
         var ready = false
         defer { if !ready { context.document.close() } }
         try Fixture.keepUnnamedSubjects(in: context)
@@ -363,6 +384,54 @@ struct StoryEvidenceTests {
         }
         #expect(records.first??.obligationID == "easel")
         #expect(try files.map { try Data(contentsOf: context.dataRoot.appendingPathComponent($0)) } == before)
+    }
+
+    @Test func theUsersAnswerInTheAgentsDialogDecidesThePicture() async throws {
+        let service = AgentService(refreshBackendStatusOnInit: false, runtimeReadinessOverride: { .upstream("No agent in this test.") })
+        let context = try await approved(agentService: service)
+        defer { context.document.close() }
+        let editor = context.editor, executor = makeExecutor(editor)
+        let story = try StoryContext.load(dataRoot: context.dataRoot), shot = story.draft.shots[1].shotID
+
+        func isAsked(_ depicts: String) throws -> Bool {
+            var easel = request("easel", "prop", "Easel", view: "front", expected: "An easel from the front, on it: \(depicts).", extra: ["depicts": depicts])
+            easel["referenceShotID"] = shot
+            defer { service.abandonDialog() }
+            guard case .asked = try executor.checkStoryRequests([easel], editor: editor, origin: .direct) else { return false }
+            return true
+        }
+        func present(obligationID: String = "easel") async -> ToolResult {
+            let section: [String: Any] = ["id": "picture", "label": "What does the picture on the easel show?", "type": "choices",
+                "allowsCustom": true, "referenceShotID": shot, "obligationID": obligationID,
+                "options": [["id": "fox", "label": "A fox seen from behind"], ["id": "moon", "label": "A red moon over the sea"]]]
+            return await executor.execute(name: "show_dialog", args: ["title": "Choose the easel picture", "sections": [section]])
+        }
+        func answer(chosen: Set<String> = [], written: String? = nil) async throws {
+            let shown = await present()
+            #expect(shown.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(shown))")
+            service.submitDialog(try #require(service.pendingDialog), result: .init(selectedLabels: [:], toggles: [:], direction: "",
+                customValues: written.map { ["picture": $0] } ?? [:], selectedOptionIDs: chosen.isEmpty ? [:] : ["picture": chosen]))
+            #expect(service.dialogSubmissionError == nil)
+            #expect(service.pendingDialog == nil)
+        }
+
+        #expect(await present(obligationID: "hat").isError)
+        // A question the user has not answered decides nothing.
+        _ = await present()
+        service.abandonDialog()
+        #expect(try isAsked("A red moon over the sea"))
+
+        try await answer(written: "A red moon over the sea, but no ship")
+        #expect(try !isAsked("A red moon over the sea, without any text"))
+        #expect(try isAsked("A ship on the sea"))
+
+        // The next answer about the same picture replaces the first one.
+        try await answer(chosen: ["fox"])
+        #expect(try !isAsked("One fox seen from behind, its face not visible"))
+        #expect(try isAsked("One fox seen from the front"))
+        #expect(try isAsked("A red moon over the sea"))
+        let decisions = try StoryEvidenceStore.load(projectID: story.projectID, dataRoot: context.dataRoot)?.decisions ?? []
+        #expect(decisions.filter { $0.topic == .picture }.map(\.value) == ["A fox seen from behind"])
     }
 
     @Test func aBatchKeepsItsExpectedLineBesideItAndAnOutdatedRequestIsNotSent() async throws {

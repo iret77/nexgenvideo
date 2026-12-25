@@ -433,28 +433,20 @@ struct ModelCapabilityResolverTests {
         }
     }
 
-    @Test("knowledge-base codec is canonical and rejects an incompatible schema")
-    func knowledgeBaseCodec() throws {
-        let knowledgeBase = makeKnowledgeBase()
-        let first = try ModelCapabilityKnowledgeBaseCodec.encode(knowledgeBase)
-        let second = try ModelCapabilityKnowledgeBaseCodec.encode(knowledgeBase)
-        #expect(first == second)
-        #expect(try ModelCapabilityKnowledgeBaseCodec.decode(first) == knowledgeBase)
-
+    @Test("a knowledge base with an incompatible schema is refused")
+    func incompatibleKnowledgeBaseSchema() throws {
+        let encoded = try JSONEncoder().encode(makeKnowledgeBase())
         let incompatible = Data(
-            String(decoding: first, as: UTF8.self)
+            String(decoding: encoded, as: UTF8.self)
                 .replacingOccurrences(
-                    of: modelCapabilityKnowledgeBaseV1Schema,
+                    of: modelCapabilityKnowledgeBaseV1Schema.replacingOccurrences(of: "/", with: "\\/"),
                     with: "model-capability-kb/v99"
                 )
                 .utf8
         )
-        #expect(
-            throws: ModelCapabilityKnowledgeError.unsupportedSchema(
-                "model-capability-kb/v99"
-            )
-        ) {
-            _ = try ModelCapabilityKnowledgeBaseCodec.decode(incompatible)
+        let decoded = try JSONDecoder().decode(ModelCapabilityKnowledgeBaseV1.self, from: incompatible)
+        #expect(throws: ModelCapabilityKnowledgeError.unsupportedSchema("model-capability-kb/v99")) {
+            try ModelCapabilityResolver.validate(decoded)
         }
     }
 

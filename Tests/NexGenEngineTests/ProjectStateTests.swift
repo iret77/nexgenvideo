@@ -64,7 +64,7 @@ struct ProjectStateTests {
         var manifest = RenderManifest(project: "demo", phase: "preview")
         record(&manifest, shotId: "s1", output: "out1.mp4", costEur: 12.5, phase: "preview")
         record(&manifest, shotId: "s2", output: "out2.mp4", costEur: 7.25, phase: "preview")
-        try saveRenderManifest(manifest, dataRoot: dataRoot)
+        try JSONArtifactStore(dataRoot: dataRoot).save(manifest, to: PipelineLayout.renderManifestFile(phase: "preview"))
 
         let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot)
         #expect(snap.budgetSpentEur == 19.75)

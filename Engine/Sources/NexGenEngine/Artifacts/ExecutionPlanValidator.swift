@@ -20,7 +20,6 @@ public enum ExecutionPlanValidationError: Error, Sendable, Equatable, LocalizedE
     case invalidReferencePath(String)
     case forbiddenOutputReference(String)
     case invalidExtensionSchema(String)
-    case invalidLegacyProjection
 
     public var errorDescription: String? {
         switch self {
@@ -62,8 +61,6 @@ public enum ExecutionPlanValidationError: Error, Sendable, Equatable, LocalizedE
             "The execution plan cannot use its own output as an input: '\(path)'."
         case .invalidExtensionSchema(let schema):
             "The execution plan contains an invalid extension schema: '\(schema)'."
-        case .invalidLegacyProjection:
-            "The legacy execution-plan projection is invalid."
         }
     }
 }
@@ -93,10 +90,6 @@ public enum ExecutionPlanValidator {
         }
     }
 
-    public static func validate(_ plan: ExecutionPlanV1) throws {
-        try validate(plan, creativeContextPath: PipelineLayout.creativeContextFile)
-    }
-
     public static func validate(_ plan: ExecutionPlanV1, creativeContextPath: String) throws {
         guard plan.schema == executionPlanV1Schema else {
             throw ExecutionPlanValidationError.unsupportedSchema(plan.schema)
@@ -114,9 +107,6 @@ public enum ExecutionPlanValidator {
         for reference in plan.extensionReferences {
             try validate(reference)
         }
-        guard plan.completeness == .complete else {
-            throw ExecutionPlanValidationError.planIncomplete(plan.incompleteReasons)
-        }
         if !plan.incompleteReasons.isEmpty {
             throw ExecutionPlanValidationError.planIncomplete(plan.incompleteReasons)
         }
@@ -127,36 +117,6 @@ public enum ExecutionPlanValidator {
         for shot in plan.shots {
             try validate(shot)
         }
-    }
-
-    static func validateLegacyProjection(_ plan: ExecutionPlanV1) throws {
-        guard plan.schema == executionPlanV1Schema else {
-            throw ExecutionPlanValidationError.unsupportedSchema(plan.schema)
-        }
-        try require(plan.id, field: "id")
-        try require(plan.projectID, field: "project_id")
-        try validate(plan.creativeContext, allowCreativeContextOutput: true)
-        guard plan.creativeContext.id == ExecutionPlanV1.creativeContextArtifactID,
-              plan.creativeContext.role == ExecutionPlanV1.creativeContextArtifactRole,
-              plan.creativeContext.path == PipelineLayout.creativeContextFile,
-              plan.completeness == .legacyIncomplete,
-              !plan.incompleteReasons.isEmpty else {
-            throw ExecutionPlanValidationError.invalidLegacyProjection
-        }
-        try validateUniqueNonEmpty(plan.incompleteReasons, field: "incomplete_reasons")
-        try validateUnique(plan.extensionReferences.map(\.id), field: "extension")
-        try validateUnique(plan.extensionReferences.map(\.path), field: "extension_path")
-        for reference in plan.extensionReferences {
-            try validate(reference)
-        }
-        try validateUnique(plan.shots.map(\.id), field: "shot")
-    }
-
-    public static func validate(
-        _ plan: ExecutionPlanV1,
-        against context: ProjectCreativeContextV1
-    ) throws {
-        try validate(plan, against: context, creativeContextPath: PipelineLayout.creativeContextFile)
     }
 
     public static func validate(
@@ -190,130 +150,6 @@ public enum ExecutionPlanValidator {
                 throw ExecutionPlanValidationError.unknownMediaReference(
                     shotID: shot.id,
                     assetID: assetID
-                )
-            }
-        }
-    }
-
-    public static func validate(
-        _ plan: ExecutionPlanV1,
-        against context: ProjectCreativeContextV1,
-        assetGraph: AssetGraphV1,
-        demandSet: ReferenceDemandSetV1,
-        forShotID shotID: String
-    ) throws {
-        try validate(plan, against: context)
-        guard plan.projectID == assetGraph.projectID else {
-            throw ExecutionPlanValidationError.projectMismatch(
-                plan: plan.projectID,
-                context: assetGraph.projectID
-            )
-        }
-        try AssetGraphValidatorV1.validate(assetGraph)
-        guard let shotIndex = plan.shots.firstIndex(where: { $0.id == shotID }),
-              plan.shots[shotIndex].generationRequirement != nil,
-              demandSet.shotID == shotID else {
-            throw ExecutionPlanValidationError.invalidGenerationRequirement(
-                shotID: shotID
-            )
-        }
-        try validateProductionInputs(
-            shotIndex: shotIndex,
-            plan: plan,
-            assetGraph: assetGraph,
-            demandSet: demandSet
-        )
-    }
-
-    public static func validate(
-        _ plan: ExecutionPlanV1,
-        against context: ProjectCreativeContextV1,
-        assetGraph: AssetGraphV1,
-        referenceDemandSetsByShotID: [String: ReferenceDemandSetV1]
-    ) throws {
-        try validate(plan, against: context)
-        guard plan.projectID == assetGraph.projectID else {
-            throw ExecutionPlanValidationError.projectMismatch(
-                plan: plan.projectID,
-                context: assetGraph.projectID
-            )
-        }
-        try AssetGraphValidatorV1.validate(assetGraph)
-        for (shotIndex, shot) in plan.shots.enumerated() {
-            guard shot.generationRequirement != nil else {
-                if referenceDemandSetsByShotID[shot.id] != nil {
-                    throw ExecutionPlanValidationError.invalidGenerationRequirement(
-                        shotID: shot.id
-                    )
-                }
-                continue
-            }
-            guard let demandSet = referenceDemandSetsByShotID[shot.id] else {
-                throw ExecutionPlanValidationError.invalidGenerationRequirement(shotID: shot.id)
-            }
-            try validateProductionInputs(
-                shotIndex: shotIndex,
-                plan: plan,
-                assetGraph: assetGraph,
-                demandSet: demandSet
-            )
-        }
-        let planShotIDs = Set(plan.shots.map(\.id))
-        guard Set(referenceDemandSetsByShotID.keys).isSubset(of: planShotIDs) else {
-            throw ExecutionPlanValidationError.invalidGenerationRequirement(shotID: "unknown")
-        }
-    }
-
-    private static func validateProductionInputs(
-        shotIndex: Int,
-        plan: ExecutionPlanV1,
-        assetGraph: AssetGraphV1,
-        demandSet: ReferenceDemandSetV1
-    ) throws {
-        let shot = plan.shots[shotIndex]
-        guard let requirement = shot.generationRequirement,
-              demandSet.shotID == shot.id else {
-            throw ExecutionPlanValidationError.invalidGenerationRequirement(
-                shotID: shot.id
-            )
-        }
-        let immediatePredecessorShotID = ChainContinuity.executionPredecessor(
-            plan,
-            shotID: shot.id
-        )
-        try AssetGraphValidatorV1.validate(
-            demandSet,
-            against: assetGraph,
-            immediatePredecessorShotID: immediatePredecessorShotID
-        )
-        do {
-            try ProductionRequirementResolverV1.validateBindings(
-                requirement,
-                demandSet: demandSet
-            )
-        } catch {
-            throw ExecutionPlanValidationError.invalidGenerationRequirement(
-                shotID: shot.id
-            )
-        }
-        let assetsByID = Dictionary(
-            uniqueKeysWithValues: assetGraph.assets.map { ($0.id, $0) }
-        )
-        for assetID in requirement.identityLockAssetIDs {
-            guard assetsByID[assetID]?.approval == .approved else {
-                throw ExecutionPlanValidationError.unknownMediaReference(
-                    shotID: shot.id,
-                    assetID: assetID
-                )
-            }
-        }
-        if let sourceVideoAssetID = requirement.sourceVideoAssetID {
-            guard let source = assetsByID[sourceVideoAssetID],
-                  source.approval == .approved,
-                  source.modality == .video else {
-                throw ExecutionPlanValidationError.unknownMediaReference(
-                    shotID: shot.id,
-                    assetID: sourceVideoAssetID
                 )
             }
         }

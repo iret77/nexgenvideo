@@ -29,7 +29,7 @@ struct Scene3DTests {
         let back = PovSpec(name: "b", yawDegrees: 180)
         #expect(front.pitchDegrees == -5 && back.pitchDegrees == -5)
         // The vector identity the old test asserted is FALSE here — the tilt doesn't flip.
-        #expect(back.forwardDirection != -front.forwardDirection)
+        #expect(EquirectProjector.basis(back).forward != -EquirectProjector.basis(front).forward)
         // The heading relation is what actually holds, and it's what we derive on.
         #expect(Scene3DCamera.areReverses(front, back))
     }

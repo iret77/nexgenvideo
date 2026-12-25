@@ -33,44 +33,16 @@ public enum PipelineLayout {
 
     // MARK: Directories (relative to the data root)
 
-    public static let bibleDir = "bible"
     public static let treatmentDir = "treatment"
     public static let storyboardDir = "storyboard"
     public static let shotlistDir = "shotlist"
     public static let framesDir = "frames"
     public static let framesManifestFile = "frames/manifest.json"
-    public static let sanityDir = "sanity"
     public static let sanityReportFile = "sanity/report.json"
     public static let rendersDir = "renders"
-    public static let executionDir = "execution"
     public static let executionPlanFile = "execution/plan.v1.json"
     public static let creativeContextFile = "execution/creative-context.v1.json"
-    public static let executionShotInputsFile = "execution/shot-inputs.v1.json"
-    public static let conditioningStrategyFile =
-        "execution/extensions/conditioning-strategy.v1.json"
-    public static let cameraSetupPlanFile =
-        "execution/extensions/camera-setup-plan.v1.json"
-    public static let shotGenerationCutPlanFile =
-        "execution/extensions/shot-generation-cut-plan.v1.json"
-    public static let stateLadderFile =
-        "execution/extensions/state-ladder.v1.json"
-    public static let layoutPanelsFile =
-        "execution/extensions/layout-panels.v1.json"
-    public static let blockoutProofFile =
-        "execution/extensions/blockout-proof.v1.json"
-    public static let blockoutDir = "execution/blockout"
-    public static let musicPerformanceBindingFile =
-        "execution/extensions/music-performance-binding.v1.json"
-    public static let musicVisualArcFile =
-        "execution/extensions/music-visual-arc.v1.json"
-    public static let musicPerformanceCoverageFile =
-        "execution/extensions/music-performance-coverage.v1.json"
-    public static let musicAssemblyProofFile =
-        "execution/extensions/music-assembly-proof.v1.json"
-    public static let musicPerformanceSegmentsDir = "execution/audio-performance"
     public static let assetGraphFile = "execution/asset-graph.v1.json"
-    public static let productionInputsPublicationFile =
-        "execution/production-inputs-publication.v1.json"
     public static let referencePlansDir = "execution/references"
     public static let executionExtensionsDir = "execution/extensions"
 
@@ -138,10 +110,6 @@ public enum PipelineLayout {
 
     public static func referenceDemandSetFile(shotID: String) -> String {
         "\(referencePlansDir)/\(shotID)/demand-set.v1.json"
-    }
-
-    public static func productionInputTemplateFile(shotID: String) -> String {
-        "\(referencePlansDir)/\(shotID)/input-template.v1.json"
     }
 
     public static func referencePlanFile(shotID: String) -> String {

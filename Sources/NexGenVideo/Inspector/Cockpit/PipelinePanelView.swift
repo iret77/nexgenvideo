@@ -338,7 +338,7 @@ struct PipelinePanelView: View {
                 case .overview: loadedBody(data)
                 case .sidebar: workflowSidebar(data)
                 case .dock:
-                    if data.phases.isEmpty && data.confirmedIdentityRecovery == nil { bootstrapDock }
+                    if data.phases.isEmpty { bootstrapDock }
                     else { phaseDock(data) }
                 }
             }
@@ -453,7 +453,7 @@ struct PipelinePanelView: View {
                 let layout = dockLayout(for: phase.phase)
                 let status = editor.phasePresentation(of: phase, current: data.nextPhaseName)
                 let generating = activeGenerationPhase == phase.phase && editor.generationBatchCoordinator.activeBatchID != nil
-                let hostOwned = hasDecision || data.confirmedIdentityRecovery != nil || generating
+                let hostOwned = hasDecision || generating
                 let changes = editor.decisionNoteDraft(phase: phase.phase, action: .changes)
                 let direction = editor.decisionNoteDraft(phase: phase.phase, action: .direction)
                 let draft = direction.isOpen ? direction : changes
@@ -487,10 +487,7 @@ struct PipelinePanelView: View {
                 } else {
                     // The phase's state shows in the workflow and the header; the dock holds only what needs the user.
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                        if let recovery = data.confirmedIdentityRecovery {
-                            ScrollView { confirmedIdentityRecoveryCard(recovery) }
-                                .frame(maxHeight: AppTheme.ComponentSize.agentDecisionMaxHeight)
-                        } else if generating, let batchID = editor.generationBatchCoordinator.activeBatchID {
+                        if generating, let batchID = editor.generationBatchCoordinator.activeBatchID {
                             GenerationBatchProgressView(editor: editor, batchID: batchID)
                         } else if isCurrent, let run = editor.agentService.currentSpendRun {
                             Label("\(run.actionLabel) · \(run.modelName)", systemImage: "sparkles")
@@ -507,14 +504,9 @@ struct PipelinePanelView: View {
                 }
             }
             if phase == nil {
-                if let recovery = data.confirmedIdentityRecovery {
-                    ScrollView { confirmedIdentityRecoveryCard(recovery) }
-                        .frame(maxHeight: AppTheme.ComponentSize.agentDecisionMaxHeight)
-                } else {
-                    Text(data.isComplete ? "All phases are approved." : "Select a phase to review its result.")
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                }
+                Text(data.isComplete ? "All phases are approved." : "Select a phase to review its result.")
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
             }
         }
     }
@@ -592,9 +584,6 @@ struct PipelinePanelView: View {
                 if let gateError {
                     gateErrorBanner(gateError)
                 }
-                if let recovery = data.confirmedIdentityRecovery {
-                    confirmedIdentityRecoveryCard(recovery)
-                }
                 if data.phases.isEmpty {
                     CockpitStateView.empty(icon: "list.bullet.rectangle", title: "No phases",
                                            message: "This project has no defined phases.")
@@ -647,100 +636,6 @@ struct PipelinePanelView: View {
                 .accessibilityValue("\(data.currentApprovalCount) of \(data.phases.count)")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func confirmedIdentityRecoveryCard(
-        _ recovery: ConfirmedIdentityRecoveryData
-    ) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            Label(
-                "Recover identity references",
-                systemImage: "exclamationmark.triangle.fill"
-            )
-            .interfaceFont(
-                size: AppTheme.Typography.ui,
-                weight: AppTheme.FontWeight.semibold
-            )
-            .foregroundStyle(AppTheme.Status.warningColor)
-            Text(
-                "Legacy staging records changed upstream lineage. Recovery separates valid exact-hash proofs from confirmed intake and audits rejected references."
-            )
-            .interfaceFont(size: AppTheme.Typography.ui)
-            .foregroundStyle(AppTheme.Text.secondaryColor)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                ForEach(recovery.affectedTargets, id: \.self) { path in
-                    Text(path)
-                        .interfaceFont(size: AppTheme.Typography.metadata)
-                        .monospaced()
-                        .foregroundStyle(AppTheme.Text.tertiaryColor)
-                        .textSelection(.enabled)
-                }
-            }
-            if !recovery.discardedTargets.isEmpty {
-                Text("Altered or unsupported proofs to discard")
-                    .interfaceFont(
-                        size: AppTheme.Typography.metadata,
-                        weight: AppTheme.FontWeight.semibold
-                    )
-                    .foregroundStyle(AppTheme.Status.warningColor)
-                ForEach(recovery.discardedTargets, id: \.self) { path in
-                    Text(path)
-                        .interfaceFont(size: AppTheme.Typography.metadata)
-                        .monospaced()
-                        .foregroundStyle(AppTheme.Status.warningColor)
-                        .textSelection(.enabled)
-                }
-            }
-            if let blocker = recovery.blocker {
-                Text(blocker)
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Status.errorColor)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Button("Recover provenance") {
-                apply(
-                    failureMessage: "Couldn't recover identity-reference provenance."
-                ) { project in
-                    _ = try await ConfirmedIdentityProvenanceRecovery.recover(
-                        editor: editor,
-                        projectDir: project
-                    )
-                }
-            }
-            .buttonStyle(.inlineAction(.approval))
-            .disabled(
-                !recovery.eligible || gateWriting || workIsRunning
-            )
-            .help(
-                recovery.eligible
-                    ? "Separate legacy staging proofs without changing gate states"
-                    : "Resolve the reported blocker before recovery"
-            )
-            Text(
-                "Recovery does not reapprove phases. Real upstream edits still require Rewind."
-            )
-            .interfaceFont(size: AppTheme.Typography.metadata)
-            .foregroundStyle(AppTheme.Text.mutedColor)
-        }
-        .padding(AppTheme.Spacing.mdLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                .fill(
-                    AppTheme.Status.warningColor.opacity(
-                        AppTheme.Opacity.faint
-                    )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                .strokeBorder(
-                    AppTheme.Status.warningColor.opacity(
-                        AppTheme.Opacity.muted
-                    ),
-                    lineWidth: AppTheme.BorderWidth.hairline
-                )
-        )
     }
 
     private func nextActionDescription(for phase: String) -> String {

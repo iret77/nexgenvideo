@@ -53,7 +53,7 @@ struct RenderManifestTests {
             ]
         )
 
-        try saveRenderProofManifest(proof, dataRoot: root)
+        try JSONArtifactStore(dataRoot: root).save(proof, to: PipelineLayout.renderProofFile(phase: "final"))
 
         #expect(
             try loadRenderProofManifest(dataRoot: root, phase: "final")
@@ -147,16 +147,13 @@ struct RenderManifestTests {
         #expect(manifest.entries["s002"] != nil)
     }
 
-    // MARK: - nextUnrendered()
-
-    @Test("nextUnrendered returns the first shot that isn't rendered, in order")
-    func nextUnrenderedOrderPreserving() {
-        var manifest = RenderManifest(project: "proj", phase: "frames")
-        manifest.entries["s002"] = RenderEntry(shotId: "s002", phase: "frames", status: .rendered)
-        manifest.entries["s003"] = RenderEntry(shotId: "s003", phase: "frames", status: .failed)
-        // s001 has no entry at all.
-        let next = nextUnrendered(orderedShotIds: ["s001", "s002", "s003"], manifest: manifest)
-        #expect(next == "s001")
+    @Test("render manifest round-trips last_frame_path")
+    func lastFramePathRoundTrip() throws {
+        var manifest = RenderManifest(project: "p", phase: "preview")
+        record(&manifest, shotId: "s001", output: "media/s001.mp4", costEur: 1.0,
+               phase: "preview", lastFramePath: "media/s001.last_frame.png")
+        let decoded = try JSONDecoder().decode(RenderManifest.self, from: JSONEncoder().encode(manifest))
+        #expect(decoded.entries["s001"]?.lastFramePath == "media/s001.last_frame.png")
     }
 
     // MARK: - record()

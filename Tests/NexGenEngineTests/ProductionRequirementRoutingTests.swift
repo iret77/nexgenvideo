@@ -621,12 +621,6 @@ struct ProductionRequirementRoutingTests {
         let imageRoute = singleSlotCandidate("image-only", .image)
         let videoRoute = singleSlotCandidate("video-only", .video)
 
-        let shared = ProductionRequirementResolverV1.requiredInputEvaluations(
-            requirement: requirement,
-            demands: fixture.demandSet.demands,
-            candidates: [imageRoute, videoRoute]
-        )
-        #expect(shared.filter(\.deficits.isEmpty).map(\.candidate) == [imageRoute])
         let resolution = try ProductionRequirementResolverV1.resolve(
             requirement: requirement,
             demandSet: fixture.demandSet,
@@ -670,20 +664,6 @@ struct ProductionRequirementRoutingTests {
             videoCount: 0,
             totalCount: 2
         )
-        let optional = try #require(fixture.demandSet.demands.first(where: { !$0.isRequired }))
-
-        let offered = ProductionRequirementResolverV1.slotAndModeEvaluations(
-            requirement: requirement,
-            demands: [optional],
-            candidates: [candidate]
-        )
-        #expect(offered.map(\.deficits) == [[]])
-        let shared = ProductionRequirementResolverV1.requiredInputEvaluations(
-            requirement: requirement,
-            demands: fixture.demandSet.demands,
-            candidates: [candidate]
-        )
-        #expect(shared.map(\.deficits) == [[]])
         let resolution = try ProductionRequirementResolverV1.resolve(
             requirement: requirement,
             demandSet: fixture.demandSet,
@@ -710,41 +690,6 @@ struct ProductionRequirementRoutingTests {
                 detail: "reference.video_count"
             ),
         ])
-    }
-
-    @Test("the shared pre-check rejects required references over capacity exactly like Render")
-    func sharedPrecheckMatchesRenderCapacity() throws {
-        let fixture = try makeFixture([
-            Input(id: "first", modality: .image, isRequired: true),
-            Input(id: "second", modality: .image, isRequired: true),
-        ])
-        defer { fixture.remove() }
-        let requirement = makeRequirement(referenceDemandIDs: fixture.demandIDs)
-        let candidate = makePlanningCandidate(
-            offeringID: "one-image",
-            imageCount: 1,
-            totalCount: 2
-        )
-
-        let shared = ProductionRequirementResolverV1.requiredInputEvaluations(
-            requirement: requirement,
-            demands: fixture.demandSet.demands,
-            candidates: [candidate]
-        )
-        let resolution = try ProductionRequirementResolverV1.resolve(
-            requirement: requirement,
-            demandSet: fixture.demandSet,
-            assetGraph: fixture.graph,
-            dataRoot: fixture.dataRoot,
-            candidates: [candidate]
-        )
-        guard case .noMatch(let noMatch) = resolution else {
-            Issue.record("expected two required images to exceed a one-image route")
-            return
-        }
-        #expect(shared.first?.deficits.map(\.code) == [.referenceCapacity])
-        #expect(shared.first?.deficits.first?.capabilityFieldID == CapabilityFieldIDV1.referenceImages)
-        #expect(shared.map(\.deficits) == noMatch.evaluations.map(\.deficits))
     }
 
     @Test("one placement reports exclusions, modality, total, and duration deficits together")

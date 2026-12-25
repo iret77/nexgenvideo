@@ -230,11 +230,11 @@ struct GenerationBatchTilesTests {
         request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
         let manifest = root.appendingPathComponent(PipelineLayout.framesManifestFile)
         try FileManager.default.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try saveFramesManifest(.init(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
-            frames: [.init(role: "start", path: "frames/b/start.png")])]), dataRoot: root)
+        try JSONArtifactStore(dataRoot: root).save(FramesManifest(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
+            frames: [.init(role: "start", path: "frames/b/start.png")])]), to: PipelineLayout.framesManifestFile)
         #expect(missing() == [end.id: [2]])
-        try saveFramesManifest(.init(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
-            frames: [.init(role: "end", path: "frames/b/end.png")])]), dataRoot: root)
+        try JSONArtifactStore(dataRoot: root).save(FramesManifest(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
+            frames: [.init(role: "end", path: "frames/b/end.png")])]), to: PipelineLayout.framesManifestFile)
         #expect(missing().isEmpty)
     }
 

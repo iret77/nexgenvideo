@@ -54,7 +54,6 @@ struct ToolDefinitionContractTests {
             "apply_effect.effects[].params": "number",
             "run_provider_tool.arguments": "string",
             "save_frame_audit.checks": "object",
-            "write_phase_extension.payload": "json",
         ]
         var failures: [String] = []
         var seenDynamicMaps: Set<String> = []
@@ -417,7 +416,7 @@ struct ToolDefinitionContractTests {
             .attachSong, .copyProjectFile, .extractScene3dPovs,
             .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
             .writeTreatment, .writeBible, .writeShotlist,
-            .writePhaseExtension, .nextRenderShot,
+            .nextRenderShot,
             .cropToAspect, .assembleTimeline, .runSanity, .recordStoryVariants, .recordPromptTechnique,
             .recordImageVerdict,
         ]
@@ -475,11 +474,7 @@ struct ToolDefinitionContractTests {
         if schema["type"] as? String == "object" {
             if let additional = schema["additionalProperties"] as? Bool {
                 if additional {
-                    if dynamicMaps[path] == "json" {
-                        seenDynamicMaps.insert(path)
-                    } else {
-                        failures.append("\(path): additionalProperties must not be true")
-                    }
+                    failures.append("\(path): additionalProperties must not be true")
                 }
             } else if let additional = schema["additionalProperties"] as? [String: Any] {
                 guard let expectedType = dynamicMaps[path] else {

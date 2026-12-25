@@ -114,7 +114,6 @@ enum ToolRunPresentation {
         "write_storyboard_bundle": "Saving the storyboard",
         "write_bible": "Saving the Bible",
         "write_shotlist": "Saving the shot list",
-        "write_phase_extension": "Saving phase work",
         "approve_gate": "Requesting phase-gate approval",
         "set_gate_state": "Updating the phase gate",
         "rewind": "Rewinding the pipeline",
