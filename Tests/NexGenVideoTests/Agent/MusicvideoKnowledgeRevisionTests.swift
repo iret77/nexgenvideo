@@ -33,6 +33,34 @@ struct MusicvideoKnowledgeRevisionTests {
         #expect(shotlist.contains("A shot runs as long as the musical beat it covers."))
     }
 
+    @Test("the agent reads the common phase text and the pack's own text, and no paragraph twice")
+    func everyPhaseCarriesTheCommonAndThePackText() throws {
+        let contract = try CurrentMusicvideoFixture.load()
+        let core = try CoreProductionPhaseContract.resolve()
+        let workflow = try HostWorkflowKey.resolve(binding: CurrentMusicvideoFixture.binding, contract: contract)
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("mv-phase-text-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dataRoot = try ProjectScaffold.initProject(home: home, name: "phase-text")
+        try YAMLArtifactStore(dataRoot: dataRoot).save(try Brief(project: "phase-text", generated: "fixture", mission: .demo,
+            targetPlatform: "YouTube", aspectRatio: .landscape16x9, projectMode: "section", conceptType: .narrative,
+            visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored), to: PipelineLayout.briefFile)
+        for phase in contract.order {
+            let text = try PipelineProductionRuntimeContext.instructions(dataRoot: dataRoot, workflow: workflow, phase: phase)
+            let declaration = try #require(contract.phase(phase)?.declaration)
+            let own = try String(contentsOf: contract.resourceRoot.appendingPathComponent(declaration.instructions), encoding: .utf8)
+            guard phase != "analysis" else {
+                #expect(text.hasPrefix(own), "analysis exists only in the pack")
+                continue
+            }
+            let common = try core.instructions(for: phase)
+            #expect(text.hasPrefix(common + "\n\n" + own), "\(phase): common text, then pack text")
+            func paragraphs(_ text: String) -> Set<String> {
+                Set(text.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+            }
+            #expect(paragraphs(common).isDisjoint(with: paragraphs(own)), "\(phase): repeated paragraph")
+        }
+    }
+
     @Test("every overlay belongs to a declared phase document")
     func overlaysHaveNoOrphans() throws {
         let contract = try CurrentMusicvideoFixture.load()
