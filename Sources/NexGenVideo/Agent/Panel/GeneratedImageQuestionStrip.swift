@@ -18,6 +18,12 @@ struct GeneratedImageQuestionStrip: View {
                             ProductionImageThumbnail(image: output.image, images: question.outputs.map(\.image),
                                 backLabel: "References", tileHeight: AppTheme.ComponentSize.sheetTileHeight,
                                 probe: "agent.dialog.image.\(output.id)")
+                            if case .mismatch(let line, _) = output.verdict {
+                                Text(line)
+                                    .interfaceFont(size: AppTheme.Typography.ui).foregroundStyle(AppTheme.Text.secondaryColor)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .reviewAcceptanceProbe("agent.dialog.image.mismatch.\(output.id)", text: line)
+                            }
                             Toggle("Regenerate", isOn: Binding(get: { selection.contains(output.id) }, set: { value in
                                 if value { selection.insert(output.id) } else { selection.remove(output.id) }
                             }))

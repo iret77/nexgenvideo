@@ -41,6 +41,8 @@ final class GenerationBatchRecovery {
 final class GenerationBatchPreparation {
     @TaskLocal static var current: GenerationBatchPreparation?
     var entries: [(package: GenerationPackageV1, recovery: GenerationBatchRecovery)] = []
+    /// What the entry being prepared must show.
+    var story: StoryImageRequestV1?
 }
 
 @MainActor
@@ -341,6 +343,8 @@ final class GenerationBatchCoordinator {
             guard let self else { return }
             defer { if self.autoApprovingPhase == phase { self.autoApprovingPhase = nil } }
             guard let editor, let manifest = self.pending, manifest.id == expectedBatchID,
+                  await !GenerationRetake.needUserDecision(manifest.payload.items.map(\.package), editor: editor),
+                  self.pending?.id == expectedBatchID,
                   PhaseSpendApprovalController.covers(grant, priceKnown: manifest.totalEUR != nil),
                   editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
             await self.approveRecordingPhaseRun(manifest, editor: editor, grant: grant)
@@ -683,14 +687,25 @@ final class GenerationBatchCoordinator {
     }
 
     func canContinue(_ snapshot: GenerationBatchStore.Snapshot, editor: EditorViewModel) -> Bool {
-        guard !preventingNewWork, continuation(for: snapshot, editor: editor) != nil, activeBatchID == nil, jobs.isEmpty,
-              closeDrain == nil,
-              !approving, !isRecovering, !editor.agentService.isStreaming,
-              let home = editor.workingRoot else { return false }
-        if let root = DataRootResolver.dataRoot(of: home) {
-            return editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil
+        continuation(for: snapshot, editor: editor) != nil && continueBlockReason(editor: editor) == nil
+    }
+
+    /// Why Continue and Resume have to wait; nil when a batch can start now.
+    func continueBlockReason(editor: EditorViewModel) -> String? {
+        guard !preventingNewWork, closeDrain == nil, let home = editor.workingRoot else { return String(localized: "The project is closing.") }
+        guard activeBatchID == nil, jobs.isEmpty else { return String(localized: "Another batch is still running.") }
+        if let reason = cancelBlockReason { return reason }
+        guard !editor.agentService.isStreaming else { return String(localized: "Available when the agent has finished its turn.") }
+        if let root = DataRootResolver.dataRoot(of: home), editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) != nil {
+            return String(localized: "Waiting for other pipeline work.")
         }
-        return true
+        return nil
+    }
+
+    /// Why the remaining requests cannot be canceled right now.
+    var cancelBlockReason: String? {
+        if approving { return String(localized: "An approval is being recorded.") }
+        return isRecovering ? String(localized: "Prices or models are being updated.") : nil
     }
 
     func continueBatch(batchID: String, editor: EditorViewModel) {

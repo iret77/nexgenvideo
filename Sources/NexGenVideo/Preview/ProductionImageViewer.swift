@@ -35,6 +35,11 @@ struct ProductionImagePresentation: Identifiable, Equatable {
     func isCurrent(_ editor: EditorViewModel) -> Bool {
         home == editor.workingRoot && generation == editor.openWorkingCopyGeneration
     }
+
+    /// An item selected beside the open viewer stays inspected when it closes; paging inside the viewer returns to the opening image.
+    static func keepsInspection(opening: InspectedObject?, selected: InspectedObject?, inspected: InspectedObject?) -> Bool {
+        selected != opening && inspected == selected
+    }
 }
 
 private struct ProductionImagePresenterKey: EnvironmentKey {
@@ -71,6 +76,7 @@ struct ProductionImageViewerHost: ViewModifier {
     @Environment(EditorViewModel.self) private var editor
     @Binding var presentation: ProductionImagePresentation?
     @State private var hiddenContentHeight: CGFloat?
+    @State private var openingSelection: InspectedObject?
 
     func body(content: Content) -> some View {
         let current = presentation.flatMap { $0.isCurrent(editor) ? $0 : nil }
@@ -84,7 +90,10 @@ struct ProductionImageViewerHost: ViewModifier {
                 .allowsHitTesting(current == nil).accessibilityHidden(current != nil)
             if let current {
                 ProductionImageViewer(presentation: current) {
-                    editor.followProductionImage(current.images.first { $0.id == current.selectedID })
+                    if !ProductionImagePresentation.keepsInspection(opening: openingSelection,
+                        selected: editor.selectionInspectedObject, inspected: editor.inspectedObject) {
+                        editor.followProductionImage(current.images.first { $0.id == current.selectedID })
+                    }
                     editor.requestedImageThumbnailFocus = current.returnFocusID
                     presentation = nil
                 }
@@ -105,10 +114,17 @@ struct ProductionImageViewerHost: ViewModifier {
         .onChange(of: editor.cockpitTab) { _, _ in presentation = nil }
         .onChange(of: editor.cockpitPackSurfaceID) { _, _ in presentation = nil }
         .onChange(of: editor.workspaceFocus) { _, _ in presentation = nil }
+        .onChange(of: presentation?.id, initial: true) { _, _ in openingSelection = editor.selectionInspectedObject }
     }
 }
 
 struct ProductionImageThumbnail: View {
+    /// What a tile says instead of the image's own title; such a tile also opens with Return.
+    struct Tile: Equatable {
+        let caption: String
+        let help: String
+        let accessibilityLabel: String
+    }
     let image: ProductionImage
     var images: [ProductionImage] = []
     var backLabel = "References"
@@ -116,6 +132,9 @@ struct ProductionImageThumbnail: View {
     var probe: String? = nil
     var fitsColumn = false
     var showsLabel = true
+    /// Adds the viewer's Enlarge control inside the picture, with this probe.
+    var enlargeProbe: String? = nil
+    var tile: Tile? = nil
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionImagePresenter) private var present
     @FocusState private var focused: Bool
@@ -123,12 +142,18 @@ struct ProductionImageThumbnail: View {
 
     var body: some View {
         Button(action: open) {
-            SheetThumbnailView(label: image.title, path: image.path, projectDir: image.home,
-                tileHeight: tileHeight, dataRoot: image.root, expectedSHA256: image.sha256, fitsColumn: fitsColumn, showsLabel: showsLabel)
+            SheetThumbnailView(label: tile?.caption ?? image.title, path: image.path, projectDir: image.home,
+                tileHeight: tileHeight, dataRoot: image.root, expectedSHA256: image.sha256, fitsColumn: fitsColumn, showsLabel: showsLabel,
+                helpText: tile?.help)
         }
         .buttonStyle(.plain)
         .focusable().focused($focused)
         .onKeyPress(.space) { open(); return .handled }
+        .onKeyPress(.return) {
+            guard tile != nil else { return .ignored }
+            open()
+            return .handled
+        }
         .onChange(of: focused) { _, value in
             if value { editor.focusedImageThumbnail = focusIdentity }
             else if editor.focusedImageThumbnail == focusIdentity { editor.focusedImageThumbnail = nil }
@@ -138,16 +163,33 @@ struct ProductionImageThumbnail: View {
             if value == focusIdentity { focused = true; editor.requestedImageThumbnailFocus = nil }
         }
         .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
-        .accessibilityLabel("Show \(image.title) large")
-        .help("Show \(image.title) large")
+        .accessibilityLabel(tile?.accessibilityLabel ?? String(localized: "Show \(image.title) large"))
+        .accessibilityHint(tile == nil ? "" : String(localized: "Opens the image viewer"))
+        .help(tile?.help ?? String(localized: "Show \(image.title) large"))
         .reviewAcceptanceProbe(probe ?? "production.image.open.\(image.id)", text: image.path)
+        .overlay(alignment: .topTrailing) {
+            if let enlargeProbe {
+                ImageViewerButton(control: .enlarge, action: open)
+                    .background(RoundedRectangle(cornerRadius: AppTheme.Radius.sm).fill(AppTheme.Background.raisedColor))
+                    .reviewAcceptanceProbe(enlargeProbe)
+                    .padding(AppTheme.Spacing.sm)
+            }
+        }
+    }
+
+    /// A media item, a project reference or a recorded input opens the shared viewer in every workspace.
+    private var opensViewer: Bool {
+        switch image.object {
+        case .mediaAsset?, .projectReference?, nil: true
+        default: editor.workspaceFocus == .production || editor.workspaceFocus == .media
+        }
     }
 
     private func open() {
         focused = true; editor.focusedImageThumbnail = focusIdentity
         let gallery = images.isEmpty ? [image] : images
         if let present { present(gallery, image.id, backLabel) }
-        else if editor.workspaceFocus == .production || editor.workspaceFocus == .media {
+        else if opensViewer {
             editor.showProductionImages(gallery, selectedID: image.id, backLabel: backLabel)
         } else {
             if case .entity(let entity)? = image.object {
@@ -408,6 +450,27 @@ struct MediaImageWorkspace: View {
         @Bindable var editor = editor
         MediaWorkspaceSidebar(workspace: .media)
             .modifier(ProductionImageViewerHost(presentation: $editor.productionImagePresentation))
+    }
+}
+
+/// The preview pane of the editing workspaces; Media and Production host the viewer in their own center.
+struct PreviewImageWorkspace: View {
+    @Environment(EditorViewModel.self) private var editor
+
+    var body: some View {
+        @Bindable var editor = editor
+        let hosts = [.edit, .postproduction, .export].contains(editor.workspaceFocus)
+        PreviewContainerView()
+            .modifier(ProductionImageViewerHost(presentation: hosts ? $editor.productionImagePresentation : .constant(nil)))
+            .onChange(of: editor.activePreviewTabId) { _, _ in if hosts { closeForSelection() } }
+            .onChange(of: editor.selectedMediaAssetIds) { _, _ in if hosts { closeForSelection() } }
+            .onChange(of: editor.selectedClipIds) { _, _ in if hosts { closeForSelection() } }
+    }
+
+    private func closeForSelection() {
+        guard let current = editor.productionImagePresentation else { return }
+        let shown = current.images.first { $0.id == current.selectedID }?.object
+        if shown == nil || shown != editor.selectionInspectedObject { editor.productionImagePresentation = nil }
     }
 }
 

@@ -124,7 +124,7 @@ struct TakeRepairView: View {
                 Button("Continue with agent") {
                     guard canContinue else { return }
                     let sent = editor.agentService.send(controlTurn: AgentControlTurn(
-                        command: "Read get_render_manifest for \(snapshot.take.phase) and the recorded iteration decision for shot \(snapshot.take.shotID). Apply that decision through the canonical workflow. A stop or rescue decision must not start a generation. Changes to approved shot truth require explicit rewind. Any generation still needs the existing spend approval.",
+                        command: "Read get_render_manifest for \(snapshot.take.phase) and the recorded iteration decision for shot \(snapshot.take.shotID). Apply that decision through the canonical workflow. A stop or rescue decision must not start a generation. Changes to approved shot truth require explicit rewind. Any generation still needs the existing spend approval. " + GenerationRetake.instruction,
                         selections: [.init(label: "Shot", values: [snapshot.take.shotID]), .init(label: "Decision", values: [operation.label])],
                         typedText: reason))
                     outcome = sent ? nil : "The agent could not continue. Check its current status and try again."
