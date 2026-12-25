@@ -134,6 +134,7 @@ struct GenerationBatchContent: View {
     var body: some View {
         let library = Dictionary(editor.mediaAssets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let presentation = GenerationBatchPresentation(snapshot: snapshot, facts: facts, progresses: progresses, library: Set(library.keys))
+        let request = GenerationBatchFacts.Request(snapshot, editor: editor)
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             actions(presentation)
             scrolled($tilesHeight) { tiles(presentation, library: library) }
@@ -143,7 +144,7 @@ struct GenerationBatchContent: View {
             }
         }
         .task(id: request) {
-            guard let request = self.request else { facts = nil; return }
+            guard let request else { facts = nil; return }
             let loaded = await Task.detached(priority: .utility) { GenerationBatchFacts.load(request) }.value
             if !Task.isCancelled { facts = loaded }
         }
@@ -153,30 +154,6 @@ struct GenerationBatchContent: View {
     private var progresses: Bool {
         if coordinator.activeBatchID == id { return true }
         return snapshot.authorityAvailable && coordinator.continuation(for: snapshot, editor: editor) != .recordedJobs
-    }
-
-    private var request: GenerationBatchFacts.Request? {
-        guard let home = editor.workingRoot else { return nil }
-        var covered: Set<String> = [], sketches: Set<String> = []
-        let assets = editor.mediaAssets.filter { !$0.isGenerating }
-        let available = Set(assets.map(\.id))
-        for asset in assets {
-            if let shot = asset.generationInput?.promptShotId { covered.insert(GenerationBatchFacts.shotKey(modality: asset.type.rawValue, shotID: shot)) }
-            if let receipt = asset.generationInput?.storyboardCompileReceipt { sketches.insert(receipt) }
-        }
-        for other in coordinator.snapshots where other.batch.payload.projectKey == editor.projectId {
-            let active = coordinator.activeBatchID == other.batch.id
-            for item in other.batch.payload.items {
-                guard let execution = other.journal.executions.first(where: { $0.itemID == item.id }),
-                      execution.outputAssetIDs.contains(where: available.contains)
-                        || (active && [.queued, .submitting, .running].contains(execution.state)) else { continue }
-                if let subject = item.sheetSubject { covered.insert(GenerationBatchFacts.subjectKey(subject)) }
-                covered.insert(GenerationBatchFacts.shotKey(modality: item.package.payload.modality, shotID: item.package.payload.binding.shotId))
-                if let receipt = item.package.payload.generationInput.storyboardCompileReceipt { sketches.insert(receipt) }
-            }
-        }
-        return .init(home: home, dataRoot: DataRootResolver.dataRoot(of: home), stateRevision: editor.engineStateRevision,
-            snapshot: snapshot, shotlist: editor.shotlist, bible: editor.bible, covered: covered, coveredSketches: sketches)
     }
 
     @ViewBuilder
@@ -290,7 +267,8 @@ struct GenerationBatchContent: View {
                     let images = gallery(tile, assets: assets)
                     if let image = images.first {
                         ProductionImageThumbnail(image: image, images: images, backLabel: backLabel, probe: "generation-batch.open." + first.id,
-                            tile: .init(caption: tile.caption, help: tile.help, accessibilityLabel: tile.accessibilityLabel))
+                            tile: .init(caption: tile.caption, help: tile.help, accessibilityLabel: tile.accessibilityLabel),
+                            openElsewhere: { editor.selectMediaAsset(first) })
                     }
                 } else {
                     GenerationBatchTileFrame(caption: tile.caption) { PhaseWorkingIndicator() }
@@ -341,9 +319,10 @@ struct GenerationBatchContent: View {
             guard let image = editor.mediaViewerImage(asset) else { return nil }
             // The receipt vouches for the generated file only, not for one the user relinked since.
             let output = facts?.outputs[asset.id].flatMap { image.root == image.home && $0.path == image.path ? $0 : nil }
+            // In the AI activity an inspected object would open the inspector in its place and lose the tile.
             return ProductionImage(id: image.id, home: image.home, root: image.root, path: image.path,
                 title: assets.count > 1 ? "\(tile.name) · \(index + 1)" : tile.name, group: tile.id,
-                sha256: output?.sha256, object: image.object)
+                sha256: output?.sha256, object: scrolls ? image.object : nil)
         }
     }
 
@@ -450,7 +429,9 @@ private struct GenerationBatchMediaTile: View {
     let tile: GenerationBatchPresentation.Tile
     let asset: MediaAsset
     let open: () -> Void
+    @Environment(EditorViewModel.self) private var editor
     @FocusState private var focused: Bool
+    @State private var focusIdentity = UUID()
 
     var body: some View {
         Button(action: activate) {
@@ -468,6 +449,12 @@ private struct GenerationBatchMediaTile: View {
         .focusable().focused($focused)
         .onKeyPress(.space) { activate(); return .handled }
         .onKeyPress(.return) { activate(); return .handled }
+        // Keeps Space here instead of starting playback.
+        .onChange(of: focused) { _, value in
+            if value { editor.focusedImageThumbnail = focusIdentity }
+            else if editor.focusedImageThumbnail == focusIdentity { editor.focusedImageThumbnail = nil }
+        }
+        .onDisappear { if editor.focusedImageThumbnail == focusIdentity { editor.focusedImageThumbnail = nil } }
         .accessibilityLabel(tile.accessibilityLabel)
         .accessibilityHint(Text("Selects it in the media library"))
         .help(tile.help)

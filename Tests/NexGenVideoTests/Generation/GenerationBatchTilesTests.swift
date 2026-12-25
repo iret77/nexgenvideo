@@ -30,12 +30,13 @@ struct GenerationBatchTilesTests {
         if let root = stored.editor.projectURL { try? FileManager.default.removeItem(at: root) }
     }
 
-    private func package(_ base: GenerationPackageV1, modality: String = "image", outputs: Int = 1, shot: String = "none") throws -> GenerationPackageV1 {
+    private func package(_ base: GenerationPackageV1, modality: String = "image", outputs: Int = 1, shot: String = "none", role: String? = nil) throws -> GenerationPackageV1 {
         var fields = try #require(JSONSerialization.jsonObject(with: GenerationPackageV1.canonicalData(base.payload)) as? [String: Any])
         fields["modality"] = modality
         fields["outputCount"] = outputs
         var binding = try #require(fields["binding"] as? [String: Any])
         binding["shotId"] = shot
+        if let role { binding["frameRole"] = role }
         fields["binding"] = binding
         return try GenerationPackageV1(payload: JSONDecoder().decode(GenerationPackageV1.Payload.self, from: JSONSerialization.data(withJSONObject: fields)))
     }
@@ -194,6 +195,38 @@ struct GenerationBatchTilesTests {
             shot("d", "red lanterns"), shot("e", "red lantern", kind: .look)])
         let subject = GenerationSheetSubject(kind: .prop, name: "Red lantern", view: "front")
         #expect(GenerationBatchFacts.shots(needing: subject, shotlist: nil, bible: nil, draft: draft) == [1, 2])
+    }
+
+    @Test func aDeliveredStartFrameOrAFailedPlaceholderDoesNotHideAMissingEndFrame() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let start = item(try package(stored.package, shot: "b", role: "start")), end = item(try package(stored.package, shot: "b", role: "end"))
+        let value = try snapshot([(start, .complete), (end, .failed)], phase: "frames")
+        for (index, execution) in value.journal.executions.enumerated() {
+            for var entry in execution.placeholders {
+                entry.generationInput?.promptShotId = "b"
+                let asset = MediaAsset(entry: entry, resolvedURL: stored.home.appendingPathComponent("\(entry.id).png"))
+                asset.generationStatus = index == 0 ? .none : .failed("The provider refused this request.")
+                stored.editor.mediaAssets.append(asset)
+            }
+        }
+        stored.editor.generationBatchCoordinator.record(value)
+        let request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
+        let shots = try JSONDecoder().decode(ShotlistData.self, from: Data(#"{"shots":[{"id":"a"},{"id":"b"}]}"#.utf8))
+        let root = stored.home.appendingPathComponent("tiles-data")
+        func missing() -> [String: [Int]] {
+            GenerationBatchFacts.load(.init(home: request.home, dataRoot: root, stateRevision: 0, snapshot: value, shotlist: shots, bible: nil,
+                covered: request.covered, coveredSketches: request.coveredSketches, singleImages: request.singleImages)).missing
+        }
+        #expect(missing() == [end.id: [2]])
+        let manifest = root.appendingPathComponent(PipelineLayout.framesManifestFile)
+        try FileManager.default.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try saveFramesManifest(.init(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
+            frames: [.init(role: "start", path: "frames/b/start.png")])]), dataRoot: root)
+        #expect(missing() == [end.id: [2]])
+        try saveFramesManifest(.init(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
+            frames: [.init(role: "end", path: "frames/b/end.png")])]), dataRoot: root)
+        #expect(missing().isEmpty)
     }
 
     // MARK: Title

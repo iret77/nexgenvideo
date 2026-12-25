@@ -123,6 +123,8 @@ struct ProductionImageThumbnail: View {
     var fitsColumn = false
     var showsLabel = true
     var tile: Tile? = nil
+    /// Replaces the reference preview in workspaces without an image viewer.
+    var openElsewhere: (() -> Void)? = nil
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionImagePresenter) private var present
     @FocusState private var focused: Bool
@@ -163,6 +165,8 @@ struct ProductionImageThumbnail: View {
         if let present { present(gallery, image.id, backLabel) }
         else if editor.workspaceFocus == .production || editor.workspaceFocus == .media {
             editor.showProductionImages(gallery, selectedID: image.id, backLabel: backLabel)
+        } else if let openElsewhere {
+            openElsewhere()
         } else {
             if case .entity(let entity)? = image.object {
                 editor.openReferencePreview(ProjectReferenceImage(projectHome: image.home, path: image.path, name: image.title, entity: entity))

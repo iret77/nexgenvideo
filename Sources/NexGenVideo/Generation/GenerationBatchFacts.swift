@@ -25,6 +25,8 @@ struct GenerationBatchFacts: Equatable, Sendable {
         let covered: Set<String>
         /// Compile receipts of sketches that exist but may not be assigned yet.
         let coveredSketches: Set<String>
+        /// By shot ID: packages of images made outside any batch; only the package names the frame role.
+        let singleImages: [String: Set<String>]
     }
 
     /// By item ID.
@@ -39,7 +41,10 @@ struct GenerationBatchFacts: Equatable, Sendable {
         subject.kind.rawValue + "|" + words(subject.name).joined(separator: " ")
     }
 
-    static func shotKey(modality: String, shotID: String) -> String { modality + "|" + shotID }
+    /// A shot can need a start and an end frame; `role` tells them apart.
+    static func shotKey(modality: String, shotID: String, role: String? = nil) -> String {
+        [modality, shotID, role ?? ""].joined(separator: "|")
+    }
 
     static func load(_ request: Request) -> Self {
         var facts = Self()
@@ -97,9 +102,16 @@ struct GenerationBatchFacts: Equatable, Sendable {
                 if let recorded, recorded.asset == nil, !sketched.contains(moment) { shots = [place.shot] }
             } else if let place = facts.places[item.id], payload.generationInput.storyboardCompileReceipt == nil {
                 let shotID = payload.binding.shotId
-                let needed = payload.modality == "image" ? batch.payload.phase == "frames" && !hasFrame(shotID: shotID, dataRoot: root)
+                let role = payload.binding.frameRole
+                let needed = payload.modality == "image"
+                    ? batch.payload.phase == "frames" && !hasFrame(shotID: shotID, role: role, dataRoot: root)
+                        && !(request.singleImages[shotID] ?? []).contains {
+                            (try? GenerationPackageV1.load(id: $0, home: request.home))?.payload.binding.frameRole == role
+                        }
                     : payload.modality == "video" && batch.payload.phase == "render"
-                if needed, !request.covered.contains(shotKey(modality: payload.modality, shotID: shotID)) { shots = [place.shot] }
+                // A result without a recorded role may be this one, so it counts.
+                if needed, request.covered.isDisjoint(with: [shotKey(modality: payload.modality, shotID: shotID, role: role),
+                                                             shotKey(modality: payload.modality, shotID: shotID)]) { shots = [place.shot] }
             }
             if !shots.isEmpty { facts.missing[item.id] = shots }
         }
@@ -146,7 +158,10 @@ struct GenerationBatchFacts: Equatable, Sendable {
         }
     }
 
-    private static func hasFrame(shotID: String, dataRoot: URL) -> Bool {
+    private static func hasFrame(shotID: String, role: String?, dataRoot: URL) -> Bool {
+        if let role {
+            return (try? loadFramesManifest(dataRoot: dataRoot))?.shot(shotID)?.frames.contains { $0.role == role } ?? false
+        }
         let directory = dataRoot.appendingPathComponent(PipelineLayout.framesDir).appendingPathComponent(shotID)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return names.contains { FrameInventory.imageSuffixes.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }
@@ -159,6 +174,44 @@ struct GenerationBatchFacts: Equatable, Sendable {
     private static func contains(_ text: [String], run: [String]) -> Bool {
         guard !run.isEmpty, text.count >= run.count else { return false }
         return (0...(text.count - run.count)).contains { Array(text[$0..<($0 + run.count)]) == run }
+    }
+}
+
+extension GenerationBatchFacts.Request {
+    @MainActor
+    init?(_ snapshot: GenerationBatchStore.Snapshot, editor: EditorViewModel) {
+        guard let home = editor.workingRoot else { return nil }
+        let coordinator = editor.generationBatchCoordinator
+        var covered: Set<String> = [], sketches: Set<String> = [], singleImages: [String: Set<String>] = [:]
+        let assets = editor.mediaAssets.filter { $0.generationStatus == .none }
+        let available = Set(assets.map(\.id))
+        let batched = Set(coordinator.snapshots.flatMap { $0.batch.payload.items.map(\.package.id) })
+        for asset in assets {
+            // Batches answer for their own files below: a failed request also leaves its placeholder in the library.
+            guard let input = asset.generationInput, !batched.contains(input.generationPackageID ?? "") else { continue }
+            if let receipt = input.storyboardCompileReceipt { sketches.insert(receipt) }
+            guard let shot = input.promptShotId else { continue }
+            if asset.type == .image, let package = input.generationPackageID {
+                singleImages[shot, default: []].insert(package)
+            } else {
+                covered.insert(GenerationBatchFacts.shotKey(modality: asset.type.rawValue, shotID: shot))
+            }
+        }
+        for other in coordinator.snapshots where other.batch.payload.projectKey == editor.projectId {
+            let active = coordinator.activeBatchID == other.batch.id
+            for item in other.batch.payload.items {
+                guard let execution = other.journal.executions.first(where: { $0.itemID == item.id }),
+                      execution.outputAssetIDs.contains(where: available.contains)
+                        || (active && [.queued, .submitting, .running].contains(execution.state)) else { continue }
+                if let subject = item.sheetSubject { covered.insert(GenerationBatchFacts.subjectKey(subject)) }
+                covered.insert(GenerationBatchFacts.shotKey(modality: item.package.payload.modality,
+                    shotID: item.package.payload.binding.shotId, role: item.package.payload.binding.frameRole))
+                if let receipt = item.package.payload.generationInput.storyboardCompileReceipt { sketches.insert(receipt) }
+            }
+        }
+        self.init(home: home, dataRoot: DataRootResolver.dataRoot(of: home), stateRevision: editor.engineStateRevision,
+            snapshot: snapshot, shotlist: editor.shotlist, bible: editor.bible, covered: covered, coveredSketches: sketches,
+            singleImages: singleImages)
     }
 }
 
