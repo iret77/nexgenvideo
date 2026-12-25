@@ -1,0 +1,194 @@
+import AppKit
+import AVFoundation
+import NexGenEngine
+import SwiftUI
+import Testing
+@testable import NexGenVideo
+
+@Suite("Takes read as numbered tiles in film order")
+struct TakeTilePresentationTests {
+    private func recording(_ id: String, _ shot: String, draft: Bool = false, at time: String) -> TakeTilePresentation.Recording {
+        .init(id: id, shotID: shot, draft: draft, recordedAt: time)
+    }
+
+    @Test func takesAndDraftsCountSeparatelyInRecordingOrder() {
+        let titles = TakeTilePresentation.titles([
+            recording("later", "a", at: "2026-01-02T10:00:00Z"), recording("draft", "a", draft: true, at: "2026-01-01T09:00:00Z"),
+            recording("first", "a", at: "2026-01-01T10:00:00Z"), recording("same-second", "a", at: "2026-01-02T10:00:00Z"),
+            recording("other-shot", "b", at: "2026-01-03T10:00:00Z")])
+        #expect(titles == ["first": "Take 1", "later": "Take 2", "same-second": "Take 3", "draft": "Draft 1", "other-shot": "Take 1"])
+    }
+
+    @Test func shotsFollowTheFilmAndUnplannedShotsComeLast() {
+        let numbers = ["z": 1, "a": 2]
+        let groups = TakeTilePresentation.shotGroups([
+            recording("a1", "a", at: "2026-01-01T10:00:00Z"), recording("old-2", "old2", at: "2026-01-09T10:00:00Z"),
+            recording("z1", "z", at: "2026-01-01T10:00:00Z"), recording("z2", "z", at: "2026-01-05T10:00:00Z"),
+            recording("old-10", "old10", at: "2026-01-08T10:00:00Z")],
+            recording: { $0 }, shotNumber: { numbers[$0.shotID] }, unplannedTitle: { _ in "Previous plan shot" })
+        #expect(groups.map(\.title) == ["Shot 1", "Shot 2", "Previous plan shot", "Previous plan shot (2)"])
+        #expect(groups.map { $0.items.map(\.id) } == [["z2", "z1"], ["a1"], ["old-2"], ["old-10"]])
+    }
+
+    @Test func archivedTakesGroupByTheirPlanAndOtherwiseByDay() {
+        func item(_ id: String, history: String, shot: String, number: Int?, plan: Bool, at time: String) -> PipelineHistoricalTakeStore.Item {
+            .init(historyID: history, take: take(id: id, shot: shot, at: time), previouslySelected: false,
+                media: .init(id: id, role: "historical.video-take", path: "renders/\(id).mp4", sha256: id),
+                shotLabel: shot, shotName: nil, title: "Take 1", shotNumber: number, hasPlan: plan)
+        }
+        let groups = PipelineHistoricalTakeStore.groups([
+            item("second-shot", history: "plan-a", shot: "x", number: 2, plan: true, at: "2026-03-01T12:00:00Z"),
+            item("first-shot", history: "plan-a", shot: "y", number: 1, plan: true, at: "2026-01-20T12:00:00Z"),
+            item("no-plan-old", history: "b", shot: "s1", number: nil, plan: false, at: "2026-01-02T12:00:00Z"),
+            item("no-plan-new", history: "c", shot: "s1", number: nil, plan: false, at: "2026-02-02T12:00:00Z")])
+        #expect(groups.map { $0.items.map(\.take.id) } == [["first-shot", "second-shot"], ["no-plan-new"], ["no-plan-old"]])
+        #expect(Set(groups.map(\.title)).count == 3)
+    }
+
+    @Test func aSelectionOfAnotherTakeIsNotReadAsThisTakesRange() throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let chosen = take(id: "chosen", shot: "a", at: "2026-01-01T10:00:00Z")
+        #expect(try TakeTilePresentation.selectedRange(of: chosen, dataRoot: home) == nil)
+        let reference = CanonicalArtifactReferenceV1(id: "r", role: "r", path: "r", sha256: "r")
+        let selection = PipelineProductionRenderWriter.Selection(schema: "production-take-selection/v1", projectKey: "p", shotID: "a",
+            takeID: "chosen", record: reference, review: reference, durationValue: 4, durationTimescale: 1, lastFrame: nil, nativeRange: nil)
+        let url = home.appendingPathComponent(PipelineProductionRenderWriter.selectionPath("a"))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PlanningWriterIO.json(selection).write(to: url)
+        #expect(try TakeTilePresentation.selectedRange(of: chosen, dataRoot: home) == nil)
+        #expect(throws: (any Error).self) {
+            try TakeTilePresentation.selectedRange(of: take(id: "other", shot: "a", at: "2026-01-01T10:00:00Z"), dataRoot: home)
+        }
+    }
+
+    @Test func anOlderRenderOrARejectedTakeIsNotInTheFilm() {
+        func inFilm(_ output: String?, status: RenderStatus = .rendered, accepted: Bool = true) -> Bool {
+            TakeTilePresentation.isInFilm(output: "renders/a.mp4", accepted: accepted,
+                entry: .init(shotId: "a", phase: "final", status: status, output: output))
+        }
+        #expect(inFilm("renders/a.mp4"))
+        #expect(!inFilm("renders/newer.mp4") && !inFilm(nil))
+        #expect(!inFilm("renders/a.mp4", accepted: false))
+        #expect(!inFilm("renders/a.mp4", status: .failed))
+        #expect(!TakeTilePresentation.isInFilm(output: "renders/a.mp4", accepted: true, entry: nil))
+    }
+
+    @Test func equalTimesKeepTheLaterRecordedTakeFirst() {
+        func item(_ id: String) -> PipelineHistoricalTakeStore.Item {
+            .init(historyID: "plan", take: take(id: id, shot: "x", at: "2026-03-01T12:00:00Z"), previouslySelected: false,
+                media: .init(id: id, role: "historical.video-take", path: "renders/\(id).mp4", sha256: id),
+                shotLabel: "x", shotName: nil, title: id, shotNumber: 1, hasPlan: true)
+        }
+        let groups = PipelineHistoricalTakeStore.groups([item("first"), item("second"), item("third")])
+        #expect(groups.map { $0.items.map(\.take.id) } == [["third", "second", "first"]])
+    }
+
+    private func take(id: String, shot: String, at time: String) -> PipelineRenderTakeV1 {
+        .init(schema: "render-take/v1", id: id, project: "Fixture", phase: "final", shotID: shot, plannedGenerationID: "g",
+            promptRevisionID: "p", generationEventID: "e", generationInput: .init(prompt: "", model: "fixture-model", duration: 4, aspectRatio: "16:9"),
+            provenance: .init(path: "renders/proof.json", sha256: "p"), output: .init(path: "renders/\(id).mp4", sha256: id), recordedAt: time)
+    }
+}
+
+@Suite("A take's still is the recorded video at the exact time", .serialized)
+@MainActor
+struct VideoStillTests {
+    @Test func theStillFollowsTheRangeAndReportsTheWholeLength() async throws {
+        let url = try await FixtureVideo.write(scenes: [.init(rgb: (255, 0, 0), seconds: 2), .init(rgb: (0, 0, 255), seconds: 2)], fps: 10, size: 160)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let output = RenderPublishedArtifactV1(path: url.lastPathComponent, sha256: try FileDigest.sha256(of: url))
+        let home = url.deletingLastPathComponent()
+        let whole = try await VideoStill.load(TakeTilePresentation.still(of: output, range: nil, home: home))
+        #expect(try dominant(whole.image) == "red")
+        #expect(abs(whole.seconds - 4) < 0.05)
+        // The last red frame and the first blue one: an inexact seek shows the wrong picture on one side.
+        let before = try await VideoStill.load(TakeTilePresentation.still(of: output, range: .init(startFrame: 19, endFrame: 30, fps: 10), home: home))
+        #expect(try dominant(before.image) == "red")
+        let ranged = try await VideoStill.load(TakeTilePresentation.still(of: output, range: .init(startFrame: 20, endFrame: 30, fps: 10), home: home))
+        #expect(try dominant(ranged.image) == "blue")
+        await #expect(throws: (any Error).self) {
+            _ = try await VideoStill.load(TakeTilePresentation.still(of: output, range: .init(startFrame: 50, endFrame: 60, fps: 10), home: home))
+        }
+    }
+
+    @Test func aCachedStillIsNotShownForChangedOrUnreadableBytes() async throws {
+        let url = try await FixtureVideo.write(scenes: [.init(rgb: (255, 0, 0), seconds: 1)], fps: 10, size: 160)
+        let replacement = try await FixtureVideo.write(scenes: [.init(rgb: (0, 0, 255), seconds: 1)], fps: 10, size: 160)
+        defer { for file in [url, replacement] { try? FileManager.default.removeItem(at: file) } }
+        let home = url.deletingLastPathComponent()
+        func request() throws -> VideoStill.Request {
+            .init(dataRoot: home, path: url.lastPathComponent, sha256: try FileDigest.sha256(of: url))
+        }
+        let original = try request()
+        #expect(try dominant(await VideoStill.load(original).image) == "red")
+        #expect(try await VideoStill.load(original).decodeSeconds == 0)
+        try Data(contentsOf: replacement).write(to: url)
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(original) }
+        #expect(try dominant(await VideoStill.load(request()).image) == "blue")
+        try Data("not a video".utf8).write(to: url)
+        let unreadable = try request()
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(unreadable) }
+    }
+
+    private func dominant(_ image: CGImage) throws -> String {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return true
+        }
+        try #require(drawn)
+        return bytes[0] > 150 && bytes[2] < 100 ? "red" : bytes[2] > 150 && bytes[0] < 100 ? "blue" : "other"
+    }
+}
+
+@Suite("Film tile geometry", .serialized)
+@MainActor
+struct FilmTileLayoutTests {
+    private func height(title: String, time: String? = "12:34 · 12.5 s", picture: FilmTileView.Picture = .missing, scale: Double, width: CGFloat) -> CGFloat {
+        let host = NSHostingView(rootView: FilmTileView(title: title, time: time, picture: picture)
+            .environment(\.interfaceScale, scale).frame(width: width))
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize.height
+    }
+
+    @Test func aTileStaysOneLineHighForLongNamesAndPortraitPictures() throws {
+        let context = try #require(CGContext(data: nil, width: 540, height: 960, bitsPerComponent: 8, bytesPerRow: 540 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let portrait = try #require(context.makeImage())
+        for scale in [AppTheme.Typography.standardScale, AppTheme.Typography.largestScale] {
+            let width = AppTheme.MediaPanel.thumbnailLarge * scale
+            let short = height(title: "Take 1", scale: scale, width: width)
+            #expect(short > width / 2)
+            #expect(abs(height(title: String(repeating: "Previous plan shot ", count: 8), scale: scale, width: width) - short) <= AppTheme.BorderWidth.thin)
+            #expect(abs(height(title: "Take 1", picture: .image(portrait), scale: scale, width: width) - short) <= AppTheme.BorderWidth.thin)
+        }
+    }
+
+    @Test func columnsFillTheWidthWithoutOverflowForOneAndFiftyTiles() {
+        for width in [CGFloat(180), 420, 700, 960] {
+            for minimum in [CGFloat(150), 225] {
+                let one = FilmTileGridLayout.frames(width: width, minimum: minimum, spacing: 12, heights: [100])
+                let fifty = FilmTileGridLayout.frames(width: width, minimum: minimum, spacing: 12, heights: Array(repeating: 100, count: 49) + [140])
+                #expect(fifty.count == 50)
+                #expect(one[0] == fifty[0], "The column width depends on the number of tiles.")
+                #expect(fifty.allSatisfy { $0.minX >= 0 && $0.maxX <= width + 0.01 })
+                #expect((fifty.map(\.maxX).max() ?? 0) >= width - 0.01)
+                #expect(fifty.allSatisfy { $0.width >= min(minimum, width) - 0.01 })
+                for (index, frame) in fifty.enumerated() {
+                    #expect(!fifty[(index + 1)...].contains { $0.intersects(frame) })
+                }
+            }
+        }
+    }
+
+    @Test func lengthsReadShort() {
+        #expect(FilmTileView.duration(4) == "4 s")
+        #expect(FilmTileView.duration(3.96) == "4 s")
+        #expect(FilmTileView.duration(3.5) == "3.5 s")
+        #expect(FilmTileView.duration(1.0 / 25) == "0.04 s")
+        #expect(FilmTileView.duration(.nan) == nil)
+    }
+}
