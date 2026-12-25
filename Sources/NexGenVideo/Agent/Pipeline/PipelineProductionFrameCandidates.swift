@@ -200,16 +200,10 @@ enum PipelineProductionFrameCandidates {
         let path = try indexPath(shotID: shotID, role: role)
         let directory = try self.directory(shotID: shotID, role: role)
         guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) else {
-            guard !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(directory).path) else { throw changed() }
-            let legacyPath = PipelineProductionFramesWriter.receiptPath(shotID: shotID, role: role)
-            let legacy: [CanonicalArtifactReferenceV1]
-            if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(legacyPath).path) {
-                let candidate = Candidate(receipt: try PlanningWriterIO.read(PipelineProductionFramesWriter.Receipt.self,
-                    at: legacyPath, dataRoot: dataRoot), usage: try FrameReferenceUsageStoreV1.load(shotID: shotID, role: role, dataRoot: dataRoot))
-                legacy = [try reference(candidate)]
-            } else { legacy = [] }
+            guard ![directory, PipelineProductionFramesWriter.receiptPath(shotID: shotID, role: role)]
+                .contains(where: { FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path) }) else { throw changed() }
             return Index(schema: "production-frame-candidates/v1", project: project, shotID: shotID, role: role,
-                candidates: legacy, active: legacy.first?.id, decisions: [])
+                candidates: [], active: nil, decisions: [])
         }
         let indexURL = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
         guard indexURL.standardizedFileURL == dataRoot.appendingPathComponent(path).standardizedFileURL else { throw changed() }
@@ -227,15 +221,8 @@ enum PipelineProductionFrameCandidates {
     }
 
     static func candidate(_ ref: CanonicalArtifactReferenceV1, index: Index, dataRoot: URL) throws -> Candidate {
-        let value: Candidate
-        if !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(try indexPath(shotID: index.shotID, role: index.role)).path) {
-            value = Candidate(receipt: try PlanningWriterIO.read(PipelineProductionFramesWriter.Receipt.self,
-                at: PipelineProductionFramesWriter.receiptPath(shotID: index.shotID, role: index.role), dataRoot: dataRoot),
-                usage: try FrameReferenceUsageStoreV1.load(shotID: index.shotID, role: index.role, dataRoot: dataRoot))
-        } else {
-            _ = try PipelineGenerationEvidenceSnapshot.requireExact(ref.sha256, path: ref.path, root: dataRoot)
-            value = try PlanningWriterIO.read(Candidate.self, at: ref.path, dataRoot: dataRoot)
-        }
+        _ = try PipelineGenerationEvidenceSnapshot.requireExact(ref.sha256, path: ref.path, root: dataRoot)
+        let value = try PlanningWriterIO.read(Candidate.self, at: ref.path, dataRoot: dataRoot)
         guard try reference(value) == ref, value.receipt.shotID == index.shotID,
               value.receipt.role == index.role, value.usage.shotID == index.shotID,
               value.usage.role == index.role else { throw changed() }
@@ -252,9 +239,6 @@ enum PipelineProductionFrameCandidates {
 
     static func archive(_ value: Candidate, index: inout Index, dataRoot: URL) throws -> [(path: String, bytes: Data)] {
         var files: [(path: String, bytes: Data)] = []
-        for ref in index.candidates where !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(ref.path).path) {
-            files.append((ref.path, try PlanningWriterIO.json(candidate(ref, index: index, dataRoot: dataRoot))))
-        }
         let ref = try reference(value)
         if !index.candidates.contains(ref) {
             index.candidates.append(ref)

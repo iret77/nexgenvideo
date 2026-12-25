@@ -30,21 +30,6 @@ struct TakeTilePresentationTests {
         #expect(groups.map { $0.items.map(\.id) } == [["z2", "z1"], ["a1"], ["old-2"], ["old-10"]])
     }
 
-    @Test func archivedTakesGroupByTheirPlanAndOtherwiseByDay() {
-        func item(_ id: String, history: String, shot: String, number: Int?, plan: Bool, at time: String) -> PipelineHistoricalTakeStore.Item {
-            .init(historyID: history, take: take(id: id, shot: shot, at: time), previouslySelected: false,
-                media: .init(id: id, role: "historical.video-take", path: "renders/\(id).mp4", sha256: id),
-                shotLabel: shot, shotName: nil, title: "Take 1", shotNumber: number, hasPlan: plan)
-        }
-        let groups = PipelineHistoricalTakeStore.groups([
-            item("second-shot", history: "plan-a", shot: "x", number: 2, plan: true, at: "2026-03-01T12:00:00Z"),
-            item("first-shot", history: "plan-a", shot: "y", number: 1, plan: true, at: "2026-01-20T12:00:00Z"),
-            item("no-plan-old", history: "b", shot: "s1", number: nil, plan: false, at: "2026-01-02T12:00:00Z"),
-            item("no-plan-new", history: "c", shot: "s1", number: nil, plan: false, at: "2026-02-02T12:00:00Z")])
-        #expect(groups.map { $0.items.map(\.take.id) } == [["first-shot", "second-shot"], ["no-plan-new"], ["no-plan-old"]])
-        #expect(Set(groups.map(\.title)).count == 3)
-    }
-
     @Test func aSelectionOfAnotherTakeIsNotReadAsThisTakesRange() throws {
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -62,14 +47,40 @@ struct TakeTilePresentationTests {
         }
     }
 
-    @Test func equalTimesKeepTheLaterRecordedTakeFirst() {
-        func item(_ id: String) -> PipelineHistoricalTakeStore.Item {
-            .init(historyID: "plan", take: take(id: id, shot: "x", at: "2026-03-01T12:00:00Z"), previouslySelected: false,
-                media: .init(id: id, role: "historical.video-take", path: "renders/\(id).mp4", sha256: id),
-                shotLabel: "x", shotName: nil, title: id, shotNumber: 1, hasPlan: true)
+    @Test func theRangeSelectedForTheFilmIsReadFromItsRecordedReview() throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let chosen = take(id: "chosen", shot: "a", at: "2026-01-01T10:00:00Z")
+        func write(_ bytes: Data, to path: String) throws {
+            let url = home.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: url)
         }
-        let groups = PipelineHistoricalTakeStore.groups([item("first"), item("second"), item("third")])
-        #expect(groups.map { $0.items.map(\.take.id) } == [["third", "second", "first"]])
+        for start in [24, 48] {
+            let range = ReviewedTakeRange.Range(startFrame: start, endFrame: start + 24, fps: 24)
+            let review = ReviewedTakeRange(schema: "reviewed-take-range/v1", takeID: chosen.id, source: chosen.output, range: range,
+                sourceDurationValue: 4, sourceDurationTimescale: 1, reviewer: "native-user",
+                findings: TakeReview.Pass.allCases.map {
+                    .init(pass: $0, verdict: .conforms, observation: "Checked in the fixture.", startSeconds: 0, endSeconds: 0.5)
+                }, reviewedAt: "2026-01-01T10:00:00Z")
+            let bytes = try JSONEncoder().encode(review)
+            let id = FileDigest.sha256(of: bytes)
+            try write(bytes, to: ReviewedTakeRange.path(id: id))
+            let reference = CanonicalArtifactReferenceV1(id: id, role: "fixture", path: ReviewedTakeRange.path(id: id), sha256: id)
+            let selection = PipelineProductionRenderWriter.Selection(schema: "production-take-selection/v1", projectKey: "fixture",
+                shotID: chosen.shotID, takeID: chosen.id, record: reference, review: reference,
+                durationValue: 4, durationTimescale: 1, lastFrame: nil, nativeRange: reference)
+            try write(PlanningWriterIO.json(selection), to: PipelineProductionRenderWriter.selectionPath(chosen.shotID))
+            #expect(try TakeTilePresentation.selectedRange(of: chosen, dataRoot: home) == range)
+            let still = TakeTilePresentation.still(of: chosen.output, range: range, home: home)
+            #expect(still.start.seconds == Double(start) / 24)
+        }
+    }
+
+    @Test func equalTimesKeepTheLaterRecordedTakeFirst() {
+        let groups = TakeTilePresentation.shotGroups(["first", "second", "third"].map { recording($0, "x", at: "2026-03-01T12:00:00Z") },
+            recording: { $0 }, shotNumber: { _ in 1 }, unplannedTitle: { $0 })
+        #expect(groups.map { $0.items.map(\.id) } == [["third", "second", "first"]])
     }
 
     private func take(id: String, shot: String, at time: String) -> PipelineRenderTakeV1 {

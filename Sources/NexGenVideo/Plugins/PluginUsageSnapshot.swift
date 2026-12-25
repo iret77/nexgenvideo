@@ -11,14 +11,13 @@ struct ProjectPackUsage: Identifiable, Equatable, Sendable {
     let projectID: UUID
     let name: String
     let url: URL
-    let isLegacyBinding: Bool
 
     var id: UUID { projectID }
 }
 
 struct PluginPackUsageEvidence: Equatable, Sendable {
     let packID: String
-    let version: String?
+    let version: String
     let knownProject: ProjectPackUsage?
     let isOpen: Bool
 
@@ -35,22 +34,8 @@ struct PluginPackUsageEvidence: Equatable, Sendable {
         )
     }
 
-    static func legacy(
-        packID: String,
-        knownProject: ProjectPackUsage? = nil,
-        isOpen: Bool = false
-    ) -> Self {
-        Self(
-            packID: packID,
-            version: nil,
-            knownProject: knownProject,
-            isOpen: isOpen
-        )
-    }
-
     func applies(to installedVersion: InstalledPluginVersion) -> Bool {
-        packID == installedVersion.packID
-            && (version == nil || version == installedVersion.version)
+        packID == installedVersion.packID && version == installedVersion.version
     }
 }
 
@@ -159,9 +144,7 @@ struct PluginRemovalPresentation: Equatable, Sendable {
             subtitle: usageSubtitle
                 ?? (installedVersion.isResident
                     ? "In use until NexGenVideo restarts."
-                    : installedVersion.isLegacy
-                        ? "Legacy installation."
-                        : "Installed."),
+                    : "Installed."),
             help: "Remove this installed format-pack version.",
             removalMessage: messageParts.joined(separator: " ")
         )
@@ -218,8 +201,7 @@ enum PluginRemovalPolicy {
                     knownProject: ProjectPackUsage(
                         projectID: entry.id,
                         name: entry.name,
-                        url: entry.url,
-                        isLegacyBinding: false
+                        url: entry.url
                     ),
                     isOpen: false
                 ) else { continue }
@@ -257,20 +239,6 @@ enum PluginRemovalPolicy {
             return .exact(
                 binding,
                 knownProject: knownProject,
-                isOpen: isOpen
-            )
-        case .legacy(let id):
-            let usage = knownProject.map {
-                ProjectPackUsage(
-                    projectID: $0.projectID,
-                    name: $0.name,
-                    url: $0.url,
-                    isLegacyBinding: true
-                )
-            }
-            return .legacy(
-                packID: id,
-                knownProject: usage,
                 isOpen: isOpen
             )
         case .absent, .unreadable:

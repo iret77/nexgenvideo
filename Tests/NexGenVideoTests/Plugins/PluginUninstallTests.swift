@@ -6,12 +6,11 @@ import Testing
 @Suite("Format-pack uninstall")
 struct PluginUninstallTests {
     @MainActor
-    @Test("versions selected from directory enumeration can be removed", arguments: [false, true])
-    func removesEnumeratedDirectory(legacy: Bool) throws {
+    @Test("versions selected from directory enumeration can be removed")
+    func removesEnumeratedDirectory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let bundle = legacy ? root.appendingPathComponent("musicvideo.ngvpack")
-            : versionedBundle(root: root, version: "0.0.6")
+        let bundle = versionedBundle(root: root, version: "0.0.6")
         let newer = versionedBundle(root: root, version: "0.0.13")
         try prepareBundle(bundle, version: "0.0.6")
         try prepareBundle(newer, version: "0.0.13")
@@ -67,10 +66,8 @@ struct PluginUninstallTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = versionedBundle(root: root, version: "1.2.0")
         let second = versionedBundle(root: root, version: "1.3.0")
-        let legacy = root.appendingPathComponent("musicvideo.ngvpack", isDirectory: true)
         try prepareBundle(first, version: "1.2.0")
         try prepareBundle(second, version: "1.3.0")
-        try prepareBundle(legacy, version: "1.2.0")
 
         try PluginInstaller.uninstall(
             id: "musicvideo",
@@ -80,7 +77,6 @@ struct PluginUninstallTests {
         )
 
         #expect(!FileManager.default.fileExists(atPath: first.path))
-        #expect(!FileManager.default.fileExists(atPath: legacy.path))
         #expect(FileManager.default.fileExists(atPath: second.path))
         #expect(FileManager.default.fileExists(
             atPath: second.deletingLastPathComponent().path
@@ -109,36 +105,6 @@ struct PluginUninstallTests {
     }
 
     @MainActor
-    @Test("legacy flat installs remain removable by their declared version")
-    func removesMatchingLegacyInstall() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let bundle = root.appendingPathComponent("musicvideo.ngvpack", isDirectory: true)
-        let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
-        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-        let plist: [String: Any] = [
-            PluginBundleInfo.Key.id: "musicvideo",
-            PluginBundleInfo.Key.version: "1.1.0",
-        ]
-        let data = try PropertyListSerialization.data(
-            fromPropertyList: plist,
-            format: .xml,
-            options: 0
-        )
-        try data.write(to: contents.appendingPathComponent("Info.plist"))
-
-        try PluginInstaller.uninstall(
-            id: "musicvideo",
-            version: "1.1.0",
-            bundleURL: bundle,
-            installDirectory: root
-        )
-
-        #expect(!FileManager.default.fileExists(atPath: bundle.path))
-    }
-
-    @MainActor
     @Test("removal refuses a bundle whose path and metadata do not match")
     func refusesMismatchedTarget() throws {
         let root = FileManager.default.temporaryDirectory
@@ -161,13 +127,12 @@ struct PluginUninstallTests {
         #expect(FileManager.default.fileExists(atPath: canonical.path))
     }
 
-    @Test("snapshot matches exact versions and legacy bindings")
+    @Test("snapshot matches exact versions")
     func snapshotMatchesPinnedProjects() throws {
         let first = installedVersion("1.2.0")
         let second = installedVersion("1.3.0")
-        let exact = projectUsage(name: "Exact", legacy: false)
-        let other = projectUsage(name: "Other", legacy: false)
-        let legacy = projectUsage(name: "Legacy", legacy: true)
+        let exact = projectUsage(name: "Exact")
+        let other = projectUsage(name: "Other")
         let firstBinding = try #require(ProjectPackBinding(
             id: "musicvideo",
             version: first.version,
@@ -185,18 +150,15 @@ struct PluginUninstallTests {
                 .exact(firstBinding, knownProject: exact),
                 .exact(firstBinding, isOpen: true),
                 .exact(secondBinding, knownProject: other),
-                .legacy(packID: "musicvideo", knownProject: legacy),
             ]
         )
 
         let firstState = try #require(snapshot.state(for: first))
         let secondState = try #require(snapshot.state(for: second))
-        #expect(firstState.knownProjectUsages.map(\.name) == ["Exact", "Legacy"])
-        #expect(secondState.knownProjectUsages.map(\.name) == ["Legacy", "Other"])
+        #expect(firstState.knownProjectUsages.map(\.name) == ["Exact"])
+        #expect(secondState.knownProjectUsages.map(\.name) == ["Other"])
         #expect(firstState.isRequiredByOpenProject)
         #expect(!secondState.isRequiredByOpenProject)
-        #expect(firstState.knownProjectUsages.first { $0.name == "Exact" }?.isLegacyBinding == false)
-        #expect(firstState.knownProjectUsages.first { $0.name == "Legacy" }?.isLegacyBinding == true)
     }
 
     @Test("unknown and open-project states disable removal")
@@ -312,7 +274,7 @@ struct PluginUninstallTests {
     @Test("known closed projects produce a warning without blocking removal")
     func closedProjectWarning() {
         let installed = installedVersion("1.2.0")
-        let usage = projectUsage(name: "Claude Mouse", legacy: false)
+        let usage = projectUsage(name: "Claude Mouse")
         let presentation = PluginRemovalPresentation.resolve(
             installedVersion: installed,
             usage: PluginVersionUsageState(
@@ -375,18 +337,16 @@ struct PluginUninstallTests {
             displayName: "Music Video",
             projectSchema: "musicvideo/1.0.0",
             bundleURL: URL(fileURLWithPath: "/packs/musicvideo/\(version).ngvpack"),
-            isLegacy: false,
             isPresentOnDisk: true,
             isResident: false
         )
     }
 
-    private func projectUsage(name: String, legacy: Bool) -> ProjectPackUsage {
+    private func projectUsage(name: String) -> ProjectPackUsage {
         ProjectPackUsage(
             projectID: UUID(),
             name: name,
-            url: URL(fileURLWithPath: "/projects/\(name).ngv"),
-            isLegacyBinding: legacy
+            url: URL(fileURLWithPath: "/projects/\(name).ngv")
         )
     }
 

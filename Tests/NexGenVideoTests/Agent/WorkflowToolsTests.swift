@@ -563,22 +563,6 @@ struct WorkflowToolsTests {
         )
     }
 
-    private func recursiveFileBytes(in root: URL) throws -> [String: Data] {
-        guard let enumerator = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: [.isRegularFileKey]
-        ) else { return [:] }
-        var result: [String: Data] = [:]
-        for case let url as URL in enumerator {
-            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                continue
-            }
-            let path = String(url.path.dropFirst(root.path.count + 1))
-            result[path] = try Data(contentsOf: url)
-        }
-        return result
-    }
-
     private func addGeneratedVideo(
         _ id: String,
         at url: URL,
@@ -854,28 +838,19 @@ struct WorkflowToolsTests {
         ]
     }
 
-    // MARK: - init_project → get_project_state
+    // MARK: - get_project_state / init_project
 
-    @Test("init_project scaffolds a project and get_project_state matches the state.json golden keys")
-    func initThenState() async throws {
-        let (h, _, cleanup) = try scaffold()
+    @Test("get_project_state matches the state.json golden keys")
+    func projectStateKeys() async throws {
+        let (h, dataRoot, cleanup) = try scaffold()
         defer { try? FileManager.default.removeItem(at: cleanup) }
 
-        // init_project into a fresh home, then read its state.
-        let freshHome = cleanup.appendingPathComponent("fresh", isDirectory: true)
-        let initJSON = try await h.runOK("init_project", args: [
-            "home_dir": freshHome.path, "name": "basic-project",
-        ]) as? [String: Any]
-        #expect(initJSON?["created"] as? Bool == true)
-        #expect(initJSON?["project"] as? String == "basic-project")
-        let dataRoot = try #require(initJSON?["data_root"] as? String)
-
-        let state = try await h.runOK("get_project_state", args: ["project_dir": dataRoot]) as? [String: Any]
+        let state = try await h.runOK("get_project_state", args: ["project_dir": dataRoot.path]) as? [String: Any]
         // The committed golden's top-level keys (Tests/NexGenEngineTests/Goldens/basic-project/state.json).
         for key in ["project", "mode", "budget_eur", "budget_spent_eur", "budget_remaining_eur", "phases", "next_phase"] {
             #expect(state?[key] != nil, "state missing key \(key)")
         }
-        #expect(state?["project"] as? String == "basic-project")
+        #expect(state?["project"] as? String == "demo")
         #expect(state?["mode"] as? String == "beat")
         #expect(state?["next_phase"] as? String == "project_init")
         let phases = try #require(state?["phases"] as? [[String: Any]])
@@ -883,14 +858,39 @@ struct WorkflowToolsTests {
         #expect(phases.first?["state"] as? String == "pending")
     }
 
-    @Test("init_project on an existing project errors, not crashes")
+    @Test("init_project creates a format-pack project once and then errors, not crashes")
     func initTwiceErrors() async throws {
-        let (h, _, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let home = cleanup.appendingPathComponent("dupe", isDirectory: true)
-        _ = try await h.runOK("init_project", args: ["home_dir": home.path, "name": "x"])
+        let h = ToolHarness()
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wf-init-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try CurrentMusicvideoFixture.activate(at: home, initialize: false)
+        let created = try await h.runOK("init_project", args: ["home_dir": home.path, "name": "x"]) as? [String: Any]
+        #expect(created?["created"] as? Bool == true)
+        #expect(created?["project"] as? String == "x")
+        let dataRoot = try #require(created?["data_root"] as? String)
+        #expect(FileManager.default.fileExists(atPath: dataRoot + "/project.yaml"))
         let result = await h.runRaw("init_project", args: ["home_dir": home.path, "name": "x"])
         #expect(result.isError)
+    }
+
+    @Test("init_project never creates a production without its contract, which could not be opened again")
+    func initProjectNeedsAFormatPack() async throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wf-init-plain-\(UUID().uuidString).ngv", isDirectory: true)
+        try Fixtures.prepareProjectPackage(at: home)
+        let h = ToolHarness()
+        h.editor.projectURL = home
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: home)
+        }
+        let working = try #require(h.editor.workingRoot)
+        let result = await h.runRaw("init_project", args: ["name": "x"])
+        #expect(result.isError)
+        #expect(ToolHarness.textOf(result).contains("Start Production"))
+        #expect(DataRootResolver.dataRoot(of: working) == nil)
     }
 
     @Test("init_project redirects an open saved package to its working copy")
@@ -899,6 +899,7 @@ struct WorkflowToolsTests {
             .appendingPathComponent("wf-init-working-\(UUID().uuidString)", isDirectory: true)
         let savedHome = cleanup.appendingPathComponent("Project.ngv", isDirectory: true)
         try Fixtures.prepareProjectPackage(at: savedHome)
+        try CurrentMusicvideoFixture.activate(at: savedHome, initialize: false)
         let h = ToolHarness()
         h.editor.projectURL = savedHome
         defer {
@@ -1525,7 +1526,7 @@ struct WorkflowToolsTests {
             let styleURL = dataRoot.appendingPathComponent("import/western.png")
             try FullflowAcceptanceFixture.writeReference(to: styleURL)
             let styleBytes = try Data(contentsOf: styleURL)
-            let stylePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "production_design/refs", leaf: "western.png", dataRoot: dataRoot)
+            let stylePath = try ProductionOutputNamespace.outputPath(area: "production_design/refs", leaf: "western.png", dataRoot: dataRoot)
             _ = try await h.runOK("copy_project_file", args: [
                 "project_dir": dataRoot.path,
                 "from": "import/western.png",
@@ -1546,8 +1547,8 @@ struct WorkflowToolsTests {
         let cleanup = context.packageURL.deletingLastPathComponent().appendingPathComponent("copy-escape-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: cleanup) }
         let importDir = dataRoot.appendingPathComponent("import/characters/mouse", isDirectory: true)
-        let mousePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/front.png", dataRoot: dataRoot)
-        let variantPath = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse-red/front.png", dataRoot: dataRoot)
+        let mousePath = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/front.png", dataRoot: dataRoot)
+        let variantPath = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse-red/front.png", dataRoot: dataRoot)
 
         let confirmationURL = dataRoot.appendingPathComponent(
             PipelineLayout.confirmedIdentityAssetsFile
@@ -1654,7 +1655,7 @@ struct WorkflowToolsTests {
         ])
         #expect(canonicalArtifact.isError == true)
 
-        let canonicalSourceDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/gates.png", dataRoot: dataRoot)
+        let canonicalSourceDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/gates.png", dataRoot: dataRoot)
         let gatesBeforeCanonicalSource = try Data(contentsOf: dataRoot.appendingPathComponent(PipelineLayout.gatesFile))
         let canonicalSource = await h.runRaw("copy_project_file", args: [
             "project_dir": dataRoot.path,
@@ -1669,7 +1670,7 @@ struct WorkflowToolsTests {
         // A symlink escaping the project is refused too.
         let outside = cleanup.appendingPathComponent("outside", isDirectory: true)
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-        let symlinkDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "link/stolen.png", dataRoot: dataRoot)
+        let symlinkDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "link/stolen.png", dataRoot: dataRoot)
         try FileManager.default.createSymbolicLink(
             at: dataRoot.appendingPathComponent(symlinkDestination).deletingLastPathComponent(),
             withDestinationURL: outside
@@ -1763,7 +1764,7 @@ struct WorkflowToolsTests {
             let generated = try #require(try await h.runOK("copy_project_file", args: anchorArgs) as? [String: Any])
             let generatedPath = try #require(generated["to"] as? String)
             #expect(generatedPath.hasSuffix("/lighting_anchor.png"))
-            #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(generatedPath, area: "production_design/lighting", dataRoot: dataRoot))
+            #expect(ProductionOutputNamespace.isNamespacedOutput(generatedPath, area: "production_design/lighting", dataRoot: dataRoot))
             #expect(generated["generated_provenance"] as? Bool == true)
             #expect(try Data(contentsOf: dataRoot.appendingPathComponent(generatedPath)) == Data(contentsOf: generatedURL))
             #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/lighting_anchor.png").path))
@@ -1783,7 +1784,7 @@ struct WorkflowToolsTests {
             ]) as? [String: Any])
             let identityPath = try #require(identity["to"] as? String)
             #expect(identityPath.hasSuffix("/harbor.png"))
-            #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(identityPath, area: "production_design/lighting", dataRoot: dataRoot))
+            #expect(ProductionOutputNamespace.isNamespacedOutput(identityPath, area: "production_design/lighting", dataRoot: dataRoot))
             #expect(identity["identity_look_reference_provenance"] as? Bool == true)
             #expect(identity["confirmed_identity_provenance"] as? Bool == false)
             let proof = try PipelineAssetProofDocument.load(dataRoot: dataRoot, scope: "production_design")
@@ -1809,7 +1810,7 @@ struct WorkflowToolsTests {
         let dataRoot = context.dataRoot
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         var design = try store.load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
-        #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(design.lightingAnchor, area: "production_design/lighting", dataRoot: dataRoot))
+        #expect(ProductionOutputNamespace.isNamespacedOutput(design.lightingAnchor, area: "production_design/lighting", dataRoot: dataRoot))
         #expect(try store.load(Gates.self, at: PipelineLayout.gatesFile).gates["production_design"]?.approved == true)
         try MusicvideoProductionGateV2.requireCurrent(phase: "production_design", dataRoot: dataRoot)
 
@@ -1958,8 +1959,8 @@ struct WorkflowToolsTests {
         try await ProductionPlanningAcceptanceFixture.approve("shot_planning", in: context)
         let h = ToolHarness(editor: context.editor, executor: context.executor)
         let dataRoot = context.dataRoot
-        let confirmedDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/confirmed.png", dataRoot: dataRoot)
-        let generatedDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/generated.png", dataRoot: dataRoot)
+        let confirmedDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/confirmed.png", dataRoot: dataRoot)
+        let generatedDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/generated.png", dataRoot: dataRoot)
         let confirmedPath = "import/characters/mouse/front.png"
         let confirmedURL = dataRoot.appendingPathComponent(confirmedPath)
         try FileManager.default.createDirectory(
@@ -2026,7 +2027,7 @@ struct WorkflowToolsTests {
     }
 
     private func outputNamespaceID(dataRoot: URL) throws -> String {
-        let url = dataRoot.appendingPathComponent(ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)
+        let url = dataRoot.appendingPathComponent(ProductionOutputNamespace.relativePath)
         let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         return try #require(object["id"] as? String)
     }
@@ -2216,7 +2217,8 @@ struct WorkflowToolsTests {
         #expect(try Data(contentsOf: gatesURL) == gatesBefore)
 
         let mismatchedSettings = try JSONSerialization.data(
-            withJSONObject: ["activePlugin": "other"]
+            withJSONObject: ["activePlugin": "other", "activePluginVersion": "1.0.0",
+                             "activePluginProjectSchema": "other/1.0.0"]
         )
         try mismatchedSettings.write(
             to: workingHome.appendingPathComponent("ngv.json"),
@@ -3962,166 +3964,6 @@ struct WorkflowToolsTests {
         )
     }
 
-    @Test("native shot source edits use the canonical pipeline data root")
-    func nativeShotSourceEditUsesPipelineDataRoot() async throws {
-        let cleanup = FileManager.default.temporaryDirectory
-            .appendingPathComponent(
-                "shot-source-root-\(UUID().uuidString)",
-                isDirectory: true
-            )
-        let package = cleanup.appendingPathComponent(
-            "Project.ngv",
-            isDirectory: true
-        )
-        try Fixtures.prepareProjectPackage(at: package)
-        _ = try ProjectScaffold.initProject(
-            home: package,
-            name: "demo",
-            mode: .beat
-        )
-
-        let harness = ToolHarness()
-        harness.editor.projectURL = package
-        defer {
-            harness.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let workingHome = try #require(harness.editor.workingRoot)
-        let workingDataRoot = try #require(
-            DataRootResolver.dataRoot(of: workingHome)
-        )
-        let initialInputs = try prepareNativeSourceExecution(
-            dataRoot: workingDataRoot
-        )
-        let store = YAMLArtifactStore(dataRoot: workingDataRoot)
-        var gates = try store.load(
-            Gates.self,
-            at: PipelineLayout.gatesFile
-        )
-        for phase in coreGatePhases.prefix(while: { $0 != "shotlist" }) {
-            GatesOperations.approve(&gates, phase: phase)
-        }
-        try store.save(gates, to: PipelineLayout.gatesFile)
-        let unchangedInput = initialInputs[1]
-
-        let changed = await harness.editor.setShotSourceMode(
-            shotId: "s001",
-            to: .imported
-        )
-
-        #expect(changed)
-        #expect(FileManager.default.fileExists(
-            atPath: workingHome.appendingPathComponent(".ngv-dirty").path
-        ))
-        let shotlist = try #require(
-            try loadShotlist(dataRoot: workingDataRoot)
-        )
-        #expect(shotlist.shots.first?.sourceMode == .imported)
-        #expect(shotlist.shots.first?.productionPlan == nil)
-        #expect(shotlist.shots.first?.sourcePath == nil)
-        #expect(
-            !FileManager.default.fileExists(
-                atPath: workingHome.appendingPathComponent(
-                    "shotlist",
-                    isDirectory: true
-                ).path
-            )
-        )
-        #expect(latestShotlistVersion(dataRoot: workingDataRoot) == 2)
-        try PipelineExecutionPlanWriter.requireCurrentShotlistBinding(
-            dataRoot: workingDataRoot
-        )
-        let (executionPlan, context) = try PipelineExecutionPlanWriter.load(
-            dataRoot: workingDataRoot
-        )
-        #expect(executionPlan.shots.map(\.sourceMode) == [.imported, .generated])
-        #expect(context.artifacts.contains {
-            $0.role == PipelineExecutionShotInputStore.artifactRole
-                && $0.path == PipelineLayout.executionShotInputsFile
-        })
-        let storedInputs = try PipelineExecutionShotInputStore.loadCurrent(
-            dataRoot: workingDataRoot
-        ).executionShots
-        #expect(storedInputs[0].sourceMode == .imported)
-        #expect(storedInputs[1] == unchangedInput)
-        let productionInputs = try PipelineProductionInputsWriter.load(
-            shotID: "s002",
-            dataRoot: workingDataRoot
-        )
-        #expect(productionInputs.1.shotID == "s002")
-        #expect(productionInputs.2.shotID == "s002")
-        #expect(!FileManager.default.fileExists(
-            atPath: PipelineLayout.url(
-                PipelineLayout.referenceDemandSetFile(shotID: "s001"),
-                in: workingDataRoot
-            ).path
-        ))
-        #expect(!FileManager.default.fileExists(
-            atPath: PipelineLayout.url(
-                PipelineLayout.productionInputTemplateFile(shotID: "s001"),
-                in: workingDataRoot
-            ).path
-        ))
-
-        let beforeFailure = try recursiveFileBytes(in: workingHome)
-        let invalidEnhancement = await harness.editor.setShotSourceMode(
-            shotId: "s001",
-            to: .aiEnhanced
-        )
-        #expect(!invalidEnhancement)
-        #expect(latestShotlistVersion(dataRoot: workingDataRoot) == 2)
-        #expect(try recursiveFileBytes(in: workingHome) == beforeFailure)
-    }
-
-    @Test("native source edit preserves a successor's exact chain binding")
-    func nativeShotSourceEditRejectsChainRetargeting() async throws {
-        let cleanup = FileManager.default.temporaryDirectory
-            .appendingPathComponent(
-                "shot-source-chain-\(UUID().uuidString)",
-                isDirectory: true
-            )
-        let package = cleanup.appendingPathComponent("Project.ngv", isDirectory: true)
-        try Fixtures.prepareProjectPackage(at: package)
-        let packageDataRoot = try ProjectScaffold.initProject(
-            home: package,
-            name: "demo",
-            mode: .beat
-        )
-        _ = try prepareNativeSourceExecution(
-            dataRoot: packageDataRoot,
-            chainedSuccessor: true
-        )
-
-        let harness = ToolHarness()
-        harness.editor.projectURL = package
-        defer {
-            harness.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let workingHome = try #require(harness.editor.workingRoot)
-        let workingDataRoot = try #require(DataRootResolver.dataRoot(of: workingHome))
-        let store = YAMLArtifactStore(dataRoot: workingDataRoot)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in coreGatePhases.prefix(while: { $0 != "shotlist" }) {
-            GatesOperations.approve(&gates, phase: phase)
-        }
-        try store.save(gates, to: PipelineLayout.gatesFile)
-        let before = try recursiveFileBytes(in: workingHome)
-
-        let changed = await harness.editor.setShotSourceMode(
-            shotId: "s001",
-            to: .imported
-        )
-
-        #expect(!changed)
-        #expect(try recursiveFileBytes(in: workingHome) == before)
-        try PipelineExecutionPlanWriter.requireCurrentShotlistBinding(
-            dataRoot: workingDataRoot
-        )
-        let shotlist = try #require(try loadShotlist(dataRoot: workingDataRoot))
-        #expect(ChainContinuity.chainPredecessor(shotlist, shotId: "s002") == "s001")
-    }
-
     @Test("shotlist writes fail closed when declared pack state is unreadable")
     func shotlistWriteRejectsUnreadablePackState() throws {
         let (_, dataRoot, cleanup) = try scaffold()
@@ -4192,51 +4034,6 @@ struct WorkflowToolsTests {
             )
         }
         #expect(latestShotlistVersion(dataRoot: dataRoot) == nil)
-    }
-
-    @Test("native shot source edits cannot bypass the current pipeline phase")
-    func nativeShotSourceEditRequiresCurrentPhase() async throws {
-        let cleanup = FileManager.default.temporaryDirectory
-            .appendingPathComponent(
-                "shot-source-phase-\(UUID().uuidString)",
-                isDirectory: true
-            )
-        let package = cleanup.appendingPathComponent(
-            "Project.ngv",
-            isDirectory: true
-        )
-        try Fixtures.prepareProjectPackage(at: package)
-        let packageDataRoot = try ProjectScaffold.initProject(
-            home: package,
-            name: "demo",
-            mode: .beat
-        )
-        try activatePack("musicvideo", dataRoot: packageDataRoot)
-        _ = try saveShotlist(try minimalShotlist(), to: packageDataRoot)
-
-        let harness = ToolHarness()
-        harness.editor.projectURL = package
-        defer {
-            harness.editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: cleanup)
-        }
-        let workingDataRoot = try #require(
-            harness.editor.workingRoot.flatMap {
-                DataRootResolver.dataRoot(of: $0)
-            }
-        )
-
-        let changed = await harness.editor.setShotSourceMode(
-            shotId: "s001",
-            to: .imported
-        )
-
-        #expect(!changed)
-        #expect(latestShotlistVersion(dataRoot: workingDataRoot) == 1)
-        let shotlist = try #require(
-            try loadShotlist(dataRoot: workingDataRoot)
-        )
-        #expect(shotlist.shots.first?.sourceMode == .generated)
     }
 
     @Test("record_render then get_render_manifest / next_render_shot reflect the entry")

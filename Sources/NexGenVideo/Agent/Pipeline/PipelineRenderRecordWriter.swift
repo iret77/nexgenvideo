@@ -168,15 +168,7 @@ enum PipelineRenderRecordWriter {
                     "A render update must identify its replaced shot."
                 )
             }
-            var updated: [String: RenderLastFrameProofV1]
-            if let previousPublication {
-                updated = previousPublication.lastFrames
-            } else {
-                updated = try rejectLegacyLastFrames(
-                    manifest: manifest,
-                    excludingShotID: replacingShotID
-                )
-            }
+            var updated = previousPublication?.lastFrames ?? [:]
             updated.removeValue(forKey: replacingShotID)
             if let preparedLastFrame {
                 updated[replacingShotID] = preparedLastFrame.proof
@@ -1465,21 +1457,6 @@ enum PipelineRenderRecordWriter {
         return true
     }
 
-    private static func rejectLegacyLastFrames(
-        manifest: RenderManifest,
-        excludingShotID: String
-    ) throws -> [String: RenderLastFrameProofV1] {
-        for (shotID, entry) in manifest.entries where shotID != excludingShotID {
-            guard entry.lastFramePath == nil else {
-                throw PipelineRenderRecordError.invalidArtifact(
-                    "Legacy last frame for \(shotID) has no extraction proof. "
-                        + "Rerender that predecessor before recording another shot."
-                )
-            }
-        }
-        return [:]
-    }
-
     private static func verifyPublication(
         _ publication: RenderRecordPublicationV1,
         expectedData: Data,
@@ -1736,22 +1713,22 @@ enum PipelineRenderRecordWriter {
             )
             let provenancePublicationPath = RenderShotProvenancePublicationV1
                 .artifactPath(phase: phase)
-            let legacyPaths: Set<String> = phase == "frames"
+            let requiredPaths: Set<String> = phase == "frames"
                 ? [
                     PipelineLayout.renderManifestFile(phase: phase),
                     PipelineLayout.framesManifestFile,
                     publicationPath,
+                    provenancePublicationPath,
                 ]
                 : [
                     PipelineLayout.renderManifestFile(phase: phase),
                     PipelineLayout.renderProofFile(phase: phase),
                     PipelineLayout.renderRoutingProofFile(phase: phase),
                     publicationPath,
+                    provenancePublicationPath,
                 ]
-            let requiredPaths = legacyPaths.union([provenancePublicationPath])
             let journalPaths = Set(journal.files.map(\.path))
             let additionalPaths = journalPaths.subtracting(requiredPaths)
-            let isLegacyJournal = journalPaths == legacyPaths
             let isCurrentJournal = requiredPaths.isSubset(of: journalPaths)
                 && additionalPaths.allSatisfy({
                     isImmutableShotProvenancePath($0, phase: phase)
@@ -1762,7 +1739,7 @@ enum PipelineRenderRecordWriter {
             guard journal.schema == RecoveryJournal.schemaVersion,
                   journal.phase == phase,
                   journalPaths.count == journal.files.count,
-                  isLegacyJournal || isCurrentJournal else {
+                  isCurrentJournal else {
                 throw PipelineRenderRecordError.publicationRollbackFailed(
                     "The recovery journal is invalid."
                 )

@@ -116,9 +116,9 @@ enum PipelineProductionPerformanceAlignment {
                 let writer = try PipelinePlanningWriteAccess(dataRoot: staging, declaration: access.declaration, phase: "render")
                 guard try candidate(shotID: binding.shotID,
                     projection: ProductionPlanningLineageV2.projection(dataRoot: staging), dataRoot: staging) == binding else { throw changed() }
-                let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "execution/resources",
+                let path = try ProductionOutputNamespace.outputPath(area: "execution/resources",
                     leaf: "performance-alignment-" + UUID().uuidString + ".mov", dataRoot: staging)
-                try ProductionWorkflowRecoveryMigration.requireNewOutput(path, dataRoot: staging)
+                try ProductionOutputNamespace.requireNewOutput(path, dataRoot: staging)
                 let preview = PlanningWriterIO.reference(path, id: "performance-preview", role: "host.performance-alignment-preview", bytes: bytes)
                 let receipt = Receipt(schema: "native-performance-alignment/v1", binding: binding, preview: preview,
                     reviewer: "native-user", watchedAndListened: true, observation: note, recordedAt: currentTimestamp())

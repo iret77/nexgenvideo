@@ -250,13 +250,13 @@ extension ToolExecutor {
                 dataRoot: root,
                 field: "lighting_anchor"
             )
-            if ProductionWorkflowRecoveryMigration.hasOutputNamespace(dataRoot: root) {
+            if ProductionOutputNamespace.exists(dataRoot: root) {
                 let declaration = try mutationPackDeclaration(editor, dataRoot: root)
                 let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
                     expectedProductionContract: declaration.productionContract)
                 let namespaced = workflow?.acceptsNamespacedLightingAnchor == true
                 guard design.lightingAnchor == Self.fixedLightingAnchorPath
-                    || (namespaced && ProductionWorkflowRecoveryMigration.isNamespacedOutput(
+                    || (namespaced && ProductionOutputNamespace.isNamespacedOutput(
                         design.lightingAnchor,
                         area: Self.lightingAnchorArea,
                         dataRoot: root

@@ -172,11 +172,11 @@ enum PipelineProductionRenderWriter {
         } else {
             let source = try ProjectLocalFile.requireHash(completed.output.sha256, at: completed.output.path, dataRoot: home)
             guard media.url.standardizedFileURL == source.standardizedFileURL else { throw changed() }
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "renders",
+            let path = try ProductionOutputNamespace.outputPath(area: "renders",
                 leaf: takeID + "." + source.pathExtension.lowercased(), dataRoot: root)
             let destination = root.appendingPathComponent(path)
             let duration = try await Task.detached(priority: .userInitiated) {
-                try ProductionWorkflowRecoveryMigration.requireNewOutput(path, dataRoot: root)
+                try ProductionOutputNamespace.requireNewOutput(path, dataRoot: root)
                 _ = try ProjectLocalFile.ensureDirectory((path as NSString).deletingLastPathComponent, dataRoot: root)
                 if !FileManager.default.fileExists(atPath: destination.path) {
                     try FileManager.default.copyItem(at: source, to: destination)
@@ -466,9 +466,9 @@ enum PipelineProductionRenderWriter {
             let bytes = try Data(contentsOf: temporary)
             _ = try FrameRasterizer.loadImage(at: temporary)
             guard try FileDigest.sha256(of: source) == record.output.sha256 else { throw changed() }
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "renders",
+            let path = try ProductionOutputNamespace.outputPath(area: "renders",
                 leaf: record.takeID + ".last_frame.png", dataRoot: dataRoot)
-            try ProductionWorkflowRecoveryMigration.requireNewOutput(path, dataRoot: dataRoot)
+            try ProductionOutputNamespace.requireNewOutput(path, dataRoot: dataRoot)
             let homePath = FrameInventory.relativePath(of: dataRoot.appendingPathComponent(path), to: FrameInventory.projectHome(of: dataRoot))
             return .init(proof: .init(shotID: record.shotID, phase: "final", path: homePath,
                 sha256: FileDigest.sha256(of: bytes), sourceOutput: record.output.path,

@@ -5,7 +5,7 @@ import Testing
 
 @Suite("Project reference images")
 struct ProjectReferenceImageTests {
-    @Test("Bible data-root paths and home-relative frame paths load the same image", arguments: ["pipeline", "_studio", ""])
+    @Test("Bible data-root paths and home-relative frame paths load the same image", arguments: ["pipeline", ""])
     @MainActor func pathRoots(_ directory: String) throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let root = directory.isEmpty ? home : home.appendingPathComponent(directory, isDirectory: true)
