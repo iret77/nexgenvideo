@@ -391,12 +391,13 @@ struct GateApprovalCard: View {
 
 extension EditorViewModel {
     func revealReviewSurface(for phase: String) {
+        if productionSelectedPhase != phase { inspectProductionShot() }
         selectProductionPhase(phase)
         setWorkspaceFocus(.production)
     }
 
     func selectProductionPhase(_ phase: String) {
-        if productionSelectedPhase != phase { inspectedObject = nil }
+        if productionSelectedPhase != phase { closeProductionPhaseObject() }
         let route = PipelineSurfaceRouting.route(for: phase, contract: uiContract,
             availablePackSurfaces: availableCockpitPackSurfaces)
         switch route?.destination {

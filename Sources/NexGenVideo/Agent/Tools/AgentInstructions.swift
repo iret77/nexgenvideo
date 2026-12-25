@@ -75,8 +75,8 @@ enum AgentInstructions {
           and last_frame_mode_id together only for two approved states of that shot, \
           predecessor_last_frame_mode_id for the immediate predecessor's exact last frame, \
           source_video_mode_id for the exact source video of an AI-enhanced shot or a native extension, \
-          and first_frame_mode_id alone only as an explicit directorial choice. Never place a reference \
-          anchor in a first-frame slot or mix native extension with frame input.
+          and first_frame_mode_id alone only as an explicit directorial choice. \
+          Never place a reference anchor in a first-frame slot or mix native extension with frame input.
         \(failureClasses)
         - When the plan uses vertical geography, more than one camera axis, or documents spatial \
           drift, bind each shot to one setup. The user adopts spatial scenes, cameras and Clay in \

@@ -232,11 +232,28 @@ final class EditorViewModel {
         }
     }
 
+    /// What Production inspects, also while another workspace is open.
+    private var productionInspectedObject: InspectedObject? {
+        get { workspaceFocus == .production ? inspectedObject : workspacePresentationStates[.production]?.inspectedObject }
+        set {
+            if workspaceFocus == .production { inspectedObject = newValue }
+            else { workspacePresentationStates[.production]?.inspectedObject = newValue }
+        }
+    }
+
     /// Selecting a shot returns the inspector to it.
     func inspectProductionShot() {
-        switch inspectedObject {
-        case .mediaAsset?, .projectReference?: inspectedObject = nil
+        switch productionInspectedObject {
+        case .mediaAsset?, .projectReference?: productionInspectedObject = nil
         default: break
+        }
+    }
+
+    /// An object of the phase left behind closes; a media item belongs to no phase and stays.
+    func closeProductionPhaseObject() {
+        switch productionInspectedObject {
+        case .mediaAsset?, .projectReference?: break
+        default: productionInspectedObject = nil
         }
     }
 
