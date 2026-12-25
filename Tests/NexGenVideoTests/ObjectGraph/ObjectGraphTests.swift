@@ -169,7 +169,7 @@ struct ObjectGraphProvenanceTests {
     private func makeGraph() throws -> (ObjectGraph, Timeline, Clip) {
         let bibleJSON = #"{"characters":[{"id":"mara","name":"Mara"}],"ensembles":[],"props":[{"id":"jacket","name":"Jacket"}],"locations":[{"id":"rooftop","name":"Rooftop"}]}"#
         let bible = try JSONDecoder().decode(BibleData.self, from: Data(bibleJSON.utf8))
-        let shotlistJSON = #"{"shots":[{"id":"s001","character_refs":["mara"],"location_ref":"rooftop","prop_refs":["jacket"]},{"id":"s002","character_refs":["mara","ghost"]}]}"#
+        let shotlistJSON = #"{"shots":[{"id":"s001","entity_refs":[{"kind":"character","id":"mara"},{"kind":"location","id":"rooftop"},{"kind":"prop","id":"jacket"}]},{"id":"s002","entity_refs":[{"kind":"character","id":"mara"},{"kind":"character","id":"ghost"}]}]}"#
         let shotlist = try JSONDecoder().decode(ShotlistData.self, from: Data(shotlistJSON.utf8))
         let clip = Clip(mediaRef: "assetR", startFrame: 0, durationFrames: 30)
         var timeline = Timeline()

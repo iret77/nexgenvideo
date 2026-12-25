@@ -9,25 +9,6 @@ public enum GateState: String, Codable, Sendable, CaseIterable {
     case needsRevision = "needs_revision"
 }
 
-/// The generic core production pipeline, in order. A pack's own gate phases are
-/// merged in at the position the pack declares (see `PhaseOrder.merged` /
-/// `EngineRegistry.registerPhase(_:after:)`) — a deliberate deviation from the
-/// retired Python `mcp_server.phases()`, which appended pack phases sorted after
-/// all core phases. musicvideo's `analysis` gates BEFORE `brief`, so append-order
-/// would describe an impossible workflow. Port of `gates.py::CORE_PHASES`.
-public let coreGatePhases: [String] = [
-    "project_init",
-    "brief",
-    "production_design",
-    "treatment",
-    "storyboard",
-    "bible",
-    "shotlist",
-    "sanity",
-    "frames",
-    "render",
-]
-
 /// One phase's approval state. `approved` is the compatibility bool the
 /// pipeline blocks on; `state` carries the richer verdict — older gates.yaml
 /// files have no `state`, so decode reconciles it the same way pydantic's
@@ -195,7 +176,7 @@ public enum GatesOperations {
         _ gates: inout Gates,
         phase: String,
         state: GateState,
-        order: [String] = coreGatePhases,
+        order: [String],
         notes: String? = nil,
         by: String = "user",
         now: () -> String = currentTimestamp
@@ -261,7 +242,7 @@ public enum GatesOperations {
     }
 
     public static func rewindTo(
-        _ gates: inout Gates, target: String, order: [String] = coreGatePhases,
+        _ gates: inout Gates, target: String, order: [String],
         now: () -> String = currentTimestamp
     ) throws -> [String] {
         guard let startIndex = order.firstIndex(of: target) else {

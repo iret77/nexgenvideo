@@ -234,31 +234,21 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 metadataSection(title: "Shot") {
                     plainMetadataRow(label: "ID", value: shot.id)
-                    if let section = shot.section?.trimmingCharacters(in: .whitespaces), !section.isEmpty {
-                        plainMetadataRow(label: "Section", value: section)
-                    }
-                    if !shot.type.isEmpty { plainMetadataRow(label: "Type", value: shot.type) }
                     if let framing = shot.framing, !framing.isEmpty {
                         plainMetadataRow(label: "Framing", value: framing)
                     }
-                    if !shot.mood.isEmpty { plainMetadataRow(label: "Mood", value: shot.mood) }
                     if shot.durationS > 0 {
                         plainMetadataRow(label: "Duration", value: String(format: "%.1fs", shot.durationS))
                     }
                     plainMetadataRow(label: "Source", value: shot.sourceModeTag.label)
                 }
-                if !shot.summaryText.isEmpty {
+                if !shot.description.isEmpty {
                     metadataSection(title: "Description") {
-                        Text(shot.summaryText)
+                        Text(shot.description)
                             .interfaceFont(size: AppTheme.Typography.ui)
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
-                    }
-                }
-                if !shot.visualPrompt.trimmingCharacters(in: .whitespaces).isEmpty {
-                    metadataSection(title: "Visual Prompt") {
-                        PromptTextBlock(text: shot.visualPrompt, subject: shot.id)
                     }
                 }
                 ledgerSection(for: .shot(shot.id))
@@ -1259,7 +1249,6 @@ struct InspectorView: View {
     }
 
     private var selectedVisualClip: Clip? { selectedVisualClips.first }
-    private var selectedAudioClip: Clip? { selectedAudioClips.first }
 }
 
 func sharedClipValue<T: Equatable>(_ clips: [Clip], _ extract: (Clip) -> T) -> T? {

@@ -114,7 +114,7 @@ public enum StoryChangeLintV1 {
         }
         var gaps: [StoryChangeLintFindingV1] = []
         // The causal chain binds story concepts; performance, abstract and documentary concepts carry
-        // no causal chain (the same scope StoryCausalityPlanV1 gives its cause/consequence rule).
+        // no causal chain (the scope `TreatmentCausalityV2` gives its cause/consequence rule).
         let causalConcept = causality.mode == .narrative || causality.mode == .hybrid
         if causalConcept, beats.count > 1 {
             for (index, beat) in beats.enumerated() where beat.causalException == nil {
@@ -198,8 +198,7 @@ public enum StoryChangeLintV1 {
 }
 
 /// The 3.6.0 story-causality artifact version: the revision's `TreatmentCausalityV2`, bound by hash, plus
-/// who authored each beat and the change lint result. `TreatmentCausalityV2` and `StoryCausalityPlanV1`
-/// stay unchanged.
+/// who authored each beat and the change lint result.
 public struct StoryCausalityAuthorshipV1: Codable, Sendable, Equatable {
     public static let schemaVersion = "story-causality-authorship/v1"
     public static let currentPath = "treatment/causality-authorship-current.v1.json"

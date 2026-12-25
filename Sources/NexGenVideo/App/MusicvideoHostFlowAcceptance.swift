@@ -64,8 +64,7 @@ final class MusicvideoHostFlowAcceptance {
             try ProjectPluginSettings.setActivePlugin(binding, projectURL: home)
             let root = try ProjectScaffold.initProject(home: home, name: "Musicvideo host flow", mode: .beat,
                 extraDirs: PackCatalog.projectDirs(activePack: "musicvideo"))
-            if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: binding, expectedProductionContract: nil),
-               workflow.isProductionV2 {
+            if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: binding, expectedProductionContract: nil) {
                 try PhaseContractRuntime.initializeWorkflowState(dataRoot: root, workflow: workflow)
             }
             document = try await VideoProject.load(from: home, agentService: makeService(runtime, toolExecutorFactory: toolExecutorFactory))
@@ -290,24 +289,16 @@ final class MusicvideoHostFlowAcceptance {
                              beforeBriefApproval: (@MainActor (EditorViewModel) async throws -> Void)? = nil) async throws {
         try await tool("record_affect", ["detected": [["tag": "meditative", "weight": 1.0]],
             "basis": "inferred", "rationale": "Supplied acceptance interpretation; no live LLM inference."])
-        var brief: [String: Any] = ["mission": "single_release", "target_platform": "YouTube",
+        let brief: [String: Any] = ["mission": "single_release", "target_platform": "YouTube",
             "aspect_ratio": "16:9", "project_mode": "section", "concept_type": conceptType.rawValue,
             "visual_medium": "live_action_realistic", "figures": "none", "lyrics_integration": "metaphorical"]
-        let productionV2 = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: editor.declaredPluginBinding,
-            expectedProductionContract: editor.declaredProductionContract)?.isProductionV2 == true
-        if productionV2 {
-            try await requireProjectResolutionBinding(finalResolution)
-            try await requireAnsweredChoiceSurvivesResume()
-        } else {
-            brief["final_resolution"] = finalResolution.rawValue
-        }
+        try await requireProjectResolutionBinding(finalResolution)
+        try await requireAnsweredChoiceSurvivesResume()
         try await tool("write_brief", brief)
-        if productionV2 {
-            let written = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
-            try require(written.finalResolution == finalResolution,
-                "The written Brief's final_resolution \(written.finalResolution.rawValue) differs from the project's \(finalResolution.rawValue)")
-            transitions.append("brief.final_resolution bound to the project resolution \(finalResolution.rawValue)")
-        }
+        let written = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
+        try require(written.finalResolution == finalResolution,
+            "The written Brief's final_resolution \(written.finalResolution.rawValue) differs from the project's \(finalResolution.rawValue)")
+        transitions.append("brief.final_resolution bound to the project resolution \(finalResolution.rawValue)")
         try await finishBriefObservation(beforeBriefApproval, reanalyze: reconfirmRangeAfterReanalysis, sectionLabels: sectionLabels, finalResolution: finalResolution, conceptType: conceptType)
         try await approve("brief")
         try await waitForHandoff("production_design")
@@ -546,7 +537,7 @@ final class MusicvideoHostFlowAcceptance {
                 throw Failure("The recording runtime has no exact loaded workflow identity")
             }
             let projectState = try JSONDecoder().decode(ProjectStateData.self,
-                from: NativeCockpitReader.stateJSON(dataRoot: root, activePack: pack.id, workflow: workflow))
+                from: NativeCockpitReader.stateJSON(dataRoot: root, workflow: workflow))
             if projectState.isComplete {
                 guard request.hostContext.pack?.currentPhase == nil, request.hostContext.phaseInstructions == nil else {
                     throw Failure("The completed workflow invented another phase or phase instructions")
@@ -556,41 +547,23 @@ final class MusicvideoHostFlowAcceptance {
                 state = .ready(sessionID: request.sessionID)
                 return
             }
-            if workflow.isProductionV2 {
-                guard let phase = pack.currentPhase, projectState.nextPhaseName == phase,
-                      let instructions = request.hostContext.phaseInstructions else {
-                    throw Failure("The V2 runtime request omitted its actual current phase")
-                }
-                let exact = try PhaseContractRuntime.contract(workflow: workflow).instructions(for: phase)
-                guard !exact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, instructions.contains(exact) else {
-                    throw Failure("The V2 runtime request omitted the exact packaged phase document")
-                }
-                if ["treatment", "script", "storyboard", "shot_planning", "shotlist", "render_review", "render"].contains(phase) {
-                    let requiredKnowledge = [
-                        "Keep the original song once at timeline zero; mute provider song audio so generated clips cannot double or replace it.",
-                        "A voice has one visible mouth owner within the phrase",
-                        "Dance roles requiring the full body also preserve floor contact",
-                    ]
-                    guard requiredKnowledge.allSatisfy(instructions.contains) else {
-                        throw Failure("The V2 runtime request omitted the actual selected music-performance guidance for " + phase)
-                    }
-                }
-                self.phase = phase
-                instructionsSHA256 = FileDigest.sha256(of: Data(instructions.utf8))
-                state = .ready(sessionID: request.sessionID)
-                return
+            guard let phase = pack.currentPhase, projectState.nextPhaseName == phase,
+                  let instructions = request.hostContext.phaseInstructions else {
+                throw Failure("The V2 runtime request omitted its actual current phase")
             }
-            let headings = ["project_init": "# Phase K0 — Project Init", "analysis": "# Phase A2 — Analysis",
-                "brief": "# Phase K1 — Brief", "production_design": "# Phase K2 — Production Design",
-                "treatment": "# Phase K3 — Treatment", "storyboard": "# Phase K4 — Storyboard",
-                "bible": "# Phase K5 — Bible", "shotlist": "# Phase K7 — Shotlist",
-                "sanity": "# Phase S — Sanity Audit", "frames": "# Phase F — Frames", "render": "# Phase R1/R2 — Render"]
-            guard let phase = pack.currentPhase, projectState.nextPhaseName == phase else {
-                throw Failure("Backend phase mismatch: host=\(pack.currentPhase ?? "none"), project=\(projectState.nextPhaseName ?? "none"), pack=\(pack.id)")
+            let exact = try PhaseContractRuntime.contract(workflow: workflow).instructions(for: phase)
+            guard !exact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, instructions.contains(exact) else {
+                throw Failure("The V2 runtime request omitted the exact packaged phase document")
             }
-            guard let heading = headings[phase], let instructions = request.hostContext.phaseInstructions,
-                  instructions.contains(heading) else {
-                throw Failure("Backend request omitted the packaged instructions for \(phase)")
+            if ["treatment", "script", "storyboard", "shot_planning", "shotlist", "render_review", "render"].contains(phase) {
+                let requiredKnowledge = [
+                    "Keep the original song once at timeline zero; mute provider song audio so generated clips cannot double or replace it.",
+                    "A voice has one visible mouth owner within the phrase",
+                    "Dance roles requiring the full body also preserve floor contact",
+                ]
+                guard requiredKnowledge.allSatisfy(instructions.contains) else {
+                    throw Failure("The V2 runtime request omitted the actual selected music-performance guidance for " + phase)
+                }
             }
             self.phase = phase
             instructionsSHA256 = FileDigest.sha256(of: Data(instructions.utf8))

@@ -367,7 +367,7 @@ enum PipelineProductionSequenceReviewStore {
             _ = try ProjectPackGate.requireMutation(projectURL: FrameInventory.projectHome(of: dataRoot),
                 declaredPack: trusted.packName, declaredBinding: trusted.binding, declaredProductionContract: trusted.productionContract)
             guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: trusted.binding,
-                expectedProductionContract: trusted.productionContract), workflow.isProductionV2 else { return nil }
+                expectedProductionContract: trusted.productionContract) else { return nil }
             let bytes = try Data(contentsOf: ProjectLocalFile.resolve(ProductionSequenceReviewV2.relativePath, dataRoot: dataRoot))
             let review = try JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes)
             try requireInputHead(review: review, bytes: bytes, dataRoot: dataRoot)
@@ -499,7 +499,7 @@ enum PipelineProductionSequenceReviewStore {
         _ = try ProjectPackGate.requireMutation(projectURL: home, declaredPack: trusted.packName,
             declaredBinding: trusted.binding, declaredProductionContract: trusted.productionContract)
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: trusted.binding,
-            expectedProductionContract: trusted.productionContract), workflow.isProductionV2 else { throw changed() }
+            expectedProductionContract: trusted.productionContract) else { throw changed() }
         let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
         guard gates.get("render").approved else { throw GateBlocked("Complete Render approval before reviewing the finished film.") }
         let registry = PackCatalog.registry(activePack: workflow.packID)

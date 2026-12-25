@@ -108,12 +108,9 @@ def describe_treatments(root):
         if plans.is_symlink():
             raise ValueError
         review = None
-        for suffix in (".v2.json", ".json"):
-            path = plans / ("v" + str(version) + suffix)
-            if path.exists() or path.is_symlink():
-                stored = read_json(path)
-                review = stored if suffix == ".v2.json" else stored["draft"]
-                break
+        path = plans / f"v{version}.v2.json"
+        if path.exists() or path.is_symlink():
+            review = read_json(path)
         points = None
         if review is not None:
             points = sum(check["verdict"] == "concern" for check in review["changeReview"]["checks"])

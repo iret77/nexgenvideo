@@ -15,10 +15,8 @@ enum ProductionCompiledPromptStore {
         /// An image prompt states its whole payload and has neither.
         var knowledgeRevision: ProductionKnowledgeRevisionV1? = nil
         var steering: [PromptSteeringV1]? = nil
-        /// Video prompts only: the technique the prompt was laid out in, and `true` for a technique-candidate compile
-        /// (the director's draft-batch test), which never counts as a production compile.
+        /// Video prompts only: the technique the prompt was laid out in.
         var technique: ProductionTechniqueV1? = nil
-        var techniqueCandidate: Bool? = nil
         /// Video prompts only: the prompt-package revision of the Render ID (`P<nn>`). 1 for the shot's
         /// first recorded prompt on this model, the next number for each further distinct prompt.
         var promptRevision: Int? = nil
@@ -50,33 +48,32 @@ enum ProductionCompiledPromptStore {
     }
 
     /// The compile identity of a video prompt's projection: the fields its record keeps (revision,
-    /// canonical steering, technique, technique-candidate status). Nil for an image prompt.
+    /// canonical steering, technique). Nil for an image prompt.
     static func projectionSHA256(_ projection: VideoPromptProjectionV1?) throws -> String? {
         guard let projection else { return nil }
         return try projectionSHA256(revision: projection.revision, steering: projection.steering,
-                                    technique: projection.technique, techniqueCandidate: projection.techniqueCandidate)
+                                    technique: projection.technique)
     }
 
     private static func projectionSHA256(
         revision: ProductionKnowledgeRevisionV1, steering: [PromptSteeringV1],
-        technique: ProductionTechniqueV1?, techniqueCandidate: Bool
+        technique: ProductionTechniqueV1?
     ) throws -> String {
         struct Identity: Encodable {
             let schema = "video-prompt-projection-identity/v1"
             let revision: ProductionKnowledgeRevisionV1
             let steering: [PromptSteeringV1]
             let technique: ProductionTechniqueV1?
-            let techniqueCandidate: Bool
         }
         return FileDigest.sha256(of: try PlanningWriterIO.json(Identity(
-            revision: revision, steering: steering, technique: technique, techniqueCandidate: techniqueCandidate)))
+            revision: revision, steering: steering, technique: technique)))
     }
 
     /// The projection identity a video `record` was compiled under, from its own fields.
     private static func projectionSHA256(of record: Record) throws -> String? {
         guard record.schema == videoSchema, let revision = record.knowledgeRevision else { return nil }
         return try projectionSHA256(revision: revision, steering: record.steering ?? [],
-                                    technique: record.technique, techniqueCandidate: record.techniqueCandidate == true)
+                                    technique: record.technique)
     }
 
     /// The record's address: the binding (with a video prompt's projection identity), model and text.
@@ -99,10 +96,7 @@ enum ProductionCompiledPromptStore {
             modelID: modelID, modality: modality, text: compiled.text, binding: compiled.binding, sourceIR: ir,
             knowledgeRevision: projection?.revision,
             steering: projection?.steering,
-            technique: projection?.technique,
-            techniqueCandidate: projection?.techniqueCandidate == true ? true : nil)
-        // The projection identity binds the address: a technique-candidate and a production compile of the
-        // same text are two records, never one overwriting the other.
+            technique: projection?.technique)
         let identity = try projectionSHA256(of: value)
         guard compiled.binding.projectionSHA256 == identity else {
             throw GateBlocked("The compiled prompt is not bound to the projection it was compiled under.")
@@ -147,10 +141,10 @@ enum ProductionCompiledPromptStore {
         let current: Bool
         if record.modality == "video" {
             current = record.schema == videoSchema && record.knowledgeRevision == pinned
-                && record.techniqueCandidate != false && (record.promptRevision ?? 0) >= 1
+                && (record.promptRevision ?? 0) >= 1
         } else {
             current = record.schema == imageSchema && record.knowledgeRevision == nil && record.steering == nil
-                && record.technique == nil && record.techniqueCandidate == nil && record.promptRevision == nil
+                && record.technique == nil && record.promptRevision == nil
         }
         guard current, record.shotID == record.binding.shotId,
               record.binding.promptIRSHA256 == FileDigest.sha256(of: record.sourceIR),
@@ -173,8 +167,6 @@ enum ProductionCompiledPromptStore {
             guard let other = try? JSONDecoder().decode(Record.self, from: bytes), other.schema == videoSchema,
                   other.projectID == record.projectID, other.shotID == record.shotID,
                   other.modelID == record.modelID, other.modality == record.modality,
-                  // Technique-candidate compiles number apart: they never take a production P<nn>.
-                  other.techniqueCandidate == record.techniqueCandidate,
                   let revision = other.promptRevision else { continue }
             highest = max(highest, revision)
         }
@@ -248,8 +240,7 @@ enum ProductionCompiledPromptStore {
             let projection = try VideoPromptProjectionV1(revision: revision,
                                                          steering: value.steering ?? [],
                                                          technique: value.technique,
-                                                         cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(dialect: dialect),
-                                                         techniqueCandidate: value.techniqueCandidate == true)
+                                                         cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(dialect: dialect))
             actual = try PromptGenerator.buildVideoPrompt(ir: ir, dialect: dialect, projection: projection)
         } else { throw GateBlocked("The production prompt has no supported visual compiler.") }
         guard actual == value.text else { throw GateBlocked("The recorded prompt does not match its actual compiler inputs.") }

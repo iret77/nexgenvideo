@@ -342,7 +342,7 @@ enum PipelineNativeBlockoutStore {
         default: throw changed()
         }
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: pack,
-            expectedProductionContract: core), workflow.isProductionV2 else { throw changed() }
+            expectedProductionContract: core) else { throw changed() }
         return workflow.contractID
     }
     private static func changed() -> GateBlocked { GateBlocked("The blockout, source range, camera state or shot changed. Review the current shot and attach it again.") }

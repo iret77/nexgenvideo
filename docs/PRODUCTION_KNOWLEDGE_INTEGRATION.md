@@ -15,7 +15,7 @@ Musicvideo registers phase-specific selections for Project Init, Analysis, Brief
 | Area | Runtime consumer and proof |
 |---|---|
 | Director/DoP | `ProductionStyleAdvisorV1` resolves genre, name, aliases, mood, constraints, harmony and clashes across 31 director recipes and 11 DoP signatures. `ProductionStyleStoreV1`, prompt binding, frame review and timeline review preserve per-dimension overrides and scoped evidence. |
-| Story and canon | `StoryCausalityPlanV1`, Treatment and Storyboard writers bind proposals, causal changes, beat coverage and downstream rewind to canonical artifacts. |
+| Story and canon | `TreatmentCausalityV2`, Treatment and Storyboard writers bind proposals, causal changes, beat coverage and downstream rewind to canonical artifacts. |
 | Spatial production | `ProductionSpatialInventoryV1` and the blockout exporter bind location and setup IDs, metric entity shapes, state changes and exact blockout bytes. |
 | Assets and references | `ConfirmedIdentityAssetStoreV1`, `ReferencePlannerV2` and frame reference usage receipts bind approved project-local assets, semantic jobs, offering limits and actual ordered inputs. |
 | Prompt dialects | `VideoPromptIRV1`, `VideoPromptDialectCompilerV1`, `PromptDialectRegistry` and `PromptCompiler` translate typed reference roles, operation mode, camera and audio intent into the selected route's syntax. |

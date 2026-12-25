@@ -291,7 +291,7 @@ enum ProductionActivityHistoryAcceptance {
         // The document reads the latest revision. Restore each synthetic snapshot as it existed at that version.
         for version in [1, 2] {
             let path = PipelineLayout.treatmentVersionFile(version)
-            let planPath = StoryCausalityStoreV1.versionPath(version)
+            let planPath = TreatmentCausalityV2.versionPath(version)
             let bytes = try Data(contentsOf: root.appendingPathComponent(path))
             try bytes.write(to: destination.appendingPathComponent(path), options: .withoutOverwriting)
             try bytes.write(to: destination.appendingPathComponent(PipelineLayout.treatmentCurrentFile), options: .atomic)

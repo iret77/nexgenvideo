@@ -1,11 +1,6 @@
 import Foundation
 import NexGenEngine
 
-extension HostWorkflowKey {
-    /// Music Video 0.6.0 was published without continuity rows; its projects are not held to them.
-    var requiresContinuityLedger: Bool { isProductionV2 && !isSupersededMusicvideo }
-}
-
 /// What one Storyboard moment or shot must stay consistent with.
 struct PipelineContinuityRequirements: Sendable, Equatable {
     struct Subject: Sendable, Equatable {
@@ -279,12 +274,10 @@ enum PipelineContinuityStore {
         }
     }
 
-    /// The ledger a revision publishes: the supplied rows, otherwise the earlier rows whose target still exists. A workflow
-    /// published without the ledger stores none, so writing, approval and generation agree that its rows do not apply.
+    /// The ledger a revision publishes: the supplied rows, otherwise the earlier rows whose target still exists.
     static func ledgerFile(_ scope: ContinuityLedgerV1.Scope, supplied: [ContinuityRowV1]?, previous: [ContinuityRowV1]?,
-                           targetIDs: [String], projectID: String, revision: Int, workflowKeepsLedger: Bool)
-        throws -> (rows: [ContinuityRowV1], file: (path: String, bytes: Data), reference: CanonicalArtifactReferenceV1)? {
-        guard workflowKeepsLedger else { return nil }
+                           targetIDs: [String], projectID: String, revision: Int)
+        throws -> (rows: [ContinuityRowV1], file: (path: String, bytes: Data), reference: CanonicalArtifactReferenceV1) {
         let known = Set(targetIDs)
         let rows = supplied ?? (previous ?? []).filter { known.contains($0.targetID) }
         let ledger = ContinuityLedgerV1(projectID: projectID, revision: revision, scope: scope, rows: rows)
@@ -334,11 +327,6 @@ enum PipelineContinuityStore {
     // MARK: - Context
 
     static func context(board: StoryboardBundleSnapshot, dataRoot: URL, canon planned: ContinuityCanonV1? = nil) throws -> Context {
-        // Rows an earlier build stored for a Music Video 0.6.0 project do not apply, as its writer no longer stores them.
-        if case .bound(let binding) = ProjectPluginSettings.bindingResolution(projectURL: FrameInventory.projectHome(of: dataRoot)),
-           binding.id == "musicvideo", binding.version == HostWorkflowKey.supersededMusicvideoV2Version {
-            return Context(board: board, moments: nil, shots: nil, canon: try planned ?? canon(dataRoot: dataRoot))
-        }
         let shots: [ContinuityRowV1]?
         var obligations: [String: [ShotPlanningDraftV1.Obligation]] = [:]
         var predecessors: [String: String] = [:]

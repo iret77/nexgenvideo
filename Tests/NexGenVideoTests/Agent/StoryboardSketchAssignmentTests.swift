@@ -99,9 +99,4 @@ struct StoryboardSketchAssignmentTests {
         try Data("changed".utf8).write(to: root.appendingPathComponent(second.image.path))
         #expect(throws: GateBlocked.self) { try PipelineRenderReviewWriter.storyboardEvidence(dataRoot: root) }
     }
-
-    @Test func theFramingNoteNamesThePhaseThatNeedsTheSketch() {
-        #expect(StoryboardNativeEditSheet.framingNote(sketchPass: true).contains("before Shot List approval"))
-        #expect(StoryboardNativeEditSheet.framingNote(sketchPass: false).contains("before Storyboard approval"))
-    }
 }

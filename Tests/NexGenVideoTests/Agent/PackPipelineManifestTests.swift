@@ -88,6 +88,7 @@ struct PackPipelineManifestTests {
                 manifest: manifest(root, [phase("brief", index: 0, after: nil, phaseBound: phaseBound)]),
                 packVersion: "1.0.0",
                 engineContract: EngineContract.current,
+                projectSchema: "fixture/1.0.0",
                 resourceRoot: root,
                 hardSteps: .empty,
                 registry: registry
@@ -103,6 +104,21 @@ struct PackPipelineManifestTests {
                 resourceRoot: root,
                 hardSteps: .empty
             )
+        }
+    }
+
+    @Test("a manifest in an unknown contract format is refused")
+    func unknownManifestSchemaIsRefused() throws {
+        let root = try temporaryDirectory("phase-contract-schema")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("Write.", to: root.appendingPathComponent("phases/brief.md"))
+        let current = manifest(root, [phase("brief", index: 0, after: nil)])
+        try PhaseContractResolver.validateStructure(current, resourceRoot: root, hardSteps: .empty)
+        let newer = PackPipelineManifest(schema: "pipeline-contract/v2", contractID: current.contractID, packID: current.packID,
+            resourceRoot: current.resourceRoot, hardStepsManifestID: current.hardStepsManifestID, display: current.display,
+            phases: current.phases)
+        #expect(throws: PhaseContractError.self) {
+            try PhaseContractResolver.validateStructure(newer, resourceRoot: root, hardSteps: .empty)
         }
     }
 
@@ -137,6 +153,7 @@ struct PackPipelineManifestTests {
                 manifest: manifest,
                 packVersion: "1.0.0",
                 engineContract: EngineContract.current,
+                projectSchema: "fixture/1.0.0",
                 resourceRoot: root,
                 hardSteps: .empty,
                 registry: EngineRegistry()
@@ -151,7 +168,8 @@ struct PackPipelineManifestTests {
             selectors: .init(
                 artifact: "host.analysis",
                 writer: "host.project_init_intake",
-                gate: "registry.analysis"
+                gate: "registry.analysis",
+                lineage: "registry.analysis"
             ),
             capabilities: .init(phaseBound: [], supporting: []),
             instructions: "phases/init.md"
@@ -166,11 +184,17 @@ struct PackPipelineManifestTests {
         )
         let wrongWriterRegistry = EngineRegistry()
         wrongWriterRegistry.registerGateRequirement("analysis") { _ in }
-        #expect(throws: PhaseContractError.self) {
+        wrongWriterRegistry.registerPhaseLineageProvider("analysis") { _ in
+            PhaseLineageSnapshot(inputFingerprint: "", artifactFingerprint: "")
+        }
+        #expect(throws: PhaseContractError.registryMismatch(
+            "writer selector host.project_init_intake is unknown or not granted by analysis"
+        )) {
             try PhaseContractResolver.resolve(
                 manifest: wrongWriterManifest,
                 packVersion: "1.0.0",
                 engineContract: EngineContract.current,
+                projectSchema: "fixture/1.0.0",
                 resourceRoot: root,
                 hardSteps: .empty,
                 registry: wrongWriterRegistry
@@ -193,6 +217,7 @@ struct PackPipelineManifestTests {
                 writer: "host.analysis_writer",
                 runner: "registry.analysis",
                 gate: "registry.analysis",
+                lineage: "registry.analysis",
                 deterministicSteps: ["first", "second"]
             ),
             capabilities: .init(
@@ -217,6 +242,9 @@ struct PackPipelineManifestTests {
             let registry = EngineRegistry()
             registry.registerPhase("analysis") { _ in }
             registry.registerGateRequirement("analysis") { _ in }
+            registry.registerPhaseLineageProvider("analysis") { _ in
+                PhaseLineageSnapshot(inputFingerprint: "", artifactFingerprint: "")
+            }
             for id in registeredIDs {
                 registry.registerDeterministicStep(
                     id,
@@ -224,11 +252,14 @@ struct PackPipelineManifestTests {
                     summary: id
                 ) { _ in }
             }
-            #expect(throws: PhaseContractError.self) {
+            #expect(throws: PhaseContractError.registryMismatch(
+                "analysis deterministic-step selectors do not match the registry"
+            )) {
                 try PhaseContractResolver.resolve(
                     manifest: manifest,
                     packVersion: "1.0.0",
                     engineContract: EngineContract.current,
+                    projectSchema: "fixture/1.0.0",
                     resourceRoot: root,
                     hardSteps: .empty,
                     registry: registry
@@ -282,6 +313,7 @@ struct PackPipelineManifestTests {
                 manifest: manifest(root, [intake, treatment]),
                 packVersion: "1.0.0",
                 engineContract: EngineContract.current,
+                projectSchema: "fixture/1.0.0",
                 resourceRoot: root,
                 hardSteps: hardSteps,
                 registry: registry
@@ -313,121 +345,6 @@ struct PackPipelineManifestTests {
         #expect(throws: PhaseContractError.self) { try resolve() }
     }
 
-    @Test("historical compatibility is exact by id, version, engine, and resource layout")
-    func historicalCompatibilityMapIsExact() throws {
-        let nested = HistoricalPhaseContractCompatibility.Key(
-            id: "musicvideo",
-            version: "0.0.4",
-            engineContract: 2
-        )
-        #expect(
-            HistoricalPhaseContractCompatibility.resourceRoot(for: nested)
-                == "NexGenVideo_MusicvideoPlugin.bundle/MusicvideoPack"
-        )
-        #expect(HistoricalPhaseContractCompatibility.intake(for: nested) == [
-            .init(phase: "project_init", kinds: [.script, .character, .location, .style]),
-            .init(phase: "analysis", kinds: [.song, .lyrics]),
-        ])
-        #expect(HistoricalPhaseContractCompatibility.detachedGatePhases(for: nested) == ["cover"])
-        #expect(
-            HistoricalPhaseContractCompatibility.missingGatePhases(for: nested)
-                == ["project_init", "sanity"]
-        )
-        let legacyManifest = try #require(
-            HistoricalPhaseContractCompatibility.manifest(for: nested)
-        )
-        let legacyHardSteps = try HardStepManifest.decode(Data(#"""
-        {
-          "schema": "hardsteps/1.0",
-          "phases": [
-            {
-              "phase": "project_init",
-              "steps": [
-                {"id":"project_init.story","attachAs":"script","title":"Script"},
-                {"id":"project_init.characters","attachAs":"character","title":"Characters"},
-                {"id":"project_init.locations","attachAs":"location","title":"Locations"},
-                {"id":"project_init.style","attachAs":"style","title":"Style"}
-              ]
-            },
-            {
-              "phase": "analysis",
-              "steps": [
-                {"id":"analysis.song","attachAs":"song","title":"Track"},
-                {"id":"analysis.lyrics","attachAs":"lyrics","title":"Lyrics"}
-              ]
-            }
-          ]
-        }
-        """#.utf8))
-        let currentPack = MusicvideoPack()
-        let resourceRoot = try #require(
-            currentPack.manifest.badgeURL
-        ).deletingLastPathComponent()
-        let legacyRegistry = EngineRegistry()
-        legacyRegistry.registerPhase("analysis", after: "project_init") { _ in }
-        legacyRegistry.registerDeterministicStep(
-            "one_song_contract",
-            phase: "analysis",
-            summary: "One track"
-        ) { _ in }
-        for phase in PipelineAgentContract.musicvideoPhases
-            where phase != "project_init" && phase != "sanity" {
-            legacyRegistry.registerGateRequirement(phase) { _ in }
-        }
-        legacyRegistry.registerGateRequirement("cover") { _ in }
-        let legacyResolved = try PhaseContractResolver.resolve(
-            manifest: legacyManifest,
-            packVersion: nested.version,
-            engineContract: nested.engineContract,
-            resourceRoot: resourceRoot,
-            hardSteps: legacyHardSteps,
-            registry: legacyRegistry,
-            historicalCompatibility: true
-        )
-        try PhaseContractRuntime.validateLockedMusicvideoIfNeeded(
-            legacyResolved,
-            registry: legacyRegistry
-        )
-        let flattened = HistoricalPhaseContractCompatibility.Key(
-            id: "musicvideo",
-            version: "0.4.5",
-            engineContract: 8
-        )
-        #expect(
-            HistoricalPhaseContractCompatibility.resourceRoot(for: flattened)
-                == "MusicvideoPack"
-        )
-        #expect(HistoricalPhaseContractCompatibility.intake(for: flattened) == [
-            .init(phase: "project_init", kinds: [.song, .lyrics]),
-            .init(phase: "brief", kinds: [.script, .character, .location, .style]),
-        ])
-        #expect(HistoricalPhaseContractCompatibility.detachedGatePhases(for: .init(
-            id: "musicvideo",
-            version: "0.4.0",
-            engineContract: 8
-        )) == ["cover"])
-        #expect(HistoricalPhaseContractCompatibility.detachedGatePhases(for: .init(
-            id: "musicvideo",
-            version: "0.4.1",
-            engineContract: 8
-        )) == [])
-        #expect(HistoricalPhaseContractCompatibility.manifest(for: .init(
-            id: "musicvideo",
-            version: "0.4.6",
-            engineContract: 8
-        )) == nil)
-        #expect(HistoricalPhaseContractCompatibility.manifest(for: .init(
-            id: "musicvideo",
-            version: "0.4.5",
-            engineContract: 7
-        )) == nil)
-        #expect(HistoricalPhaseContractCompatibility.manifest(for: .init(
-            id: "documentary",
-            version: "0.4.5",
-            engineContract: 8
-        )) == nil)
-    }
-
     @Test("new packs without their declared contract fail before code loading")
     func missingNewPackManifestFailsClosed() throws {
         let bundle = try temporaryDirectory("phase-contract-bundle")
@@ -457,23 +374,8 @@ struct PackPipelineManifestTests {
 
     @Test("shipped Music Video contract preserves the locked graph and startup")
     func shippedMusicvideoContractIsExact() throws {
-        let pack = MusicvideoPack()
-        let prepared = try PhaseContractBundleLoader.prepareDirect(pack: pack)
-        let registry = EngineRegistry()
-        pack.register(registry)
-        let resolved = try PhaseContractResolver.resolve(
-            manifest: prepared.manifest,
-            packVersion: pack.version,
-            engineContract: EngineContract.current,
-            resourceRoot: prepared.resourceRoot,
-            hardSteps: prepared.hardSteps,
-            registry: registry,
-            projectSchema: "musicvideo/3.0.0"
-        )
-        try PhaseContractRuntime.validateLockedMusicvideoIfNeeded(
-            resolved,
-            registry: registry
-        )
+        let resolved = try CurrentMusicvideoFixture.resolve()
+        try ProductionWorkflowV2.validate(resolved)
 
         #expect(resolved.order == CurrentMusicvideoFixture.phases)
         #expect(!resolved.order.contains("finish"))

@@ -278,7 +278,7 @@ final class EditorViewModel {
             return "the project's Look guide"
         case .shot(let id):
             if let shot = shotlist?.shots.first(where: { $0.id == id }) {
-                let summary = shot.summaryText
+                let summary = shot.description
                 return summary.isEmpty
                     ? "shot \(id) from the shotlist"
                     : "shot \(id) from the shotlist (\(String(summary.prefix(80))))"
@@ -943,9 +943,7 @@ final class EditorViewModel {
                             expectedPack: declaration.binding, expectedProductionContract: productionContract) else {
                             throw GateBlocked("The new production workflow could not be read.")
                         }
-                        if workflow.isProductionV2 {
-                            try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: staging, workflow: workflow)
-                        }
+                        try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: staging, workflow: workflow)
                         return true
                     }
                     do { try fence.requireUnchanged(); return (transaction, fence) }

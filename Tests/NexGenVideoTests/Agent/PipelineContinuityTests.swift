@@ -189,15 +189,12 @@ struct PipelineContinuityTests {
         #expect(throws: Missing.self) { try PipelineFrameContinuity.recordedAnchors(submitted) { _ in throw Missing() } }
     }
 
-    @Test func aWorkflowWithoutTheLedgerStoresNoRowsEvenWhenTheyArePassed() throws {
-        let rows = [opening("shot-1")]
-        let dropped = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: rows, previous: rows, targetIDs: ["shot-1"],
-            projectID: "demo", revision: 2, workflowKeepsLedger: false)
-        #expect(dropped?.rows == nil)
+    @Test func aRevisionWithoutNewRowsKeepsTheEarlierOnesOfItsTargets() throws {
+        let rows = [opening("shot-1"), opening("shot-2")]
         let kept = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: nil, previous: rows, targetIDs: ["shot-1"],
-            projectID: "demo", revision: 2, workflowKeepsLedger: true)
-        #expect(kept?.rows == rows)
-        #expect(kept?.reference.id == "continuity-shotPlanning")
+            projectID: "demo", revision: 2)
+        #expect(kept.rows == [opening("shot-1")])
+        #expect(kept.reference.id == "continuity-shotPlanning")
     }
 
     @Test func theSameSheetOfTwoObligationsTakesOnePlace() {
@@ -234,16 +231,6 @@ struct PipelineContinuityTests {
         let after = [shot("a", [("m1", "Mara enters."), ("m4", "Mara waits.")]), shot("b", [("m3", "Jon takes the parcel.")])]
         let rows = PipelineContinuityStore.carriedRows([opening("m1"), handedOver("m2")], origins: ["m3": "m2"], to: after)
         #expect(rows == [opening("m1"), .init(targetID: "m4", shows: opening("m1").shows), handedOver("m3")])
-    }
-
-    @Test func onlyWorkflowsPublishedWithTheLedgerRequireIt() {
-        func key(_ version: String?) -> HostWorkflowKey {
-            .init(packID: version == nil ? nil : "musicvideo", packVersion: version, projectSchema: "musicvideo/3.0.0", manifestSchema: "",
-                contractID: version == nil ? "core.production.v2" : "musicvideo.pipeline.v2", engineContract: 12)
-        }
-        #expect(!key("0.6.0").requiresContinuityLedger)
-        #expect(key("0.7.0").requiresContinuityLedger)
-        #expect(key(nil).requiresContinuityLedger)
     }
 
     /// The real Storyboard writer, approval check and generation check on one project.

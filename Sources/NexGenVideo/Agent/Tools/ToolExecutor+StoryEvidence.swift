@@ -10,7 +10,7 @@ extension ToolExecutor {
 
     /// The one check of agent-written image requests, single or batch, before any price or spending decision.
     func checkStoryRequests(_ requests: [[String: Any]], editor: EditorViewModel, origin: ToolCallOrigin) async throws -> StoryRequestOutcome {
-        guard !requests.isEmpty, let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2,
+        guard !requests.isEmpty, let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor),
               let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
               let phase = try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root) else {
             return .ready(Array(repeating: nil, count: requests.count))
@@ -103,7 +103,7 @@ extension ToolExecutor {
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
             throw ToolError(String(localized: "Reopen the project, then answer again."))
         }
-        guard let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2,
+        guard let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor),
               let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: PhaseContractRuntime.order(workflow: workflow)).nextPhase
         else { return }
         let decidedAt = ISO8601DateFormatter().string(from: Date())

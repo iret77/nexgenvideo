@@ -31,6 +31,7 @@ enum PromptComposer {
         let timedActionBeats: [TimedActionBeatV1]
         /// The approved plan's continuity locks, a model-owned axis: stated only when steered.
         let continuityLocks: [String]
+        /// The approved plan's transition into the next shot, the match-action cue: stated only when steered.
         let transitionIntent: String?
         /// Pack policy lines (performance, lip sync, audio timing) stated after the locks.
         var packDirectives: [String] = []
@@ -94,56 +95,19 @@ enum PromptComposer {
         let videoSubject: String?
         let videoDirectives: [String]
         let imageDirectives: [String]
-        /// The approved rescue of a risky V2 shot, stated only when steered.
+        /// The approved rescue of a risky shot, stated only when steered.
         let rescueCut: String?
         let spec: ComplianceLinter.ShotSpec
         let ledgerReferences: LedgerDirectives.ShotRefs
         /// The deterministic cut-handle timing for this shot (#213), empty when it carries no handle.
-        /// `forceHandles` is the project-wide override (brief.cut_handles_mode == with_overlap).
         let temporalStructure: String
-        /// Legacy shot-list plan, kept to project its directives.
-        let legacyShot: Shot?
 
-        /// The plan directives this shot's video prompt states under `projection`. V2 plans
-        /// carry locks and cues through the video context, the rescue cut here.
+        /// The plan directives this shot's video prompt states under `projection`; locks travel through the video context.
         func videoDirectives(projection: VideoPromptProjectionV1) -> [String] {
-            guard let legacyShot, let plan = legacyShot.productionPlan else {
-                let rescue = projection.projects(.rescueCut) ? rescueCut : nil
-                return videoDirectives + [rescue].compactMap { $0 }.map(ShotProductionPlan.rescueCutDirective)
-            }
-            return plan.providerDirectives(projection: projection) + legacyShot.productionBlockingDirectives
+            guard projection.projects(.rescueCut), let rescueCut else { return videoDirectives }
+            return videoDirectives + ["Approved rescue-cut fallback: \(rescueCut)"]
         }
 
-        init(_ shot: Shot, forceHandles: Bool = false) {
-            let productionPlan = shot.productionPlan
-            sourceMode = shot.sourceMode
-            frameRole = nil
-            camera = shot.cameraSetup?.promptProse() ?? ""
-            cameraMovement = productionPlan?.cameraMovement.promptProse(
-                detail: productionPlan?.cameraMovementDetail
-            ) ?? ""
-            cameraMovementKind = productionPlan?.cameraMovement
-            cameraMovementDetail = productionPlan?.cameraMovementDetail
-            composition = shot.framing?.compositionProse ?? ""
-            videoSubject = productionPlan?.primaryAction
-            videoDirectives = shot.productionBlockingDirectives
-            rescueCut = nil
-            imageDirectives = (productionPlan?.stillProviderDirectives ?? [])
-                + shot.productionBlockingDirectives
-            ledgerReferences = LedgerDirectives.ShotRefs(
-                id: shot.id,
-                characterRefs: shot.characterRefs,
-                locationRef: shot.locationRef,
-                propRefs: shot.propRefs
-            )
-            spec = ComplianceLinter.ShotSpec(
-                framing: shot.framing?.rawValue,
-                cameraHeight: shot.cameraSetup?.height.rawValue,
-                blockingGazes: shot.characterBlocking.map(\.gaze),
-                notes: shot.notes ?? "")
-            temporalStructure = CutHandles.temporalStructure(for: shot, forceAll: forceHandles) ?? ""
-            legacyShot = shot
-        }
         init(execution: ExecutionShotV1, intent: ShotPlanningDraftV1.ShotIntent, bible: Bible,
              entityIDs: [String] = [], boundaryRole: String? = nil, visualDirectives: [String] = [],
              endBoundary: ProductionFrameBoundaryV1? = nil, cutHandles: PipelineProductionCutHandles.Planned? = nil) {
@@ -182,7 +146,6 @@ enum PromptComposer {
             spec = .init(framing: boundary?.framing ?? intent.camera.framing.scale, cameraHeight: boundary?.cameraHeight,
                 blockingGazes: boundary.map { $0.gaze.isEmpty ? [] : [$0.gaze] } ?? [], notes: boundary?.cameraAngle ?? intent.camera.framing.cameraView)
             temporalStructure = cutHandles.flatMap { CutHandles.temporalStructure(pre: $0.pre, post: $0.post) } ?? ""
-            legacyShot = nil
         }
     }
 
@@ -209,17 +172,10 @@ enum PromptComposer {
         imageContext: ImageContext? = nil,
         capturesImageIR: Bool = false,
         steering: [PromptSteeringV1] = [],
-        techniqueCandidate: ProductionTechniqueV1? = nil,
         subjects: [LedgerDirectives.ShotRefs] = []
     ) async throws -> Composition {
         let trimmed = normalize(intent)
         guard !trimmed.isEmpty else { throw ComposeError.emptyIntent }
-        if techniqueCandidate != nil {
-            guard case .video = modality else {
-                throw ComposeError.lintBlocked(code: "TECHNIQUE_CANDIDATE_WITHOUT_VIDEO",
-                    message: "A technique candidate compiles only a video prompt.")
-            }
-        }
         if !steering.isEmpty {
             guard case .video = modality else {
                 throw ComposeError.lintBlocked(code: "STEERING_WITHOUT_PLANNED_VIDEO",
@@ -286,13 +242,12 @@ enum PromptComposer {
         case .video:
             let revision = try knowledgeRevision(projectDir: projectDir)
             let videoContext = try videoContext ?? freeVideoContext(modelId: modelId)
-            let technique = try projectionTechnique(projectDir: projectDir, candidate: techniqueCandidate)
+            let technique = try promptTechnique(projectDir: projectDir)
             // Without a production there is no approved camera to state: a free prompt carries it in its own words.
             let hasProduction = shot != nil || projectDir.flatMap { DataRootResolver.dataRoot(of: $0) } != nil
             let projection = try VideoPromptProjectionV1(
                 revision: revision, steering: steering, technique: technique,
-                cameraDuty: hasProduction && VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect),
-                techniqueCandidate: techniqueCandidate != nil)
+                cameraDuty: hasProduction && VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect))
             videoProjection = projection
             let filmLight = try lightingFragment(projectDir: projectDir)
             let projectsCamera = projection.projects(.camera)
@@ -360,7 +315,7 @@ enum PromptComposer {
                 blocking: videoContext.blocking,
                 timedActionBeats: videoContext.timedActionBeats,
                 continuityLocks: continuityLocks,
-                transitionIntent: videoContext.transitionIntent
+                transitionIntent: projection.projects(.matchActionCue) ? videoContext.transitionIntent : nil
             )
             let irBytes = try VideoPromptCanonicalCodecV1.encode(ir)
             sourceIRData = irBytes
@@ -481,22 +436,6 @@ enum PromptComposer {
     static func promptTechnique(projectDir: URL?) throws -> ProductionTechniqueV1? {
         guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir) else { return nil }
         return try ProductionTechniqueStoreV1.requireForCompile(dataRoot: root)
-    }
-
-    /// Only a legacy answer explicitly requested a candidate comparison.
-    static func projectionTechnique(
-        projectDir: URL?,
-        candidate: ProductionTechniqueV1?
-    ) throws -> ProductionTechniqueV1? {
-        let recorded = try promptTechnique(projectDir: projectDir)
-        guard let candidate else { return recorded }
-        guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir),
-              let current = try ProductionTechniqueStoreV1.load(dataRoot: root)?.current,
-              current.status == .assumed, current.answer != nil else {
-            throw ComposeError.lintBlocked(code: "TECHNIQUE_CANDIDATE_NOT_ASSUMED",
-                message: "Candidate comparisons require an existing director test request. Omit techniqueCandidate to compile with the recorded technique.")
-        }
-        return candidate
     }
 
     static func frameReferenceHints(

@@ -108,5 +108,3 @@ host-owned project files, and atomically replaces the working copy only when eve
 succeeds. The source `.ngv` is the rollback source and stays byte-for-byte untouched
 until Save. Upgrade intent remains durable until Save; a crash resumes the target
 Recovery copy, while closing without saving cancels the upgrade.
-No earlier Music Video project is upgraded into the production contract of version 0.7.0 or later;
-between those versions the same generic upgrade applies.

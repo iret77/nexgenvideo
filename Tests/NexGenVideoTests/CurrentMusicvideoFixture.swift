@@ -44,25 +44,34 @@ enum CurrentMusicvideoFixture {
         }
     }
 
+    static func resources() throws -> (manifest: PackPipelineManifest, hardSteps: HardStepManifest, root: URL) {
+        let root = try #require(MusicvideoPack().packResourceRootURL)
+        return (try PackPipelineManifest.decode(Data(contentsOf: root.appendingPathComponent(PackPipelineManifest.resourceName))),
+                try HardStepManifest.decode(Data(contentsOf: root.appendingPathComponent(HardStepManifest.resourceName))), root)
+    }
+
+    static func resolve(resourceRoot: URL? = nil) throws -> ResolvedPhaseContract {
+        let pack = MusicvideoPack(), files = try resources()
+        let registry = EngineRegistry()
+        pack.register(registry)
+        return try PhaseContractResolver.resolve(
+            manifest: files.manifest,
+            packVersion: pack.version,
+            engineContract: EngineContract.current,
+            projectSchema: binding.projectSchema,
+            resourceRoot: resourceRoot ?? files.root,
+            hardSteps: files.hardSteps,
+            registry: registry
+        )
+    }
+
     @discardableResult
     static func load() throws -> ResolvedPhaseContract {
         let pack = MusicvideoPack()
         let binding = try binding
         try #require(pack.version == binding.version && EngineContract.current == 14)
-        let prepared = try PhaseContractBundleLoader.prepareDirect(pack: pack)
-        let registry = EngineRegistry()
-        pack.register(registry)
-        let resolved = try PhaseContractResolver.resolve(
-            manifest: prepared.manifest,
-            packVersion: prepared.identity.version,
-            engineContract: prepared.identity.engineContract,
-            resourceRoot: prepared.resourceRoot,
-            hardSteps: prepared.hardSteps,
-            registry: registry,
-            historicalCompatibility: prepared.historicalCompatibility,
-            projectSchema: binding.projectSchema
-        )
-        try PhaseContractRuntime.validateLockedMusicvideoIfNeeded(resolved, registry: registry)
+        let resolved = try resolve()
+        try ProductionWorkflowV2.validate(resolved)
         try #require(resolved.order == phases)
         _ = try HostWorkflowKey.resolve(binding: binding, contract: resolved)
         catalogRegistrationLock.lock()

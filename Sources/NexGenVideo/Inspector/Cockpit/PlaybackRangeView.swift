@@ -289,7 +289,7 @@ struct PlaybackRangeView: View {
                 let core = editor.declaredProductionContract
                 value = try await Task.detached(priority: .userInitiated) {
                     guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: pack,
-                        expectedProductionContract: core), workflow.isProductionV2, workflow.packID == "musicvideo" else {
+                        expectedProductionContract: core), workflow.packID == "musicvideo" else {
                         throw ToolError("The project's Music Video workflow is unavailable.")
                     }
                     let path = root.appendingPathComponent(PlaybackRangeV1.currentPath)

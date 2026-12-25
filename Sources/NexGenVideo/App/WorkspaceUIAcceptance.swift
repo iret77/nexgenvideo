@@ -2955,7 +2955,7 @@ extension WorkspaceUIAcceptance {
         let rewound = record(.rewound, "treatment", resetPhases: ["treatment", "storyboard", "bible"],
             note: "Four locations instead of six")
         let rejectedShotlist = record(.writeRejected, "shotlist", action: .agentCorrection,
-            artifactPath: PipelineLayout.shotlistVersionFile(1))
+            artifactPath: ProductionPlanProjectionV1.versionPath(1))
         let turns: [[AgentHostStateRecord]] = [[checkedBible], [approvedBible, approvedTreatment], [rewound], [rejectedShotlist]]
         let messages = turns.enumerated().flatMap { index, records in
             [

@@ -712,7 +712,7 @@ struct ProjectWorkingCopyTests {
         let pack = UpgradedPack(name: "upgrade-" + UUID().uuidString.lowercased())
         PackCatalog.register(pack)
         PhaseContractStore.register(.init(packID: pack.name, packVersion: pack.version, engineContract: EngineContract.current,
-            historicalCompatibility: false, manifest: .init(contractID: "upgrade.pipeline.v1", packID: pack.name,
+            projectSchema: pack.name + "/1.0.0", manifest: .init(contractID: "upgrade.pipeline.v1", packID: pack.name,
                 resourceRoot: "Upgrade", hardStepsManifestID: "hardsteps/1.0", display: .init(title: "Upgrade"), phases: []),
             hardSteps: .empty, resourceRoot: pkg, phases: []))
         defer { PhaseContractStore.remove(packID: pack.name) }

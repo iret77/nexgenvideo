@@ -72,7 +72,7 @@ enum ProductionObjectNavigation {
         try Task.checkCancellation()
         guard let root = DataRootResolver.dataRoot(of: context.home),
               try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: context.declaration.binding,
-                expectedProductionContract: context.declaration.productionContract)?.isProductionV2 == true,
+                expectedProductionContract: context.declaration.productionContract) != nil,
               let planning = try ProductionPlanPresentation.load(dataRoot: root) else { throw changed() }
         guard FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineProductionAssemblyWriter.receiptPath).path) else {
             throw GateBlocked("Build the current cut to link production shots to timeline clips.")
@@ -117,7 +117,7 @@ enum ProductionObjectNavigation {
                 referenceAssetIDs: references, input: origin?.input, package: origin?.package))
         }
         guard try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: context.declaration.binding,
-                expectedProductionContract: context.declaration.productionContract)?.isProductionV2 == true,
+                expectedProductionContract: context.declaration.productionContract) != nil,
               try ProductionPlanPresentation.load(dataRoot: root) == planning else { throw changed() }
         return Snapshot(planning: planning, links: links, unavailablePlacements: unavailable)
     }
@@ -135,7 +135,7 @@ enum ProductionObjectNavigation {
         try Task.checkCancellation()
         guard let root = DataRootResolver.dataRoot(of: context.home),
               try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: context.declaration.binding,
-                expectedProductionContract: context.declaration.productionContract)?.isProductionV2 == true else { throw changed() }
+                expectedProductionContract: context.declaration.productionContract) != nil else { throw changed() }
         let proof = try PipelineProductionAssemblyWriter.requireCurrent(dataRoot: root)
         let receipt = try PlanningWriterIO.read(PipelineProductionAssemblyWriter.Receipt.self,
             at: PipelineProductionAssemblyWriter.receiptPath, dataRoot: root)

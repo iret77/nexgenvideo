@@ -39,86 +39,18 @@ struct PromptEconomyTests {
         #expect(projection.steering.map(\.axis) == [.camera, .continuityLocks])
         #expect(projection.projects(.camera))
         #expect(projection.projects(.continuityLocks))
-        #expect(!projection.projects(.matchActionCue))
-        #expect(!projection.projects(.rescueCut))
+        #expect(!VideoPromptProjectionV1.unsteered(.v3_6_0).projects(.camera))
 
         #expect(throws: PromptEconomyErrorV1.duplicateAxis("camera")) {
             _ = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [camera, camera])
         }
-        #expect(throws: PromptEconomyErrorV1.missingBasis("rescue_cut")) {
+        #expect(throws: PromptEconomyErrorV1.missingBasis("continuity_locks")) {
             _ = try VideoPromptProjectionV1(
                 revision: .v3_6_0,
-                steering: [PromptSteeringV1(axis: .rescueCut, reason: .deliberateLook, basis: " ")]
+                steering: [PromptSteeringV1(axis: .continuityLocks, reason: .deliberateLook, basis: " ")]
             )
         }
         #expect(try VideoPromptProjectionV1(revision: .v3_6_0, technique: .blockStructure).technique == .blockStructure)
-    }
-
-    @Test("3.6.0 states the approved action and adds each model-owned axis only when steered")
-    func planDirectiveProjection() throws {
-        let plan = try ShotProductionPlan(
-            primaryAction: "Ari turns toward Bea.",
-            cameraMovement: .pan,
-            renderability: .yellow,
-            risks: [.fineMotorHands],
-            rescueCut: "Cut to the reaction close-up.",
-            matchActionCue: "Hand reaches the latch.",
-            continuityLocks: ["Scarf on the left shoulder"]
-        )
-        #expect(plan.providerDirectives(projection: .unsteered(.v3_6_0))
-            == ["Single approved subject action: Ari turns toward Bea."])
-
-        let everyAxis = try VideoPromptProjectionV1(
-            revision: .v3_6_0,
-            steering: PromptSteeringAxisV1.allCases.map { axis -> PromptSteeringV1 in
-                PromptSteeringV1(axis: axis, reason: .canon, basis: "fixture")
-            }
-        )
-        #expect(plan.providerDirectives(projection: everyAxis) == [
-            "Single approved subject action: Ari turns toward Bea.",
-            "Continuity lock: Scarf on the left shoulder",
-            "Match-action cue: Hand reaches the latch.",
-            "Approved rescue-cut fallback: Cut to the reaction close-up.",
-        ])
-
-        let cue = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [
-            PromptSteeringV1(axis: .matchActionCue, reason: .canon, basis: "The edit cuts on the latch."),
-        ])
-        #expect(plan.providerDirectives(projection: cue) == [
-            "Single approved subject action: Ari turns toward Bea.",
-            "Match-action cue: Hand reaches the latch.",
-        ])
-    }
-
-    @Test("shot requirements: the core plus the steered camera line")
-    func shotRequirements() throws {
-        let plan = try ShotProductionPlan(
-            primaryAction: "The subject crosses the doorway.",
-            cameraMovement: .static,
-            narrativeBeat: .action,
-            renderability: .green,
-            continuityLocks: ["subject exits screen-right"]
-        )
-        let shot = try Shot(
-            id: "s001",
-            section: "scene",
-            timeStart: 0,
-            timeEnd: 8,
-            durationS: 8,
-            type: .establishing,
-            sourceMode: .generated,
-            description: "A direct production test shot.",
-            visualPrompt: "Static wide shot of a subject crossing a doorway.",
-            mood: "controlled",
-            productionPlan: plan
-        )
-        let core = ["Single approved subject action: The subject crosses the doorway."]
-        #expect(shot.videoProductionPromptRequirements(projection: .unsteered(.v3_6_0)) == core)
-
-        let camera = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [
-            PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "Locked-off frames carry the look."),
-        ])
-        #expect(shot.videoProductionPromptRequirements(projection: camera) == ["locked-off static camera"] + core)
     }
 
     @Test("3.6.0 camera policy: the approved movement once when steered, otherwise none")
@@ -143,5 +75,22 @@ struct PromptEconomyTests {
         #expect(violations(steered, nil).isEmpty)
         #expect(violations(unsteered, nil).isEmpty)
         #expect(!violations("ACTION: Ari turns toward Bea. Single controlled tilt.", nil).isEmpty)
+    }
+
+    @Test("a steered camera states one movement: a planned detail that names a second one is refused", arguments: [
+        (.pan, "slowly toward the singer holding a handheld microphone", true),
+        (.pan, "pan right, then the camera rises above the crowd", false),
+        (.pan, "pan left, then pan right", false),
+        (.pan, "slow, then the camera tilts up", false),
+        (.crane, "the camera rises vertically over the roofs", true),
+        (.static, "then the camera drifts", false),
+        (.other, "single pedestal rise", true),
+        (.other, "single pedestal rise, then zoom in", false),
+    ] as [(CameraMovement, String, Bool)])
+    func plannedDetailNamesOneMovement(movement: CameraMovement, detail: String, accepted: Bool) {
+        let violations = ProductionPromptPolicy.videoPromptViolations(
+            "ACTION: Ari waits. \(movement.promptProse(detail: detail)).",
+            expectedMovement: movement, expectedMovementDetail: detail, projectsCamera: true)
+        #expect(violations.isEmpty == accepted)
     }
 }

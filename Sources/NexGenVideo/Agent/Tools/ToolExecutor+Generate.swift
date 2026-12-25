@@ -701,7 +701,7 @@ extension ToolExecutor {
             }
         }.value
         if args.string("shotId") == "none", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-           let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 {
+           let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor) {
             var images: [GeneratedImageGate.OrderReference] = []
             for (file, reference) in zip(files, references) where GeneratedImageGate.orderRoles.contains(file.role) {
                 images.append(.init(name: file.id, url: file.url, sha256: reference.sha256))
@@ -2202,7 +2202,7 @@ extension ToolExecutor {
                     }
                     let preflight: GenerationController.Preflight = {
                         do {
-                            if shotId != "none", try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true {
+                            if shotId != "none", try PipelineProductionPromptCompiler.workflow(editor: editor) != nil {
                                 try PipelineProductionFramesWriter.requireGeneration(compiled: approvedPrompt,
                                     modelID: finalModelID, editor: editor)
                             }
@@ -2294,7 +2294,7 @@ extension ToolExecutor {
 
     /// The checked phase of an image request in a production; several requests of one call share it.
     func imageRequestPhase(editor: EditorViewModel) throws -> String? {
-        guard try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true,
+        guard try PipelineProductionPromptCompiler.workflow(editor: editor) != nil,
               let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
         return try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root)
     }
@@ -2702,15 +2702,6 @@ extension ToolExecutor {
         }
     }
 
-    /// Parses compile_prompt's `techniqueCandidate` (A, B or C); absent means the recorded technique.
-    static func techniqueCandidate(_ value: Any?) throws -> ProductionTechniqueV1? {
-        guard let value else { return nil }
-        guard let raw = value as? String, let technique = ProductionTechniqueV1(rawValue: raw) else {
-            throw ToolError("techniqueCandidate must be one of: A, B, C.")
-        }
-        return technique
-    }
-
     func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
         let intent = try args.requireString("intent")
         let frameRole = args["frameRole"] == nil ? nil : try args.requireString("frameRole")
@@ -2747,7 +2738,6 @@ extension ToolExecutor {
             style: args.string("style") ?? "",
             shotId: shotId, shot: projection, modelCatalog: modelCatalog, frameRole: frameRole,
             beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
-            techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]),
             subjects: try await imageObligation(args, editor: editor)?.subjects ?? [],
             requestInputs: requestInputs)
         let source = FinishedPromptGate.source(binding: compiled.binding, modality: modality, isStoryboardSketch: false,
@@ -2765,9 +2755,6 @@ extension ToolExecutor {
             "notes": compiled.notes,
         ]
         if !review.readingTasks.isEmpty { body["readingTasks"] = review.readingTasks }
-        if compiled.projection?.techniqueCandidate == true, let technique = compiled.projection?.technique {
-            body["techniqueCandidate"] = technique.rawValue
-        }
         guard let json = Self.jsonString(body) else { return .error("Failed to encode compiled prompt") }
         return .ok(json)
     }

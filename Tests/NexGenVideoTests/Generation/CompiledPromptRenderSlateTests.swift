@@ -36,21 +36,12 @@ struct CompiledPromptRenderSlateTests {
     static func compose(
         action: String, home: URL, steering: [PromptSteeringV1] = []
     ) async throws -> PromptComposer.Composition {
-        let plan = try ShotProductionPlan(
-            primaryAction: action,
-            cameraMovement: .dollyIn,
-            narrativeBeat: .reaction,
-            renderability: .green,
-            matchActionCue: "raised hand reaches eye level",
-            continuityLocks: ["red jacket remains zipped"]
-        )
-        let shot = try PromptComposerShotTests.shot(height: .eyeLevel, framing: .full, productionPlan: plan)
-        return try await PromptComposer.compose(
+        try await PromptComposer.compose(
             intent: action,
             modality: .video,
             modelId: modelID,
             projectDir: home,
-            shot: PromptComposer.ShotProjection(shot),
+            shot: try PromptComposerShotTests.projection(action: action, movement: .dollyIn),
             steering: steering
         )
     }

@@ -92,30 +92,20 @@ struct BibleTests {
         #expect(try YAMLCoding.semanticYAMLEqual(encoded, reencoded))
     }
 
-    // c. schema validator: v4 and v5 both decode; v3/v6 throw.
-    @Test("accepts bible/v5 and legacy bible/v4, rejects other versions")
-    func schemaVersionTolerance() throws {
-        for version in ["bible/v5", "bible/v4"] {
-            let yaml = """
+    // c. schema validator: only the current version decodes.
+    @Test("accepts only the current bible version")
+    func schemaVersionIsExact() throws {
+        func yaml(_ version: String) -> String {
+            """
             schema: \(version)
             project: p
             generated: t
             generator: g
-            characters: []
-            ensembles: []
-            props: []
-            locations: []
             """
-            _ = try YAMLCoding.decode(Bible.self, from: yaml)
         }
-        for version in ["bible/v3", "bible/v6"] {
-            let yaml = """
-            schema: \(version)
-            project: p
-            generated: t
-            generator: g
-            """
-            #expect(throws: (any Error).self) { try YAMLCoding.decode(Bible.self, from: yaml) }
+        _ = try YAMLCoding.decode(Bible.self, from: yaml("bible/v5"))
+        for version in ["bible/v4", "bible/v6"] {
+            #expect(throws: (any Error).self) { try YAMLCoding.decode(Bible.self, from: yaml(version)) }
         }
     }
 

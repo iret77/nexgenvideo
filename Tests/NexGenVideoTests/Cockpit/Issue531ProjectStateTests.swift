@@ -79,7 +79,7 @@ struct Issue531ProjectStateTests {
         let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: root,
             order: PhaseContractRuntime.order(workflow: workflow))
         #expect(NativeCockpitReader.phaseApprovalEvidence(snapshot, dataRoot: root,
-            activePack: "musicvideo", workflow: workflow)["brief"]?.current == true)
+            workflow: workflow)["brief"]?.current == true)
 
         let briefURL = root.appendingPathComponent(PipelineLayout.briefFile)
         let originalBrief = try Data(contentsOf: briefURL)
@@ -87,11 +87,11 @@ struct Issue531ProjectStateTests {
         changedBrief.append(Data("\n".utf8))
         try changedBrief.write(to: briefURL)
         let stale = NativeCockpitReader.phaseApprovalEvidence(snapshot, dataRoot: root,
-            activePack: "musicvideo", workflow: workflow)["brief"]
+            workflow: workflow)["brief"]
         #expect(stale?.current == false)
         #expect(stale?.blocker?.isEmpty == false)
         try originalBrief.write(to: briefURL)
         #expect(NativeCockpitReader.phaseApprovalEvidence(snapshot, dataRoot: root,
-            activePack: "musicvideo", workflow: workflow)["brief"]?.current == true)
+            workflow: workflow)["brief"]?.current == true)
     }
 }

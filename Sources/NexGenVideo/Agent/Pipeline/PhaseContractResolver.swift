@@ -14,26 +14,11 @@ struct ResolvedPhaseContract: Sendable {
     let packID: String
     let packVersion: String
     let engineContract: Int
-    let historicalCompatibility: Bool
+    let projectSchema: String
     let manifest: PackPipelineManifest
     let hardSteps: HardStepManifest
     let resourceRoot: URL
     let phases: [Phase]
-    let projectSchema: String?
-
-    init(packID: String, packVersion: String, engineContract: Int, historicalCompatibility: Bool,
-         manifest: PackPipelineManifest, hardSteps: HardStepManifest, resourceRoot: URL,
-         phases: [Phase], projectSchema: String? = nil) {
-        self.packID = packID
-        self.packVersion = packVersion
-        self.engineContract = engineContract
-        self.historicalCompatibility = historicalCompatibility
-        self.manifest = manifest
-        self.hardSteps = hardSteps
-        self.resourceRoot = resourceRoot
-        self.phases = phases
-        self.projectSchema = projectSchema
-    }
 
     var order: [String] { phases.map(\.declaration.id) }
 
@@ -92,7 +77,6 @@ enum PhaseContractError: Swift.Error, LocalizedError, Sendable, Equatable {
     case malformed(String)
     case missingResource(String)
     case registryMismatch(String)
-    case unsupportedHistoricalPack(id: String, version: String, engineContract: Int)
     case unknownPhase(String)
     case unavailable(String)
 
@@ -104,8 +88,6 @@ enum PhaseContractError: Swift.Error, LocalizedError, Sendable, Equatable {
             return "Invalid pipeline contract — required resource \"\(resource)\" is missing."
         case .registryMismatch(let detail):
             return "Invalid pipeline contract — \(detail)."
-        case .unsupportedHistoricalPack(let id, let version, let engineContract):
-            return "The exact historical pack \(id) \(version) (engine contract \(engineContract)) has no supported pipeline contract."
         case .unknownPhase(let phase):
             return "The pipeline contract has no phase named \"\(phase)\"."
         case .unavailable(let pack):
@@ -220,7 +202,6 @@ struct PhaseContractHostRegistry: Sendable {
             "host.production_design": "production_design",
             "host.treatment": "treatment",
             "host.script": "script",
-            "host.storyboard": "storyboard",
             "host.storyboard_bundle": "storyboard",
             "host.shot_planning_draft": "shot_planning",
             "host.bible": "bible",
@@ -288,41 +269,17 @@ enum PhaseContractResolver {
         manifest: PackPipelineManifest,
         packVersion: String,
         engineContract: Int,
+        projectSchema: String,
         resourceRoot: URL,
         hardSteps: HardStepManifest,
         registry: EngineRegistry,
-        historicalCompatibility: Bool = false,
-        projectSchema: String? = nil,
         host: PhaseContractHostRegistry = .live
     ) throws -> ResolvedPhaseContract {
         try validateStructure(
             manifest,
             resourceRoot: resourceRoot,
-            hardSteps: hardSteps,
-            allowsMissingLineage: historicalCompatibility && engineContract == 2
+            hardSteps: hardSteps
         )
-        let historicalDetachedGatePhases: Set<String>
-        let historicalMissingGatePhases: Set<String>
-        if historicalCompatibility {
-            let key = HistoricalPhaseContractCompatibility.Key(
-                id: manifest.packID,
-                version: packVersion,
-                engineContract: engineContract
-            )
-            guard let detached = HistoricalPhaseContractCompatibility.detachedGatePhases(for: key),
-                  let missing = HistoricalPhaseContractCompatibility.missingGatePhases(for: key) else {
-                throw PhaseContractError.unsupportedHistoricalPack(
-                    id: manifest.packID,
-                    version: packVersion,
-                    engineContract: engineContract
-                )
-            }
-            historicalDetachedGatePhases = detached
-            historicalMissingGatePhases = missing
-        } else {
-            historicalDetachedGatePhases = []
-            historicalMissingGatePhases = []
-        }
         let knownTools = Set(ToolDefinitions.all.map(\.name))
         var resolvedPhases: [ResolvedPhaseContract.Phase] = []
 
@@ -356,8 +313,7 @@ enum PhaseContractResolver {
                 phase,
                 phaseBound: phaseBound,
                 registry: registry,
-                host: host,
-                allowsMissingRegistryGate: historicalMissingGatePhases.contains(phase.id)
+                host: host
             )
             let nativeLineageProvider: EngineRegistry.PhaseLineageProvider?
             let nativeLineageRequiresRecord: Bool
@@ -399,33 +355,24 @@ enum PhaseContractResolver {
                 "post-pipeline capabilities include a tool without a current-phase host guard"
             )
         }
-        try validateRegistryCoverage(
-            manifest: manifest,
-            registry: registry,
-            allowsHistoricalLineageGap: historicalCompatibility && engineContract == 2,
-            allowsHistoricalArtifactInventoryGap: historicalCompatibility,
-            historicalDetachedGatePhases: historicalDetachedGatePhases,
-            historicalMissingGatePhases: historicalMissingGatePhases
-        )
+        try validateRegistryCoverage(manifest: manifest, registry: registry)
 
         return ResolvedPhaseContract(
             packID: manifest.packID,
             packVersion: packVersion,
             engineContract: engineContract,
-            historicalCompatibility: historicalCompatibility,
+            projectSchema: projectSchema,
             manifest: manifest,
             hardSteps: hardSteps,
             resourceRoot: resourceRoot,
-            phases: resolvedPhases,
-            projectSchema: projectSchema
+            phases: resolvedPhases
         )
     }
 
     static func validateStructure(
         _ manifest: PackPipelineManifest,
         resourceRoot: URL,
-        hardSteps: HardStepManifest,
-        allowsMissingLineage: Bool = false
+        hardSteps: HardStepManifest
     ) throws {
         guard manifest.schema == PackPipelineManifest.currentSchema else {
             throw PhaseContractError.malformed("unsupported schema \"\(manifest.schema)\"")
@@ -475,7 +422,7 @@ enum PhaseContractResolver {
             let expectedDependencies = index == 0 ? [] : [manifest.phases[index - 1].id]
             guard phase.dependencies == expectedDependencies else {
                 throw PhaseContractError.malformed(
-                    "\(phase.id) dependencies must be exactly \(expectedDependencies) for the V1 total order"
+                    "\(phase.id) dependencies must be exactly \(expectedDependencies) for the total order"
                 )
             }
             try requireUnique(phase.roles.map(\.rawValue), context: "\(phase.id) roles")
@@ -492,7 +439,7 @@ enum PhaseContractResolver {
                     "\(phase.id) is missing an artifact, writer, or gate selector"
                 )
             }
-            if phase.selectors.lineage == nil, !allowsMissingLineage {
+            if phase.selectors.lineage == nil {
                 guard index == 0, phase.id == "project_init" else {
                     throw PhaseContractError.malformed(
                         "\(phase.id) has no lineage selector"
@@ -582,8 +529,7 @@ enum PhaseContractResolver {
         _ phase: PackPipelineManifest.Phase,
         phaseBound: Set<ToolName>,
         registry: EngineRegistry,
-        host: PhaseContractHostRegistry,
-        allowsMissingRegistryGate: Bool
+        host: PhaseContractHostRegistry
     ) throws {
         guard host.artifactSelectors[phase.selectors.artifact] == phase.id else {
             throw PhaseContractError.registryMismatch(
@@ -614,9 +560,8 @@ enum PhaseContractResolver {
                 }
             }
         }
-        let hasRegisteredGate = registry.gateRequirements[phase.id] != nil
         guard phase.selectors.gate == "registry.\(phase.id)",
-              hasRegisteredGate != allowsMissingRegistryGate else {
+              registry.gateRequirements[phase.id] != nil else {
             throw PhaseContractError.registryMismatch(
                 "gate selector \(phase.selectors.gate) does not match the exact registered gates"
             )
@@ -639,11 +584,7 @@ enum PhaseContractResolver {
 
     private static func validateRegistryCoverage(
         manifest: PackPipelineManifest,
-        registry: EngineRegistry,
-        allowsHistoricalLineageGap: Bool,
-        allowsHistoricalArtifactInventoryGap: Bool,
-        historicalDetachedGatePhases: Set<String>,
-        historicalMissingGatePhases: Set<String>
+        registry: EngineRegistry
     ) throws {
         let phases = Set(manifest.phases.map(\.id))
         let registeredRunnerPhases = Set(registry.phases.keys)
@@ -660,10 +601,7 @@ enum PhaseContractResolver {
         let selectedGatePhases = Set(manifest.phases.compactMap { phase in
             phase.selectors.gate.hasPrefix("registry.") ? phase.id : nil
         })
-        let expectedGatePhases = selectedGatePhases
-            .subtracting(historicalMissingGatePhases)
-            .union(historicalDetachedGatePhases)
-        guard registeredGatePhases == expectedGatePhases else {
+        guard registeredGatePhases == selectedGatePhases else {
             throw PhaseContractError.registryMismatch(
                 "manifest and registry gate selectors differ"
             )
@@ -672,14 +610,7 @@ enum PhaseContractResolver {
         let selectedLineagePhases = Set(manifest.phases.compactMap { phase in
             phase.selectors.lineage?.hasPrefix("registry.") == true ? phase.id : nil
         })
-        if allowsHistoricalLineageGap {
-            guard selectedLineagePhases.isSubset(of: registeredLineagePhases),
-                  registeredLineagePhases.isSubset(of: phases) else {
-                throw PhaseContractError.registryMismatch(
-                    "historical manifest and registry lineage selectors differ"
-                )
-            }
-        } else if registeredLineagePhases != selectedLineagePhases {
+        guard registeredLineagePhases == selectedLineagePhases else {
             throw PhaseContractError.registryMismatch(
                 "manifest and registry lineage selectors differ"
             )
@@ -693,13 +624,7 @@ enum PhaseContractResolver {
                     : nil
             }
         } ?? [])
-        if allowsHistoricalArtifactInventoryGap {
-            guard registeredArtifactPhases.isSubset(of: selectedArtifactPhases) else {
-                throw PhaseContractError.registryMismatch(
-                    "historical registry artifact inventories name unknown phases"
-                )
-            }
-        } else if registeredArtifactPhases != selectedArtifactPhases {
+        guard registeredArtifactPhases == selectedArtifactPhases else {
             throw PhaseContractError.registryMismatch(
                 "manifest and registry artifact inventories differ"
             )
@@ -714,7 +639,7 @@ enum PhaseContractResolver {
                 $0.id == placement.phase
             }) else {
                 throw PhaseContractError.registryMismatch(
-                    "legacy placement names unknown phase \(placement.phase)"
+                    "phase placement names unknown phase \(placement.phase)"
                 )
             }
             let expectedPredecessor = index == 0
@@ -723,7 +648,7 @@ enum PhaseContractResolver {
             guard phases.contains(placement.phase),
                   expectedPredecessor == placement.after else {
                 throw PhaseContractError.registryMismatch(
-                    "legacy placement for \(placement.phase) disagrees with the manifest order"
+                    "phase placement for \(placement.phase) disagrees with the manifest order"
                 )
             }
         }
@@ -758,9 +683,6 @@ enum PhaseContractResolver {
             arguments = [
                 "phase": declaredPhase == "render" ? "final" : declaredPhase,
             ]
-        // Music Video 0.6.0 declares the sketch assignment as a Storyboard writer.
-        case .assignStoryboardSketch:
-            return "storyboard"
         default:
             arguments = [:]
         }
@@ -797,235 +719,11 @@ struct PhaseContractBundleIdentity: Sendable, Equatable {
     let resourceRoot: String
 }
 
-enum HistoricalPhaseContractCompatibility {
-    struct Key: Hashable, Sendable {
-        let id: String
-        let version: String
-        let engineContract: Int
-    }
-
-    struct IntakeExpectation: Sendable, Equatable {
-        let phase: String
-        let kinds: [HardStep.Kind]
-    }
-
-    private struct Entry: Sendable {
-        let version: String
-        let engineContract: Int
-        let resourceRoot: String
-        let intake: [IntakeExpectation]
-        let detachedGatePhases: Set<String>
-        let missingGatePhases: Set<String>
-    }
-
-    // Exact published tuples; missing or altered metadata never selects a nearby contract.
-    private static let musicvideoVersions: [Entry] = [
-        .init(
-            version: "0.0.4",
-            engineContract: 2,
-            resourceRoot: "NexGenVideo_MusicvideoPlugin.bundle/MusicvideoPack",
-            intake: [
-                .init(phase: "project_init", kinds: [.script, .character, .location, .style]),
-                .init(phase: "analysis", kinds: [.song, .lyrics]),
-            ],
-            detachedGatePhases: ["cover"],
-            missingGatePhases: ["project_init", "sanity"]
-        ),
-        modernEntry("0.0.16", engineContract: 4, nestedResources: true, hasCoverGate: true),
-        modernEntry("0.1.0", engineContract: 5, nestedResources: true, hasCoverGate: true),
-        modernEntry("0.2.0", engineContract: 8, hasCoverGate: true),
-        modernEntry("0.3.0", engineContract: 8, hasCoverGate: true),
-        modernEntry("0.4.0", engineContract: 8, hasCoverGate: true),
-        modernEntry("0.4.1", engineContract: 8),
-        modernEntry("0.4.2", engineContract: 8),
-        modernEntry("0.4.3", engineContract: 8),
-        modernEntry("0.4.4", engineContract: 8),
-        modernEntry("0.4.5", engineContract: 8),
-    ]
-
-    static func manifest(for key: Key) -> PackPipelineManifest? {
-        guard let entry = entry(for: key) else { return nil }
-        return musicvideoManifest(
-            resourceRoot: entry.resourceRoot,
-            supportsModernHarness: key.engineContract >= 4,
-            intakePhases: Set(entry.intake.map(\.phase))
-        )
-    }
-
-    static func resourceRoot(for key: Key) -> String? {
-        entry(for: key)?.resourceRoot
-    }
-
-    static func intake(for key: Key) -> [IntakeExpectation]? {
-        entry(for: key)?.intake
-    }
-
-    static func detachedGatePhases(for key: Key) -> Set<String>? {
-        entry(for: key)?.detachedGatePhases
-    }
-
-    static func missingGatePhases(for key: Key) -> Set<String>? {
-        entry(for: key)?.missingGatePhases
-    }
-
-    private static func entry(for key: Key) -> Entry? {
-        guard key.id == "musicvideo" else { return nil }
-        return musicvideoVersions.first {
-            $0.version == key.version && $0.engineContract == key.engineContract
-        }
-    }
-
-    private static func modernEntry(
-        _ version: String,
-        engineContract: Int,
-        nestedResources: Bool = false,
-        hasCoverGate: Bool = false
-    ) -> Entry {
-        Entry(
-            version: version,
-            engineContract: engineContract,
-            resourceRoot: nestedResources
-                ? "NexGenVideo_MusicvideoPlugin.bundle/MusicvideoPack"
-                : "MusicvideoPack",
-            intake: [
-                .init(phase: "project_init", kinds: [.song, .lyrics]),
-                .init(phase: "brief", kinds: [.script, .character, .location, .style]),
-            ],
-            detachedGatePhases: hasCoverGate ? ["cover"] : [],
-            missingGatePhases: []
-        )
-    }
-
-    private static func musicvideoManifest(
-        resourceRoot: String,
-        supportsModernHarness: Bool,
-        intakePhases: Set<String>
-    ) -> PackPipelineManifest {
-        let phases = PipelineAgentContract.musicvideoPhases.enumerated().map { index, id in
-            PackPipelineManifest.Phase(
-                id: id,
-                executionIndex: index,
-                dependencies: index == 0 ? [] : [PipelineAgentContract.musicvideoPhases[index - 1]],
-                roles: roles(for: id, intakePhases: intakePhases),
-                selectors: selectors(
-                    for: id,
-                    supportsModernHarness: supportsModernHarness
-                ),
-                capabilities: .init(
-                    phaseBound: (PipelineAgentContract.executableTools[id] ?? [])
-                        .map(\.rawValue).sorted(),
-                    supporting: (PipelineAgentContract.currentPhaseCapabilities[id] ?? [])
-                        .map(\.rawValue).sorted()
-                ),
-                instructions: "phases/\(PipelineAgentContract.phaseDocumentName(id)).md",
-                display: .init(label: label(for: id))
-            )
-        }
-        return PackPipelineManifest(
-            contractID: "musicvideo.pipeline.v1",
-            packID: "musicvideo",
-            resourceRoot: resourceRoot,
-            hardStepsManifestID: "hardsteps/1.0",
-            display: .init(title: "Music Video"),
-            postPipelineCapabilities: PipelineAgentContract.postPipelineUtilityCapabilities
-                .map(\.rawValue).sorted(),
-            phases: phases
-        )
-    }
-
-    private static func roles(
-        for phase: String,
-        intakePhases: Set<String>
-    ) -> [PackPipelineManifest.Role] {
-        var roles: [PackPipelineManifest.Role] = []
-        if intakePhases.contains(phase) { roles.append(.intake) }
-        if phase == "analysis" || phase == "frames" || phase == "render" {
-            roles.append(.deterministicRunner)
-        }
-        roles.append(.canonicalWriter)
-        roles.append(.reviewGate)
-        return roles
-    }
-
-    private static func selectors(
-        for phase: String,
-        supportsModernHarness: Bool
-    ) -> PackPipelineManifest.Selectors {
-        let artifact: [String: String] = [
-            "project_init": "host.project_track",
-            "analysis": "host.analysis",
-            "brief": "host.brief",
-            "production_design": "host.production_design",
-            "treatment": "host.treatment",
-            "storyboard": "host.storyboard",
-            "bible": "host.bible",
-            "shotlist": "host.shotlist",
-            "sanity": "host.sanity_report",
-            "frames": "host.frames_manifest",
-            "render": "host.render_manifest",
-        ]
-        let writer: [String: String] = [
-            "project_init": "host.project_init_intake",
-            "analysis": "host.analysis_writer",
-            "brief": "host.brief_writer",
-            "production_design": "host.production_design_writer",
-            "treatment": "host.treatment_writer",
-            "storyboard": "host.storyboard_bundle_writer",
-            "bible": "host.bible_writer",
-            "shotlist": "host.shotlist_writer",
-            "sanity": "host.sanity_runner",
-            "frames": "host.frames_writer",
-            "render": "host.render_writer",
-        ]
-        let runner: String?
-        switch phase {
-        case "analysis": runner = "registry.analysis"
-        case "frames": runner = "host.frames_runner"
-        case "render": runner = "host.render_runner"
-        default: runner = nil
-        }
-        let steps: [String]
-        switch (phase, supportsModernHarness) {
-        case ("analysis", _): steps = ["one_song_contract"]
-        case ("frames", true): steps = ["prepare_frames_manifest"]
-        case ("render", true): steps = ["prepare_final_render_manifest"]
-        default: steps = []
-        }
-        return .init(
-            artifact: artifact[phase]!,
-            writer: writer[phase]!,
-            runner: runner,
-            gate: "registry.\(phase)",
-            lineage: phase == "project_init" || !supportsModernHarness
-                ? nil
-                : "registry.\(phase)",
-            deterministicSteps: steps
-        )
-    }
-
-    private static func label(for phase: String) -> String {
-        [
-            "project_init": "Project Init",
-            "analysis": "Audio Analysis",
-            "brief": "Brief",
-            "production_design": "Production Design",
-            "treatment": "Treatment",
-            "storyboard": "Storyboard",
-            "bible": "Bible",
-            "shotlist": "Shot List",
-            "sanity": "Sanity Check",
-            "frames": "Frames",
-            "render": "Render",
-        ][phase]!
-    }
-}
-
 struct PreparedPhaseContractBundle: Sendable {
     let identity: PhaseContractBundleIdentity
     let manifest: PackPipelineManifest
     let hardSteps: HardStepManifest
     let resourceRoot: URL
-    let historicalCompatibility: Bool
 }
 
 enum PhaseContractBundleLoader {
@@ -1033,59 +731,31 @@ enum PhaseContractBundleLoader {
         identity: PhaseContractBundleIdentity,
         bundleURL: URL
     ) throws -> PreparedPhaseContractBundle {
-        let manifest: PackPipelineManifest
-        let declaredRoot: String
-        let historicalCompatibility: Bool
-        if identity.pipelineContractVersion == PackPipelineManifest.currentVersion {
-            historicalCompatibility = false
-            guard PackResourceLocator.validateRelativePath(identity.resourceRoot) else {
-                throw PhaseContractError.malformed("NGVPackResourceRoot is missing or invalid")
-            }
-            declaredRoot = identity.resourceRoot
-            let root = try PackResourceLocator.root(
-                bundleURL: bundleURL,
-                relativePath: declaredRoot
-            )
-            let manifestURL = try PackResourceLocator.file(
-                PackPipelineManifest.resourceName,
-                inside: root
-            )
-            do {
-                manifest = try PackPipelineManifest.decode(Data(contentsOf: manifestURL))
-            } catch let error as PhaseContractError {
-                throw error
-            } catch {
-                throw PhaseContractError.malformed(error.localizedDescription)
-            }
-        } else if identity.pipelineContractVersion == 0 {
-            historicalCompatibility = true
-            let key = HistoricalPhaseContractCompatibility.Key(
-                id: identity.id,
-                version: identity.version,
-                engineContract: identity.engineContract
-            )
-            guard let historical = HistoricalPhaseContractCompatibility.manifest(for: key),
-                  let root = HistoricalPhaseContractCompatibility.resourceRoot(for: key) else {
-                throw PhaseContractError.unsupportedHistoricalPack(
-                    id: identity.id,
-                    version: identity.version,
-                    engineContract: identity.engineContract
-                )
-            }
-            manifest = historical
-            declaredRoot = root
-        } else {
+        guard identity.pipelineContractVersion == PackPipelineManifest.currentVersion else {
             throw PhaseContractError.malformed(
                 "unsupported NGVPipelineContractVersion \(identity.pipelineContractVersion)"
             )
         }
-
+        guard PackResourceLocator.validateRelativePath(identity.resourceRoot) else {
+            throw PhaseContractError.malformed("NGVPackResourceRoot is missing or invalid")
+        }
         let resourceRoot = try PackResourceLocator.root(
             bundleURL: bundleURL,
-            relativePath: declaredRoot
+            relativePath: identity.resourceRoot
         )
+        let manifest: PackPipelineManifest
+        do {
+            manifest = try PackPipelineManifest.decode(Data(contentsOf: PackResourceLocator.file(
+                PackPipelineManifest.resourceName,
+                inside: resourceRoot
+            )))
+        } catch let error as PhaseContractError {
+            throw error
+        } catch {
+            throw PhaseContractError.malformed(error.localizedDescription)
+        }
         guard manifest.packID == identity.id,
-              manifest.resourceRoot == declaredRoot else {
+              manifest.resourceRoot == identity.resourceRoot else {
             throw PhaseContractError.malformed(
                 "pipeline contract identity or resource root does not match Info.plist"
             )
@@ -1094,52 +764,13 @@ enum PhaseContractBundleLoader {
         try PhaseContractResolver.validateStructure(
             manifest,
             resourceRoot: resourceRoot,
-            hardSteps: hardSteps,
-            allowsMissingLineage: historicalCompatibility && identity.engineContract == 2
+            hardSteps: hardSteps
         )
         return PreparedPhaseContractBundle(
             identity: identity,
             manifest: manifest,
             hardSteps: hardSteps,
-            resourceRoot: resourceRoot,
-            historicalCompatibility: historicalCompatibility
-        )
-    }
-
-    static func prepareDirect(pack: any Pack) throws -> PreparedPhaseContractBundle {
-        let resourceRoot = (pack as? any PackResourceRootProviding)?.packResourceRootURL
-            ?? pack.manifest.badgeURL?.deletingLastPathComponent()
-        guard let resourceRoot else {
-            throw PhaseContractError.unavailable(pack.name)
-        }
-        let manifestURL = try PackResourceLocator.file(
-            PackPipelineManifest.resourceName,
-            inside: resourceRoot
-        )
-        let manifest = try PackPipelineManifest.decode(Data(contentsOf: manifestURL))
-        guard manifest.packID == pack.name,
-              PackResourceLocator.validateRelativePath(manifest.resourceRoot),
-              resourceRoot.standardizedFileURL.path.hasSuffix("/\(manifest.resourceRoot)") else {
-            throw PhaseContractError.unavailable(pack.name)
-        }
-        let hardSteps = try loadHardSteps(resourceRoot: resourceRoot)
-        try PhaseContractResolver.validateStructure(
-            manifest,
-            resourceRoot: resourceRoot,
-            hardSteps: hardSteps
-        )
-        return PreparedPhaseContractBundle(
-            identity: .init(
-                id: pack.name,
-                version: pack.version,
-                engineContract: EngineContract.current,
-                pipelineContractVersion: PackPipelineManifest.currentVersion,
-                resourceRoot: manifest.resourceRoot
-            ),
-            manifest: manifest,
-            hardSteps: hardSteps,
-            resourceRoot: resourceRoot,
-            historicalCompatibility: false
+            resourceRoot: resourceRoot
         )
     }
 
@@ -1230,77 +861,6 @@ enum PhaseContractStore {
 }
 
 enum PhaseContractRuntime {
-    static func contract(activePack: String?) throws -> ResolvedPhaseContract? {
-        guard let activePack else { return nil }
-        guard let pack = PackCatalog.pack(named: activePack) else {
-            PhaseContractStore.remove(packID: activePack)
-            throw PhaseContractError.unavailable(activePack)
-        }
-        guard activePack != "musicvideo" || !HostWorkflowKey.isMusicvideoV2(version: pack.version) else {
-            throw PhaseContractError.registryMismatch("Music Video production requires its exact trusted project workflow")
-        }
-        if let loaded = PhaseContractStore.contract(packID: activePack),
-           loaded.packVersion == pack.version,
-           FileManager.default.fileExists(atPath: loaded.resourceRoot.path) {
-            return loaded
-        }
-        PhaseContractStore.remove(packID: activePack)
-        let prepared = try PhaseContractBundleLoader.prepareDirect(pack: pack)
-        let registry = PackCatalog.registry(activePack: activePack)
-        let resolved = try PhaseContractResolver.resolve(
-            manifest: prepared.manifest,
-            packVersion: prepared.identity.version,
-            engineContract: prepared.identity.engineContract,
-            resourceRoot: prepared.resourceRoot,
-            hardSteps: prepared.hardSteps,
-            registry: registry,
-            historicalCompatibility: prepared.historicalCompatibility
-        )
-        try validateLockedMusicvideoIfNeeded(resolved, registry: registry)
-        PhaseContractStore.register(resolved)
-        return resolved
-    }
-
-    static func order(activePack: String?) throws -> [String] {
-        try contract(activePack: activePack)?.order ?? coreGatePhases
-    }
-
-    static func gateRequirement(
-        activePack: String?,
-        phase: String,
-        registry: EngineRegistry
-    ) throws -> EngineRegistry.GateRequirement? {
-        guard let resolved = try contract(activePack: activePack),
-              resolved.phase(phase) != nil,
-              resolved.manifest.contractID == "musicvideo.pipeline.v1", let check = registry.gateRequirements[phase] else {
-            return registry.gateRequirements[phase]
-        }
-        switch phase {
-        case "storyboard":
-            return { root in
-                try check(root)
-                try StoryboardLocationPlan.requireForApproval(dataRoot: root)
-            }
-        case "bible":
-            return { root in try StoryboardLocationMapping.withBibleGate(check, dataRoot: root) }
-        default:
-            return check
-        }
-    }
-
-    static func lineageProvider(
-        activePack: String?,
-        phase: String,
-        registry: EngineRegistry
-    ) throws -> EngineRegistry.PhaseLineageProvider? {
-        guard let resolved = try contract(activePack: activePack),
-              let declaration = resolved.phase(phase)?.declaration else {
-            return registry.phaseLineageProviders[phase]
-        }
-        guard declaration.selectors.lineage != nil else { return nil }
-        return registry.phaseLineageProviders[phase]
-    }
-
     static func displayLabel(for phase: String) -> String? {
         if let curated = PhaseDisplay.hostLabel(phase) { return curated }
         let matches: [String] = PhaseContractStore.all().compactMap { contract -> String? in
@@ -1309,63 +869,5 @@ enum PhaseContractRuntime {
             return contract.phase(phase)?.declaration.display?.label
         }
         return Set(matches).count == 1 ? matches.first : nil
-    }
-
-    static func validateLockedMusicvideoIfNeeded(
-        _ resolved: ResolvedPhaseContract,
-        registry: EngineRegistry
-    ) throws {
-        guard resolved.packID == "musicvideo" else { return }
-        if resolved.manifest.contractID == HostWorkflowKey.musicvideoV2Contract
-            || HostWorkflowKey.isMusicvideoV2(version: resolved.packVersion) {
-            try ProductionWorkflowV2.validate(resolved)
-            return
-        }
-        let historicalKey = HistoricalPhaseContractCompatibility.Key(
-            id: resolved.packID,
-            version: resolved.packVersion,
-            engineContract: resolved.engineContract
-        )
-        if resolved.historicalCompatibility,
-           let expectedIntake = HistoricalPhaseContractCompatibility.intake(for: historicalKey) {
-            guard resolved.order == PipelineAgentContract.musicvideoPhases,
-                  resolved.hardSteps.declaredPhases == expectedIntake.map(\.phase),
-                  expectedIntake.allSatisfy({ expectation in
-                      resolved.hardSteps.steps(for: expectation.phase).map(\.kind)
-                        == expectation.kinds
-                  }) else {
-                throw PhaseContractError.registryMismatch(
-                    "historical Music Video startup or phase order differs from its exact compatibility contract"
-                )
-            }
-            return
-        }
-        let failures = PipelineAgentContract.failures(
-            registry: registry,
-            manifest: resolved.hardSteps,
-            phaseBoundCapabilities: Dictionary(
-                uniqueKeysWithValues: resolved.phases.map {
-                    ($0.declaration.id, $0.phaseBoundCapabilities)
-                }
-            ),
-            supportingCapabilities: Dictionary(
-                uniqueKeysWithValues: resolved.phases.map {
-                    ($0.declaration.id, $0.supportingCapabilities)
-                }
-            ),
-            phaseDocument: { name in
-                let relative = "phases/\(name).md"
-                guard let url = try? PackResourceLocator.file(
-                    relative,
-                    inside: resolved.resourceRoot
-                ) else { return nil }
-                return try? String(contentsOf: url, encoding: .utf8)
-            }
-        )
-        guard failures.isEmpty, resolved.order == PipelineAgentContract.musicvideoPhases else {
-            throw PhaseContractError.registryMismatch(
-                failures.first ?? "Music Video phase order differs from the locked contract"
-            )
-        }
     }
 }

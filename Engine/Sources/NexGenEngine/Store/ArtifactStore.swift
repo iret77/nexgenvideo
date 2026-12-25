@@ -11,8 +11,6 @@ import Foundation
 /// - `ledger/schema.py` → `ledger.yaml`
 /// - `bible/schema.py`  → `bible/bible.yaml`
 /// - `treatment/schema.py` → `treatment/vN.md` (+ `current.md`)
-/// - `storyboard/schema.py` → `storyboard/vN.yaml` (+ `current.yaml`)
-/// - `shotlist/schema.py` → `shotlist/vN.yaml`
 public enum PipelineLayout {
     // MARK: Single-file artifacts (relative to the data root)
 
@@ -34,7 +32,6 @@ public enum PipelineLayout {
     // MARK: Directories (relative to the data root)
 
     public static let treatmentDir = "treatment"
-    public static let storyboardDir = "storyboard"
     public static let shotlistDir = "shotlist"
     public static let framesDir = "frames"
     public static let framesManifestFile = "frames/manifest.json"
@@ -69,7 +66,7 @@ public enum PipelineLayout {
         dataRoot.appendingPathComponent(relative)
     }
 
-    // MARK: Versioned families (treatment/storyboard/shotlist)
+    // MARK: Versioned families (treatment)
 
     /// `treatment/vN.md` — treatment.py's `_treatment_dir(...) / f"v{n}.md"`.
     public static func treatmentVersionFile(_ version: Int) -> String {
@@ -77,19 +74,6 @@ public enum PipelineLayout {
     }
 
     public static let treatmentCurrentFile = "treatment/current.md"
-
-    /// `storyboard/vN.yaml` — storyboard.py's `_dir(...) / f"v{n}.yaml"`.
-    public static func storyboardVersionFile(_ version: Int) -> String {
-        "\(storyboardDir)/v\(version).yaml"
-    }
-
-    public static let storyboardCurrentFile = "storyboard/current.yaml"
-
-    /// `shotlist/vN.yaml` — shotlist.py's `shotlist_path(...)`. Shotlist has
-    /// no `current.yaml` mirror; the highest version wins on load.
-    public static func shotlistVersionFile(_ version: Int) -> String {
-        "\(shotlistDir)/v\(version).yaml"
-    }
 
     /// `renders/manifest-<phase>.json` — render/manifest.py's `manifest_path`.
     public static func renderManifestFile(phase: String) -> String {

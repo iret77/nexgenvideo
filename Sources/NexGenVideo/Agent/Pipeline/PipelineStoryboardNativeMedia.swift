@@ -463,7 +463,7 @@ enum PipelineStoryboardNativeMedia {
         default: throw changed()
         }
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: pack,
-            expectedProductionContract: core), workflow.isProductionV2 else { throw changed() }
+            expectedProductionContract: core) else { throw changed() }
         return workflow
     }
 

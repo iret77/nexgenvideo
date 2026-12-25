@@ -11,11 +11,6 @@ public enum ProductionTakePolicyV1 {
         /// Generate the locked prompt again at target resolution and full planned length. This is a
         /// new roll and needs its own approval; the draft's approval does not carry over.
         case newGeneration
-
-        public var requiresOwnApproval: Bool {
-            if case .newGeneration = self { return true }
-            return false
-        }
     }
 
     /// The approved draft roll of a shot.

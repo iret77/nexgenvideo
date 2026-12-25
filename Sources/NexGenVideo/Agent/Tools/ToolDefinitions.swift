@@ -177,32 +177,20 @@ enum ToolName: String, CaseIterable, Sendable {
         }
     }
 
-    func writesPhaseArtifact(args: [String: Any], dataRoot: URL) -> Bool {
-        guard isDurableWrite else { return false }
+    var writesPhaseArtifact: Bool {
         switch self {
-        case .runPhase:
-            guard let phase = advancingPhase(args: args) else { return false }
-            let registry = PackCatalog.registry(
-                activePack: ProjectPluginSettings.activePlugin(
-                    projectURL: FrameInventory.projectHome(of: dataRoot)
-                )
-            )
-            return registry.phases[phase] != nil
-                || !registry.deterministicSteps(forPhase: phase).isEmpty
         case .recordRender, .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment,
              .writeBible, .writeShotlist, .writeScript, .writeStoryboardBundle,
              .writeShotPlanningDraft, .runSanity, .saveFrameAudit:
-            return true
+            true
         default:
-            return false
+            false
         }
     }
 
-    func invalidatesPhaseState(args: [String: Any], dataRoot: URL) -> Bool {
-        self == .attachSong
-            || self == .recordAffect
-            || writesPhaseArtifact(args: args, dataRoot: dataRoot)
+    var invalidatesPhaseState: Bool {
+        self == .attachSong || self == .recordAffect || writesPhaseArtifact
     }
 }
 
@@ -396,7 +384,7 @@ enum ToolDefinitions {
                                     "required": ["startFrame", "endFrame"],
                                 ],
                             ],
-                            "reviewShot": ["type": "string", "description": "Shot id (e.g. 's012') to open in the Review gallery while this dialog is pending."],
+                            "reviewShot": ["type": "string", "description": "Shot id from the production plan to open in the Review gallery while this dialog is pending."],
                         ],
                     ],
                 ],
@@ -487,7 +475,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .compilePrompt,
-            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, one camera movement, structured camera/blocking, continuity, and project truth. For Frames, start and end alike, intent is the unchanged visual_prompt and frameRole the role from next_render_shot; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes, readingTasks }. readingTasks are open checks: read the prompt against each one before generating; when one does not hold, correct the prompt and compile it again. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. The token also binds lyrics, style instructions and the references of a request without a shot: pass them here with the same field names as in the generate call, and compile again when one changes. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
+            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, framing, blocking, states, and project truth; camera movement, continuity locks, match-action cue, and rescue cut enter only through the steering of its Render Review. For Frames, start and end alike, intent is the unchanged visual_prompt and frameRole the role from next_render_shot; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes, readingTasks }. readingTasks are open checks: read the prompt against each one before generating; when one does not hold, correct the prompt and compile it again. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. The token also binds lyrics, style instructions and the references of a request without a shot: pass them here with the same field names as in the generate call, and compile again when one changes. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
             inputSchema: objectSchema(
                 properties: [
                     "intent": ["type": "string", "description": "English free intent for shotId=\"none\"; for Frames the unchanged visual_prompt from next_render_shot. Planned video action/camera wording is ignored and replaced by the current structured production plan."],
@@ -513,16 +501,11 @@ enum ToolDefinitions {
                     "videoSourceStartFrame": ["type": "integer", "minimum": 0, "maximum": ToolIntegerArgument.maximumFrame, "description": "Bound start frame of the timeline span an audio request scores."],
                     "videoSourceEndFrame": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame, "description": "Bound end frame of that span."],
                     "model": ["type": "string", "description": "Target model id from list_models — limits and dialect are model-specific."],
-                    "shotId": ["type": "string", "description": "REQUIRED. The shotlist shot being rendered (e.g. 's003'), or \"none\" when this prompt belongs to no shot. A shot id projects the shot's structured camera + framing into the prompt from the spec and runs the compliance drift linter; \"none\" does neither."],
+                    "shotId": ["type": "string", "description": "REQUIRED. The id of the planned shot being rendered, or \"none\" when this prompt belongs to no shot. A shot id projects the shot's planned framing and blocking into the prompt and runs the compliance drift linter; \"none\" does neither."],
                     "steering": promptSteering(
                         description: "Video prompts of shotId \"none\" only: the camera, stated only when listed here with a recorded reason and its camera line in `camera`. Veo writes a camera line in every prompt, so a free Veo compile inside a production needs this entry. Omit it for a planned shot: its prompt states the approved action, scene, blocking and end state plus the steering its Render Review was compiled with. To steer a planned shot differently, renew its Render Review with get_render_review_inputs.",
                         cameraLine: true),
                     "rewriteOf": ["type": "string", "description": "Only after compile_prompt refused a prompt: the refusal id it returned, sent with the one rewrite. If the rewrite is still ambiguous, the host asks the user which reading is meant. There is no second rewrite."],
-                    "techniqueCandidate": [
-                        "type": "string",
-                        "enum": ProductionTechniqueV1.allCases.map(\.rawValue),
-                        "description": "Only for a comparison already requested in an older project. Omit for production or automatic decisions. Never offer a technique comparison.",
-                    ],
                 ],
                 required: ["intent", "model", "shotId"]
             )

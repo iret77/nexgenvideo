@@ -373,16 +373,11 @@ public enum ExecutionPlanValidator {
     private static func validateExtensionPath(_ path: String, id: String, schema: String) throws {
         try validateReferencePath(path)
         let prefix = PipelineLayout.executionExtensionsDir + "/"
-        let hostOwnedExtensions = Set([
-            StoryCausalityPlanV1.relativePath,
-            StoryboardCausalityV1.relativePath,
-            ResolvedProductionStyleV1.relativePath,
-        ])
         let parts = path.split(separator: "/")
         let revision = parts.count == 4 && parts[2].hasPrefix("v") ? Int(parts[2].dropFirst()) : nil
         let musicvideo = revision.map { $0 > 0 && path == MusicvideoProductionExtensionV2.path(revision: $0)
             && id == MusicvideoProductionExtensionV2.artifactID && schema == MusicvideoProductionExtensionV2.schemaVersion } ?? false
-        guard hostOwnedExtensions.contains(path) || musicvideo
+        guard path == ResolvedProductionStyleV1.relativePath || musicvideo
                 || (path.hasPrefix(prefix) && path.count > prefix.count) else {
             throw ExecutionPlanValidationError.invalidReferencePath(path)
         }

@@ -134,9 +134,7 @@ enum ProjectWorkingCopy {
             guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: pack,
                 expectedProductionContract: pack == nil ? .current : nil) else { return false }
             _ = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile)
-            if workflow.isProductionV2 {
-                try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: dataRoot, workflow: workflow)
-            }
+            try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: dataRoot, workflow: workflow)
             return try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot) != nil
         } catch { return false }
     }

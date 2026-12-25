@@ -54,7 +54,7 @@ enum PipelineProductionPerformanceAlignment {
             _ = try ProjectPackGate.requireMutation(projectURL: access.home, declaredPack: access.declaration.packName,
                 declaredBinding: access.declaration.binding, declaredProductionContract: access.declaration.productionContract)
             guard try PhaseContractRuntime.resolveWorkflow(dataRoot: access.root, expectedPack: access.declaration.binding,
-                expectedProductionContract: access.declaration.productionContract)?.isProductionV2 == true else { throw changed() }
+                expectedProductionContract: access.declaration.productionContract) != nil else { throw changed() }
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: access.root)
             guard let binding = try candidate(shotID: shotID, projection: projection, dataRoot: access.root),
                   let number = projection.shots.firstIndex(where: { $0.id == shotID }) else { return Optional<Snapshot>.none }

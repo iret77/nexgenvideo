@@ -43,24 +43,6 @@ ENGINE_AUDIO_BOUNDARY_FILES = [
     "Engine/Sources/NexGenEngine/Audio/AudioML.swift",
     "Engine/Sources/NexGenEngine/Audio/MusicUnderstanding.swift",
 ]
-ENGINE_BOUNDARY_LAYOUTS = {
-    "Shot": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public struct Shot: Codable, Sendable, Equatable {",
-        "end": "    private enum CodingKeys: String, CodingKey {",
-        "properties": [
-            "id", "section", "timeStart", "timeEnd", "durationS", "type",
-            "sourceMode", "description", "visualPrompt", "motion", "mood",
-            "lyricsExcerpt", "characterRefs", "characterViews", "locationRef",
-            "locationView", "modelSuggestion", "keyframeStrategy", "framing",
-            "visibleZones", "zoneIntroduces", "cameraSetup", "characterBlocking",
-            "propRefs", "propViews", "cameraId", "cameraLabel", "redo",
-            "sceneVideoProvider", "seedanceInputMode", "referenceImageRefs",
-            "chainWithPreviousEnd", "transitionIn", "transitionOut", "notes",
-            "sourcePath",
-        ],
-    },
-}
 ENGINE_BOUNDARY_VALUE_LAYOUTS = {
     "CapabilityFieldDefinitionV1": {
         "path": "Engine/Sources/NexGenEngine/Capabilities/CapabilityFieldRegistryV1.swift",
@@ -152,65 +134,6 @@ ENGINE_BOUNDARY_VALUE_LAYOUTS = {
             "let label: String", "let field: String",
             "let format: CockpitValueFormat", "let factorField: String?",
             "let visibility: CockpitBindingVisibility",
-        ],
-    },
-    "CameraSetup": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public struct CameraSetup: Codable, Sendable, Equatable {",
-        "end": "    private enum CodingKeys: String, CodingKey {",
-        "members": [
-            "var height: CameraHeight", "var angle: CameraAngle",
-            "var lensHint: LensHint", "var note: String",
-        ],
-    },
-    "CharacterBlocking": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public struct CharacterBlocking: Codable, Sendable, Equatable {",
-        "end": "    private enum CodingKeys: String, CodingKey {",
-        "members": [
-            "var characterRef: String", "var position: String", "var pose: String",
-            "var gaze: String", "var relationToSet: String",
-        ],
-    },
-    "Song": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public struct Song: Codable, Sendable, Equatable {",
-        "end": "    private enum CodingKeys: String, CodingKey {",
-        "members": [
-            "var title: String", "var artist: String?", "var audioPath: String",
-            "var lyricsPath: String?", "var analysisPath: String", "var bpm: Double",
-            "var tempoMultiplier: Double", "var durationS: Double",
-        ],
-    },
-    "ProductionBlockingAnchor": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public struct ProductionBlockingAnchor: Codable, Sendable, Equatable {",
-        "end": "    private enum CodingKeys: String, CodingKey {",
-        "members": [
-            "var characterRef: String", "var setAnchor: String",
-        ],
-    },
-    "ShotProductionPlan": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public struct ShotProductionPlan: Codable, Sendable, Equatable {",
-        "end": "    private enum CodingKeys: String, CodingKey {",
-        "members": [
-            "var primaryAction: String", "var cameraMovement: CameraMovement",
-            "var cameraMovementDetail: String?", "var narrativeBeat: NarrativeBeat?",
-            "var renderability: RenderabilityRating", "var risks: [RenderabilityRisk]",
-            "var rescueCut: String?", "var matchActionCue: String?",
-            "var continuityLocks: [String]",
-            "var blockingAnchors: [ProductionBlockingAnchor]",
-        ],
-    },
-    "Shotlist": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public struct Shotlist: Codable, Sendable, Equatable {",
-        "end": "    private enum CodingKeys: String, CodingKey {",
-        "members": [
-            "var schema_: String", "var mode: Mode", "var project: String",
-            "var song: Song", "var generated: String", "var generator: String",
-            "var budgetEur: Double", "var shots: [Shot]", "var notes: String?",
         ],
     },
     "Finding": {
@@ -401,85 +324,20 @@ ENGINE_BOUNDARY_ENUM_LAYOUTS = {
         "end": "/// Project metadata",
         "cases": ["beat", "section", "multicam", "generic  // Swift-side follow-up (issue #99); Python modes.py has no such case yet."],
     },
-    "ShotType": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum ShotType: String, Codable, Sendable, CaseIterable {",
-        "end": "/// Port of `shotlist/schema.py::ModelSuggestion`.",
-        "cases": [
-            "closeUp = \"close-up\"", "establishing", "highMotion = \"high-motion\"",
-            "performance", "bRoll = \"b-roll\"",
-        ],
-    },
-    "ModelSuggestion": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum ModelSuggestion: String, Codable, Sendable, CaseIterable {",
-        "end": "/// How many keyframes",
-        "cases": [
-            "gen45 = \"gen-4.5\"", "seedance20 = \"seedance-2.0\"", "veo3",
-            "veo31Fast = \"veo3.1_fast\"", "gen4Turbo = \"gen-4-turbo\"",
-        ],
-    },
-    "KeyframeStrategy": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum KeyframeStrategy: String, Codable, Sendable, CaseIterable {",
-        "end": "/// Per-shot selectable video provider.",
-        "cases": ["none", "start", "startEnd = \"start_end\""],
-    },
-    "SceneVideoProvider": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum SceneVideoProvider: String, Codable, Sendable, CaseIterable {",
-        "end": "/// How Seedance anchors",
-        "cases": ["fal", "runway"],
-    },
-    "SeedanceInputMode": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum SeedanceInputMode: String, Codable, Sendable, CaseIterable {",
-        "end": "/// Framing per shot.",
-        "cases": ["keyframe", "reference"],
-    },
     "Framing": {
         "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
         "start": "public enum Framing: String, Codable, Sendable, CaseIterable {",
-        "end": "/// Camera height.",
+        "end": "/// How a shot's footage is sourced.",
         "cases": [
             "wide", "full", "ms", "mcu", "cu", "ecu", "ots", "pov", "insert",
             "aerial",
         ],
     },
-    "CameraHeight": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum CameraHeight: String, Codable, Sendable, CaseIterable {",
-        "end": "/// Camera axis to subject.",
-        "cases": ["eyeLevel = \"eye_level\"", "low", "high", "overhead", "knee", "worm"],
-    },
-    "CameraAngle": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum CameraAngle: String, Codable, Sendable, CaseIterable {",
-        "end": "/// Lens character",
-        "cases": [
-            "frontal", "threeQuarterLeft = \"three_quarter_left\"",
-            "threeQuarterRight = \"three_quarter_right\"",
-            "profileLeft = \"profile_left\"", "profileRight = \"profile_right\"",
-            "back",
-        ],
-    },
-    "LensHint": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum LensHint: String, Codable, Sendable, CaseIterable {",
-        "end": "/// How a shot's footage is sourced.",
-        "cases": ["wide", "normal", "long"],
-    },
     "SourceMode": {
         "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
         "start": "public enum SourceMode: String, Codable, Sendable, CaseIterable {",
-        "end": "    // How the shot's material COMES TO BE",
+        "end": "public enum CameraMovement:",
         "cases": ["generated", "imported", "aiEnhanced = \"ai_enhanced\""],
-    },
-    "TransitionType": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum TransitionType: String, Codable, Sendable, CaseIterable {",
-        "end": "    /// A fade/crossfade needs overlap material",
-        "cases": ["hardCut = \"hard_cut\"", "fade", "crossfade"],
     },
     "ProductionProfileActivation": {
         "path": "Engine/Sources/NexGenEngine/Production/ProductionProfile.swift",
@@ -503,22 +361,16 @@ ENGINE_BOUNDARY_ENUM_LAYOUTS = {
     "NarrativeBeat": {
         "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
         "start": "public enum NarrativeBeat: String, Codable, Sendable, CaseIterable, Hashable {",
-        "end": "public enum RenderabilityRating:",
+        "end": "public enum RenderabilityRisk:",
         "cases": [
             "establish", "action", "reaction", "detail", "transition",
             "performance", "atmosphere",
         ],
     },
-    "RenderabilityRating": {
-        "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
-        "start": "public enum RenderabilityRating: String, Codable, Sendable, CaseIterable {",
-        "end": "public enum RenderabilityRisk:",
-        "cases": ["green", "yellow", "red"],
-    },
     "RenderabilityRisk": {
         "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
         "start": "public enum RenderabilityRisk: String, Codable, Sendable, CaseIterable, Hashable {",
-        "end": "public struct ShotProductionPlan:",
+        "end": "\n}",
         "cases": [
             "readableInFrameText = \"readable_in_frame_text\"",
             "mirrorReflection = \"mirror_reflection\"",
@@ -835,31 +687,6 @@ def validate_engine_boundary_abi() -> None:
             "Engine minimumCompatible must match the public value-layout contract "
             f"{ENGINE_BOUNDARY_COMPATIBILITY_FLOOR}; got {minimum}"
         )
-
-    for type_name, layout in ENGINE_BOUNDARY_LAYOUTS.items():
-        path = ROOT / layout["path"]
-        try:
-            source = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as error:
-            fail(f"{layout['path']} is unreadable: {error}")
-        start = source.find(layout["start"])
-        end = source.find(layout["end"], start)
-        if start < 0 or end < 0:
-            fail(f"{type_name} stored-property boundary is unreadable")
-        declaration = source[start:end]
-        properties = re.findall(
-            r"^\s*(?:(?:open|public|package|internal|fileprivate|private)"
-            r"(?:\s*\(set\))?\s+)*(?:let|var)\s+"
-            r"([A-Za-z_][A-Za-z0-9_]*)\s*:",
-            declaration,
-            flags=re.MULTILINE,
-        )
-        if properties != layout["properties"]:
-            fail(
-                f"{type_name} stored-property layout changed without updating the "
-                "engine boundary contract guard. "
-                f"Expected {layout['properties']}, got {properties}"
-            )
 
     for type_name, layout in ENGINE_BOUNDARY_VALUE_LAYOUTS.items():
         path = ROOT / layout["path"]

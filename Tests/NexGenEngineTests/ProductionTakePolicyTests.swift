@@ -9,11 +9,9 @@ struct ProductionTakePolicyTests {
             == .draftToFinal(draftTakeID: "draft-take"))
         let withoutDraftMode = ProductionTakePolicyV1.productionTake(routeOffersDraftToFinal: false, approvedDraft: draft)
         #expect(withoutDraftMode == .newGeneration)
-        #expect(withoutDraftMode.requiresOwnApproval)
         let ordinaryDraft = ProductionTakePolicyV1.ApprovedDraftV1(takeID: "draft-take", renderedInDraftMode: false)
         #expect(ProductionTakePolicyV1.productionTake(routeOffersDraftToFinal: true, approvedDraft: ordinaryDraft) == .newGeneration)
         #expect(ProductionTakePolicyV1.productionTake(routeOffersDraftToFinal: true, approvedDraft: nil) == .newGeneration)
-        #expect(ProductionTakePolicyV1.ProductionTakeV1.draftToFinal(draftTakeID: "draft-take").requiresOwnApproval == false)
     }
 
     @Test func draftsRunInThePlannedTakeLength() {

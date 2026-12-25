@@ -74,17 +74,4 @@ public enum LedgerDirectives {
         }
         return out
     }
-
-    /// Convenience overload for a real `Shot`.
-    public static func directivesForShot(ledger: Ledger, shot: Shot) -> ShotDirectives {
-        directivesForShot(
-            ledger: ledger,
-            shot: ShotRefs(
-                id: shot.id,
-                characterRefs: shot.characterRefs,
-                locationRef: shot.locationRef,
-                propRefs: shot.propRefs
-            )
-        )
-    }
 }

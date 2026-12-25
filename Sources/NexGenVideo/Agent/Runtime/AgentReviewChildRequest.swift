@@ -57,7 +57,6 @@ struct AgentReviewChildRequest: Sendable {
         guard backend == .claudeCode || backend == .anthropicAPI,
               !manifestID.isEmpty, !pageID.isEmpty, !bootstrap.isEmpty,
               bootstrap.utf8.count <= bounds.maximumRequestBytes,
-              binding.workflow.isProductionV2,
               phase == "render_review",
               hostContext.pack.map({ $0.currentPhase == phase }) ?? true,
               Set(hostContext.toolSchemas.map(\.name)) == [Self.readTool, Self.writeTool],

@@ -692,6 +692,28 @@ struct ProductionRequirementRoutingTests {
         ])
     }
 
+    @Test("two required references exceed a one-image route")
+    func requiredReferencesOverImageCapacity() throws {
+        let fixture = try makeFixture([
+            Input(id: "first", modality: .image, isRequired: true),
+            Input(id: "second", modality: .image, isRequired: true),
+        ])
+        defer { fixture.remove() }
+        let resolution = try ProductionRequirementResolverV1.resolve(
+            requirement: makeRequirement(referenceDemandIDs: fixture.demandIDs),
+            demandSet: fixture.demandSet,
+            assetGraph: fixture.graph,
+            dataRoot: fixture.dataRoot,
+            candidates: [makePlanningCandidate(offeringID: "one-image", imageCount: 1, totalCount: 2)]
+        )
+        guard case .noMatch(let noMatch) = resolution else {
+            Issue.record("expected two required images to exceed a one-image route")
+            return
+        }
+        #expect(noMatch.evaluations.first?.deficits.map(\.code) == [.referenceCapacity])
+        #expect(noMatch.evaluations.first?.deficits.first?.capabilityFieldID == CapabilityFieldIDV1.referenceImages)
+    }
+
     @Test("one placement reports exclusions, modality, total, and duration deficits together")
     func simultaneousDeficits() throws {
         let fixture = try makeFixture([

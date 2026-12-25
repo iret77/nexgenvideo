@@ -3010,7 +3010,7 @@ final class AgentService {
 
     func nativeGateDecision(phase: String, action: GateApproval.Action = .approve) -> GateApproval? {
         guard let editor, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
-        let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: root, declaredPack: editor.declaredPluginName)
+        let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: root)
         let path = url.flatMap { $0.path.hasPrefix(root.path + "/") ? String($0.path.dropFirst(root.path.count + 1)) : nil }
         let fingerprint = path.flatMap { path -> GateArtifactFingerprint? in
             guard let url, let hash = try? FileDigest.sha256(of: url) else { return nil }
@@ -3025,7 +3025,7 @@ final class AgentService {
     }
 
     func decisionBase(phase: String, dataRoot: URL) -> String {
-        guard let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: dataRoot, declaredPack: editor?.declaredPluginName) else { return "" }
+        guard let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: dataRoot) else { return "" }
         return (try? FileDigest.sha256(of: url)) ?? ""
     }
 
@@ -4285,8 +4285,7 @@ final class AgentService {
             let resolver = editor.mediaResolver.snapshot()
             let videoModel = editor.projectModelPreferences.shotVideoModelID
             let prepared: PipelineProductionRuntimeContext.Prepared?
-            if editor.declaredProductionContract != nil
-                || editor.declaredPluginBinding?.projectSchema == HostWorkflowKey.musicvideoV2Schema {
+            if editor.usesProductionPlanningV2 {
                 let sessionID = currentSessionId
                 let context: PipelineProductionAssemblyWriter.Context
                 do { context = try PipelineProductionAssemblyWriter.Context(editor: editor) }
@@ -4746,12 +4745,6 @@ final class AgentService {
 
     private func assistantMessageIndex(id: UUID) -> Int? {
         messages.firstIndex { $0.id == id && $0.role == .assistant }
-    }
-
-    private func dropEmptyAssistantTurn(id: UUID) {
-        guard let index = assistantMessageIndex(id: id),
-              messages[index].blocks.isEmpty else { return }
-        messages.remove(at: index)
     }
 
     private func appendTextDelta(_ chunk: String, toAssistant id: UUID) {
@@ -5244,7 +5237,7 @@ final class AgentService {
               let root = DataRootResolver.dataRoot(of: home),
               let projectID = editor.projectId, let key = editor.openWorkingCopyKey,
               let generation = editor.openWorkingCopyGeneration,
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2,
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor),
               editor.pipelinePhaseRunCoordinator.holdsMutation(projectRoot: root, id: leaseID) else {
             throw ToolError("The review has no current production project or owned phase job.")
         }
@@ -5268,7 +5261,7 @@ final class AgentService {
 
     func reviewChildHostContext(tools: [AgentRuntimeToolSchema]) async throws -> AgentRuntimeHostContext {
         guard let editor, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else {
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor) else {
             throw ToolError("Open the current production project before starting the review.")
         }
         let projectGeneration = projectGenerationID

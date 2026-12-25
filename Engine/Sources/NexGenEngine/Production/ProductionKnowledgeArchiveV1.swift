@@ -180,11 +180,6 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
         techniques.first { $0.id == id }
     }
 
-    /// The medium rows technique C can select from.
-    public var mediumRows: [Record] {
-        records.filter { $0.kind == "medium-row" }
-    }
-
     /// The reads of one prompting technique: its own entries (for C the chosen medium row and the
     /// Master Style Block units around it, never a second medium), then the shared lint units that
     /// those entries do not already contain. `mediumID` is required for C and refused otherwise.

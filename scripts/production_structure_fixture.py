@@ -105,15 +105,22 @@ def treatments(root):
         concerns = {"endingTurn", "visibleCause"} if version == 1 else {"endingTurn"}
         checks = [{"question": name, "verdict": "concern" if name in concerns else "satisfied",
                    "explanation": f"Review of {name}."} for name in questions]
-        affected = ["opening", "closing"] if version == 1 else ["opening"]
-        draft = {"applicationReason": "Independent shapes.", "mode": "abstract", "chronology": ["opening", "closing"],
-                 "beats": beats, "edges": [], "elements": [], "stateChanges": [], "unresolvedDecisions": [],
-                 "changeReview": {"reviewer": "Fixture", "upstreamCause": "Shape study.", "downstreamConsequence": "Check the movement.",
-                                  "affectedBeatIDs": ["opening", "closing"], "checks": checks}}
-        plan = {"schema": "story-causality/v1", "project": "Fixture", "treatmentVersion": version,
-                "treatmentSHA256": hashlib.sha256(data).hexdigest(), "briefSHA256": hashlib.sha256(brief).hexdigest(),
-                "affectedBeatIDs": affected, "draft": draft}
-        (folder / "causality" / f"v{version}.json").write_text(json.dumps(plan))
+        named = {"treatment": (f"treatment/v{version}.md", data), "brief": ("brief.yaml", brief),
+                 "source": ("brief/story-source.v1.json", b"Two shapes")}
+        if version > 1:
+            prior = f"treatment/causality/v{version - 1}.v2.json"
+            named["prior"] = (prior, (root / prior).read_bytes())
+        references = {name: {"id": name, "role": "core.fixture", "path": path, "sha256": hashlib.sha256(content).hexdigest()}
+                      for name, (path, content) in named.items()}
+        plan = {"schema": "story-causality/v2",
+                "header": {"projectID": "Fixture", "revision": version, "inputs": list(references.values()),
+                           "origin": "agentProposal" if version == 1 else "agentRevision"},
+                "treatmentReference": references["treatment"], "briefReference": references["brief"],
+                "storySourceReference": references["source"], "applicationReason": "Independent shapes.", "mode": "abstract",
+                "beats": beats, "edges": [], "temporalRelations": [], "elements": [], "stateChanges": [], "unresolvedDecisions": [],
+                "changeReview": {"reviewer": "Fixture", "upstreamCause": "Shape study.", "downstreamConsequence": "Check the movement.",
+                                 "affectedBeatIDs": ["opening", "closing"], "checks": checks}}
+        (folder / "causality" / f"v{version}.v2.json").write_text(json.dumps(plan))
 
 
 def prepare(output, scale):

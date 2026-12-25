@@ -516,8 +516,7 @@ final class ToolExecutor {
                let hostStateRoot {
                 artifactBefore = await hostArtifactSnapshot(
                     phase: hostStatePhase,
-                    dataRoot: hostStateRoot,
-                    declaredPack: guardedDeclaration?.packName
+                    dataRoot: hostStateRoot
                 )
             }
             if writesArtifact, let phase = hostStatePhase {
@@ -582,7 +581,7 @@ final class ToolExecutor {
                result.turnDisposition == .continueTurn,
                let phase = guardedPhase,
                let root = guardedRoot,
-               tool.invalidatesPhaseState(args: resolved, dataRoot: root) {
+               tool.invalidatesPhaseState {
                 if mutationLease == nil {
                     try requirePhaseIdle(editor, dataRoot: root)
                 }
@@ -596,7 +595,7 @@ final class ToolExecutor {
                     )
                 }
                 do {
-                    let captureLineage = tool.writesPhaseArtifact(args: resolved, dataRoot: root)
+                    let captureLineage = tool.writesPhaseArtifact
                     // Render lineage needs the assembled film; the assembly writer captures it.
                     try await phaseMutationRecorder(editor, phase, root, captureLineage && phase != "render",
                         declaration.packName, declaration.binding, declaration.productionContract)
@@ -635,7 +634,6 @@ final class ToolExecutor {
             phase: hostStatePhase ?? guardedPhase,
             dataRoot: hostStateRoot ?? guardedRoot,
             artifactBefore: artifactBefore,
-            declaredPack: guardedDeclaration?.packName,
             writerEntered: writerEntered,
             writerReturnedSuccess: writerReturnedSuccess,
             phaseRecordFailed: phaseRecordFailed,
@@ -737,7 +735,6 @@ final class ToolExecutor {
         phase guardedPhase: String?,
         dataRoot: URL?,
         artifactBefore: HostArtifactSnapshot?,
-        declaredPack: String?,
         writerEntered: Bool,
         writerReturnedSuccess: Bool,
         phaseRecordFailed: Bool,
@@ -768,8 +765,7 @@ final class ToolExecutor {
             if let dataRoot {
                 artifactAfter = await hostArtifactSnapshot(
                     phase: phase,
-                    dataRoot: dataRoot,
-                    declaredPack: declaredPack
+                    dataRoot: dataRoot
                 )
             } else {
                 artifactAfter = nil
@@ -853,11 +849,10 @@ final class ToolExecutor {
 
     func hostArtifactSnapshot(
         phase: String?,
-        dataRoot: URL,
-        declaredPack: String? = nil
+        dataRoot: URL
     ) async -> HostArtifactSnapshot? {
         guard let phase,
-              let url = currentArtifactURL(phase: phase, dataRoot: dataRoot, declaredPack: declaredPack) else {
+              let url = currentArtifactURL(phase: phase, dataRoot: dataRoot) else {
             return nil
         }
         return await Task.detached(priority: .utility) {
@@ -917,55 +912,30 @@ final class ToolExecutor {
         }.value
     }
 
-    func currentArtifactURL(phase: String, dataRoot: URL, declaredPack: String?) -> URL? {
-        let relative: String?
-        if let editor {
-            do {
-                let declaration = try mutationPackDeclaration(editor, dataRoot: dataRoot)
-                let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
-                    expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract)
-                if workflow?.isProductionV2 == true {
-                    let path: String
-                    switch phase {
-                    case "project_init": path = PipelineLayout.projectFile
-                    case "analysis": return AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: dataRoot)
-                    case "brief": path = PipelineLayout.briefFile
-                    case "production_design": path = PipelineLayout.productionDesignFile
-                    case "treatment": path = PipelineLayout.treatmentCurrentFile
-                    case "script": path = ScriptV1.currentPath
-                    case "storyboard": path = StoryboardV2.currentPath
-                    case "shot_planning": path = ShotPlanningDraftV1.currentPath
-                    case "bible": path = PipelineLayout.bibleFile
-                    case "shotlist":
-                        path = ProductionPlanProjectionV1.versionPath(try ProductionPlanningLineageV2.latestProjectionRevision(dataRoot: dataRoot) ?? 1)
-                    case "sanity": path = PipelineLayout.sanityReportFile
-                    case "frames": path = PipelineLayout.framesManifestFile
-                    case "render_review": path = RenderReviewV1.currentPath
-                    case "render": path = PipelineLayout.renderManifestFile(phase: "final")
-                    default: return nil
-                    }
-                    return PipelineLayout.url(path, in: dataRoot)
-                }
-            } catch { return nil }
-        }
+    func currentArtifactURL(phase: String, dataRoot: URL) -> URL? {
+        guard let editor, let declaration = try? mutationPackDeclaration(editor, dataRoot: dataRoot),
+              (try? resolvedWorkflow(dataRoot: dataRoot, declaration: declaration)) != nil else { return nil }
+        let path: String
         switch phase {
-        case "project_init": relative = PipelineLayout.projectFile
-        case "sanity": relative = PipelineLayout.sanityReportFile
-        case "frames": relative = PipelineLayout.framesManifestFile
-        case "render": relative = PipelineLayout.renderManifestFile(phase: "final")
-        case "analysis":
-            return AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: dataRoot)
-        case "brief": relative = PipelineLayout.briefFile
-        case "production_design": relative = PipelineLayout.productionDesignFile
-        case "treatment": relative = PipelineLayout.treatmentCurrentFile
-        case "storyboard": relative = PipelineLayout.storyboardCurrentFile
-        case "bible": relative = PipelineLayout.bibleFile
+        case "project_init": path = PipelineLayout.projectFile
+        case "analysis": return AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: dataRoot)
+        case "brief": path = PipelineLayout.briefFile
+        case "production_design": path = PipelineLayout.productionDesignFile
+        case "treatment": path = PipelineLayout.treatmentCurrentFile
+        case "script": path = ScriptV1.currentPath
+        case "storyboard": path = StoryboardV2.currentPath
+        case "shot_planning": path = ShotPlanningDraftV1.currentPath
+        case "bible": path = PipelineLayout.bibleFile
         case "shotlist":
-            relative = PipelineLayout.shotlistVersionFile(latestShotlistVersion(dataRoot: dataRoot) ?? 1)
-        default:
-            return nil
+            guard let revision = try? (ProductionPlanningLineageV2.latestProjectionRevision(dataRoot: dataRoot) ?? 1) else { return nil }
+            path = ProductionPlanProjectionV1.versionPath(revision)
+        case "sanity": path = PipelineLayout.sanityReportFile
+        case "frames": path = PipelineLayout.framesManifestFile
+        case "render_review": path = RenderReviewV1.currentPath
+        case "render": path = PipelineLayout.renderManifestFile(phase: "final")
+        default: return nil
         }
-        return relative.map { PipelineLayout.url($0, in: dataRoot) }
+        return PipelineLayout.url(path, in: dataRoot)
     }
 
     private func compare(

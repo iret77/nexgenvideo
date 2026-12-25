@@ -164,9 +164,9 @@ class NativeQualificationTests(unittest.TestCase):
 
     def test_storyboard_requires_the_second_archived_treatment_review(self):
         rows = self.storyboard_fixture()
-        plan = self.root / "production-activity-history-150/structure-sample/treatment/causality/v2.json"
+        plan = self.root / "production-activity-history-150/structure-sample/treatment/causality/v2.v2.json"
         changed = json.loads(plan.read_bytes())
-        for check in changed["draft"]["changeReview"]["checks"]:
+        for check in changed["changeReview"]["checks"]:
             check["verdict"] = "satisfied"
         plan.write_text(json.dumps(changed))
         self.assertFalse(validate_case("storyboard", rows, self.root, 1.5)[0])

@@ -29,7 +29,7 @@ struct ProjectStateTests {
         let dataRoot = try scaffold(mode: .beat)
         defer { cleanup(dataRoot) }
 
-        var snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot)
+        var snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.project == "demo")
         #expect(snap.mode == "beat")
         #expect(snap.nextPhase == "project_init")  // nothing approved → first phase
@@ -39,7 +39,7 @@ struct ProjectStateTests {
         GatesOperations.approve(&gates, phase: "project_init")
         try store.save(gates, to: PipelineLayout.gatesFile)
 
-        snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot)
+        snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.nextPhase == "brief")
     }
 
@@ -50,7 +50,7 @@ struct ProjectStateTests {
         let dataRoot = try scaffold(mode: .beat, budget: 80.0)
         defer { cleanup(dataRoot) }
 
-        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot)
+        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.budgetEur == 80.0)
         #expect(snap.budgetSpentEur == 0.0)       // fresh project, nothing rendered
         #expect(snap.budgetRemainingEur == 80.0)
@@ -66,7 +66,7 @@ struct ProjectStateTests {
         record(&manifest, shotId: "s2", output: "out2.mp4", costEur: 7.25, phase: "preview")
         try JSONArtifactStore(dataRoot: dataRoot).save(manifest, to: PipelineLayout.renderManifestFile(phase: "preview"))
 
-        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot)
+        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.budgetSpentEur == 19.75)
         #expect(snap.budgetRemainingEur == 30.25)
     }
@@ -75,76 +75,36 @@ struct ProjectStateTests {
     func modeCarriedThrough() throws {
         let dataRoot = try scaffold(mode: .section)
         defer { cleanup(dataRoot) }
-        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot)
+        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.mode == "section")
         #expect(snap.phases.contains { $0.phase == "bible" })
     }
 
-    // MARK: - pack phases merge at their declared placement (deliberate deviation from Python append-order)
+    // MARK: - the workflow's own order decides
 
-    @Test("a pack phase is merged in at its declared placement and core shadowing is rejected")
-    func packPhaseAtDeclaredPlacement() throws {
+    @Test("an empty, repeated or unusable phase order is refused")
+    func malformedOrderIsRefused() throws {
         let dataRoot = try scaffold(mode: .beat)
         defer { cleanup(dataRoot) }
-        // musicvideo declares `analysis` right after `project_init` (it gates before `brief`).
-        let snap = try ProjectStateBuilder.buildSnapshot(
-            dataRoot: dataRoot, packPlacements: [PhasePlacement(phase: "analysis", after: "project_init")]
-        )
-        let order = snap.phases.map(\.phase)
-        #expect(order == ["project_init", "analysis"] + coreGatePhases.dropFirst())  // inserted, not appended
-        #expect(throws: PhaseOrder.ResolutionError.shadowsCorePhase("render")) {
-            try ProjectStateBuilder.buildSnapshot(
-                dataRoot: dataRoot,
-                packPlacements: [
-                    PhasePlacement(phase: "render", after: "project_init"),
-                ]
-            )
+        #expect(throws: PhaseOrder.ResolutionError.duplicatePhase("brief")) {
+            try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: ["project_init", "brief", "brief"])
         }
-    }
-
-    @Test("legacy placements reject unknown and ambiguous predecessors")
-    func malformedLegacyPlacementsFailClosed() {
-        #expect(
-            throws: PhaseOrder.ResolutionError.unknownPredecessor(
-                phase: "extension",
-                predecessor: "missing"
-            )
-        ) {
-            try PhaseOrder.validatedMerged(
-                packPlacements: [
-                    PhasePlacement(phase: "extension", after: "missing"),
-                ]
-            )
+        #expect(throws: PhaseOrder.ResolutionError.invalidPhase("shot planning")) {
+            try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: ["project_init", "shot planning"])
         }
-        #expect(throws: PhaseOrder.ResolutionError.ambiguousPredecessor("brief")) {
-            try PhaseOrder.validatedMerged(
-                packPlacements: [
-                    PhasePlacement(phase: "one", after: "brief"),
-                    PhasePlacement(phase: "two", after: "brief"),
-                ]
-            )
+        #expect(throws: GateBlocked.self) {
+            try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: [])
         }
-    }
-
-    @Test("nil placement appends the pack phase after the core order")
-    func packPhaseNilPlacementAppends() throws {
-        let dataRoot = try scaffold(mode: .beat)
-        defer { cleanup(dataRoot) }
-        let snap = try ProjectStateBuilder.buildSnapshot(
-            dataRoot: dataRoot, packPlacements: [PhasePlacement(phase: "extra", after: nil)]
-        )
-        #expect(snap.phases.map(\.phase) == coreGatePhases + ["extra"])
-        #expect(snap.phases.last?.phase == "extra")
     }
 
     @Test("an analysis gate placed after project_init is the next_phase once project_init is approved")
     func packPhaseIsNextAfterItsPredecessor() throws {
         let dataRoot = try scaffold(mode: .beat)
         defer { cleanup(dataRoot) }
-        let placements = [PhasePlacement(phase: "analysis", after: "project_init")]
+        let order: [String] = ["project_init", "analysis"] + fixturePhases.dropFirst()
 
         // Nothing approved → the very first phase is still project_init.
-        var snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, packPlacements: placements)
+        var snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: order)
         #expect(snap.nextPhase == "project_init")
 
         // Approve project_init → analysis (its declared successor) is next, BEFORE brief.
@@ -153,7 +113,7 @@ struct ProjectStateTests {
         GatesOperations.approve(&gates, phase: "project_init")
         try store.save(gates, to: PipelineLayout.gatesFile)
 
-        snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, packPlacements: placements)
+        snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: order)
         #expect(snap.nextPhase == "analysis")  // gated before brief, honored not hidden
     }
 
@@ -180,7 +140,7 @@ struct ProjectStateTests {
             Bundle.module.url(forResource: "basic-project", withExtension: nil, subdirectory: "Fixtures")
         )
         let dataRoot = try #require(DataRootResolver.dataRoot(of: home))
-        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot)
+        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
 
         let produced = try JSONSerialization.data(
             withJSONObject: stateDictionary(snap), options: [.sortedKeys]

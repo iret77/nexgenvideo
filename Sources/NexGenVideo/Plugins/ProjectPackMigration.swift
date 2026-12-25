@@ -176,8 +176,7 @@ enum ProjectPackMigration {
     }
 
     nonisolated static func usesProductionContract(_ binding: ProjectPackBinding) -> Bool {
-        binding.id == "musicvideo" && HostWorkflowKey.isCurrentMusicvideoV2(version: binding.version)
-            && binding.projectSchema == HostWorkflowKey.musicvideoV2Schema
+        binding.id == "musicvideo" && binding.projectSchema == HostWorkflowKey.musicvideoV2Schema
     }
 
     /// The target must declare the project's schema. No project is converted into the Music Video production

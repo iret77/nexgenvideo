@@ -9,60 +9,20 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
     let contractID: String
     let engineContract: Int
 
-    var isProductionV2: Bool {
-        contractID == "musicvideo.pipeline.v2" || contractID == "core.production.v2"
-    }
-
-    /// Published before sketches required the approved Bible. Its projects open, and the host Bible gate still applies.
-    static let supersededMusicvideoV2Version = "0.6.0"
     static let musicvideoV2Schema = "musicvideo/3.0.0"
     static let musicvideoV2Contract = "musicvideo.pipeline.v2"
-    static let supersededMusicvideoV2EngineContract = 12
-    /// Every Music Video version above the superseded one runs the current V2 workflow, which its manifest must declare.
-    static let currentMusicvideoV2EngineContract = 14
-
-    /// The engine contract a V2 Music Video version must declare in its manifest; nil for legacy versions.
-    static func musicvideoV2EngineContract(version: String) -> Int? {
-        if version == supersededMusicvideoV2Version { return supersededMusicvideoV2EngineContract }
-        return isCurrentMusicvideoV2(version: version) ? currentMusicvideoV2EngineContract : nil
-    }
-
-    static func isMusicvideoV2(version: String) -> Bool { musicvideoV2EngineContract(version: version) != nil }
-
-    /// True for every Music Video version above the superseded 0.6.0: they share the current V2 workflow contract.
-    static func isCurrentMusicvideoV2(version: String) -> Bool {
-        guard let parsed = SemanticVersion(version), let superseded = SemanticVersion(supersededMusicvideoV2Version) else { return false }
-        return parsed > superseded
-    }
-
-    var isSupersededMusicvideo: Bool { packID == "musicvideo" && packVersion == Self.supersededMusicvideoV2Version }
 
     static func resolve(
         binding: ProjectPackBinding,
         contract: ResolvedPhaseContract
     ) throws -> Self {
         guard contract.packID == binding.id, contract.packVersion == binding.version,
+              contract.projectSchema == binding.projectSchema,
               contract.manifest.schema == PackPipelineManifest.currentSchema else {
             throw PhaseContractError.registryMismatch("the exact project and loaded workflow identities differ")
         }
-        if binding.id == "musicvideo" {
-            let requiredEngineContract = musicvideoV2EngineContract(version: binding.version)
-            if requiredEngineContract != nil || binding.projectSchema == musicvideoV2Schema
-                || contract.manifest.contractID == musicvideoV2Contract {
-                guard let requiredEngineContract,
-                      binding.projectSchema == musicvideoV2Schema,
-                      contract.manifest.contractID == musicvideoV2Contract,
-                      contract.projectSchema == binding.projectSchema,
-                      contract.engineContract == requiredEngineContract else {
-                    throw PhaseContractError.registryMismatch("the Music Video production workflow tuple is unsupported")
-                }
-            } else {
-                guard contract.manifest.contractID == "musicvideo.pipeline.v1",
-                      ["musicvideo/legacy", "musicvideo/1.0.0", "musicvideo/2.0.0"].contains(binding.projectSchema),
-                      SemanticVersion(binding.version).map({ $0 < SemanticVersion(supersededMusicvideoV2Version)! }) == true else {
-                    throw PhaseContractError.registryMismatch("the legacy Music Video workflow tuple is unsupported")
-                }
-            }
+        guard binding.id != "musicvideo" || binding.projectSchema == musicvideoV2Schema else {
+            throw PhaseContractError.registryMismatch("the Music Video project schema is unsupported")
         }
         return Self(packID: binding.id, packVersion: binding.version,
                     projectSchema: binding.projectSchema, manifestSchema: contract.manifest.schema,
@@ -128,16 +88,13 @@ extension PhaseContractRuntime {
     }
 
     static func gateRequirement(workflow: HostWorkflowKey, phase: String,
-                                registry: EngineRegistry) throws -> EngineRegistry.GateRequirement? {
+                                registry: EngineRegistry) throws -> EngineRegistry.GateRequirement {
         let resolved = try contract(workflow: workflow)
         guard resolved.phase(phase) != nil else { throw PhaseContractError.unknownPhase(phase) }
-        if workflow.isProductionV2 {
-            return { root in
-                try HostProductionPhaseGate.requireCurrent(phase: phase, dataRoot: root, workflow: workflow)
-                if workflow.packID != nil { try registry.gateRequirements[phase]?(root) }
-            }
+        return { root in
+            try HostProductionPhaseGate.requireCurrent(phase: phase, dataRoot: root, workflow: workflow)
+            if workflow.packID != nil { try registry.gateRequirements[phase]?(root) }
         }
-        return try gateRequirement(activePack: workflow.packID, phase: phase, registry: registry)
     }
 
     static func lineageProvider(workflow: HostWorkflowKey, phase: String,
@@ -145,7 +102,7 @@ extension PhaseContractRuntime {
         let resolved = try contract(workflow: workflow)
         guard let declaration = resolved.phase(phase) else { throw PhaseContractError.unknownPhase(phase) }
         if workflow.packID == nil { return declaration.nativeLineageProvider }
-        if workflow.isProductionV2, !["project_init", "analysis"].contains(phase) {
+        if !["project_init", "analysis"].contains(phase) {
             guard let packProvider = registry.phaseLineageProviders[phase] else {
                 throw PhaseContractError.registryMismatch("the format production phase has no lineage provider")
             }
@@ -164,7 +121,6 @@ extension PhaseContractRuntime {
     }
 
     static func initializeWorkflowState(dataRoot: URL, workflow: HostWorkflowKey) throws {
-        guard workflow.isProductionV2 else { throw PhaseContractError.registryMismatch("only a new production workflow may be initialized") }
         let expectedPack: ProjectPackBinding?
         if let id = workflow.packID, let version = workflow.packVersion {
             expectedPack = ProjectPackBinding(id: id, version: version, projectSchema: workflow.projectSchema)
@@ -179,8 +135,8 @@ extension PhaseContractRuntime {
               try PipelineLineageStore.loadIfPresent(dataRoot: dataRoot) == nil else {
             throw GateBlocked("Existing production history requires an explicit Recovery-copy upgrade.")
         }
-        let legacyCanonical = [PipelineLayout.briefFile, PipelineLayout.productionDesignFile,
-            PipelineLayout.treatmentCurrentFile, PipelineLayout.storyboardCurrentFile, PipelineLayout.bibleFile]
+        let canonical = [PipelineLayout.briefFile, PipelineLayout.productionDesignFile,
+            PipelineLayout.treatmentCurrentFile, StoryboardV2.currentPath, PipelineLayout.bibleFile]
         let existingShotVersions = try FileManager.default.contentsOfDirectory(atPath: dataRoot.appendingPathComponent("shotlist").path)
         let hasShotArtifacts = try existingShotVersions.contains { name in
             guard name == ".gitkeep" else { return true }
@@ -188,7 +144,7 @@ extension PhaseContractRuntime {
             guard placeholder == dataRoot.standardizedFileURL.appendingPathComponent("shotlist/.gitkeep").standardizedFileURL else { return true }
             return try !Data(contentsOf: placeholder).isEmpty
         }
-        guard legacyCanonical.allSatisfy({ !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path) }),
+        guard canonical.allSatisfy({ !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path) }),
               !hasShotArtifacts else {
             throw GateBlocked("Existing creative artifacts require an explicit Recovery-copy upgrade.")
         }
@@ -215,20 +171,12 @@ extension PhaseContractRuntime {
     }
 
     private static func exactPackContract(binding: ProjectPackBinding) throws -> ResolvedPhaseContract {
-        guard let pack = PackCatalog.pack(named: binding.id), pack.version == binding.version else {
+        guard let pack = PackCatalog.pack(named: binding.id), pack.version == binding.version,
+              let loaded = PhaseContractStore.contract(packID: binding.id),
+              loaded.packVersion == binding.version,
+              FileManager.default.fileExists(atPath: loaded.resourceRoot.path) else {
             throw PhaseContractError.unavailable(binding.id)
         }
-        if let loaded = PhaseContractStore.contract(packID: binding.id),
-           loaded.packVersion == binding.version,
-           FileManager.default.fileExists(atPath: loaded.resourceRoot.path) {
-            return loaded
-        }
-        if HostWorkflowKey.isMusicvideoV2(version: binding.version), binding.id == "musicvideo" {
-            throw PhaseContractError.unavailable("Music Video production")
-        }
-        guard let legacy = try contract(activePack: binding.id) else {
-            throw PhaseContractError.unavailable(binding.id)
-        }
-        return legacy
+        return loaded
     }
 }

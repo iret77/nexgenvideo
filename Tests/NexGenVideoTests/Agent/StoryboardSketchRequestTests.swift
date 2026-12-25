@@ -100,7 +100,7 @@ struct StoryboardSketchRequestTests {
 
     @Test func theLockedDecisionsOfTheShownSubjectsAndNoOthersAreStated() async throws {
         func lock(_ text: String) -> [String: Attribute] { ["decision": Attribute(tag: text, locked: true)] }
-        let project = try PromptComposerShotTests.project(shots: [try PromptComposerShotTests.shot(height: .eyeLevel, framing: .wide)],
+        let project = try PromptComposerShotTests.project(
             ledger: Ledger(objects: ["character:cleo": lock("Cleo keeps her red hat on"), "character:cleo_base": lock("Cleo has a torn ear"), "location:saloon": lock("green saloon lamps"),
                 "prop:letter": lock("the letter stays sealed"), "character:rex": lock("Rex wears a tin star"),
                 "location:main_street": lock("the street clock reads noon")]))

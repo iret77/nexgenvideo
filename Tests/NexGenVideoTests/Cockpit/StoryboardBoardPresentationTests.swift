@@ -76,15 +76,12 @@ struct StoryboardBoardPresentationTests {
         let shot = Self.timing.shots[0]
         let moment = try #require(shot.moments.last)
         for due in [true, false] {
-            for followsInStoryboard in [true, false] {
-                let selection = StoryboardPlanningSelection(home: URL(fileURLWithPath: "/tmp/demo.ngv"), fingerprint: "f", shot: shot,
-                    number: 1, steps: [], timebase: Self.timing.timebase, sketchesDue: due, momentID: moment.id,
-                    sketchFollowsInStoryboard: followsInStoryboard)
-                let status = try #require(StoryboardSketchStatus.resolve(moment, in: selection))
-                #expect(!status.isProblem)
-                #expect(status.color != AppTheme.Status.warningColor && status.color != AppTheme.Status.errorColor)
-                #expect(status.symbol == "photo")
-            }
+            let selection = StoryboardPlanningSelection(home: URL(fileURLWithPath: "/tmp/demo.ngv"), fingerprint: "f", shot: shot,
+                number: 1, steps: [], timebase: Self.timing.timebase, sketchesDue: due, momentID: moment.id)
+            let status = try #require(StoryboardSketchStatus.resolve(moment, in: selection))
+            #expect(!status.isProblem)
+            #expect(status.color != AppTheme.Status.warningColor && status.color != AppTheme.Status.errorColor)
+            #expect(status.symbol == "photo")
         }
         let failing = StoryboardPlanningSelection(home: URL(fileURLWithPath: "/tmp/demo.ngv"), fingerprint: "f", shot: shot,
             number: 1, steps: [], timebase: Self.timing.timebase, sketchProblems: [moment.id: "Rejected sketch."], momentID: moment.id)

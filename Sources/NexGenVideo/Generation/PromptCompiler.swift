@@ -55,10 +55,9 @@ struct PromptBinding: Codable, Sendable, Equatable {
     private(set) var promptIRSHA256: String
     let frameRole: String?
     /// Schema v2 compile identity: the digest of the projection a video prompt was compiled
-    /// under (revision, steering, technique and technique-candidate status;
+    /// under (revision, steering and technique;
     /// `ProductionCompiledPromptStore.projectionSHA256`). It binds the compile token and the compiled
-    /// record's address, so a candidate and a production compile of the same text stay apart. Nil,
-    /// and absent from the encoded bytes, for every image and audio compile.
+    /// record's address. Nil, and absent from the encoded bytes, for every image and audio compile.
     private(set) var projectionSHA256: String?
     /// Lyrics, style instructions and references this request was compiled with; absent from the encoded bytes without any.
     private(set) var requestInputs: CompileRequestInputsV1?
@@ -192,7 +191,6 @@ enum PromptCompiler {
         let preserveComposition: Bool
         let binding: PromptBinding
         var steering: [PromptSteeringV1] = []
-        var techniqueCandidate: ProductionTechniqueV1? = nil
         var referencePlan: FrameReferencePlanV1? = nil
         var subjects: [LedgerDirectives.ShotRefs] = []
     }
@@ -241,7 +239,6 @@ enum PromptCompiler {
         frameRole requestedFrameRole: String? = nil,
         beforePublication: (@MainActor @Sendable () async throws -> Void)? = nil,
         steering: [PromptSteeringV1] = [],
-        techniqueCandidate: ProductionTechniqueV1? = nil,
         referencePlan: FrameReferencePlanV1? = nil,
         subjects: [LedgerDirectives.ShotRefs] = [],
         requestInputs: CompileRequestInputsV1? = nil
@@ -250,14 +247,14 @@ enum PromptCompiler {
         try revalidate?()
         let workflowBefore = try PipelineProductionPromptCompiler.workflow(editor: editor)
         if requestedFrameRole != nil {
-            guard workflowBefore?.isProductionV2 == true, shotId != "none", case .image = modality else {
+            guard workflowBefore != nil, shotId != "none", case .image = modality else {
                 throw ToolError("frameRole is only available for a planned production boundary image.")
             }
         }
         var productionShot = shot
         var frameRole: String?
         var aspectRatio = aspectRatio, durationSeconds = durationSeconds, steering = steering
-        if workflowBefore?.isProductionV2 == true, shotId != "none", case .image = modality,
+        if workflowBefore != nil, shotId != "none", case .image = modality,
            let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
             guard let planned = projection.shots.first(where: { $0.id == shotId }) else {
@@ -273,7 +270,7 @@ enum PromptCompiler {
                 "Shot-bound compilation requires the current shot projection."
             )
         }
-        if workflowBefore?.isProductionV2 == true, shotId != "none", case .video = modality, let editor,
+        if workflowBefore != nil, shotId != "none", case .video = modality, let editor,
            let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             let plan = try ProductionPlanningLineageV2.projection(dataRoot: root)
             guard let planned = plan.shots.first(where: { $0.id == shotId }), let timing = plan.timing(for: shotId) else {
@@ -367,9 +364,8 @@ enum PromptCompiler {
             preserveComposition: preserveComposition,
             videoContext: videoContext,
             imageContext: imageContext,
-            capturesImageIR: workflowBefore?.isProductionV2 == true,
+            capturesImageIR: workflowBefore != nil,
             steering: steering,
-            techniqueCandidate: techniqueCandidate,
             subjects: subjects
         )
         try await beforePublication?()
@@ -403,7 +399,7 @@ enum PromptCompiler {
             notes: composed.notes + omittedReferences,
             binding: compiledBinding, sourceIRData: composed.sourceIRData, projection: composed.projection)
         if let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-           workflowBefore?.isProductionV2 == true, modality.usesVisualStyle {
+           workflowBefore != nil, modality.usesVisualStyle {
             let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile)
             let kind: String
             switch modality { case .video: kind = "video"; case .image: kind = "image"; case .audio: kind = "audio"; case .music: kind = "music" }
@@ -427,7 +423,6 @@ enum PromptCompiler {
                 preserveComposition: preserveComposition,
                 binding: compiledBinding,
                 steering: steering,
-                techniqueCandidate: techniqueCandidate,
                 referencePlan: referencePlan,
                 subjects: subjects
             )
@@ -483,7 +478,7 @@ enum PromptCompiler {
             shot: try currentShotProjection(editor: editor, shotId: recipe.binding.shotId),
             preserveCompositionOverride: preserveCompositionOverride,
             modelCatalog: modelCatalog, frameRole: recipe.binding.frameRole,
-            steering: recipe.steering, techniqueCandidate: recipe.techniqueCandidate,
+            steering: recipe.steering,
             referencePlan: referencePlan ?? recipe.referencePlan,
             subjects: recipe.subjects,
             requestInputs: recipe.binding.requestInputs
@@ -497,8 +492,7 @@ enum PromptCompiler {
         return GenerationCompileRecipe(intent: recipe.intent, setting: recipe.setting, lighting: recipe.lighting,
             style: recipe.style, preserveComposition: recipe.preserveComposition, styleFingerprint: recipe.binding.styleFingerprint,
             medium: recipe.medium.isEmpty ? nil : recipe.medium,
-            steering: recipe.steering.isEmpty ? nil : recipe.steering,
-            techniqueCandidate: recipe.techniqueCandidate)
+            steering: recipe.steering.isEmpty ? nil : recipe.steering)
     }
 
     @MainActor
@@ -700,7 +694,7 @@ enum PromptCompiler {
                 promptDialectVersion: dialect?.version ?? 0
             )
         }
-        guard let root, try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true else {
+        guard let root, try PipelineProductionPromptCompiler.workflow(editor: editor) != nil else {
             throw noProductionPlan(shotId)
         }
         return try await PipelineProductionPromptCompiler.binding(shotID: shotId, modality: modality, modelID: modelId,
@@ -772,7 +766,7 @@ enum PromptCompiler {
     ) throws -> PromptComposer.ShotProjection? {
         guard shotId != "none" else { return nil }
         guard let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true else {
+              try PipelineProductionPromptCompiler.workflow(editor: editor) != nil else {
             throw noProductionPlan(shotId)
         }
         return try PipelineProductionPromptCompiler.shotProjection(shotID: shotId, dataRoot: root)

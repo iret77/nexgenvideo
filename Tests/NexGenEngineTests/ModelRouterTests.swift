@@ -104,13 +104,8 @@ struct ModelRouterTests {
         }
     }
 
-    // MARK: - test_core_contract_covers_every_core_phase
-
-    @Test("core contract covers every core phase (minus the pack-only ones) and validates")
-    func coreContractCoversPhases() throws {
-        let contractPhases = Set(UIContract.coreContract.map(\.phase))
-        // CORE_CONTRACT covers the same phases CORE_PHASES lists (both are the ten core phases).
-        #expect(contractPhases == Set(coreGatePhases))
+    @Test("every core contract entry names a known surface and task class")
+    func coreContractIsValid() throws {
         for (phase, entry) in UIContract.coreContract {
             try UIContract.validateEntry(phase: phase, surface: entry.surface, taskClass: entry.taskClass)
         }
