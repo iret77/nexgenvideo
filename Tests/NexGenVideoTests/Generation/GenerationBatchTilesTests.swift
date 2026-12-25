@@ -8,7 +8,7 @@ import Testing
 @Suite("Generation batch tiles", .serialized)
 @MainActor
 struct GenerationBatchTilesTests {
-    private enum Outcome { case queued, running, complete, failed, resumable }
+    private enum Outcome { case queued, running, complete, failed, resumable, unconfirmed }
 
     private struct Stored {
         let editor: EditorViewModel
@@ -63,7 +63,7 @@ struct GenerationBatchTilesTests {
             }
             try journal.recordProviderRequest(itemID: item.id, transactionID: transaction, requestID: "job-" + item.id, resumable: outcome == .resumable)
             if outcome == .complete { try journal.finish(itemID: item.id, outputAssetIDs: entries.map(\.id), batch: batch) }
-            if outcome == .resumable { try journal.stop(itemID: item.id, state: .blocked, detail: "The status could not be read.") }
+            if outcome == .resumable || outcome == .unconfirmed { try journal.stop(itemID: item.id, state: .blocked, detail: "The status could not be read.") }
         }
         if cancelsRest { journal.cancelRemaining() }
         return .init(batch: batch, journal: journal, authorityAvailable: authority)
@@ -80,9 +80,10 @@ struct GenerationBatchTilesTests {
         }
     }
 
-    private func presentation(_ snapshot: GenerationBatchStore.Snapshot, facts: GenerationBatchFacts? = nil, library: Set<String>? = nil) -> GenerationBatchPresentation {
+    private func presentation(_ snapshot: GenerationBatchStore.Snapshot, facts: GenerationBatchFacts? = nil, library: Set<String>? = nil,
+                              downloads: [String: GenerationBatchPresentation.Download] = [:]) -> GenerationBatchPresentation {
         .init(snapshot: snapshot, facts: facts, progresses: true,
-            library: library ?? Set(snapshot.journal.executions.flatMap(\.outputAssetIDs)), modelName: { "Model " + $0 })
+            library: library ?? Set(snapshot.journal.executions.flatMap(\.outputAssetIDs)), downloads: downloads, modelName: { "Model " + $0 })
     }
 
     // MARK: Names, header and problem line
@@ -171,6 +172,49 @@ struct GenerationBatchTilesTests {
         #expect(presentation(all, facts: facts).problem?.text == "Red lantern and Blue door are missing in Shots 3, 5 and 8.")
     }
 
+    @Test func aFailedDownloadAsksForTheDownloadAndNeverForANewRequest() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let lantern = item(stored.package, subject: "Red lantern"), door = item(stored.package, subject: "Blue door")
+        for outcome in [Outcome.unconfirmed, .resumable] {
+            let value = try snapshot([(lantern, outcome), (door, .failed)]), output = "\(lantern.id)-0"
+            let single = try snapshot([(lantern, outcome)])
+            let failed = presentation(single, downloads: [output: .failed])
+            #expect(failed.problem == .init(text: "Red lantern was not downloaded.", required: false, retriesDownload: true))
+            #expect(failed.problem?.fix == "Retry the download.")
+            #expect(failed.tiles[0].picture == .problem(required: false) && failed.tiles[0].stateLabel == "Download failed")
+            #expect(failed.failedDownloads == [output] && failed.waiting == nil)
+            var facts = GenerationBatchFacts()
+            facts.missing = [lantern.id: [3]]
+            let needed = presentation(value, facts: facts, downloads: [output: .failed])
+            #expect(needed.problem == .init(text: "Red lantern is missing in Shot 3.", required: true, retriesDownload: true))
+            let running = presentation(value, facts: facts, downloads: [output: .running])
+            #expect(running.tiles[0].picture == .working && running.tiles[0].stateLabel == "Downloading")
+            #expect(running.problem == .init(text: "Blue door was not generated.", required: false))
+            #expect(running.failedDownloads.isEmpty)
+        }
+    }
+
+    @Test func aFailedDownloadOffersItsRetryInTheBatch() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let lantern = item(stored.package, subject: "Red lantern")
+        let value = try snapshot([(lantern, .resumable)])
+        for entry in value.journal.executions[0].placeholders {
+            let asset = MediaAsset(entry: entry, resolvedURL: stored.home.appendingPathComponent("missing.png"))
+            asset.pendingDownloadURL = URL(string: "https://output.invalid/result.png")
+            asset.generationStatus = .failed("The connection was lost.")
+            stored.editor.mediaAssets.append(asset)
+        }
+        stored.editor.generationBatchCoordinator.record(value)
+        #expect(GenerationBatchFacts.Request(value, editor: stored.editor)?.undelivered == [lantern.id])
+        let window = show(stored, batch: value.batch.id, size: .init(width: 460, height: 300))
+        defer { window.close() }
+        try await settle(window) { !probes("generation-batch.retry-download." + value.batch.id, in: window).isEmpty }
+        #expect(probes("generation-batch.resume." + value.batch.id, in: window).isEmpty)
+        #expect(probes("generation-batch.waiting." + value.batch.id, in: window).isEmpty)
+    }
+
     // MARK: Which shots need a lost result
 
     @Test func aShotNeedsAnElementOnlyWhileTheReferencesHoldNoPictureOfIt() throws {
@@ -205,6 +249,7 @@ struct GenerationBatchTilesTests {
         for (index, execution) in value.journal.executions.enumerated() {
             for var entry in execution.placeholders {
                 entry.generationInput?.promptShotId = "b"
+                entry.generationInput?.frameRole = index == 0 ? "start" : "end"
                 let asset = MediaAsset(entry: entry, resolvedURL: stored.home.appendingPathComponent("\(entry.id).png"))
                 asset.generationStatus = index == 0 ? .none : .failed("The provider refused this request.")
                 stored.editor.mediaAssets.append(asset)
@@ -216,16 +261,20 @@ struct GenerationBatchTilesTests {
         let root = stored.home.appendingPathComponent("tiles-data")
         func missing() -> [String: [Int]] {
             GenerationBatchFacts.load(.init(home: request.home, dataRoot: root, stateRevision: 0, snapshot: value, shotlist: shots, bible: nil,
-                covered: request.covered, coveredSketches: request.coveredSketches, singleImages: request.singleImages)).missing
+                covered: request.covered, coveredSketches: request.coveredSketches, available: request.available, undelivered: request.undelivered)).missing
         }
         #expect(missing() == [end.id: [2]])
-        // The same request, generated on its own after the batch failed.
-        var retried = end.package.payload.generationInput
-        retried.generationPackageID = end.package.id
-        stored.editor.mediaAssets.append(MediaAsset(id: "retried", url: stored.home.appendingPathComponent("retried.png"), type: .image,
-            name: "Retried", generationInput: retried))
-        request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
-        #expect(missing().isEmpty)
+        // Generated on its own after the batch failed; it counts for its own frame and while its file is there.
+        let retried = MediaAsset(id: "retried", url: stored.home.appendingPathComponent("retried.png"), type: .image,
+            name: "Retried", generationInput: end.package.payload.generationInput)
+        retried.generationInput?.promptShotId = "b"
+        stored.editor.mediaAssets.append(retried)
+        for (role, offline, expected) in [("start", false, [end.id: [2]]), ("end", true, [end.id: [2]]), ("end", false, [:])] {
+            retried.generationInput?.frameRole = role
+            stored.editor.missingMediaRefs = offline ? ["retried"] : []
+            request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
+            #expect(missing() == expected, "\(role), offline \(offline)")
+        }
         stored.editor.mediaAssets.removeAll { $0.id == "retried" }
         request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
         let manifest = root.appendingPathComponent(PipelineLayout.framesManifestFile)
@@ -235,6 +284,10 @@ struct GenerationBatchTilesTests {
         #expect(missing() == [end.id: [2]])
         try saveFramesManifest(.init(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
             frames: [.init(role: "end", path: "frames/b/end.png")])]), dataRoot: root)
+        #expect(missing() == [end.id: [2]])
+        let frame = root.appendingPathComponent("frames/b/end.png")
+        try FileManager.default.createDirectory(at: frame.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("frame".utf8).write(to: frame)
         #expect(missing().isEmpty)
     }
 

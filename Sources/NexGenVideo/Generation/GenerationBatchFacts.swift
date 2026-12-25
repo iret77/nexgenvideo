@@ -21,12 +21,13 @@ struct GenerationBatchFacts: Equatable, Sendable {
         let snapshot: GenerationBatchStore.Snapshot
         let shotlist: ShotlistData?
         let bible: BibleData?
-        /// Results the project already has or is making elsewhere, by `subjectKey`, `shotKey` and package ID.
+        /// Elements the project already has or is making elsewhere, by `subjectKey`, and packages run outside a batch.
         let covered: Set<String>
         /// Compile receipts of sketches that exist but may not be assigned yet.
         let coveredSketches: Set<String>
-        /// By shot ID: packages of images made outside any batch; only the package names the frame role.
-        let singleImages: [String: Set<String>]
+        let available: Set<ShotResult>
+        /// Items whose result exists but could not be downloaded.
+        let undelivered: Set<String>
     }
 
     /// By item ID.
@@ -39,11 +40,6 @@ struct GenerationBatchFacts: Equatable, Sendable {
 
     static func subjectKey(_ subject: GenerationSheetSubject) -> String {
         subject.kind.rawValue + "|" + words(subject.name).joined(separator: " ")
-    }
-
-    /// A shot can need a start and an end frame; `role` tells them apart.
-    static func shotKey(modality: String, shotID: String, role: String?) -> String {
-        [modality, shotID, role ?? ""].joined(separator: "|")
     }
 
     static func load(_ request: Request) -> Self {
@@ -59,7 +55,7 @@ struct GenerationBatchFacts: Equatable, Sendable {
                 facts.outputs[id] = .init(path: media, sha256: receipt.sha256)
             }
         }
-        let lost = Set(executions.filter(\.isLost).map(\.itemID))
+        let lost = Set(executions.filter { $0.isLost || request.undelivered.contains($0.itemID) }.map(\.itemID))
         guard let root = request.dataRoot,
               batch.payload.items.contains(where: { $0.isShotBound || lost.contains($0.id) }) else { return facts }
         let timing = try? PlanningWriterIO.read(StoryboardTimingV1.self, at: StoryboardTimingV1.currentPath, dataRoot: root)
@@ -100,17 +96,12 @@ struct GenerationBatchFacts: Equatable, Sendable {
             } else if let moment = moments[item.id], let place = facts.places[item.id] {
                 let recorded = board?.timing.shots.flatMap(\.moments).first { $0.id == moment }
                 if let recorded, recorded.asset == nil, !sketched.contains(moment) { shots = [place.shot] }
-            } else if let place = facts.places[item.id], payload.generationInput.storyboardCompileReceipt == nil {
-                let shotID = payload.binding.shotId
-                let role = payload.binding.frameRole
-                let needed: Bool = if batch.payload.phase == "frames", payload.modality == "image", let role {
-                    !hasFrame(shotID: shotID, role: role, dataRoot: root) && !(request.singleImages[shotID] ?? []).contains {
-                        (try? GenerationPackageV1.load(id: $0, home: request.home))?.payload.binding.frameRole == role
-                    }
-                } else {
-                    batch.payload.phase == "render" && payload.modality == "video"
-                }
-                if needed, !request.covered.contains(shotKey(modality: payload.modality, shotID: shotID, role: role)) { shots = [place.shot] }
+            } else if let place = facts.places[item.id], payload.generationInput.storyboardCompileReceipt == nil,
+                      let type = ClipType(rawValue: payload.modality) {
+                let result = ShotResult(shotID: payload.binding.shotId, type: type, frameRole: payload.binding.frameRole)
+                let needed = (batch.payload.phase == "frames" && type == .image && result.frameRole != nil)
+                    || (batch.payload.phase == "render" && type == .video)
+                if needed, !result.isReplaced(by: request.available, dataRoot: root) { shots = [place.shot] }
             }
             if !shots.isEmpty { facts.missing[item.id] = shots }
         }
@@ -150,10 +141,6 @@ struct GenerationBatchFacts: Equatable, Sendable {
         }.map { $0 + 1 }
     }
 
-    private static func hasFrame(shotID: String, role: String, dataRoot: URL) -> Bool {
-        (try? loadFramesManifest(dataRoot: dataRoot))?.shot(shotID)?.frames.contains { $0.role == role } ?? false
-    }
-
     private static func words(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
@@ -169,8 +156,8 @@ extension GenerationBatchFacts.Request {
     init?(_ snapshot: GenerationBatchStore.Snapshot, editor: EditorViewModel) {
         guard let home = editor.workingRoot else { return nil }
         let coordinator = editor.generationBatchCoordinator
-        var covered: Set<String> = [], sketches: Set<String> = [], singleImages: [String: Set<String>] = [:]
-        let assets = editor.mediaAssets.filter { $0.generationStatus == .none }
+        var covered: Set<String> = [], sketches: Set<String> = []
+        let assets = editor.availableMedia
         let available = Set(assets.map(\.id))
         let batched = Set(coordinator.snapshots.flatMap { $0.journal.executions.flatMap { $0.placeholders.map(\.id) + $0.outputAssetIDs } })
         for asset in assets {
@@ -178,12 +165,6 @@ extension GenerationBatchFacts.Request {
             guard let input = asset.generationInput, !batched.contains(asset.id) else { continue }
             if let package = input.generationPackageID { covered.insert(package) }
             if let receipt = input.storyboardCompileReceipt { sketches.insert(receipt) }
-            guard let shot = input.promptShotId else { continue }
-            if asset.type == .image {
-                if let package = input.generationPackageID { singleImages[shot, default: []].insert(package) }
-            } else {
-                covered.insert(GenerationBatchFacts.shotKey(modality: asset.type.rawValue, shotID: shot, role: nil))
-            }
         }
         for other in coordinator.snapshots where other.batch.payload.projectKey == editor.projectId {
             let active = coordinator.activeBatchID == other.batch.id
@@ -192,14 +173,16 @@ extension GenerationBatchFacts.Request {
                       execution.outputAssetIDs.contains(where: available.contains)
                         || (active && [.queued, .submitting, .running].contains(execution.state)) else { continue }
                 if let subject = item.sheetSubject { covered.insert(GenerationBatchFacts.subjectKey(subject)) }
-                covered.insert(GenerationBatchFacts.shotKey(modality: item.package.payload.modality,
-                    shotID: item.package.payload.binding.shotId, role: item.package.payload.binding.frameRole))
                 if let receipt = item.package.payload.generationInput.storyboardCompileReceipt { sketches.insert(receipt) }
             }
         }
+        let failedDownloads = Set(editor.mediaAssets.filter(\.hasFailedDownload).map(\.id))
         self.init(home: home, dataRoot: DataRootResolver.dataRoot(of: home), stateRevision: editor.engineStateRevision,
             snapshot: snapshot, shotlist: editor.shotlist, bible: editor.bible, covered: covered, coveredSketches: sketches,
-            singleImages: singleImages)
+            available: editor.availableShotResults(),
+            undelivered: Set(snapshot.journal.executions.filter { execution in
+                execution.state == .blocked && execution.placeholders.contains { failedDownloads.contains($0.id) }
+            }.map(\.itemID)))
     }
 }
 

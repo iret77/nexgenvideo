@@ -125,20 +125,10 @@ struct MediaInspectorLoss: Equatable, Sendable {
     var line: String { "Missing in Shot \(shotNumber)." }
     func sentence(_ name: String) -> String { "\(name) is missing in Shot \(shotNumber)." }
 
-    static func shotID(_ input: GenerationInput?) -> String? {
-        guard let id = input?.productionRouting?.shotID ?? input?.promptShotId, !id.isEmpty, id != "none" else { return nil }
-        return id
-    }
-
-    /// Nil when the plan no longer has the shot or a finished item already fills it.
-    static func find(shotID: String, failed: ClipType, finished: [(shotID: String?, type: ClipType)], order: [String]) -> Self? {
-        guard let index = order.firstIndex(of: shotID), !isFilled(shotID, failed: failed, finished: finished) else { return nil }
+    /// Nil when the plan no longer has the shot or something else already fills the place.
+    static func find(_ lost: ShotResult, available: Set<ShotResult>, order: [String], dataRoot: URL?) -> Self? {
+        guard let index = order.firstIndex(of: lost.shotID), !lost.isReplaced(by: available, dataRoot: dataRoot) else { return nil }
         return .init(shotNumber: index + 1)
-    }
-
-    /// A clip made for a shot also stands for the still it needed.
-    static func isFilled(_ shotID: String, failed: ClipType, finished: [(shotID: String?, type: ClipType)]) -> Bool {
-        finished.contains { $0.shotID == shotID && ($0.type == failed || (failed == .image && $0.type == .video)) }
     }
 }
 
@@ -161,7 +151,7 @@ extension EditorViewModel {
     func mediaInspectorFacts(_ asset: MediaAsset) -> MediaInspectorState.Facts {
         let unprocessable = isMediaUnprocessable(asset.id)
         return .init(status: asset.generationStatus, workingLabel: asset.generatingLabel, isRequest: asset.isGenerated,
-            canRetryDownload: asset.pendingDownloadURL != nil,
+            canRetryDownload: asset.hasFailedDownload,
             fileMissing: isMediaOffline(asset.id) && !unprocessable,
             unreadableReason: unprocessable ? "The file may be corrupt or in an unsupported format." : nil,
             execution: generationBatchExecution(asset.id))
@@ -179,27 +169,21 @@ extension EditorViewModel {
 
     /// Nil unless the Shot List still has the shot and nothing else in the project fills it.
     func mediaLoss(without asset: MediaAsset) async -> MediaInspectorLoss? {
-        guard let shotID = MediaInspectorLoss.shotID(asset.generationInput), let home = workingRoot, usesProductionPlanningV2,
+        guard let lost = ShotResult(asset.generationInput, type: asset.type), let home = workingRoot, usesProductionPlanningV2,
               !isShotFilled(without: asset) else { return nil }
-        let order = await Task.detached(priority: .utility) { () -> [String] in
+        let available = availableShotResults(without: asset)
+        let loss = await Task.detached(priority: .utility) { () -> MediaInspectorLoss? in
             guard let root = DataRootResolver.dataRoot(of: home),
-                  let projection = try? ProductionPlanPresentation.projectionIfPresent(dataRoot: root) else { return [] }
-            return projection.shots.map(\.id)
+                  let projection = try? ProductionPlanPresentation.projectionIfPresent(dataRoot: root) else { return nil }
+            return MediaInspectorLoss.find(lost, available: available, order: projection.shots.map(\.id), dataRoot: root)
         }.value
-        guard workingRoot == home else { return nil }
-        return MediaInspectorLoss.find(shotID: shotID, failed: asset.type, finished: finishedShotMedia(without: asset), order: order)
+        return workingRoot == home && !isShotFilled(without: asset) ? loss : nil
     }
 
-    /// Another finished item already stands for the shot this one was made for.
+    /// Another item in the library already fills the place this one was made for.
     func isShotFilled(without asset: MediaAsset) -> Bool {
-        guard let shotID = MediaInspectorLoss.shotID(asset.generationInput) else { return false }
-        return MediaInspectorLoss.isFilled(shotID, failed: asset.type, finished: finishedShotMedia(without: asset))
-    }
-
-    private func finishedShotMedia(without asset: MediaAsset) -> [(shotID: String?, type: ClipType)] {
-        mediaAssets
-            .filter { $0.id != asset.id && $0.generationStatus == .none && !isMediaOffline($0.id) }
-            .map { (shotID: MediaInspectorLoss.shotID($0.generationInput), type: $0.type) }
+        ShotResult(asset.generationInput, type: asset.type)?
+            .isReplaced(by: availableShotResults(without: asset), dataRoot: nil) ?? false
     }
 }
 

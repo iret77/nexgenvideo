@@ -95,7 +95,7 @@ enum ExportFormatsOwnerAcceptance {
                   report.mediaBindings.count == 2 else { throw Support.failed("The native FCPXML export did not validate the selected profile and real media.") }
             try Support.recordJob(job, context: context, name: name)
             try await driver.reveal("export.fcpxml.report", in: window)
-            guard driver.text("export.fcpxml.report", in: window) == version.rawValue + ":" + report.outputSHA256 else { throw Support.failed("The validated FCPXML result is not visible.") }
+            guard driver.text("export.fcpxml.report", in: window) == report.summary else { throw Support.failed("The validated FCPXML result is not visible.") }
             try driver.capture(name + "-report", target: window)
         }
     }
