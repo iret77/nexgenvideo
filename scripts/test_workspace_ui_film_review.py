@@ -419,7 +419,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
         row["workflowPhases"] = ["project_init", "brief", "production_design", "treatment", "script", "storyboard",
                                  "shot_planning", "bible", "shotlist", "sanity", "frames", "render_review", "render"]
         row["productionScreens"] = [
-            {"phase": phase, "screenshot": name, "enrollmentOffered": False, "workflowSidebarShown": True}
+            {"phase": phase, "screenshot": name, "workflowSidebarShown": True}
             for phase, name in zip(("project_init", "brief", "storyboard"), row["screenshots"])]
         row["plannedShotIDs"] = shots
         row["shotInspectorSelections"] = [
@@ -459,14 +459,12 @@ class FilmReviewEvidenceTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertFalse(valid_production_workbench(broken))
 
-    def test_workbench_requires_the_current_workflow_without_the_legacy_update(self):
+    def test_workbench_requires_the_current_workflow(self):
         row = self.current_workbench()
         self.assertTrue(valid_production_workbench(row))
-        for change in ("enrollment", "sources", "missing-screen", "legacy-contract", "legacy-phases", "legacy-flag"):
+        for change in ("sources", "missing-screen", "legacy-contract", "legacy-phases", "legacy-flag"):
             broken = copy.deepcopy(row)
-            if change == "enrollment":
-                broken["productionScreens"][2]["enrollmentOffered"] = True
-            elif change == "sources":
+            if change == "sources":
                 broken["productionScreens"][0]["workflowSidebarShown"] = False
             elif change == "missing-screen":
                 broken["productionScreens"].pop()

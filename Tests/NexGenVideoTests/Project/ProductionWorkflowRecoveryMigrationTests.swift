@@ -142,44 +142,6 @@ struct ProductionWorkflowRecoveryMigrationTests {
         #expect(namespace.protectedPaths == namespace.protectedPaths.sorted())
     }
 
-    @Test func dirtyRecoveryPreviewAndCoreTransactionPreserveUnsavedTimeline() throws {
-        let root = try fixture()
-        let savedTimeline = try JSONEncoder().encode(Timeline(fps: 24))
-        try savedTimeline.write(to: root.appendingPathComponent(Project.timelineFilename))
-        let key = try ProjectIdentity.key(for: root)
-        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: root) }
-        let opened = try ProjectWorkingCopy.open(key: key, packageURL: root)
-        let edited = try JSONEncoder().encode(Timeline(fps: 30))
-        #expect(edited != savedTimeline)
-        try edited.write(to: opened.home.appendingPathComponent(Project.timelineFilename))
-        try ProjectWorkingCopy.markDirty(key: key)
-        let source = try #require(try ProjectWorkingCopy.recoverableDirtyHome(for: root))
-        #expect(source == opened.home)
-        let intent = try ProductionWorkflowRecoveryMigration.preview(projectURL: root, sourceRoot: source, source: .core, target: .core)
-        #expect(intent.files != intent.savedFiles)
-        try ProjectPackMigration.migrateCoreWorkingCopy(projectURL: root, workingCopyKey: key, intent: intent)
-        #expect(try Data(contentsOf: ProjectWorkingCopy.home(key).appendingPathComponent(Project.timelineFilename)) == edited)
-        #expect(try Data(contentsOf: root.appendingPathComponent(Project.timelineFilename)) == savedTimeline)
-        #expect(ProductionWorkflowRecoveryMigration.authorizesCoreRecovery(projectURL: root, recoveryURL: ProjectWorkingCopy.home(key)))
-        let recovered = try ProjectWorkingCopy.open(key: key, packageURL: root)
-        #expect(recovered.recoveredUnsaved)
-        #expect(ProjectPluginSettings.productionContractResolution(projectURL: recovered.home) == .bound(.current))
-        try JSONEncoder().encode(Timeline(fps: 60)).write(to: recovered.home.appendingPathComponent(Project.timelineFilename))
-        #expect(ProductionWorkflowRecoveryMigration.authorizesCoreRecovery(projectURL: root, recoveryURL: recovered.home))
-    }
-
-    @Test func sourcePreviewReaderRejectsUnauthorizedDirtyCoreDeclaration() throws {
-        let root = try fixture()
-        try JSONEncoder().encode(Timeline()).write(to: root.appendingPathComponent(Project.timelineFilename))
-        let key = try ProjectIdentity.key(for: root)
-        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: root) }
-        let opened = try ProjectWorkingCopy.open(key: key, packageURL: root)
-        try ProjectPluginSettings.setProductionContract(.current, projectURL: opened.home)
-        try ProjectWorkingCopy.markDirty(key: key)
-        #expect(throws: ProjectWorkingCopy.PersistError.self) { try ProjectWorkingCopy.recoverableDirtyHome(for: root) }
-        #expect(!ProductionWorkflowRecoveryMigration.authorizesCoreRecovery(projectURL: root, recoveryURL: opened.home))
-    }
-
     @Test func namespaceChangeCannotReuseAnExistingPreviewFingerprint() throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

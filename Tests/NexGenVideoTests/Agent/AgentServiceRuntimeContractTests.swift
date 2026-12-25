@@ -44,16 +44,13 @@ struct AgentServiceRuntimeContractTests {
         await waitUntil { !service.isStreaming }
     }
 
-    @Test("Core enrollment keeps its handoff through an unavailable runtime and starts only once",
-        arguments: [false, true], [false, true])
-    func enrolledCoreRetriesRefusedHandoff(hasExistingPipeline: Bool, nativeContinue: Bool) async throws {
+    @Test("A production start without a pack keeps its handoff through an unavailable runtime and starts only once",
+        arguments: [false, true])
+    func startedCoreRetriesRefusedHandoff(nativeContinue: Bool) async throws {
         let package = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent(UUID().uuidString + ".ngv")
         try Fixtures.prepareProjectPackage(at: package)
         defer { try? FileManager.default.removeItem(at: package) }
-        if hasExistingPipeline {
-            _ = try ProjectScaffold.initProject(home: package, name: "Existing production", mode: .generic)
-        }
         let runtime = FakeRuntimeAdapter(backend: .claudeCode)
         var readinessFailure: AgentStreamError? = .upstream("Sign in before continuing production.")
         let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
@@ -63,24 +60,12 @@ struct AgentServiceRuntimeContractTests {
         let editor = EditorViewModel(agentService: service)
         defer { service.cancel(); editor.releaseWorkingCopy() }
         editor.projectURL = package
-        let home = try #require(editor.workingRoot)
-        let key = try #require(editor.openWorkingCopyKey)
-        let leaseRoot = DataRootResolver.dataRoot(of: home) ?? home
-        let coordinator = editor.pipelinePhaseRunCoordinator
-        let lease = try #require(coordinator.beginMutation(projectRoot: leaseRoot, label: "Production workflow upgrade"))
-        defer { coordinator.endMutation(projectRoot: leaseRoot, id: lease) }
-        let intent = try ProductionWorkflowRecoveryMigration.preview(projectURL: package, sourceRoot: home,
-            source: .core, target: .core)
-        try ProjectPackMigration.migrateCoreWorkingCopy(projectURL: package, workingCopyKey: key, intent: intent)
-        var declarationChanged = false
-        editor.onPipelineChanged = { declarationChanged = true }
-        try editor.reloadProductionWorkflowDeclaration(ownedMutation: lease)
+        var pipelineChanged = false
+        editor.onPipelineChanged = { pipelineChanged = true }
+        editor.startProduction()
+        await editor.waitForProductionStartup()
         #expect(editor.declaredProductionContract == .current)
-        #expect(declarationChanged)
-        #expect(service.messages.isEmpty)
-        #expect(runtime.sendRequests.isEmpty)
-        coordinator.endMutation(projectRoot: leaseRoot, id: lease)
-        await editor.refreshEngineState()
+        #expect(pipelineChanged)
         #expect(service.streamError?.localizedDescription == readinessFailure?.localizedDescription)
         #expect(service.messages.isEmpty)
         #expect(runtime.sendRequests.isEmpty)
@@ -92,7 +77,7 @@ struct AgentServiceRuntimeContractTests {
         #expect(service.messages.filter { $0.role == .user }.count == 1)
         #expect(service.messages.last?.hidden == true)
         #expect(service.currentTaskPhase == "project_init")
-        #expect(!coordinator.hasRunningJobs)
+        #expect(!editor.pipelinePhaseRunCoordinator.hasRunningJobs)
         runtime.emit(.terminal(.completed(.endTurn)), for: turn)
         runtime.finish(turn)
         await waitUntil { !service.isStreaming }

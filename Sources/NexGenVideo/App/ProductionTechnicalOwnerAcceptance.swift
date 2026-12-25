@@ -101,13 +101,27 @@ enum ProductionTechnicalOwnerAcceptance {
         throw failed("The actual catalog has no valid alternate duration, output range and resolution for this fixture; no capabilities may be invented.")
     }
 
+    /// Opens the shot in the inspector the way a user does; its settings, inputs and cost note are shown there.
+    static func select(_ shotID: String, driver: ProductionVisualSourcesDriver) async throws {
+        try await driver.click("production.plan.select." + shotID, in: driver.window)
+        try await driver.wait("shot opened in the inspector " + shotID) {
+            driver.text("production.plan.inputs." + shotID, in: driver.window) != nil
+                && driver.state("production.plan.edit." + shotID, in: driver.window) == true
+        }
+    }
+
     private static func open(_ shotID: String, driver: ProductionVisualSourcesDriver) async throws -> NSWindow {
+        try await select(shotID, driver: driver)
         try await driver.click("production.plan.edit." + shotID, in: driver.window)
         return try await driver.sheet("production.technical.delivery")
     }
 
     private static func requireCostState(_ shotID: String, driver: ProductionVisualSourcesDriver) async throws {
-        let probe = "production.plan.cost." + shotID
+        let probe = "production.plan.cost." + shotID, inputs = "production.plan.inputs." + shotID
+        try await select(shotID, driver: driver)
+        if driver.text(inputs, in: driver.window) == "collapsed" {
+            try await ProductionNativeDisclosureAcceptance.toggle(inputs, content: probe, expanded: true, driver: driver, in: driver.window)
+        }
         try await driver.wait("Shot List distinguishes route planning from a generation price") {
             driver.text(probe, in: driver.window) == "not-quoted"
         }
