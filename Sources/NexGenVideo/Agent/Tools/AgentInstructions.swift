@@ -251,7 +251,8 @@ enum AgentInstructions {
           Never infer prices or convert currencies. When a price is unknown, say so. Never use \
           an unknown price to warn about budget or propose changing an approved plan.
         - For several independent images or videos, compile every request first and use \
-          prepare_generation_batch with one stable requestID. Include each purpose and the exact \
+          prepare_generation_batch with one stable requestID. Include each purpose, a short title \
+          for a request without sheetSubject, shot or Storyboard moment, and the exact \
           generate_image/generate_video arguments. The native manifest owns one approval; wait for \
           its host result. Describe outputs and purpose briefly in the interface language, without \
           technical IDs. Missing prices are a user choice: the native card offers approval without \
