@@ -3,7 +3,7 @@ import NexGenEngine
 
 /// The readable names Shot references and the Shot List use instead of internal IDs and stored files.
 struct ProductionReferenceNames: Equatable, Sendable {
-    /// Bible ID to name, entity states included.
+    /// Bible ID to name. An entity state is a Bible entity with its own name.
     var subjects: [String: String] = [:]
     /// Sheet path to the view it shows.
     var views: [String: String] = [:]
@@ -42,7 +42,7 @@ struct ProductionReferenceNames: Equatable, Sendable {
         FramingDisplay.value(value.contains(" ") ? value : value.replacingOccurrences(of: "-", with: " "))
     }
 
-    /// The names the Bible gives its entities, their states and their views.
+    /// The names the Bible gives its entities and their views.
     static func bible(dataRoot: URL) throws -> Self {
         var names = Self()
         guard let bible = try loadBible(dataRoot: dataRoot) else { return names }
@@ -50,9 +50,6 @@ struct ProductionReferenceNames: Equatable, Sendable {
         for item in bible.ensembles { names.add(item.id, name: item.name, sheets: item.sheets) }
         for item in bible.props { names.add(item.id, name: item.name, sheets: item.sheets) }
         for item in bible.locations { names.add(item.id, name: item.name, sheets: item.sheets) }
-        for state in try BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot)?.states ?? [] where names.subjects[state.stateID] == nil {
-            names.subjects[state.stateID] = names.subject(state.entityID) + ", " + state.condition
-        }
         return names
     }
 
