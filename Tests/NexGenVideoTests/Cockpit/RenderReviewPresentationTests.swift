@@ -99,7 +99,8 @@ struct RenderReviewPresentationTests {
                 provenance: .init(kindID: "fixture", recordedAt: "fixture"), allowedUseIDs: [])
         }
         let bible = try Bible(project: "p", generated: "t", generator: "g", characters: [
-            .init(id: "one", name: "First subject", visualPrompt: "fixture"), .init(id: "two", name: "Second subject", visualPrompt: "fixture")])
+            .init(id: "one", name: "First subject", visualPrompt: "fixture", sheets: ["front": "approved.png"]),
+            .init(id: "two", name: "Second subject", visualPrompt: "fixture", sheets: ["front": "shared-b.png"])])
         let names = Presentation.names(assets: [
             asset("approved", entity: "one", sha256: "s1"), asset("unknown", entity: "gone", sha256: "s2"),
             asset("style", entity: nil, sha256: "s3"), asset("draft", entity: "one", approval: .pending, sha256: "s4"),
