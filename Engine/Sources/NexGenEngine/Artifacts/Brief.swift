@@ -128,12 +128,6 @@ public enum VideoResolution: String, Codable, Sendable, CaseIterable {
     case res1080p = "1080p"
 }
 
-/// Preview render-pass strategy. Port of `brief/schema.py::PreviewMode`.
-public enum PreviewMode: String, Codable, Sendable, CaseIterable {
-    case skip
-    case smallest
-}
-
 /// The project-wide cut-handles override (#213). Handles are rendered CONTENT — overlap material for a
 /// fade/crossfade — not post-padding. By default a shot carries a handle only where its plan puts a
 /// fade/crossfade (`transition_in`/`transition_out`); `back_to_back` leaves that default in place.
@@ -227,9 +221,6 @@ public struct Brief: Codable, Sendable, Equatable {
     // Question 10 — final resolution
     public var finalResolution: VideoResolution
 
-    // Question 11 — preview pass
-    public var previewMode: PreviewMode
-
     // Question 12 — cut-handles mode
     public var cutHandlesMode: CutHandlesMode
 
@@ -281,7 +272,6 @@ public struct Brief: Codable, Sendable, Equatable {
         case enableChordAnalysis = "enable_chord_analysis"
         case stemsProvider = "stems_provider"
         case finalResolution = "final_resolution"
-        case previewMode = "preview_mode"
         case cutHandlesMode = "cut_handles_mode"
         case directorPattern = "director_pattern"
         case allowGenreCrossPatterns = "allow_genre_cross_patterns"
@@ -326,7 +316,6 @@ public struct Brief: Codable, Sendable, Equatable {
         enableChordAnalysis: Bool = false,
         stemsProvider: StemsProvider = .demucs,
         finalResolution: VideoResolution = .res1080p,
-        previewMode: PreviewMode = .skip,
         cutHandlesMode: CutHandlesMode = .withOverlap,
         directorPattern: String? = nil,
         allowGenreCrossPatterns: Bool = false,
@@ -369,7 +358,6 @@ public struct Brief: Codable, Sendable, Equatable {
         self.enableChordAnalysis = enableChordAnalysis
         self.stemsProvider = stemsProvider
         self.finalResolution = finalResolution
-        self.previewMode = previewMode
         self.cutHandlesMode = cutHandlesMode
         self.directorPattern = directorPattern
         self.allowGenreCrossPatterns = allowGenreCrossPatterns
@@ -426,7 +414,6 @@ public struct Brief: Codable, Sendable, Equatable {
         enableChordAnalysis = try container.decodeIfPresent(Bool.self, forKey: .enableChordAnalysis) ?? false
         stemsProvider = try container.decodeIfPresent(StemsProvider.self, forKey: .stemsProvider) ?? .demucs
         finalResolution = try container.decodeIfPresent(VideoResolution.self, forKey: .finalResolution) ?? .res1080p
-        previewMode = try container.decodeIfPresent(PreviewMode.self, forKey: .previewMode) ?? .skip
         cutHandlesMode = try container.decodeIfPresent(CutHandlesMode.self, forKey: .cutHandlesMode) ?? .withOverlap
         directorPattern = try container.decodeIfPresent(String.self, forKey: .directorPattern)
         allowGenreCrossPatterns =

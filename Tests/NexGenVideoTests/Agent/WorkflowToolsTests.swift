@@ -3913,9 +3913,9 @@ struct WorkflowToolsTests {
                 renderability: .green,
                 acceptance: [.init(id: "composition", requirement: "Preserve the approved composition and reference.", severity: "error")],
                 generationRequirement: .init(modalityID: "video", modeIDs: [route.modeID], visibleEntityCount: 0,
-                    referenceDemandIDs: [demand.id], duration: .init(minimumSeconds: 6, maximumSeconds: 6),
+                    referenceDemandIDs: [demand.id],
                     resolution: route.resolution.rawValue, aspectRatio: "16:9"))
-            return .init(execution: execution, nativeDurationTicks: 6 * board.timing.timebase.ticksPerSecond,
+            return .init(execution: execution, nativeDurationTicks: nil,
                 sourceInTicks: 0, coreInputs: .init(), referenceDemands: [demand],
                 selectedModelID: candidate.modelID, selectedOffering: candidate.candidate.capabilities.offering)
         }

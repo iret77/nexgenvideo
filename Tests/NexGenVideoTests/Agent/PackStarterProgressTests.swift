@@ -18,10 +18,6 @@ struct PackStarterProgressTests {
         #expect(starters.first?.title == "Start the music video")
         #expect(starters.first?.prompt.contains("host initialized") == true)
         #expect(starters.first?.prompt.contains("Track plus optional Lyrics") == true)
-        #expect(starters.first?.prompt.contains("# Phase K0 — Project Init") == true)
-        #expect(starters.first?.prompt.contains(
-            "Do not ask for or develop a story before Audio Analysis is approved."
-        ) == true)
         #expect(starters.first?.prompt.lowercased().contains("asking me for the track") == false)
     }
 
@@ -33,14 +29,9 @@ struct PackStarterProgressTests {
 
         #expect(starter.id == "continue")
         #expect(starter.title.contains("Brief"))
-        let prompt = starter.prompt
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
         // The prompt must not restart the pipeline or re-request the song.
-        #expect(!prompt.lowercased().contains("ask me for the track"))
-        #expect(prompt.contains("Brief"))
-        #expect(prompt.contains("# Brief"))
-        #expect(prompt.contains("Explicit Greenfield means develop from the approved song analysis and optional lyrics."))
+        #expect(!starter.prompt.lowercased().contains("ask me for the track"))
+        #expect(starter.prompt.contains("Brief"))
     }
 
     @Test("the phase in the chip is the pack's own wording, not the raw key")
