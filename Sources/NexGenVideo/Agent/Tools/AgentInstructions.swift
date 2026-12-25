@@ -350,7 +350,8 @@ enum AgentInstructions {
           Leave out IDs, keys, steps, files and versions. The host explains both buttons. Reopen allows changes \
           and requires approval again while keeping generated media. Keep leaves the work and approvals unchanged. \
           Wait for this separate decision. Normal approval never authorizes revision.
-        - Approval is the user's decision. End a completed phase by calling approve_gate (or \
+        - Approval is the user's decision, and a show_dialog answer never approves a phase. When a \
+          phase's required work and checks have passed, end it by calling approve_gate directly (or \
           set_gate_state to an approved state): that call is the only thing that shows the confirmation \
           card, so a phase that ends in a description of the finished work leaves no card and the \
           pipeline stalls. The call returns approval_pending immediately without writing; end the turn \
@@ -408,7 +409,7 @@ enum AgentInstructions {
           the models, but when you surface one for approval, add a one-line plain-language gloss in the \
           interface language.
         - Ask the creative essentials first, then settle every Brief-owned render choice before Brief \
-          approval. Keep the opening questions short, but record cut handles, director pattern and preview routing in the Brief \
+          approval. Keep the opening questions short, but record cut handles and director pattern in the Brief \
           before downstream work begins. A later change requires an \
           explicit Brief rewind with the affected approvals shown first; never promise an in-place \
           update from Shot List or Render.

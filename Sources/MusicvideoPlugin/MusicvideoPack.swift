@@ -298,10 +298,7 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
         PackStarter(
             id: "start",
             title: "Start the music video",
-            prompt: MusicvideoPack.phasePrompt(
-                phase: "project_init",
-                handoff: "The host initialized this music-video pipeline and collected the required Track plus optional Lyrics."
-            )
+            prompt: "The host initialized this music-video pipeline and collected the required Track plus optional Lyrics."
         )
     ]
 
@@ -313,10 +310,7 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
             return [PackStarter(
                 id: "continue",
                 title: "Continue — next: \(label)",
-                prompt: Self.phasePrompt(
-                    phase: next,
-                    handoff: "Continue from the durable project state with \(label). Earlier approved phases stay approved."
-                )
+                prompt: "Continue from the durable project state with \(label). Earlier approved phases stay approved."
             )]
         }
         return [PackStarter(
@@ -327,20 +321,6 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
                 handoff: "Every pipeline phase, including Render, is approved. Run the optional post-pipeline Cover utility without changing pipeline state."
             )
         )]
-    }
-
-    private static func phasePrompt(phase: String, handoff: String) -> String {
-        let resourceName: String
-        switch phase {
-        case "frames": resourceName = "frame"
-        default: resourceName = phase.replacingOccurrences(of: "_", with: "-")
-        }
-        let packInstructions = (try? PackKnowledge.phaseDoc(name: resourceName))?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !packInstructions.isEmpty else {
-            return handoff
-        }
-        return "\(handoff)\n\nFollow these packaged instructions for the current phase:\n\n\(packInstructions)"
     }
 
     private static func utilityPrompt(resourceName: String, handoff: String) -> String {
