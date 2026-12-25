@@ -158,8 +158,9 @@ enum ExportAudioRates {
             if status == .error || conversionError != nil { throw failure(conversionError?.localizedDescription ?? "the rate conversion failed") }
             if block.frameLength == 0 {
                 // The converter has flushed everything; the rounding of its last sample is filled with silence.
-                guard let silence = silent(output, frames: AVAudioFrameCount(min(Int64(blockFrames), expected - written))) else { break }
-                block.frameLength = 0
+                guard let silence = silent(output, frames: AVAudioFrameCount(min(Int64(blockFrames), expected - written))) else {
+                    throw failure("no block could be allocated")
+                }
                 try file.write(from: silence)
                 written += Int64(silence.frameLength)
                 continue
