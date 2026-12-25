@@ -334,7 +334,7 @@ enum PipelineMusicvideoProductionWriter {
         }
         let segmentDraft = segment.draft
         directives.append(
-            "\(audioLabel) is the exact approved original-song segment for this performance; use it only for \(segmentDraft.purpose.rawValue.replacingOccurrences(of: "_", with: " "))."
+            "\(audioLabel) is the exact approved original-song segment and the only song audio of this performance; use it for \(segmentDraft.purpose.rawValue.replacingOccurrences(of: "_", with: " "))."
         )
         if segmentDraft.purpose == .performedSong {
             for ownership in segmentDraft.mouthOwnership {
@@ -346,11 +346,10 @@ enum PipelineMusicvideoProductionWriter {
             let silent = segmentDraft.performerIDs.filter { !owners.contains($0) }
             if !silent.isEmpty {
                 directives.append(
-                    "These visible performers do not sing in this segment: \(silent.joined(separator: ", "))."
+                    "These visible performers keep their mouths closed during this segment: \(silent.joined(separator: ", "))."
                 )
             }
         }
-        directives.append("Do not generate replacement music or an additional song bed.")
         return directives
     }
 
