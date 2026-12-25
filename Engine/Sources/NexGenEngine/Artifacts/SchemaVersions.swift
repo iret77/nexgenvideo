@@ -1,37 +1,25 @@
 import Foundation
 import Yams
 
-/// Central schema-version compatibility matrix. Port of
-/// `core/schema_versions.py`.
-///
-/// Background: the skill is updated via `git pull`, but projects stay in
-/// whatever state they were saved. If a skill encounters a project schema
-/// version it doesn't know, silent data corruption is possible (new
-/// mandatory fields missing, old fields misinterpreted). Three cases:
-/// - project version <= skill version: skill knows the schema, can read.
-/// - project version == skill version: fine.
-/// - project version > skill version: HARD STOP — skill must be updated.
+/// The format each project file is written in, and whether a file on disk is newer than this app.
+/// A newer format stops the open: reading it could drop or misread what the newer app stored.
 public enum SchemaVersions {
     public struct Info: Sendable {
         public let current: String
-        public let supported: [String]
     }
 
-    /// Per schema: `current` is what the skill writes today; `supported` is
-    /// what it can read (tolerant reader). `current` is
-    /// always included in `supported`.
+    /// Per schema the format this app writes and reads.
     public static let matrix: [String: Info] = [
-        "bible": Info(current: "bible/v5", supported: ["bible/v4", "bible/v5"]),
-        "brief": Info(current: "brief/v1", supported: ["brief/v1"]),
-        "ledger": Info(current: "ledger/v1", supported: ["ledger/v1"]),
-        "frame_audit": Info(current: "frame_audit/v1", supported: ["frame_audit/v1"]),
+        "bible": Info(current: "bible/v5"),
+        "brief": Info(current: "brief/v1"),
+        "ledger": Info(current: "ledger/v1"),
+        "frame_audit": Info(current: "frame_audit/v1"),
         // Treatment has no versioned `schema` field (markdown + frontmatter),
         // so it is not in the matrix.
     ]
 
     public enum Status: String, Sendable, Equatable {
         case match
-        case behind
         case ahead
         case unknown
         case missing
@@ -63,19 +51,11 @@ public enum SchemaVersions {
             return (.unknown, "unknown schema key \(schemaKey)")
         }
         let current = info.current
-        let supported = info.supported
         guard let projectVersion else {
             return (.missing, "File fehlt — Skill schreibt '\(current)'.")
         }
         if projectVersion == current {
             return (.match, "OK — beide auf '\(current)'.")
-        }
-        if supported.contains(projectVersion) {
-            return (
-                .behind,
-                "Projekt auf '\(projectVersion)', Engine aktuell '\(current)'. "
-                    + "Die Engine kann diese Version lesen."
-            )
         }
         let p = parseVersion(projectVersion)
         let c = parseVersion(current)
@@ -90,8 +70,7 @@ public enum SchemaVersions {
         }
         return (
             .unknown,
-            "Projekt deklariert '\(projectVersion)', aber das ist weder current "
-                + "('\(current)') noch in supported \(supported). "
+            "Projekt deklariert '\(projectVersion)', aber die Engine liest nur '\(current)'. "
                 + "Manuelle Klärung nötig."
         )
     }

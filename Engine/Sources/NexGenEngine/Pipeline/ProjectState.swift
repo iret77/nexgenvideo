@@ -24,20 +24,9 @@ public enum ProjectStateBuilder {
     }
 
     /// Aggregate ProjectMeta + Gates + render-manifest spend into a snapshot.
-    /// The legacy overload validates historical placements before constructing the order.
     /// Spent is summed across every `renders/manifest-*.json` and
     /// rounded once to 2 dp, matching `costs.already_spent_in_project`.
     /// Port of `state.py::build_snapshot`.
-    public static func buildSnapshot(
-        dataRoot: URL, core: [String] = coreGatePhases, packPlacements: [PhasePlacement] = []
-    ) throws -> ProjectState {
-        let order = try PhaseOrder.validatedMerged(
-            core: core,
-            packPlacements: packPlacements
-        )
-        return try buildSnapshot(dataRoot: dataRoot, order: order)
-    }
-
     public static func buildSnapshot(
         dataRoot: URL,
         order: [String]
@@ -45,10 +34,7 @@ public enum ProjectStateBuilder {
         guard !order.isEmpty else {
             throw GateBlocked("The pipeline phase order is empty.")
         }
-        let order = try PhaseOrder.validatedMerged(
-            core: order,
-            packPlacements: []
-        )
+        try PhaseOrder.validate(order)
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         let meta = try store.load(ProjectMeta.self, at: PipelineLayout.projectFile)
         let gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)

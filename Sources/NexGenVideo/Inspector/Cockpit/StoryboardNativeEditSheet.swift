@@ -44,7 +44,6 @@ struct StoryboardNativeEditSheet: View {
         _additional = State(initialValue: Set(shot.additionalStepIDs))
     }
 
-    /// Sketches follow in Shot List; Music Video 0.6.0 projects still need them before Storyboard approval.
     private var title: String {
         switch request.kind {
         case .timing: "Shot timing"

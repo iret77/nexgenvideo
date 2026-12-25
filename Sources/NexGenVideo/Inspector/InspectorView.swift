@@ -1249,7 +1249,6 @@ struct InspectorView: View {
     }
 
     private var selectedVisualClip: Clip? { selectedVisualClips.first }
-    private var selectedAudioClip: Clip? { selectedAudioClips.first }
 }
 
 func sharedClipValue<T: Equatable>(_ clips: [Clip], _ extract: (Clip) -> T) -> T? {

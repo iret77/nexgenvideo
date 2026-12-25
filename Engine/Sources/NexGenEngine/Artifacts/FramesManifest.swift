@@ -104,7 +104,7 @@ public struct FrameEntry: Codable, Sendable, Equatable {
     public var runwayModel: String
     public var approved: Bool
     /// The exact instruction sent to the image provider.
-    /// Empty only for legacy or bypassed frames; `ProductionPlanFramesV1` refuses them.
+    /// Empty only for bypassed frames; `ProductionPlanFramesV1` refuses them.
     public var providerPrompt: String
     public var multiRefHints: [String]
 

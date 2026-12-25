@@ -4730,12 +4730,6 @@ final class AgentService {
         messages.firstIndex { $0.id == id && $0.role == .assistant }
     }
 
-    private func dropEmptyAssistantTurn(id: UUID) {
-        guard let index = assistantMessageIndex(id: id),
-              messages[index].blocks.isEmpty else { return }
-        messages.remove(at: index)
-    }
-
     private func appendTextDelta(_ chunk: String, toAssistant id: UUID) {
         guard let index = assistantMessageIndex(id: id) else { return }
         if case .text(let existing)? = messages[index].blocks.last {

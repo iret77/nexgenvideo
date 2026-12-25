@@ -1,6 +1,6 @@
 # Shot List
 
-Use write_shotlist to promote the exact approved timing, technical draft and Bible to the normalized production plan in one transaction. Preserve stable UUIDs and source choices; resolve every required obligation. Never construct a legacy sNNN Shot List for this contract.
+Use write_shotlist to promote the exact approved timing, technical draft and Bible to the normalized production plan in one transaction. Preserve stable UUIDs and source choices; resolve every required obligation.
 
 After write_bible, call prepare_production_assets for actual project-local Bible/Design images, source media or verified scene geometry. It validates decoded files and returns real content IDs plus expectedDraftFingerprint and expectedAssetGraphFingerprint. Native obligation assignment is an explicit user action: wait for every required obligation to have its real selected asset and receipt, or its explicitly permitted skip. Do not invent confirmations or substitute a free-text subject for an asset.
 

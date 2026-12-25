@@ -4,10 +4,8 @@ How a format pack plugs into NexGenVideo. Companion to [CONCEPT.md](CONCEPT.md) 
 
 Status: **loadable `.ngvpack` bundles**. A pack is a signed macOS bundle carrying a
 compiled Swift dynamic library plus its resources, shipped OUTSIDE the app and
-fetched on demand. It is no longer compiled into the app binary (the earlier
-compiled-in `PackCatalog.all` list is now empty — every pack comes from the
-plugin library). The still-earlier Python plugin contract (`ngv-plugin.json` +
-`pyproject.toml` + `--plugin-dir`) was removed in M9.
+fetched on demand. No pack is compiled into the app binary; every pack comes from
+the plugin library.
 
 ## Layering
 
@@ -78,10 +76,8 @@ refused. Appending a stored property to a public value type that crosses this bo
 is ABI-incompatible without library evolution and raises the floor. Only verified
 additive changes may retain the previous floor.
 
-Contract 12 adds the production-planning engine symbols used by Musicvideo 0.6.0. Contract 13 separates
-Musicvideo 0.7.0, whose sketches require the approved Bible, from hosts without that gate. Every catalog
-entry carries `engineContract`, so an older host with the same `minAppVersion` skips the newer pack.
-The compatibility floor remains 2; existing exact pinned packs remain supported.
+Current contract and floor are both 14: packs built for an older engine cannot load. Every catalog entry
+carries `engineContract`, so an older host with the same `minAppVersion` skips a newer pack.
 
 The bundle is assembled and signed by `scripts/assemble_ngvpack.sh` from
 `plugins/<id>.json` (the pack's shipping metadata) and the SwiftPM build products
@@ -200,8 +196,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   runtime load is excluded until a verified reinstall replaces it, so a usable older
   version remains available instead of entering a restart loop. Loading a different
   version after one is resident is refused and requires a restart.
-- **Activation** — exactly one active pack per project (or none = the generic
-  workflow), persisted in `<project>/ngv.json` as `activePlugin`,
+- **Activation** — at most one active pack per project, persisted in `<project>/ngv.json` as `activePlugin`,
   `activePluginVersion`, and `activePluginProjectSchema`. The active pack's
   `name` threads into the engine paths that consume it: `get_ui_contract` overlays its
   entries, project setup creates its extra dirs, and the agent context line names it.
@@ -215,9 +210,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   remains an explicit alternative and relaunches into that exact version. The dialog names
   the project, pack display name, pinned version, and active version. A relaunch resumes the
   original open/create action automatically. There is no silent latest-wins behavior.
-  Declining leaves the project closed. Opening it degraded would come up on the generic
-  phase set with the pack's analysis and gates off — and a save would normalize the project
-  to that shape.
+  Declining leaves the project closed; it never opens without its pack's analysis and gates.
   A project arriving from another machine, or a fresh install, is the normal case here.
   A project that names a pack without its version and schema does not open.
 - **New-project freshness is a hard gate.** Catalog checking and update staging finish
@@ -239,7 +232,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
 
 ## The `Pack` protocol
 
-A pack is a Swift value conforming to `Pack` (`Sources/NexGenEngine/Packs/EngineRegistry.swift`):
+A pack is a Swift value conforming to `Pack` (`Engine/Sources/NexGenEngine/Packs/EngineRegistry.swift`):
 
 ```swift
 public protocol Pack: Sendable {
@@ -258,7 +251,9 @@ public protocol Pack: Sendable {
   generic metadata condition; packs must not copy the profile into their own phase prose.
 - `registerProjectDirs(_:)` — extra project-layout subdirs (music: `audio`, `lyrics`, `analysis`).
 - `registerUIContract(phase:surface:taskClass:)` — override a phase's default interaction surface / router task class.
-- `registerPhase(_ name:runner:)` — workflow phase runners the pack contributes.
+- `registerPhase(_ name:after:runner:)` / `registerPhasePlacement(_ name:after:)` — a phase the pack adds,
+  with or without a code runner, and the phase it follows. The order itself comes from the pack's
+  `pipeline-contract.json`; a placement that disagrees with it is refused.
 - `registerProjectSchemaMigration(from:to:migrate:)` — exact, pack-owned project
   migration executed only through the host's transactional upgrade coordinator.
 

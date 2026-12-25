@@ -4,10 +4,9 @@ import Testing
 
 @Suite("SchemaVersions")
 struct SchemaVersionsTests {
-    @Test("matrix carries the current + supported versions per family")
+    @Test("matrix carries the current version per family")
     func matrixContents() {
         #expect(SchemaVersions.matrix["bible"]?.current == "bible/v5")
-        #expect(SchemaVersions.matrix["bible"]?.supported == ["bible/v4", "bible/v5"])
         #expect(SchemaVersions.matrix["brief"]?.current == "brief/v1")
         #expect(SchemaVersions.matrix["ledger"]?.current == "ledger/v1")
         #expect(SchemaVersions.matrix["frame_audit"]?.current == "frame_audit/v1")
@@ -29,22 +28,17 @@ struct SchemaVersionsTests {
         #expect(status == .match)
     }
 
-    @Test("classify: behind but supported (migration possible)")
-    func classifyBehind() {
-        let (status, _) = SchemaVersions.classify(projectVersion: "bible/v4", schemaKey: "bible")
-        #expect(status == .behind)
-    }
-
     @Test("classify: ahead — project version newer than the skill knows (hard stop)")
     func classifyAhead() {
         let (status, _) = SchemaVersions.classify(projectVersion: "bible/v6", schemaKey: "bible")
         #expect(status == .ahead)
     }
 
-    @Test("classify: unknown — declared version neither current nor supported, and not numerically ahead")
+    @Test("classify: unknown — declared version neither current nor numerically ahead")
     func classifyUnknown() {
-        let (status, _) = SchemaVersions.classify(projectVersion: "bible/vX", schemaKey: "bible")
-        #expect(status == .unknown)
+        for version in ["bible/v4", "bible/vX"] {
+            #expect(SchemaVersions.classify(projectVersion: version, schemaKey: "bible").0 == .unknown)
+        }
     }
 
     @Test("classify: missing — no project version at all")
@@ -57,7 +51,7 @@ struct SchemaVersionsTests {
     func anyAheadDetection() {
         let findings: [SchemaVersions.Finding] = [
             .init(artifact: "a", schemaField: "bible", projectVersion: "bible/v5", skillCurrent: "bible/v5", status: .match, message: ""),
-            .init(artifact: "b", schemaField: "bible", projectVersion: "bible/v4", skillCurrent: "bible/v5", status: .behind, message: ""),
+            .init(artifact: "b", schemaField: "bible", projectVersion: "bible/vX", skillCurrent: "bible/v5", status: .unknown, message: ""),
         ]
         #expect(SchemaVersions.anyAhead(findings) == false)
         let withAhead = findings + [
