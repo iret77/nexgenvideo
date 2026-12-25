@@ -312,6 +312,8 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
     let modelRequirement: SpendModelRequirement?
     /// The use case whose project preferred model the user may set while approving.
     let modelTask: GenerationTask?
+    /// What the image must show, in the agent's one sentence.
+    let expected: String?
 
     init(
         id: String,
@@ -323,7 +325,8 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
         requiresGenerationPackage: Bool = false,
         preparationRevision: String? = nil,
         modelRequirement: SpendModelRequirement? = nil,
-        modelTask: GenerationTask? = nil
+        modelTask: GenerationTask? = nil,
+        expected: String? = nil
     ) {
         self.id = id
         self.recommendedOptionId = recommendedOptionId
@@ -334,6 +337,7 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
         self.preparationRevision = preparationRevision ?? (requiresGenerationPackage ? UUID().uuidString : nil)
         self.modelRequirement = modelRequirement
         self.modelTask = modelTask
+        self.expected = expected
         var seen = Set<GenerationProvider>()
         self.providerScope = (providerScope ?? options.map(\.target.provider)).filter {
             seen.insert($0).inserted
@@ -344,7 +348,7 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
         Self(id: id, recommendedOptionId: recommendedOptionId, options: options, actionLabel: actionLabel,
             providerScope: providerScope, selectionScope: selectionScope,
             requiresGenerationPackage: requiresGenerationPackage == true, preparationRevision: preparationRevision,
-            modelRequirement: modelRequirement, modelTask: modelTask)
+            modelRequirement: modelRequirement, modelTask: modelTask, expected: expected)
     }
 
     func preferring(_ preferred: SpendOption) -> Self {
@@ -352,6 +356,6 @@ struct SpendApproval: Identifiable, Equatable, Sendable, Codable {
             options: [preferred] + options.filter { $0.id != preferred.id }, actionLabel: actionLabel,
             providerScope: providerScope, selectionScope: selectionScope,
             requiresGenerationPackage: requiresGenerationPackage == true, preparationRevision: preparationRevision,
-            modelRequirement: modelRequirement, modelTask: modelTask)
+            modelRequirement: modelRequirement, modelTask: modelTask, expected: expected)
     }
 }
