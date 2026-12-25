@@ -54,8 +54,10 @@ enum StoryNameMatcher {
 
     /// What tells one picture from another: its content words and, under one word each, the directions it names.
     static func pictureWords(_ text: String) -> [String] {
-        rawWords(text).map(\.folded).flatMap { word in directions[word].map { [$0] } ?? contentWords(word).map(normalized) }
-            .filter { !$0.isEmpty }
+        rawWords(text).map(\.folded).flatMap { word -> [String] in
+            if let direction = directions[word] { return [direction] }
+            return contentWords(word).map(normalized).filter { !$0.isEmpty }
+        }
     }
 
     /// "Back" or "above", as `pictureWords` writes it.
