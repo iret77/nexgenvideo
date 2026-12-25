@@ -117,7 +117,16 @@ enum ProductionPlanningToolContract {
             "chainKind": enumeration(["none", "frameContinuation", "nativeExtension"]), "predecessorShotID": text,
         ], required: ["shotID", "sourceMode", "camera", "obligations", "chainKind"]), minimum: 1),
         "continuity": continuity(target: "planned shot", shot: true),
-    ], required: ["origin", "shots"]) }
+        "storyEvidence": storyEvidence,
+    ], required: ["origin"]) }
+
+    static var storyEvidence: [String: Any] {
+        var rows = array(object(["shotID": text, "obligationID": text, "quote": text], required: ["shotID", "obligationID"]))
+        rows["description"] = "One entry per planned subject the host reports as not named in the story. quote is the exact passage you mean, copied word for "
+            + "word from the Script, the Storyboard or a message of the user, for example when it uses another word or language. Omit quote when there is "
+            + "none; never invent one. The host then asks the user once."
+        return rows
+    }
 
     private static func enumeration(_ values: [String]) -> [String: Any] { ["type": "string", "enum": values] }
     private static func array(_ items: [String: Any], minimum: Int = 0) -> [String: Any] {
