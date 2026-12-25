@@ -91,11 +91,17 @@ extension ToolExecutor {
             throw ToolError("Finish the current native decision or generation before preparing a batch.")
         }
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
-        try Self.requireIndependentSketches(entries.compactMap { entry -> PipelineStoryboardSketchGeneration.CompileSelection? in
+        let sketchRequests = entries.compactMap { entry -> [String: Any]? in
             guard entry["tool"] as? String == ToolName.generateImage.rawValue,
                   let request = entry["request"] as? [String: Any], request.string("storyboardCompileReceipt") != nil else { return nil }
-            return try storyboardSketchRequest(request, editor: editor)?.selection
-        })
+            return request
+        }
+        if !sketchRequests.isEmpty {
+            let sketchPhase = try imageRequestPhase(editor: editor)
+            try Self.requireIndependentSketches(sketchRequests.compactMap {
+                try storyboardSketchRequest($0, phase: sketchPhase, editor: editor)?.selection
+            })
+        }
         try await awaitOfferedModels(entries.compactMap { entry -> (ToolName, String?)? in
             guard let tool = (entry["tool"] as? String).flatMap({ ToolName(rawValue: $0) }) else { return nil }
             return (tool, (entry["request"] as? [String: Any])?.string("model"))

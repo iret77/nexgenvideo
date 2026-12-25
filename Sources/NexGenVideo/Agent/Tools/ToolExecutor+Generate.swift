@@ -739,6 +739,21 @@ extension ToolExecutor {
                     startFrame: $0.range?.lowerBound, endFrame: $0.range?.upperBound)
             }
         }.value
+        if args.string("shotId") == "none", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+           let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 {
+            var images: [GeneratedImageGate.OrderReference] = []
+            for (file, reference) in zip(files, references) where GeneratedImageGate.orderRoles.contains(file.role) {
+                images.append(.init(name: file.id, url: file.url, sha256: reference.sha256))
+            }
+            for entry in staged?.entries ?? [] {
+                images.append(.init(name: entry.path, url: root.appendingPathComponent(entry.path), sha256: entry.sha256))
+            }
+            let sent = images
+            // Refused before the prompt is compiled or priced; the same check runs again right before the request is sent.
+            try await Task.detached(priority: .userInitiated) {
+                try GeneratedImageGate.requireOrder(sent, workflow: workflow, dataRoot: root)
+            }.value
+        }
         if let staged, args.string("shotId") == "none" {
             references = staged.entries.map { Reference(role: "image_reference", id: "pipeline-reference:\($0.path)", sha256: $0.sha256) }
                 + references
@@ -2359,9 +2374,20 @@ extension ToolExecutor {
     func storyboardSketchRequest(
         _ args: [String: Any], editor: EditorViewModel
     ) throws -> (path: String, selection: PipelineStoryboardSketchGeneration.CompileSelection)? {
+        try storyboardSketchRequest(args, phase: imageRequestPhase(editor: editor), editor: editor)
+    }
+
+    /// The checked phase of an image request in a production; several requests of one call share it.
+    func imageRequestPhase(editor: EditorViewModel) throws -> String? {
         guard try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true,
-              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root) == "shotlist" else { return nil }
+              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        return try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root)
+    }
+
+    func storyboardSketchRequest(
+        _ args: [String: Any], phase: String?, editor: EditorViewModel
+    ) throws -> (path: String, selection: PipelineStoryboardSketchGeneration.CompileSelection)? {
+        guard phase == "shotlist" else { return nil }
         guard let path = args.string("storyboardCompileReceipt") else {
             throw ToolError("Shot List generates Storyboard sketches only. Compile the current moment with compile_storyboard_sketch, then generate its one exact image request.")
         }

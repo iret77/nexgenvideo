@@ -275,12 +275,14 @@ struct StoryImageRequestCheck: Sendable {
 
     // MARK: - Before submission
 
-    /// Repeats the check right before an image is sent, for a single request, a batch item and a restored batch alike.
+    /// Repeats the check of an image, and of the references of an image or video, right before it is sent, for a single request, a batch item and a restored batch alike.
     @MainActor
     static func requireCurrent(_ generation: GenerationController.PreparedGeneration, editor: EditorViewModel) async throws {
-        guard let package = generation.reviewedPackage, package.payload.modality == "image", let home = generation.home,
+        guard let package = generation.reviewedPackage, ["image", "video"].contains(package.payload.modality), let home = generation.home,
               let root = DataRootResolver.dataRoot(of: home),
               let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else { return }
+        try await GeneratedImageGate.requireOrder(generation, package: package, workflow: workflow, dataRoot: root)
+        guard package.payload.modality == "image" else { return }
         let single = generation.storyRequest, item = generation.batchItem
         try await Task.detached(priority: .userInitiated) {
             if let item {

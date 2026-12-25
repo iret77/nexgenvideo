@@ -107,6 +107,50 @@ struct ImageVerdictGateTests {
         }
     }
 
+    private func openPhase(_ phase: String, _ root: URL) throws {
+        let order = try PhaseContractRuntime.order(workflow: .core(.current)), current = try #require(order.firstIndex(of: phase))
+        let gates = order.enumerated().map { ($0.element, Gate(approved: $0.offset < current, state: $0.offset < current ? .approved : .pending)) }
+        try YAMLArtifactStore(dataRoot: root).save(Gates(project: "fixture", gates: Dictionary(uniqueKeysWithValues: gates)),
+            to: PipelineLayout.gatesFile)
+    }
+
+    /// Why an order that sends these images as references is refused.
+    private func orderRefusal(_ paths: [String], _ root: URL) throws -> String? {
+        let references = try paths.map { path in
+            let url = try ProjectLocalFile.resolve(path, dataRoot: root)
+            return GeneratedImageGate.OrderReference(name: path, url: url, sha256: try FileDigest.sha256(of: url))
+        }
+        do { try GeneratedImageGate.requireOrder(references, workflow: .core(.current), dataRoot: root); return nil }
+        catch { return error.localizedDescription }
+    }
+
+    @Test func anOrderSendsAGeneratedReferenceOnlyWithAMatch() async throws {
+        try await project { root in
+            let generated = try await media("generated", generated: true, root), own = try await media("own", generated: false, root)
+            let digest = try FileDigest.sha256(of: ProjectLocalFile.resolve(generated, dataRoot: root))
+            try openPhase("bible", root)
+            #expect(try orderRefusal([own], root) == nil)
+            let unseen = try #require(try orderRefusal([generated, own], root))
+            #expect(unseen.contains(generated + " (media generated) has no recorded visual check") && !unseen.contains(own))
+            // Frames records no looks at free images, so only a recorded mismatch is refused there.
+            try openPhase("frames", root)
+            #expect(try orderRefusal([generated], root) == nil)
+            try record(ImageVerdictFixture.verdict(sha256: digest, subject: front, mismatch: "The scar is on the right cheek."), root)
+            for phase in ["bible", "frames"] {
+                try openPhase(phase, root)
+                #expect(try orderRefusal([generated], root)?.contains("does not match: The scar is on the right cheek.") == true, "\(phase)")
+            }
+            let supplied = root.appendingPathComponent("import/own.png")
+            try FileManager.default.createDirectory(at: supplied.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: ProjectLocalFile.resolve(generated, dataRoot: root), to: supplied)
+            #expect(try orderRefusal([generated], root) == nil)
+            try FileManager.default.removeItem(at: supplied)
+            let other = ImageVerdictV1.Subject(kind: .character, entityID: "berta", name: "Berta", view: "front")
+            try record(ImageVerdictFixture.verdict(sha256: digest, subject: other), root)
+            #expect(try orderRefusal([generated], root) == nil)
+        }
+    }
+
     @Test func everyImageALocationAndTheLookBindIsAsked() async throws {
         try await project { root in
             let zone = try await media("zone", generated: true, root), anchor = try await media("anchor", generated: true, root)
