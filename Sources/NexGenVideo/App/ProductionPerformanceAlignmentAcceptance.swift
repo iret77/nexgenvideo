@@ -85,7 +85,7 @@ enum ProductionPerformanceAlignmentAcceptance {
         }.value
         guard let expected else { throw failed("The actual shot has no performance phrase binding.") }
         let initialPointer = try await pointer(shotID: shotID, root: root)
-        try await driver.click("performance.alignment.open." + shotID, in: window)
+        try await press("performance.alignment.open." + shotID, in: window, driver: driver)
         var sheet = try await driver.sheet("performance.alignment.sheet")
         try await driver.wait("actual phrase preview prepared", seconds: 60) { driver.state("performance.alignment.play", in: sheet) == true }
         guard driver.state("performance.alignment.confirm", in: sheet) == false else { throw failed("An unreviewed phrase can be confirmed.") }
@@ -93,7 +93,7 @@ enum ProductionPerformanceAlignmentAcceptance {
         try await driver.wait("prepared phrase preview cancelled") { window.attachedSheet == nil && window.isKeyWindow }
         let preparedCancelPreservedReceipt = try await pointer(shotID: shotID, root: root) == initialPointer
         guard preparedCancelPreservedReceipt else { throw failed("Closing a preview recorded alignment without confirmation.") }
-        try await driver.click("performance.alignment.open." + shotID, in: window)
+        try await press("performance.alignment.open." + shotID, in: window, driver: driver)
         sheet = try await driver.sheet("performance.alignment.sheet")
         try await driver.wait("actual simultaneous phrase player ready", seconds: 60) {
             ProductionNativePlaybackAcceptance.player("performance.alignment.player", in: sheet)?.currentItem?.status == .readyToPlay
@@ -125,7 +125,7 @@ enum ProductionPerformanceAlignmentAcceptance {
         guard driver.state("performance.alignment.confirm", in: sheet) == false else { throw failed("An alignment with no actual observation is confirmable.") }
         let note = "Played the complete image range with the original song from \(expected.songStart.value)/\(expected.songStart.timescale) for \(expected.duration.value)/\(expected.duration.timescale); the moving test shape preserves this timing."
         try await driver.fill("performance.alignment.observation", value: note, in: sheet)
-        try await driver.click("performance.alignment.confirm", in: sheet)
+        try await press("performance.alignment.confirm", in: sheet, driver: driver)
         try await driver.wait("native exact alignment receipt recorded", seconds: 60) { driver.text("performance.alignment.recorded", in: sheet)?.count == 64 }
         let written = try await Task.detached {
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
@@ -159,6 +159,18 @@ enum ProductionPerformanceAlignmentAcceptance {
             "preparedCancelPreservedReceipt": preparedCancelPreservedReceipt]
         try driver.record("native exact performance alignment", fields: result)
         return result
+    }
+
+    /// The shots check their alignment again after every sheet and selection, and their buttons are locked meanwhile. A person
+    /// waits until the button is usable; a click refused as disabled sent no input, so it is tried again until the limit.
+    private static func press(_ id: String, in target: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + 30
+        while true {
+            try await driver.wait("unlocked " + id, seconds: 30) { driver.state(id, in: target) == true }
+            do { return try await driver.click(id, in: target) }
+            catch let error as GateBlocked where error == GateBlocked("Control is disabled: " + id)
+                && ProcessInfo.processInfo.systemUptime < deadline { continue }
+        }
     }
 
     private static func pointer(shotID: String, root: URL) async throws -> Data? {
@@ -197,7 +209,7 @@ enum ProductionPerformanceAlignmentAcceptance {
         if whole { try await driver.click("take.use", in: sheet) }
         else {
             try await ProductionNativeDisclosureAcceptance.toggle("take.range.open", content: "take.range.start", expanded: true, driver: driver, in: sheet)
-            try await driver.click("take.range.use." + rangeID, in: sheet)
+            try await press("take.range.use." + rangeID, in: sheet, driver: driver)
         }
         try await driver.wait("explicit native performance selection changed", seconds: 30) {
             guard let selected = try? PipelineProductionRenderWriter.requireSelected(shotID: shotID, dataRoot: root) else { return false }
