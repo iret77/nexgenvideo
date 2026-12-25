@@ -134,6 +134,14 @@ public enum ProductionPromptPolicy {
         expectedMovementDetail: String?
     ) -> [String] {
         guard let expectedMovement else { return [] }
+        let second = secondMovements(in: expectedMovementDetail ?? "", beside: expectedMovement)
+        guard second.isEmpty else {
+            return [
+                "the planned camera detail names a second camera movement beside \(expectedMovement.rawValue): "
+                    + second.joined(separator: ", ")
+                    + ". A shot has one camera movement; change it in the Shot Planning",
+            ]
+        }
         let approvedDirective = expectedMovement.promptProse(detail: expectedMovementDetail)
         let approvedExpression = Rx.compile(
             Rx.escape(approvedDirective),
@@ -159,6 +167,25 @@ public enum ProductionPromptPolicy {
             ]
         }
         return []
+    }
+
+    private static func secondMovements(in detail: String, beside movement: CameraMovement) -> [String] {
+        let named = detectedMovementOccurrences(in: detail).map(\.category)
+        let own: Set<String>
+        switch movement {
+        case .static: return named
+        case .other: return named.count > 1 ? named : []
+        case .pan: own = ["pan"]
+        case .tilt: own = ["tilt"]
+        case .dollyIn: own = ["dolly_in"]
+        case .dollyOut: own = ["dolly_out"]
+        case .tracking: own = ["tracking"]
+        case .handheld: own = ["handheld"]
+        case .crane: own = ["crane", "pedestal"]
+        case .orbit: own = ["orbit"]
+        case .zoom: own = ["zoom"]
+        }
+        return named.filter { $0 != "generic" && !own.contains($0) }
     }
 
     private static func detectedMovementOccurrences(

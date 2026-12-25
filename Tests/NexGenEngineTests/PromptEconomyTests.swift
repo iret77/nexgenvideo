@@ -76,4 +76,19 @@ struct PromptEconomyTests {
         #expect(violations(unsteered, nil).isEmpty)
         #expect(!violations("ACTION: Ari turns toward Bea. Single controlled tilt.", nil).isEmpty)
     }
+
+    @Test("a steered camera states one movement: a planned detail that names a second one is refused", arguments: [
+        (.pan, "slow, toward the pier", true),
+        (.pan, "slow, then the camera tilts up", false),
+        (.crane, "the camera rises vertically over the roofs", true),
+        (.static, "then the camera drifts", false),
+        (.other, "single pedestal rise", true),
+        (.other, "single pedestal rise, then zoom in", false),
+    ] as [(CameraMovement, String, Bool)])
+    func plannedDetailNamesOneMovement(movement: CameraMovement, detail: String, accepted: Bool) {
+        let violations = ProductionPromptPolicy.videoPromptViolations(
+            "ACTION: Ari waits. \(movement.promptProse(detail: detail)).",
+            expectedMovement: movement, expectedMovementDetail: detail, projectsCamera: true)
+        #expect(violations.isEmpty == accepted)
+    }
 }
