@@ -86,6 +86,17 @@ struct AgentTaskSelectionContextTests {
         #expect(value.target == "production shot ID " + shot.id)
         #expect(value.timelineRange == nil)
         #expect(value.label == "Shot 1")
+
+        let asset = MediaAsset(id: "selected-media", url: URL(fileURLWithPath: "/fixture/Lantern.png"), type: .image, name: "Lantern")
+        editor.mediaAssets.append(asset)
+        editor.inspectedObject = .mediaAsset(asset.id)
+        let selection = editor.productionPlanSelection
+        editor.productionPlanSelection = nil
+        editor.productionPlanSelection = selection
+        #expect(AgentTaskSelectionContext.capture(editor: editor).target?.contains(asset.id) == true, "a plan reload keeps the media item")
+        editor.inspectProductionShot()
+        #expect(AgentTaskSelectionContext.capture(editor: editor).target == "production shot ID " + shot.id)
+
         editor.productionPlanSelection = nil
         editor.inspectedObject = .clip("hidden-old-clip")
         #expect(AgentTaskSelectionContext.capture(editor: editor).target == nil)

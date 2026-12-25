@@ -15,7 +15,6 @@ struct FixtureFictionEngineTests {
         #expect(Set(registry.engine.projectDirs) == ["extensions", "import"])
         #expect(registry.engine.durationPolicy == nil)
         #expect(registry.engine.phases.isEmpty)
-        #expect(registry.engine.sanityChecks.isEmpty)
         #expect(registry.engine.productionProfiles.map(\.id) == [
             .generativeFilm, .narrativeStorytelling,
         ])

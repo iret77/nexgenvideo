@@ -23,6 +23,13 @@ struct GenerationPackageReviewView: View {
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let retake = package.payload.generationInput.retake {
+                Text(retake.approvalLine)
+                    .interfaceFont(size: AppTheme.FontSize.xxs)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe(probeID("retake"), text: retake.approvalLine)
+            }
             Text(Self.routeLabel(package))
                 .interfaceFont(size: AppTheme.FontSize.xs, weight: AppTheme.FontWeight.semibold)
                 .foregroundStyle(AppTheme.Text.primaryColor)

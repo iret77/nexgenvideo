@@ -129,6 +129,7 @@ extension ToolExecutor {
                         if !items.isEmpty, actualPhase != phase { throw ToolError("One generation batch cannot cross pipeline phases.") }
                         phase = actualPhase
                     }
+                    collector.story = story
                     let request = try expandingIdPrefixes(in: rawRequest, editor: editor)
                     let count = collector.entries.count
                     let itemID = UUID().uuidString

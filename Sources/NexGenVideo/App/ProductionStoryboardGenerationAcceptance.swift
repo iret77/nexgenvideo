@@ -88,6 +88,15 @@ enum ProductionStoryboardGenerationAcceptance {
             guard rejected.isError, !staleError.isEmpty, unchanged == before else {
                 throw failed("A stale generated-sketch assignment changed the canonical Storyboard.")
             }
+            let unchecked = await context.executor.execute(name: "assign_storyboard_sketch", args: ["media_ref": assetID,
+                "compilation_receipt": compilation, "expected_fingerprint": before.fingerprint],
+                origin: .inAppChat(sessionID: session), toolUseID: "unchecked-sketch-" + UUID().uuidString)
+            let uncheckedError = unchecked.content.compactMap { if case .text(let text) = $0 { return text }; return nil }.joined(separator: "\n")
+            guard unchecked.isError, uncheckedError.contains("has no recorded visual check"),
+                  try await Task.detached(operation: { try PlanningWriterIO.sketchedStoryboard(dataRoot: root) }).value == before else {
+                throw failed("A generated sketch without a recorded look was assigned: " + uncheckedError)
+            }
+            try await ImageVerdictFixture.recordMatches([(assetID, .init(kind: .sketch, entityID: moment.id, name: moment.id))], in: context)
             _ = try await result("assign_storyboard_sketch", args: ["media_ref": assetID,
                 "compilation_receipt": compilation, "expected_fingerprint": before.fingerprint], context: context, session: session)
             let after = try await Task.detached { try PlanningWriterIO.sketchedStoryboard(dataRoot: root) }.value

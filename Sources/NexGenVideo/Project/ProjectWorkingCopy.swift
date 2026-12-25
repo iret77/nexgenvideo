@@ -71,7 +71,22 @@ enum ProjectWorkingCopy {
         return existing
     }
 
+    /// Reads only. A project saved by a newer app is refused before anything in it is decoded or written.
+    static func requireSupportedVersion(_ project: URL) throws {
+        if case .bound(let binding) = ProjectPluginSettings.productionContractResolution(projectURL: project),
+           binding.id == HostProductionContractBinding.current.id,
+           let saved = SemanticVersion(binding.version),
+           let supported = SemanticVersion(HostProductionContractBinding.current.version), saved > supported {
+            throw PersistError.newerProject
+        }
+        guard let dataRoot = DataRootResolver.dataRoot(of: project) else { return }
+        if SchemaVersions.anyAhead(SchemaVersions.checkProjectVersions(dataRoot: dataRoot)) || SchemaVersions.planIsAhead(dataRoot: dataRoot) {
+            throw PersistError.newerProject
+        }
+    }
+
     private static func requireCompatibleRecovery(_ existing: URL, packageURL: URL, key: String) throws {
+        try requireSupportedVersion(existing)
         try ProjectPluginSettings.validateProductionContractForOpen(projectURL: packageURL)
         try ProjectPluginSettings.validateProductionContractForOpen(projectURL: existing)
         let matchingPack = ProjectPluginSettings.bindingResolution(projectURL: packageURL)
@@ -652,6 +667,7 @@ enum ProjectWorkingCopy {
         case recoveredFormatMismatch
         case readViewCloneUnavailable(package: String, detail: String)
         case symbolicLink(path: String)
+        case newerProject
 
         var errorDescription: String? {
             switch self {
@@ -677,7 +693,14 @@ enum ProjectWorkingCopy {
             case .symbolicLink(let path):
                 return "The project contains a symbolic link at \(path). "
                     + "NexGenVideo projects must be self-contained."
+            case .newerProject:
+                return "This project can't be opened in this version of NexGenVideo."
             }
+        }
+
+        var recoverySuggestion: String? {
+            guard case .newerProject = self else { return nil }
+            return "It was saved by a newer version. Update NexGenVideo, then open the project again."
         }
     }
 
