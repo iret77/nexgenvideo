@@ -114,7 +114,6 @@ struct PromptEconomyTests {
         )
         let core = ["Single approved subject action: The subject crosses the doorway."]
         #expect(shot.videoProductionPromptRequirements(projection: .unsteered(.v3_6_0)) == core)
-        #expect(shot.requiredVideoPromptDirectives(revision: .v3_6_0) == core)
 
         let camera = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [
             PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "Locked-off frames carry the look."),

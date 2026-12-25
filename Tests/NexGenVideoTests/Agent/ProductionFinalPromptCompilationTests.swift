@@ -120,7 +120,9 @@ struct ProductionFinalPromptCompilationTests {
                 #expect(PromptCompiler.validate(token: token, text: text, modelId: modelID, binding: approved.binding))
                 let actual = try await PromptCompiler.currentBinding(editor: editor, shotId: first.execution.id,
                     modality: .video, modelId: modelID, modelCatalog: catalog)
-                #expect(actual.withPromptIRSHA256(FileDigest.sha256(of: approved.sourceIR)) == approved.binding)
+                #expect(actual.matchesCurrentState(of: approved.binding))
+                #expect(approved.binding.promptIRSHA256 == FileDigest.sha256(of: approved.sourceIR))
+                #expect(approved.binding.projectionSHA256 != nil)
                 #expect(try Data(contentsOf: root.appendingPathComponent(reference.path)) == promptBytes)
                 #expect(try Data(contentsOf: root.appendingPathComponent(RenderReviewV1.currentPath)) == reviewBytes)
                 #expect(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil)

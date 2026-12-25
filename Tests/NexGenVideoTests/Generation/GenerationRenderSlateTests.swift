@@ -190,6 +190,25 @@ struct GenerationRenderSlateTests {
             "negations 1/1 (music-bleed escalation: the music exclusion stated 2×, counted once)") == true)
     }
 
+    @Test func aProjectWithoutItsKnowledgePinGetsNoPackage() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("pin-package-\(UUID().uuidString).ngv")
+        defer {
+            if let key = ProjectIdentity.existingKey(for: home) { ProjectWorkingCopy.discard(key: key) }
+            try? FileManager.default.removeItem(at: home)
+        }
+        try Fixtures.prepareProjectPackage(at: home)
+        _ = try ProjectScaffold.initProject(home: home, name: "pin-package")
+        let editor = EditorViewModel()
+        editor.projectURL = home
+        let (generation, _) = try await GenerationPackageFixture.prepare(editor: editor)
+        let root = try #require(DataRootResolver.dataRoot(of: try #require(editor.workingRoot)))
+        try FileManager.default.removeItem(at: root.appendingPathComponent(ProductionKnowledgePinV1.filename))
+        await #expect(throws: ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)) {
+            _ = try await GenerationController.prepareReviewPackage(generation, editor: editor,
+                quoteLoader: { _, _ in GenerationPackageFixture.money() })
+        }
+    }
+
     /// SKILL rule 14: a planned shot's prompt written while the treatment is unapproved opens its
     /// Intent row with the canon DRAFT line; approval of the treatment gate removes it.
     @Test func aPromptFromAnUnapprovedTreatmentOpensItsIntentWithCanonDraft() async throws {

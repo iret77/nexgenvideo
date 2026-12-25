@@ -59,6 +59,10 @@ struct TimelineStyleReviewTests {
         let receipt = root.appendingPathComponent(TimelineStyleReview.relativePath)
         try FileManager.default.createDirectory(at: receipt.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(review).write(to: receipt)
+        // A kept deviation counts only once it is logged as the director's decision.
+        #expect(throws: (any Error).self) { try TimelineStyleReview.requireCurrent(snapshot) }
+        try ProductionStyleDeviationLogStoreV1.record(
+            TimelineStyleReview.deviations(findings, snapshot: snapshot, recordedAt: review.reviewedAt), dataRoot: root)
         try TimelineStyleReview.requireCurrent(snapshot)
         try await TimelineStyleReview.revalidate(snapshot, timeline: timeline, resolver: resolver)
         timeline.tracks[0].clips[0].durationFrames = 60

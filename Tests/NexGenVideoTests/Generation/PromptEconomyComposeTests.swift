@@ -107,7 +107,7 @@ struct PromptEconomyComposeTests {
         #expect(projection.steering.isEmpty)
         #expect(ComplianceLinter.lintLockedDirectives(
             text,
-            lockedDirectives: shot.requiredVideoPromptDirectives(revision: .v3_6_0)
+            lockedDirectives: shot.videoProductionPromptRequirements(projection: .unsteered(.v3_6_0))
         ).isEmpty)
         #expect(ProductionPromptPolicy.videoPromptViolations(
             text,
@@ -259,7 +259,7 @@ struct PromptEconomyComposeTests {
         #expect(projection.steering.isEmpty)
         #expect(veo.text.hasPrefix("OPTICS / CAMERA: "))
         #expect(veo.text.components(separatedBy: "single controlled dolly-in").count == 2)
-        let required = shot.requiredVideoPromptDirectives(revision: .v3_6_0, cameraDuty: true)
+        let required = shot.videoProductionPromptRequirements(projection: .unsteered(.v3_6_0, cameraDuty: true))
         #expect(required.contains("single controlled dolly-in"))
         #expect(ComplianceLinter.lintLockedDirectives(veo.text, lockedDirectives: required).isEmpty)
         #expect(ProductionPromptPolicy.videoPromptViolations(

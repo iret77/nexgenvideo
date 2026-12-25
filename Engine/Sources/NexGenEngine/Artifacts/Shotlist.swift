@@ -1124,16 +1124,4 @@ extension Shot {
             : []
         return camera + productionPlan.providerDirectives(projection: projection) + productionBlockingDirectives
     }
-
-    /// What a Render gate requires in a stored video prompt: the unsteered core (approved action and blocking).
-    /// A steered directive is admissible only verbatim from the plan, which the camera policy and
-    /// the compile token enforce.
-    /// `cameraDuty` is the model container's camera duty (`VideoPromptCameraDutyV1`, Veo): its
-    /// approved camera line is required in every prompt.
-    public func requiredVideoPromptDirectives(
-        revision: ProductionKnowledgeRevisionV1,
-        cameraDuty: Bool = false
-    ) -> [String] {
-        videoProductionPromptRequirements(projection: .unsteered(revision, cameraDuty: cameraDuty))
-    }
 }

@@ -146,10 +146,6 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
 /// its one camera line in every prompt, in every technique. It is a container rule, not a steering
 /// reason, and it never invents a camera: a shot without an approved camera is blocked before compile.
 public enum VideoPromptCameraDutyV1 {
-    public static func requiresCameraLine(modelID: String) -> Bool {
-        modelID.lowercased().contains("veo")
-    }
-
     public static func requiresCameraLine(dialect: VideoPromptDialectV1) -> Bool {
         dialect.id.lowercased().hasPrefix("veo")
     }

@@ -9,6 +9,7 @@ struct ProductionCompiledPromptStoreTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root)
         let ir = Data("compiler input".utf8)
         let compiled = CompiledPrompt(text: "compiled scene", token: "storage-test", notes: [],
             binding: PromptBinding(projectKey: "project", shotId: "shot", shotFingerprint: "fingerprint",
@@ -72,5 +73,18 @@ struct ProductionCompiledPromptStoreTests {
         let bytes = try Data(contentsOf: root.appendingPathComponent(reference.path))
         #expect(String(decoding: bytes, as: UTF8.self) == #"{"binding":{"capabilitiesSHA256":"none","compilerInputsSHA256":"none","frameReferencePlanSHA256":"none","orderedBindingsSHA256":"none","projectKey":"project","promptDialectID":"none","promptDialectVersion":0,"promptIRSHA256":"d5bc8a5cf9006b6d5a0a69af18193e3128d07aedfd41a4602c73978c5320fb5f","referencePlanSHA256":"none","requirementSHA256":"none","routeArtifactSHA256":"none","routeSHA256":"none","shotFingerprint":"none","shotId":"none","styleFingerprint":"none"},"modality":"image","modelID":"openai/gpt-image-2","projectID":"project","schema":"production-compiled-prompt/v1","shotID":"none","sourceIR":"eyJhc3BlY3RSYXRpbyI6IjE2OjkiLCJjYW1lcmEiOiIiLCJjb21wb3NpdGlvbiI6IiIsImRpcmVjdGl2ZXMiOltdLCJpc1N0YXJ0RnJhbWUiOmZhbHNlLCJsaWdodCI6InNvZnQga2V5IGZyb20gdGhlIGxlZnQiLCJtdWx0aVJlZkhpbnRzIjpbXSwiblNob3RzIjoxLCJuZWdhdGl2ZXMiOltdLCJzY2hlbWEiOiJpbWFnZS1wcm9tcHQtaXIvdjEiLCJzZXR0aW5nIjoiYW4gZW1wdHkgc3R1ZGlvIiwic2hlZXRWaWV3IjoiIiwic3R5bGUiOiJtYXR0ZSBjbGF5IHJlbmRlciIsInN1YmplY3QiOiJhIHJlZCBjZXJhbWljIGN1cCBvbiBhIGdyZXkgdGFibGUiLCJ0ZW1wb3JhbFN0cnVjdHVyZSI6IiJ9","text":"Scene:\nan empty studio\n\nSubject:\na red ceramic cup on a grey table\n\nImportant details:\nsoft key from the left Style: matte clay render\n\nUse case:\nvideo keyframe (end-position anchor frame)"}"#)
         #expect(try ProductionCompiledPromptStore.load(reference, dataRoot: root).text == composed.text)
+
+        // Without its knowledge pin the project neither reads, records nor composes an image prompt.
+        let missing = ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)
+        try FileManager.default.removeItem(at: root.appendingPathComponent(ProductionKnowledgePinV1.filename))
+        #expect(throws: missing) { try ProductionCompiledPromptStore.load(reference, dataRoot: root) }
+        #expect(throws: missing) {
+            try ProductionCompiledPromptStore.record(compiled, modelID: "openai/gpt-image-2", modality: "image",
+                projectID: "project", dataRoot: root)
+        }
+        await #expect(throws: missing) {
+            _ = try await PromptComposer.compose(intent: "a red ceramic cup on a grey table", modality: .image,
+                modelId: "openai/gpt-image-2", projectDir: home)
+        }
     }
 }

@@ -85,7 +85,8 @@ assert sum(r['kind'] == 'dop-signature' for r in recipes) == counts['dopSignatur
 source_recipes = {e['id'] for e in entries.values() if e['source']['path'] == 'references/director-recipes.md' and e['contentMarkdown'].startswith('### ') and 'Verify:' in e['contentMarkdown']}
 assert {r['entryID'] for r in recipes} == source_recipes
 for r in recipes:
-    # Style records name a recipe by this ID, so it is a function of the recipe's own name.
+    # Style records name a recipe by this ID, so it is a function of the source heading.
+    assert r['completeRecipeMarkdown'].splitlines()[0] == '### ' + r['name'], r['id']
     if r['kind'] == 'director-recipe':
         identity = 'director ' + r['name']
     else:

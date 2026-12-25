@@ -91,8 +91,8 @@ enum ProductionCompiledPromptStore {
         guard let ir = compiled.sourceIRData, FileDigest.sha256(of: ir) == compiled.binding.promptIRSHA256 else {
             throw GateBlocked("The production prompt has no exact compiler input record.")
         }
-        guard (modality == "video") == (projection != nil),
-              try projection == nil || projection?.revision == ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) else {
+        let pinned = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
+        guard (modality == "video") == (projection != nil), projection == nil || projection?.revision == pinned else {
             throw GateBlocked("The production prompt was not compiled for this project's knowledge revision.")
         }
         var value = Record(schema: projection == nil ? imageSchema : videoSchema, projectID: projectID, shotID: compiled.binding.shotId,
@@ -143,9 +143,9 @@ enum ProductionCompiledPromptStore {
     static func load(_ reference: CanonicalArtifactReferenceV1, dataRoot: URL) throws -> Record {
         let bytes = try Data(contentsOf: ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: dataRoot))
         let record = try JSONDecoder().decode(Record.self, from: bytes)
+        let pinned = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
         let current: Bool
         if record.modality == "video" {
-            let pinned = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
             current = record.schema == videoSchema && record.knowledgeRevision == pinned
                 && record.techniqueCandidate != false && (record.promptRevision ?? 0) >= 1
         } else {

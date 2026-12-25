@@ -15,6 +15,7 @@ struct GenerationBatchConsentTests {
             let dataRoot = root.appendingPathComponent("pipeline")
             try FileManager.default.createDirectory(at: dataRoot, withIntermediateDirectories: true)
             try Data("project: demo\nmode: beat\n".utf8).write(to: dataRoot.appendingPathComponent(PipelineLayout.projectFile))
+            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot)
             let brief = try Brief(project: "demo", generated: "2026-10-10", mission: .demo,
                 targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", budgetEur: budget,
                 conceptType: .abstract, visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)

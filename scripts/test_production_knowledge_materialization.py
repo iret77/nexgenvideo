@@ -42,6 +42,52 @@ LIBRARIES = {
     "workflows": (11, ALL_PHASES),
 }
 
+# The recipe IDs that style records name, in source order, stated here and not read from the corpus.
+RECIPE_IDS = [
+    "director-wes-anderson-symmetry-deadpan",
+    "director-zaz-mel-brooks-parody-deadpan",
+    "director-woody-allen-lineage-master-shot-talk-comedy",
+    "director-edgar-wright-comedy-in-the-cut",
+    "director-david-fincher-surgical-control",
+    "director-roger-deakins-lineage-dop-grammar-mendes-class",
+    "director-stanley-kubrick-one-point-dread",
+    "director-steven-spielberg-invisible-blockbuster-grammar",
+    "director-denis-villeneuve-slow-monumental-dread",
+    "director-ridley-scott-layered-atmosphere",
+    "director-danny-boyle-kinetic-euphoria",
+    "director-paul-greengrass-chaos-verit",
+    "director-dardenne-arnold-social-realism",
+    "director-akira-kurosawa-motion-and-weather",
+    "director-sergio-leone-opera-of-faces",
+    "director-vince-gilligan-procedural-corrosion",
+    "director-wong-kar-wai-romantic-blur",
+    "director-c-line-sciamma-the-exchanged-gaze",
+    "director-christopher-nolan-engineered-time",
+    "director-wachowskis-bill-pope-digital-baroque",
+    "director-hayao-miyazaki-ghibli-animated-humanism",
+    "director-quentin-tarantino-pulp-tension",
+    "director-martin-scorsese-guilty-momentum",
+    "director-alfred-hitchcock-pure-suspense-grammar",
+    "director-wim-wenders-the-seeing-road",
+    "director-andrei-tarkovsky-sculpting-in-time",
+    "director-yasujir-ozu-domestic-stillness",
+    "director-ingmar-bergman-the-face-as-landscape",
+    "director-terrence-malick-whispered-creation",
+    "director-david-lynch-dream-logic",
+    "director-ugc-found-footage-authorless-camera",
+    "dop-emmanuel-lubezki",
+    "dop-hoyte-van-hoytema",
+    "dop-greig-fraser",
+    "dop-vittorio-storaro",
+    "dop-gordon-willis",
+    "dop-janusz-kami-ski",
+    "dop-christopher-doyle",
+    "dop-robby-m-ller",
+    "dop-sven-nykvist",
+    "dop-bradford-young",
+    "dop-claire-mathon",
+]
+
 
 class ProductionKnowledgeMaterializationTests(unittest.TestCase):
     def read(self, path):
@@ -99,8 +145,7 @@ class ProductionKnowledgeMaterializationTests(unittest.TestCase):
                 section_entries += [entry["id"] for entry in library["entries"]]
         self.assertEqual(len(section_entries), 306)
         self.assertEqual(set(section_entries), {item["id"] for item in self.read(SOURCE / "index.json")})
-        self.assertEqual([entry["id"] for entry in libraries["blueprints"]["entries"]],
-                         [recipe["id"] for recipe in self.read(SOURCE / "blueprints.json")])
+        self.assertEqual([entry["id"] for entry in libraries["blueprints"]["entries"]], RECIPE_IDS)
 
         workflows = {entry["title"].split(" ", 1)[0]: set(entry["applicability"]["phases"])
                      for entry in libraries["workflows"]["entries"]}

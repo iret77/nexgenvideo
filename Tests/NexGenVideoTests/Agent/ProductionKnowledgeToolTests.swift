@@ -73,7 +73,7 @@ struct ProductionKnowledgeToolTests {
             "operation": "read",
             "entryID": "film-production-renderability/renderability-81bec1d2ecf4",
         ]))
-        #expect(redList.contains("Reflections as texture/light"))
+        #expect(redList.contains(#"Reflections as texture\/light"#))
         #expect(redList.contains("stay GREEN on Seedance 2.5"))
 
         let extensionDoctrine = try text(executor.getProductionKnowledge([

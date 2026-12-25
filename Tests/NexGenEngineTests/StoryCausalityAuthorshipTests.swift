@@ -127,6 +127,13 @@ struct StoryCausalityAuthorshipTests {
             try StoryCausalityAuthorshipStoreV1.requireCurrent(causality: causal, prior: nil, treatment: try treatment(.userRevision), dataRoot: root)
         }
 
+        let pin = root.appendingPathComponent(ProductionKnowledgePinV1.filename)
+        try FileManager.default.removeItem(at: pin)
+        #expect(throws: ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)) {
+            try StoryCausalityAuthorshipStoreV1.requireCurrent(causality: causal, prior: nil, treatment: agent, dataRoot: root)
+        }
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root)
+
         let drifting = episodic()
         let forged = StoryCausalityAuthorshipV1(knowledgeRevision: .v3_6_0, revision: 1, changeAuthor: .agent,
             causalityReference: .init(id: "treatment.causality", role: "core.treatment-causality",

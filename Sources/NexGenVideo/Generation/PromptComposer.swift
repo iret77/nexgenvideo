@@ -385,6 +385,8 @@ enum PromptComposer {
             }
             notes.append(contentsOf: try lint(composed, lockedDirectives: directives.locked))
         case .image:
+            // A still states no knowledge revision, but a project with a missing or unknown pin compiles nothing.
+            _ = try knowledgeRevision(projectDir: projectDir)
             let acceptsFreeContext = shot == nil
             var payload = PromptPayload(
                 subject: trimmed,

@@ -1270,6 +1270,7 @@ extension ToolExecutor {
         guard let dataRoot else {
             throw ToolError("voiceCharacterId needs a production project, where character voice profiles are kept.")
         }
+        _ = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
         guard model.category == .tts, (model.entry.offers ?? []).contains(where: { $0.provider == .elevenlabs }) else {
             throw ToolError("voiceCharacterId applies only to ElevenLabs text-to-speech, where the character's voice profile keeps its stability. Leave it out for '\(model.id)'.")
         }

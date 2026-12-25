@@ -353,6 +353,8 @@ enum GenerationController {
             routeReceipt: .init(target: generation.target, checks: ModelCatalog.shared.routeChecks,
                 capabilitySnapshot: input.productionRouting?.route.capabilitySnapshot), estimate: estimate,
             pricingFailure: pricingFailure)
+        // No package is made for a project whose knowledge pin is missing or unknown.
+        _ = try PromptComposer.knowledgeRevision(projectDir: generation.home)
         // Skill 3.6.0 rule 11: every executed prompt carries its Render Slate, whose Lint row the
         // package recounts from the prompt bytes.
         payload.renderSlate = try GenerationPackageV1.renderSlate(

@@ -360,6 +360,7 @@ public enum StoryCausalityAuthorshipStoreV1 {
         let value = try JSONDecoder().decode(StoryCausalityAuthorshipV1.self, from: currentBytes)
         let causalityBytes = try read(TreatmentCausalityV2.versionPath(revision), dataRoot: dataRoot)
         guard value.schema == StoryCausalityAuthorshipV1.schemaVersion, value.revision == revision,
+              try value.knowledgeRevision == ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot),
               value.changeAuthor == StoryCausalityAuthorshipV1.changeAuthor(of: treatment.meta.origin),
               value.causalityReference.path == TreatmentCausalityV2.versionPath(revision),
               value.causalityReference.sha256 == FileDigest.sha256(of: causalityBytes) else {

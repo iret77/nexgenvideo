@@ -37,6 +37,10 @@ struct CharacterVoiceProfileToolTests {
         #expect(throws: ToolError.self) {
             try ToolExecutor.characterVoice(["voiceCharacterId": "anna"], model: speech, dataRoot: nil)
         }
+        try FileManager.default.removeItem(at: root.appendingPathComponent(ProductionKnowledgePinV1.filename))
+        #expect(throws: ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)) {
+            try ToolExecutor.characterVoice(["voiceCharacterId": "anna", "voiceStability": 0.3], model: speech, dataRoot: root)
+        }
     }
 
     private func project() throws -> URL {
@@ -46,6 +50,7 @@ struct CharacterVoiceProfileToolTests {
             characters: [try Character(id: "anna", name: "Anna", visualPrompt: "A woman in a grey coat.",
                                        referenceImages: ["bible/anna.png"])])
         try YAMLArtifactStore(dataRoot: root).save(bible, to: PipelineLayout.bibleFile)
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root)
         return root
     }
 

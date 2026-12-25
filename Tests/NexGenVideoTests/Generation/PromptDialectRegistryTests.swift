@@ -58,11 +58,9 @@ struct PromptDialectRegistryTests {
     @Test("the Veo camera duty follows the Veo dialect")
     func veoCameraDuty() throws {
         for id in ["fal-ai/veo3", "fal-ai/veo3.1/fast", "google/veo-3.1"] {
-            #expect(VideoPromptCameraDutyV1.requiresCameraLine(modelID: id))
             #expect(VideoPromptCameraDutyV1.requiresCameraLine(dialect: try dialect(id)))
         }
         for id in ["bytedance/seedance-2.5/text-to-video", "fal-ai/kling-video/v4/pro/text-to-video", "google/gemini-omni"] {
-            #expect(!VideoPromptCameraDutyV1.requiresCameraLine(modelID: id))
             #expect(!VideoPromptCameraDutyV1.requiresCameraLine(dialect: try dialect(id)))
         }
     }
