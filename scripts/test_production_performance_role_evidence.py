@@ -61,7 +61,7 @@ def fixture(root):
     extension = dict(schema="musicvideo-production/v2", header=dict(projectID="project", revision=1), track=dict(path="audio/role-source.wav", sha256=voice["sourceSHA256"]),
                      performanceSegments=[dict(draft=segment, segment_sha256=digest(source_bytes), segment_byte_count=len(source_bytes), exported_sample_count=len(source), source_track_sha256=digest(source_bytes))], performanceReceipts=[dict(sha256=receipt_sha)],
                      finalMix={}, visualArc={}, coverage=coverage)
-    put(root, "performance-role-analysis.json", dict(sections=[dict(index=0)]))
+    put(root, "performance-role-analysis.json", dict(sample_rate=22050, sections=[dict(index=0)]))
     analysis_sha = digest((root / "performance-role-analysis.json").read_bytes())
     extension["analysis"] = dict(path="analysis/current.json", sha256=analysis_sha)
     def retained_input(path, data, name):
@@ -104,7 +104,8 @@ def fixture(root):
         evidence=dict(projectKey=package_key, extensionSHA256=extension_sha)))
     negatives = []
     for case in ("foreign-performer", "unowned-voice", "missing-coverage-role"):
-        proposal = json.loads(json.dumps(dict(performance_segments=[segment], final_mix={}, visual_arc={}, coverage=coverage)))
+        declared = dict(segment, sample_rate=22050, source_end_sample=len(source) * 22050 // 48000)
+        proposal = json.loads(json.dumps(dict(performance_segments=[declared], final_mix={}, visual_arc={}, coverage=coverage)))
         if case == "foreign-performer":
             proposal["performance_segments"][0]["performer_ids"] = ["missing-native-performer"]
             proposal["performance_segments"][0]["mouth_ownership"][0]["performer_id"] = "missing-native-performer"
@@ -251,6 +252,15 @@ class RoleEvidenceTests(unittest.TestCase):
     def test_actual_artifact_and_pcm_joins(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); fixture(root); validate(root)
+
+    def test_an_analysis_without_its_measured_rate_is_refused(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); fixture(root)
+            put(root, "performance-role-analysis.json", dict(sections=[dict(index=0)]))
+            evidence = json.loads((root / "performance-role-evidence.json").read_bytes())
+            evidence["analysisSHA256"] = hashlib.sha256((root / "performance-role-analysis.json").read_bytes()).hexdigest()
+            put(root, "performance-role-evidence.json", evidence)
+            with self.assertRaises(ValueError): validate(root)
 
     def test_changed_source_phrase_and_reopened_extension(self):
         for name in ("role-source.wav", "role-speech-analysis.wav", "performance-role-phrase.wav", "performance-role-extension-reopened.json"):

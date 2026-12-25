@@ -195,7 +195,12 @@ def validate(directory):
     expected_errors = {"foreign-performer": "Invalid production planning field: musicvideo.performer.",
         "unowned-voice": f"Music Video segment {segment['id']} has inconsistent performer and voice ownership.",
         "missing-coverage-role": f"Music Video coverage {coverage[0]['id']} is missing a required role."}
-    valid = dict(performance_segments=[segment], final_mix=extension["finalMix"], visual_arc=extension["visualArc"], coverage=coverage)
+    # The proposals carry the phrase as the agent declared it: samples at the measured analysis rate, converted on write.
+    analysis_rate = analysis.get("sample_rate")
+    require(analysis_rate == 22050, "measured analysis sample rate")
+    declared = dict(segment, sample_rate=analysis_rate,
+                    source_end_sample=(len(source) * analysis_rate + SONG_RATE - 1) // SONG_RATE)
+    valid = dict(performance_segments=[declared], final_mix=extension["finalMix"], visual_arc=extension["visualArc"], coverage=coverage)
     for row in negatives:
         require(isinstance(row["before"], dict) and row["before"] == row["after"] and row["before"]
                 and all(isinstance(path, str) and not Path(path).is_absolute() and ".." not in Path(path).parts

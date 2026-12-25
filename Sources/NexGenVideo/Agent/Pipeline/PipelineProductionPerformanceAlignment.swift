@@ -233,11 +233,13 @@ enum PipelineProductionPerformanceAlignment {
               binding.frameDuration.timescale > 0, binding.frameDuration.value > 0,
               phrase.sampleRate > 0, phrase.sampleRate <= Int(Int32.max), phrase.sourceStartSample >= 0,
               phrase.sourceEndSample > phrase.sourceStartSample else { throw changed() }
-        let start = CMTime(value: phrase.sourceStartSample, timescale: Int32(phrase.sampleRate))
-        let end = CMTime(value: phrase.sourceEndSample, timescale: Int32(phrase.sampleRate))
-        let tolerance = 0.5 / Double(phrase.sampleRate)
-        guard binding.songStart.cmTime.seconds >= start.seconds - tolerance,
-              CMTimeAdd(binding.songStart.cmTime, binding.duration.cmTime).seconds <= end.seconds + tolerance else { throw changed() }
+        // The shot's song window lies inside the phrase up to half a sample, compared exactly as the stored plan is.
+        let songEnd = CMTimeAdd(binding.songStart.cmTime, binding.duration.cmTime)
+        guard binding.songStart.timescale == binding.duration.timescale, songEnd.timescale == binding.songStart.timescale,
+              MusicPerformanceRangeV1.startsAfter(startSample: phrase.sourceStartSample, rate: phrase.sampleRate,
+                                                  ticks: binding.songStart.value, ticksPerSecond: Int64(binding.songStart.timescale)),
+              MusicPerformanceRangeV1.covers(endSample: phrase.sourceEndSample, rate: phrase.sampleRate,
+                                             ticks: songEnd.value, ticksPerSecond: Int64(songEnd.timescale)) else { throw changed() }
     }
 
     static func makePreview(binding: Binding, dataRoot: URL, destination: URL) async throws {

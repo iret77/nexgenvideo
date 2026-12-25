@@ -17,7 +17,7 @@ struct MusicPerformanceSampleRateTests {
     static func draft(start: Int64, end: Int64, rate: Int, timelineStart: Double) -> MusicPerformanceSegmentDraftV1 {
         .init(id: "phrase", shotIDs: ["shot"], sourceStartSample: start, sourceEndSample: end, sampleRate: rate,
               timelineStartSeconds: timelineStart, purpose: .timingOnly, performerIDs: [], audibleVoiceIDs: [], mouthOwnership: [],
-              routeInputRoleID: CoreReferenceSemanticJobIDV1.audioTiming, phraseBoundaryEvidence: "Measured phrase.")
+              routeInputRoleID: CoreReferenceInputSlotIDV1.audioTiming, phraseBoundaryEvidence: "Measured phrase.")
     }
 
     static func film(frame: Int64, frames: Int64, fps: Int64) -> Writer.FilmInterval {
@@ -83,16 +83,15 @@ struct MusicPerformanceSampleRateTests {
         #expect(!Range.within(sample: 45_939, rate: 44_100, ticks: film.startTicks, ticksPerSecond: film.ticksPerSecond))
     }
 
+    /// Past the file end only by one sample of the agent's rate, then clamped.
     @Test(arguments: [44_100, 48_000])
     func aPhraseToTheSongEndIsClampedOnlyWithinOneAgentSample(fileRate: Int) throws {
         let fileFrames = Int64(12 * fileRate)
         let film = Self.film(frame: 0, frames: 12 * 24, fps: 24)
         let end = Int64(12 * Self.analysisRate)
-        let slack = (Int64(fileRate) + Int64(Self.analysisRate) - 1) / Int64(Self.analysisRate)
         for extra in Int64(0)...3 {
             let given = Self.draft(start: 0, end: end + extra, rate: Self.analysisRate, timelineStart: 0)
-            let converted = (2 * (end + extra) * Int64(fileRate) + Int64(Self.analysisRate)) / (2 * Int64(Self.analysisRate))
-            if extra == 0 || converted <= fileFrames + slack {
+            if extra <= 1 {
                 let native = try Writer.native(given, analysisRate: Self.analysisRate, fileRate: fileRate, fileFrames: fileFrames, film: film)
                 #expect(native.sourceEndSample == fileFrames)
             } else {
@@ -105,6 +104,34 @@ struct MusicPerformanceSampleRateTests {
                 }
             }
         }
+    }
+
+    /// The analysis states 12.067 s for a 579,200-sample song at 48 kHz; an end derived from it counts as the song end.
+    @Test func anEndUpToTheAnalysisDurationCountsAsTheSongEnd() throws {
+        let fileFrames: Int64 = 579_200
+        let film = Self.film(frame: 0, frames: 12 * 24, fps: 24)
+        let given = Self.draft(start: 0, end: Int64((12.067 * Double(Self.analysisRate)).rounded()), rate: Self.analysisRate, timelineStart: 0)
+        let native = try Writer.native(given, analysisRate: Self.analysisRate, analysisDuration: 12.067, fileRate: 48_000,
+                                       fileFrames: fileFrames, film: film)
+        #expect(native.sourceEndSample == fileFrames)
+        #expect(throws: (any Error).self) {
+            try Writer.native(given, analysisRate: Self.analysisRate, fileRate: 48_000, fileFrames: fileFrames, film: film)
+        }
+        // 576,001 samples: 264,602 at 22,050 Hz lies more than one agent sample past the end and stays refused.
+        #expect(throws: (any Error).self) {
+            try Writer.native(Self.draft(start: 0, end: 264_602, rate: Self.analysisRate, timelineStart: 0), analysisRate: Self.analysisRate,
+                              analysisDuration: 12.000, fileRate: 48_000, fileFrames: 576_001, film: film)
+        }
+    }
+
+    /// The typed seconds are only a label; the stored phrase names the film start.
+    @Test func theStoredPhraseNamesItsFilmStart() throws {
+        let film = Self.film(frame: 49, frames: 24, fps: 24)
+        let native = try Writer.native(Self.draft(start: Self.agentSample(frame: 49, fps: 24, rate: Self.analysisRate),
+            end: Self.agentSample(frame: 73, fps: 24, rate: Self.analysisRate), rate: Self.analysisRate, timelineStart: 2.041667),
+            analysisRate: Self.analysisRate, fileRate: 48_000, fileFrames: 48_000 * 12, film: film)
+        #expect(native.timelineStartSeconds == film.seconds(film.startTicks))
+        #expect(native.sourceStartSample == 98_000)
     }
 
     @Test func otherRatesStartsAwayFromTheFilmAndShortEndsAreRefusedWithTheSong() throws {

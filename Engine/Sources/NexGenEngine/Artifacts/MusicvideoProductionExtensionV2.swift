@@ -50,6 +50,13 @@ public enum MusicPerformanceRangeV1 {
         return 2 * abs(difference.partialValue) <= ticksPerSecond
     }
 
+    /// The film start lies at most half a sample before the source start: ticks / ticksPerSecond >= (startSample - 0.5) / rate.
+    public static func startsAfter(startSample: Int64, rate: Int, ticks: Int64, ticksPerSecond: Int64) -> Bool {
+        guard rate > 0, ticksPerSecond > 0, let film = product(2 * ticks, Int64(rate)),
+              let source = product(2 * startSample - 1, ticksPerSecond) else { return false }
+        return film >= source
+    }
+
     /// The film end lies at most half a sample after the source end: ticks / ticksPerSecond <= (endSample + 0.5) / rate.
     public static func covers(endSample: Int64, rate: Int, ticks: Int64, ticksPerSecond: Int64) -> Bool {
         guard rate > 0, ticksPerSecond > 0, let film = product(2 * ticks, Int64(rate)),
@@ -63,11 +70,12 @@ public enum MusicPerformanceRangeV1 {
         return (scaled + ticksPerSecond) / (2 * ticksPerSecond)
     }
 
-    /// timeline_start_seconds names the film start; only floating-point error separates them.
+    /// timeline_start_seconds names the film start; the film tick decides, the typed seconds may carry their own rounding.
+    public static let typedSecondsTolerance = 0.0005
+
     public static func namesStart(_ seconds: Double, ticks: Int64, ticksPerSecond: Int64) -> Bool {
         guard seconds.isFinite, ticksPerSecond > 0 else { return false }
-        let film = Double(ticks) / Double(ticksPerSecond)
-        return abs(seconds - film) <= 1e-9 * max(1, abs(film))
+        return abs(seconds - Double(ticks) / Double(ticksPerSecond)) <= typedSecondsTolerance
     }
 
     private static func product(_ left: Int64, _ right: Int64) -> Int64? {

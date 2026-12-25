@@ -68,15 +68,16 @@ enum PipelineMusicvideoProductionWriterV2 {
                     id: "music-treatment-causality", role: "musicvideo.treatment-causality", dataRoot: root)]
             let audioURL = try ProjectLocalFile.requireHash(track.sha256, at: track.path, dataRoot: root)
             let song = try songFormat(audioURL)
-            let analysisRate = try measuredSampleRate(analysis, dataRoot: root)
+            let measured = try measuredClock(analysis, dataRoot: root)
             var segments: [MaterializedMusicPerformanceSegmentV1] = []
             var receipts: [CanonicalArtifactReferenceV1] = []
             var files: [(path: String, bytes: Data)] = []
             try MusicvideoProductionValidatorV1.validate(proposed)
             for original in proposed.performanceSegments {
                 try Task.checkCancellation()
-                let draft = try native(normalized(original, analysis: analysis), analysisRate: analysisRate,
-                                       fileRate: song.rate, fileFrames: song.frames, film: film(of: original, timing: board.timing))
+                let draft = try native(normalized(original, analysis: analysis), analysisRate: measured.rate,
+                                       analysisDuration: measured.duration, fileRate: song.rate, fileFrames: song.frames,
+                                       film: film(of: original, timing: board.timing))
                 let exported = try export(audioURL: audioURL, draft: draft)
                 let directory = ShotPlanningPromotionV1.planningDirectory(revision: revision) + "/performance-audio/"
                     + FileDigest.sha256(of: Data(draft.id.utf8))
@@ -137,13 +138,15 @@ enum PipelineMusicvideoProductionWriterV2 {
         return (Int(rate), audio.length)
     }
 
-    nonisolated static func measuredSampleRate(_ analysis: CanonicalArtifactReferenceV1, dataRoot: URL) throws -> Int {
+    /// The analysis rate the pack tells the agent to read, and the song duration it states (rounded to milliseconds).
+    nonisolated static func measuredClock(_ analysis: CanonicalArtifactReferenceV1, dataRoot: URL) throws -> (rate: Int, duration: Double?) {
         let url = try ProjectLocalFile.requireHash(analysis.sha256, at: analysis.path, dataRoot: dataRoot)
         guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
               let rate = object["sample_rate"] as? Int, rate > 0 else {
             throw GateBlocked("The verified song analysis has no sample rate.")
         }
-        return rate
+        let duration = (object["duration_s"] as? NSNumber)?.doubleValue
+        return (rate, duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil })
     }
 
     nonisolated static func describe(rate: Int, frames: Int64) -> String {
@@ -174,8 +177,8 @@ enum PipelineMusicvideoProductionWriterV2 {
     /// tells it to read, or at the file's rate. A start or end within half an agent sample of its film tick takes the
     /// native sample from that tick; a later end is converted and may pass the file end only by the rounding of one
     /// agent sample, clamped to the file end.
-    nonisolated static func native(_ draft: MusicPerformanceSegmentDraftV1, analysisRate: Int, fileRate: Int,
-                                   fileFrames: Int64, film: FilmInterval) throws -> MusicPerformanceSegmentDraftV1 {
+    nonisolated static func native(_ draft: MusicPerformanceSegmentDraftV1, analysisRate: Int, analysisDuration: Double? = nil,
+                                   fileRate: Int, fileFrames: Int64, film: FilmInterval) throws -> MusicPerformanceSegmentDraftV1 {
         typealias Range = MusicPerformanceRangeV1
         let song = describe(rate: fileRate, frames: fileFrames)
         let tps = film.ticksPerSecond
@@ -190,35 +193,39 @@ enum PipelineMusicvideoProductionWriterV2 {
               Range.within(sample: draft.sourceStartSample, rate: draft.sampleRate, ticks: film.startTicks, ticksPerSecond: tps) else {
             throw GateBlocked("Start the phrase where its first shot starts, at " + expectedStart + ". " + song)
         }
-        if draft.sampleRate == fileRate {
-            guard draft.sourceEndSample <= fileFrames,
-                  Range.covers(endSample: draft.sourceEndSample, rate: fileRate, ticks: film.endTicks, ticksPerSecond: tps) else {
-                throw GateBlocked(String(format: "End the phrase inside the song and not before its last shot ends at %.6f s. ",
-                                         film.seconds(film.endTicks)) + song)
-            }
-            return draft
-        }
         let agentRate = Int64(draft.sampleRate), rate = Int64(fileRate)
-        guard let start = Range.nearest(ticks: film.startTicks, rate: fileRate, ticksPerSecond: tps) else {
-            throw GateBlocked("Start the phrase where its first shot starts, at " + expectedStart + ". " + song)
-        }
-        let end: Int64
-        if Range.within(sample: draft.sourceEndSample, rate: draft.sampleRate, ticks: film.endTicks, ticksPerSecond: tps),
-           let filmEnd = Range.nearest(ticks: film.endTicks, rate: fileRate, ticksPerSecond: tps) {
-            end = filmEnd
-        } else if Range.covers(endSample: draft.sourceEndSample, rate: draft.sampleRate, ticks: film.endTicks, ticksPerSecond: tps) {
-            end = (2 * draft.sourceEndSample * rate + agentRate) / (2 * agentRate)
+        let start: Int64, end: Int64
+        if draft.sampleRate == fileRate {
+            start = draft.sourceStartSample
+            end = draft.sourceEndSample
         } else {
-            throw GateBlocked(String(format: "End the phrase no earlier than its last shot, at %.6f s. ", film.seconds(film.endTicks)) + song)
+            guard let filmStart = Range.nearest(ticks: film.startTicks, rate: fileRate, ticksPerSecond: tps) else {
+                throw GateBlocked("Start the phrase where its first shot starts, at " + expectedStart + ". " + song)
+            }
+            start = filmStart
+            if Range.within(sample: draft.sourceEndSample, rate: draft.sampleRate, ticks: film.endTicks, ticksPerSecond: tps),
+               let filmEnd = Range.nearest(ticks: film.endTicks, rate: fileRate, ticksPerSecond: tps) {
+                end = filmEnd
+            } else {
+                end = (2 * draft.sourceEndSample * rate + agentRate) / (2 * agentRate)
+            }
         }
-        let slack = (rate + agentRate - 1) / agentRate
+        // The song end: one sample of the agent's rate past the file end, or up to the analysis's own rounded duration.
+        let pastFileEnd = draft.sourceEndSample * rate <= fileFrames * agentRate + rate
+        let withinStatedDuration = analysisDuration.map {
+            draft.sourceEndSample <= Int64(($0 * Double(draft.sampleRate)).rounded(.up))
+        } ?? false
         let clamped = min(end, fileFrames)
-        guard end <= fileFrames + slack, clamped > start,
-              Range.covers(endSample: clamped, rate: fileRate, ticks: film.endTicks, ticksPerSecond: tps) else {
+        guard end <= fileFrames || pastFileEnd || withinStatedDuration else {
             throw GateBlocked(String(format: "End the phrase inside the song; its last shot ends at %.6f s. ", film.seconds(film.endTicks)) + song)
         }
+        guard clamped > start, Range.covers(endSample: clamped, rate: fileRate, ticks: film.endTicks, ticksPerSecond: tps) else {
+            throw GateBlocked(String(format: "End the phrase no earlier than its last shot, at %.6f s, and inside the song. ",
+                                     film.seconds(film.endTicks)) + song)
+        }
+        // The stored phrase names its film start exactly; the typed seconds were only its label.
         return .init(id: draft.id, shotIDs: draft.shotIDs, sourceStartSample: start, sourceEndSample: clamped,
-            sampleRate: fileRate, timelineStartSeconds: draft.timelineStartSeconds, purpose: draft.purpose,
+            sampleRate: fileRate, timelineStartSeconds: film.seconds(film.startTicks), purpose: draft.purpose,
             performerIDs: draft.performerIDs, audibleVoiceIDs: draft.audibleVoiceIDs, mouthOwnership: draft.mouthOwnership,
             lyricsAlignmentPath: draft.lyricsAlignmentPath, lyricsAlignmentSHA256: draft.lyricsAlignmentSHA256,
             routeInputRoleID: draft.routeInputRoleID, phraseBoundaryEvidence: draft.phraseBoundaryEvidence)
