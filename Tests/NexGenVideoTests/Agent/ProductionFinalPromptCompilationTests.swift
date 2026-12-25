@@ -125,6 +125,35 @@ struct ProductionFinalPromptCompilationTests {
                 #expect(try Data(contentsOf: root.appendingPathComponent(RenderReviewV1.currentPath)) == reviewBytes)
                 #expect(editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil)
             }
+
+            // render.md lets the agent order a later shot first, through compile_prompt.
+            let later = try #require(shots.last).execution
+            #expect(later.id != first.execution.id)
+            let laterReference = try #require(inspected.shots.first { $0.shotID == later.id }?.review.compiledPrompt)
+            let reviewedLater = try ProductionCompiledPromptStore.load(laterReference, dataRoot: root)
+            let direct = await executor.execute(name: "compile_prompt",
+                args: ["intent": later.primaryAction, "shotId": later.id, "model": modelID])
+            try #require(!direct.isError, Comment(rawValue: ToolHarness.textOf(direct)))
+            let directValue = try #require(JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(direct).utf8)) as? [String: Any])
+            #expect(directValue["compiledPrompt"] as? String == reviewedLater.text)
+            let directToken = try #require(directValue["compileToken"] as? String)
+            #expect(PromptCompiler.validate(token: directToken, text: reviewedLater.text, modelId: modelID, binding: reviewedLater.binding))
+
+            // The same text under another binding is refused before the provider is asked.
+            let selection = try PipelineProductionRouting.requireCurrent(shotID: later.id, dataRoot: root,
+                activation: activation, candidateProvider: { _ in candidates })
+            let proof = try await executor.productionVideoInputs(selection: selection, editor: editor, dataRoot: root).routingProof
+            var input = GenerationInput(prompt: reviewedLater.text, model: modelID, duration: 6, aspectRatio: "16:9", resolution: "720p")
+            input.promptShotId = later.id
+            input.promptProjectKey = reviewedLater.binding.projectKey
+            input.promptShotFingerprint = reviewedLater.binding.shotFingerprint
+            try PipelineProductionSubmissionAuthority.requireReviewed(input: input, binding: reviewedLater.binding, proof: proof,
+                editor: editor, dataRoot: root)
+            #expect(throws: (any Error).self) {
+                try PipelineProductionSubmissionAuthority.requireReviewed(input: input,
+                    binding: reviewedLater.binding.withPromptIRSHA256("none"), proof: proof, editor: editor, dataRoot: root)
+            }
+
             do {
                 _ = try await PromptCompiler.compile(intent: first.execution.primaryAction, modelId: modelID,
                     modality: .video, editor: editor, shotId: first.execution.id, modelCatalog: catalog)
