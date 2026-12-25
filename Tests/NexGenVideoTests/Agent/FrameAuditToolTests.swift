@@ -38,7 +38,8 @@ struct FrameAuditToolTests {
         #expect(!saved.isError, "\(ToolHarness.textOf(saved))")
         let stored = try await fixture.object("get_frame_audit", ["shot_id": shotID])
         #expect(stored["verdict"] as? String == "APPROVE")
-        #expect(stored["render_sha256"] as? String == (try FileDigest.sha256(of: image.url)))
+        let digest = try FileDigest.sha256(of: image.url)
+        #expect(stored["render_sha256"] as? String == digest)
         let checks = try #require(stored["checks"] as? [String: [String: Any]])
         for key in standardAuditCheckKeys { #expect(checks[key]?["expected"] as? String == expected[key], "\(key)") }
     }

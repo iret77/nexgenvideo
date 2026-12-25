@@ -63,14 +63,14 @@ struct FrameRasterizerTests {
         let master = dir.appendingPathComponent("master.png")
         try FrameRasterizer.savePNG(image, to: master)
 
-        for (anchor, isRed) in [(CropAnchor.top, true), (.bottom, false)] {
+        for (anchor, isRed) in [(CropAnchor.top, true), (CropAnchor.bottom, false)] {
             let dest = dir.appendingPathComponent("\(anchor.rawValue).png")
             _ = try FrameRasterizer.generateCrop(masterPath: master, dest: dest, targetAspect: "1:1", anchor: anchor)
-            var pixel = [UInt8](repeating: 0, count: 4)
-            let context = try #require(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            let context = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                 space: space, bitmapInfo: info))
             context.draw(try FrameRasterizer.loadImage(at: dest), in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            #expect((pixel[0] > pixel[2]) == isRed, "\(anchor.rawValue): \(pixel)")
+            let pixel = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+            #expect((pixel[0] > pixel[2]) == isRed, "\(anchor.rawValue)")
         }
     }
 
