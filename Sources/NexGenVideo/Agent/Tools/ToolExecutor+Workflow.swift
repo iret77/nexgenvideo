@@ -102,10 +102,11 @@ extension ToolExecutor {
     private func readFrameAudit(
         dataRoot: URL,
         shotId: String,
-        role: String
+        role: String,
+        image: URL
     ) throws -> FrameAudit? {
         do {
-            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: role)
+            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: role, sha256: FileDigest.sha256(of: image))
         } catch {
             throw ToolError(
                 "Couldn't read the frame audit for \(shotId)-\(role). "
@@ -1657,17 +1658,9 @@ extension ToolExecutor {
                     home: home,
                     dataRoot: root
                 )
-                let digest = resolved.flatMap { item -> String? in
-                    guard let data = try? Data(contentsOf: item.fileURL) else { return nil }
-                    return SHA256.hash(data: data)
-                        .map { String(format: "%02x", $0) }
-                        .joined()
+                let audit = try resolved.flatMap {
+                    try readFrameAudit(dataRoot: root, shotId: shot.shotId, role: frame.role, image: $0.fileURL)
                 }
-                let audit = try readFrameAudit(
-                    dataRoot: root,
-                    shotId: shot.shotId,
-                    role: frame.role
-                )
                 let mediaRef = resolved.flatMap { item in
                     editor.mediaAssets.first {
                         $0.url.standardizedFileURL.resolvingSymlinksInPath()
@@ -1683,14 +1676,7 @@ extension ToolExecutor {
                     "provider_prompt": frame.providerPrompt,
                     "model": frame.runwayModel,
                 ]
-                if let audit {
-                    var auditBody = frameAuditJSON(audit, exists: true, dataRoot: root)
-                    auditBody["current_image"] = digest == audit.renderSha256
-                        && resolved != nil
-                    body["audit"] = auditBody
-                } else {
-                    body["audit"] = ["exists": false, "current_image": false]
-                }
+                body["audit"] = audit.map { frameAuditJSON($0, exists: true, dataRoot: root) } ?? ["exists": false]
                 return body
             }
             return [
@@ -1828,7 +1814,7 @@ extension ToolExecutor {
             throw ToolError("Frame audit rejected: \(frameAuditViolation(e)). Fix and re-call.")
         }
         do {
-            let paths = [frameAuditPath(dataRoot: root, shotId: shotId, role: role)]
+            let paths = [root.appendingPathComponent(FrameAuditFile.audit.path(shotId: shotId, role: role, sha256: sha))]
                 + [".json", ".image"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
             try ArtifactTransaction.perform(paths: paths, dataRoot: root) {
                 _ = try FrameObservationStoreV1.persist(observation.receipt, transmittedImage: observation.bytes, dataRoot: root)
@@ -1847,11 +1833,10 @@ extension ToolExecutor {
         guard role == "start" || role == "end" else {
             throw ToolError("Unknown frame audit role. Expected start or end.")
         }
-        let audit = try readFrameAudit(
-            dataRoot: root,
-            shotId: shotId,
-            role: role
-        )
+        let image = resolveAuditedFrame(shotId: shotId, role: role, explicitPath: args.string("path"),
+            home: FrameInventory.projectHome(of: root), dataRoot: root)
+        guard image != nil || args.string("path") == nil else { throw ToolError("There is no image at this path in the project.") }
+        let audit = try image.flatMap { try readFrameAudit(dataRoot: root, shotId: shotId, role: role, image: $0.fileURL) }
         var body = audit.map { frameAuditJSON($0, exists: true, dataRoot: root) }
             ?? ["exists": false, "shot_id": shotId, "role": role]
         do {
