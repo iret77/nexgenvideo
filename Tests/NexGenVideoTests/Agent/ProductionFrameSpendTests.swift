@@ -171,13 +171,13 @@ struct ProductionFrameSpendTests {
         #expect(upscaled.usage.outputSHA256 == FileDigest.sha256(of: upscaledBytes))
 
         // An image nobody looked at steers no order in Frames either; a frame gets its look by its audit, any other image by a verdict.
-        func isUnseen(_ id: String) async -> Bool {
-            let result = await context.executor.execute(name: "compile_prompt", args: ["intent": "A plain color test card", "shotId": "none",
+        for id in [frameID, upscaledID] {
+            let refused = await context.executor.execute(name: "compile_prompt", args: ["intent": "A plain color test card", "shotId": "none",
                 "model": Self.imageModel, "referenceMediaRefs": [id]])
-            return result.isError && ToolHarness.textOf(result).contains("(media \(id)) has no recorded visual check")
+            // A tool result carries every media ID in its short form.
+            let reason = context.executor.shorteningIds(in: .ok("(media \(id)) has no recorded visual check"), editor: editor)
+            #expect(refused.isError && ToolHarness.textOf(refused).contains(ToolHarness.textOf(reason)), "\(ToolHarness.textOf(refused))")
         }
-        #expect(await isUnseen(frameID))
-        #expect(await isUnseen(upscaledID))
         func verdict(_ id: String) async throws -> ToolResult {
             let seen = try await object("inspect_media", ["mediaRef": id], in: context)
             let receipt = try #require(seen["observationReceipt"] as? String)
