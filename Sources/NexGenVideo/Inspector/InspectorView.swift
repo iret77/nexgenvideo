@@ -694,20 +694,16 @@ struct InspectorView: View {
 
     private func plainMetadataRow(
         label: String,
-        value: String,
-        valueHelp: String? = nil,
-        stacked: Bool = false
+        value: String
     ) -> some View {
-        InspectorFormRow(label: label, stacked: stacked) {
+        InspectorFormRow(label: label) {
             Text(value)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .multilineTextAlignment(.trailing)
-                .lineLimit(stacked ? 3 : nil)
-                .truncationMode(stacked ? .middle : .tail)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-                .help(valueHelp ?? value)
+                .help(value)
         }
         .frame(minHeight: AppTheme.IconSize.md)
     }

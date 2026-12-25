@@ -179,18 +179,13 @@ extension EditorViewModel {
 
     /// Nil unless the Shot List still has the shot and nothing else in the project fills it.
     func mediaLoss(without asset: MediaAsset) async -> MediaInspectorLoss? {
-        guard let shotID = MediaInspectorLoss.shotID(asset.generationInput), let home = workingRoot,
+        guard let shotID = MediaInspectorLoss.shotID(asset.generationInput), let home = workingRoot, usesProductionPlanningV2,
               !isShotFilled(without: asset) else { return nil }
-        let order: [String]
-        if usesProductionPlanningV2 {
-            order = await Task.detached(priority: .utility) { () -> [String] in
-                guard let root = DataRootResolver.dataRoot(of: home),
-                      let projection = try? ProductionPlanPresentation.projectionIfPresent(dataRoot: root) else { return [] }
-                return projection.shots.map(\.id)
-            }.value
-        } else {
-            order = shotlist?.shots.map(\.id) ?? []
-        }
+        let order = await Task.detached(priority: .utility) { () -> [String] in
+            guard let root = DataRootResolver.dataRoot(of: home),
+                  let projection = try? ProductionPlanPresentation.projectionIfPresent(dataRoot: root) else { return [] }
+            return projection.shots.map(\.id)
+        }.value
         guard workingRoot == home else { return nil }
         return MediaInspectorLoss.find(shotID: shotID, failed: asset.type, finished: finishedShotMedia(without: asset), order: order)
     }

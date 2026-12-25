@@ -145,12 +145,12 @@ struct MediaInspectorTests {
         let file = home.appendingPathComponent("input.png")
         try ProductionPlanningAcceptanceFixture.imageBytes(index: 0).write(to: file)
         let used = try FileDigest.sha256(of: file)
-        func status(_ url: URL?, _ sha256: String?) async -> String {
+        func status(_ url: URL?, _ sha256: String, home: URL? = home) async -> String {
             await MediaInspectorInputRevision.verify(.init(id: 0, label: "Reference 1", type: .image, assetID: "input",
                 source: .library(url: url, sha256: sha256)), home: home).statusText
         }
         #expect(await status(file, used) == "Verified")
-        #expect(await status(file, nil) == "Not verified")
+        #expect(await status(file, used, home: nil) == "Not verified")
         #expect(await status(nil, used) == "Missing")
         try ProductionPlanningAcceptanceFixture.imageBytes(index: 1).write(to: file)
         #expect(await status(file, used) == "Changed")

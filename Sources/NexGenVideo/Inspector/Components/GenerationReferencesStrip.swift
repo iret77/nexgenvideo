@@ -5,8 +5,8 @@ import SwiftUI
 /// One recorded input of a generation, in the order it was sent.
 struct MediaInspectorInput: Identifiable, Equatable, Sendable {
     enum Source: Equatable, Sendable {
-        /// A nil URL left the library; without a hash the used revision was never recorded.
-        case library(url: URL?, sha256: String?)
+        /// A nil URL left the library.
+        case library(url: URL?, sha256: String)
         case project(path: String?, sha256: String)
     }
 
@@ -22,30 +22,22 @@ enum MediaInspectorInputs: Equatable, Sendable {
     case notRecorded
     case recorded([MediaInspectorInput])
 
-    static func resolve(input: GenerationInput?, package: GenerationPackageV1?, library: [String: (url: URL, type: ClipType)],
+    static func resolve(input: GenerationInput?, package: GenerationPackageV1?, library: [String: URL],
                         subjects: [String: String]) -> Self {
         guard let input else { return .none }
-        if let references = package?.payload.references ?? input.referenceReceipts {
-            guard !references.isEmpty else { return .none }
-            let roles = package?.payload.referenceRoles ?? recordedRoles(references.map(\.assetID), input: input)
-            let paths = references.map { reference in
-                package.flatMap { try? GenerationPackageInputs.projectReferencePath(reference, package: $0) }
-            }
-            let labels = Self.labels(subjects: paths.map { $0.flatMap { subjects[$0] } }, roles: roles)
-            return .recorded(references.indices.map { index in
-                let reference = references[index]
-                return .init(id: index, label: labels[index], type: ClipType(rawValue: reference.type), assetID: reference.assetID,
-                    source: GenerationPackageInputs.isProjectReference(reference)
-                        ? .project(path: paths[index], sha256: reference.sourceSHA256)
-                        : .library(url: library[reference.assetID]?.url, sha256: reference.sourceSHA256))
-            })
+        guard let references = package?.payload.references ?? input.referenceReceipts else { return .notRecorded }
+        guard !references.isEmpty else { return .none }
+        let roles = package?.payload.referenceRoles ?? recordedRoles(references.map(\.assetID), input: input)
+        let paths = references.map { reference in
+            package.flatMap { try? GenerationPackageInputs.projectReferencePath(reference, package: $0) }
         }
-        let ids = legacyIDs(input)
-        guard !ids.isEmpty else { return .notRecorded }
-        let labels = Self.labels(subjects: ids.map { _ in nil }, roles: recordedRoles(ids, input: input))
-        return .recorded(ids.indices.map { index in
-            .init(id: index, label: labels[index], type: library[ids[index]]?.type, assetID: ids[index],
-                source: .library(url: library[ids[index]]?.url, sha256: nil))
+        let labels = Self.labels(subjects: paths.map { $0.flatMap { subjects[$0] } }, roles: roles)
+        return .recorded(references.indices.map { index in
+            let reference = references[index]
+            return .init(id: index, label: labels[index], type: ClipType(rawValue: reference.type), assetID: reference.assetID,
+                source: GenerationPackageInputs.isProjectReference(reference)
+                    ? .project(path: paths[index], sha256: reference.sourceSHA256)
+                    : .library(url: library[reference.assetID], sha256: reference.sourceSHA256))
         })
     }
 
@@ -76,13 +68,6 @@ enum MediaInspectorInputs: Equatable, Sendable {
             return remaining.remove(at: index).role
         }
     }
-
-    private static func legacyIDs(_ input: GenerationInput) -> [String] {
-        let explicit = [input.sourceVideoAssetId, input.startFrameAssetId, input.endFrameAssetId, input.imageMaskAssetId].compactMap { $0 }
-        let images = input.referenceImageAssetIds ?? []
-        let primary = (input.imageURLAssetIds ?? []).filter { !explicit.contains($0) && !images.contains($0) }
-        return explicit + primary + images + (input.referenceVideoAssetIds ?? []) + (input.referenceAudioAssetIds ?? [])
-    }
 }
 
 /// The recorded revision of an input, checked against the file it names.
@@ -99,7 +84,7 @@ enum MediaInspectorInputRevision: Sendable {
 
     private static func read(_ input: MediaInspectorInput, home: URL?) async -> Self {
         guard let home else { return .unverifiable }
-        let root: URL, path: String, recorded: String?
+        let root: URL, path: String, recorded: String
         switch input.source {
         case .library(let file, let sha256):
             guard let file = file?.standardizedFileURL.resolvingSymlinksInPath() else { return .missing }
@@ -112,7 +97,7 @@ enum MediaInspectorInputRevision: Sendable {
         do { url = try ProjectLocalFile.resolve(path, dataRoot: root) }
         catch ProjectLocalFileError.missingOrNonRegularFile(_) { return .missing }
         catch { return .unverifiable }
-        guard let recorded, let digest = try? FileDigest.sha256(of: url) else { return .unverifiable }
+        guard let digest = try? FileDigest.sha256(of: url) else { return .unverifiable }
         guard digest == recorded else { return .changed }
         switch input.type {
         case .image:

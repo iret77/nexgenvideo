@@ -50,7 +50,7 @@ struct MediaInspectorContent: View {
 
     private var inputs: MediaInspectorInputs {
         guard let shownRecord else { return .none }
-        let library = Dictionary(editor.mediaAssets.map { ($0.id, (url: $0.url, type: $0.type)) }, uniquingKeysWith: { first, _ in first })
+        let library = Dictionary(editor.mediaAssets.map { ($0.id, $0.url) }, uniquingKeysWith: { first, _ in first })
         return .resolve(input: shownRecord.input, package: shownRecord.package, library: library,
             subjects: editor.bible?.sheetSubjects ?? [:])
     }

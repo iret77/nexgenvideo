@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct GenerationFailureReportTests {
     private func item(_ name: String, _ type: ClipType = .image, loss: Int? = nil) -> GenerationFailureReport.Item {
-        .init(assetID: name, name: name, type: type, reason: "Refused", loss: loss.map { MediaInspectorLoss(shotNumber: $0) })
+        .init(assetID: name, name: name, type: type, loss: loss.map { MediaInspectorLoss(shotNumber: $0) })
     }
 
     private func message(_ items: [GenerationFailureReport.Item]) -> String {

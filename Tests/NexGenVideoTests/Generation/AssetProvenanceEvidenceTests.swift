@@ -38,15 +38,13 @@ struct AssetProvenanceEvidenceTests {
     }
     @Test func explicitFrameRolesDoNotDependOnTheCurrentModelCatalog() {
         func labels(_ input: GenerationInput) -> [String] {
-            let inputs = MediaInspectorInputs.resolve(input: input, package: nil,
-                library: ["frame": (URL(fileURLWithPath: "/tmp/frame.png"), .image)], subjects: [:])
-            guard case .recorded(let recorded) = inputs else { return [] }
+            guard case .recorded(let recorded) = MediaInspectorInputs.resolve(input: input, package: nil, library: [:], subjects: [:]) else { return [] }
             return recorded.map(\.label)
         }
+        let hash = String(repeating: "a", count: 64)
         var input = GenerationInput(prompt: "", model: "retired-model", duration: 5, aspectRatio: "16:9")
+        input.referenceReceipts = [.init(assetID: "frame", displayName: nil, type: "image", sourceSHA256: hash, submittedSHA256: hash)]
         input.startFrameAssetId = "frame"
-        #expect(labels(input) == ["First frame"])
-        input.imageURLAssetIds = ["frame"]
         #expect(labels(input) == ["First frame"])
         input.startFrameAssetId = nil
         #expect(labels(input) == ["Reference 1"])

@@ -6,7 +6,6 @@ struct GenerationFailureReport: Equatable, Sendable {
         let assetID: String
         let name: String
         let type: ClipType
-        let reason: String
         var loss: MediaInspectorLoss? = nil
     }
 
@@ -41,8 +40,8 @@ extension EditorViewModel {
         let project = openWorkingCopyGeneration
         var items: [GenerationFailureReport.Item] = []
         for asset in outputs {
-            guard asset.generationStatus.isFailed, case .failed(let reason) = asset.generationStatus else { continue }
-            items.append(.init(assetID: asset.id, name: asset.libraryDisplayName, type: asset.type, reason: reason,
+            guard asset.generationStatus.isFailed else { continue }
+            items.append(.init(assetID: asset.id, name: asset.libraryDisplayName, type: asset.type,
                 loss: await mediaLoss(without: asset)))
         }
         guard !items.isEmpty, openWorkingCopyGeneration == project else { return }

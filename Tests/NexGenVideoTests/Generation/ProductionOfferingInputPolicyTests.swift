@@ -568,9 +568,11 @@ struct ProductionOfferingInputPolicyTests {
             duration: 5,
             aspectRatio: "16:9"
         )
-        sourceInput.imageURLAssetIds = ["source", "image"]
+        let hash = String(repeating: "a", count: 64)
+        sourceInput.referenceReceipts = [("source", "video"), ("image", "image")].map {
+            GenerationReferenceReceipt(assetID: $0.0, displayName: nil, type: $0.1, sourceSHA256: hash, submittedSHA256: hash)
+        }
         sourceInput.sourceVideoAssetId = "source"
-        sourceInput.referenceImageAssetIds = ["image"]
 
         let inputs = MediaInspectorInputs.resolve(input: sourceInput, package: nil, library: [:], subjects: [:])
         guard case .recorded(let recorded) = inputs else {

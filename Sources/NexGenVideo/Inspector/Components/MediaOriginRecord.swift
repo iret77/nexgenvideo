@@ -1,7 +1,7 @@
 import Foundation
 import NexGenEngine
 
-/// The one origin of a media item: its own generation record, or the assembly receipt of an older project.
+/// The one origin of a media item: its own generation record, or the receipt of the assembly that placed it.
 struct MediaOriginRecord: Sendable {
     struct Identity: Equatable, Sendable {
         let assetID: String
