@@ -16,13 +16,13 @@ Musicvideo registers phase-specific selections for Project Init, Analysis, Brief
 |---|---|
 | Director/DoP | `ProductionStyleAdvisorV1` resolves genre, name, aliases, mood, constraints, harmony and clashes across 31 director recipes and 11 DoP signatures. `ProductionStyleStoreV1`, prompt binding, frame review and timeline review preserve per-dimension overrides and scoped evidence. |
 | Story and canon | `StoryCausalityPlanV1`, Treatment and Storyboard writers bind proposals, causal changes, beat coverage and downstream rewind to canonical artifacts. |
-| Spatial production | `SpatialProductionPlanV1` binds location/setup IDs, metric entity shapes, state changes, take/cut timing and exact blockout bytes through Shot List, Render and approval. |
+| Spatial production | `ProductionSpatialInventoryV1` and the blockout exporter bind location and setup IDs, metric entity shapes, state changes and exact blockout bytes. |
 | Assets and references | `ConfirmedIdentityAssetStoreV1`, `ReferencePlannerV2` and frame reference usage receipts bind approved project-local assets, semantic jobs, offering limits and actual ordered inputs. |
 | Prompt dialects | `VideoPromptIRV1`, `VideoPromptDialectCompilerV1`, `PromptDialectRegistry` and `PromptCompiler` translate typed reference roles, operation mode, camera and audio intent into the selected route's syntax. |
 | Generation | `GenerationPackageV1`, the central provider boundary and host-owned execution authority bind exact compiled requests, retained input bytes, route evidence, single-use spend, provider receipts and output bytes. |
 | Review and repair | Immutable takes, six-pass attributed review, range salvage, iteration decisions, scoped repair gates, frame-audit acceptance and exact timeline style evidence prevent unobserved acceptance. |
 | Musicvideo | `MusicvideoProductionExtensionsV1` binds original-song ranges, audible voices, visible mouth owners, section-aware visual arcs, performance/dance/concert coverage and final master-song assembly. |
-| Delivery | `ShotDeliveryModeV1`, `TimelineAssemblyProofV1` and `MusicAssemblyProofV1` distinguish provider video, animated stills and imports and prove exact placed bytes, timings, motion and audio. |
+| Delivery | `ShotDeliveryModeV1` and `ProductionPlanAssemblyV1` distinguish provider video, animated stills and imports and prove exact placed bytes, timings, motion and audio. |
 
 ## Audit #481 closure map
 

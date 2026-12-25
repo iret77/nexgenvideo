@@ -56,7 +56,7 @@ class PipelineContractValidatorTests(unittest.TestCase):
                         "lineage": "fixture.compose_lineage",
                     },
                     "capabilities": {
-                        "phaseBound": ["write_phase_extension"],
+                        "phaseBound": ["write_treatment"],
                         "supporting": ["compile_prompt"],
                     },
                     "instructions": "phases/compose.md",
@@ -227,105 +227,6 @@ class PipelineContractValidatorTests(unittest.TestCase):
         path.write_text('{"schema":"pipeline-contract/v1","schema":"duplicate"}')
         self.assert_invalid("duplicate JSON field")
 
-    def test_extension_schema_uses_the_closed_host_subset(self):
-        schema_path = self.resource_root / "schemas/compose.schema.json"
-        schema_path.parent.mkdir()
-        schema = {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                "title": {"type": "string", "minLength": 1},
-            },
-            "required": ["title"],
-        }
-        schema_path.write_text(json.dumps(schema))
-        phase = self.contract["phases"][1]
-        phase["selectors"] = {
-            "artifact": "host.generic_json_extension",
-            "writer": "host.generic_json_extension",
-            "gate": "host.generic_json_extension",
-            "lineage": "host.generic_json_extension",
-        }
-        phase["extensionArtifact"] = {
-            "relativePath": "extensions/compose.json",
-            "schemaResource": "schemas/compose.schema.json",
-        }
-        self.write_fixture()
-        validate_pipeline_contract.validate_pack_manifest(
-            self.pack_manifest,
-            self.repository,
-        )
-
-        schema["properties"]["title"]["pattern"] = "^.+$"
-        schema_path.write_text(json.dumps(schema))
-        self.assert_invalid("unsupported keyword")
-
-    def test_extension_schema_accepts_typed_project_files(self):
-        schema_path = self.resource_root / "schemas/compose.schema.json"
-        schema_path.parent.mkdir()
-        schema = {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                "source_path": {
-                    "type": "string",
-                    "minLength": 1,
-                    "x-ngvProjectFile": {
-                        "kind": "video",
-                        "sha256Property": "source_sha256",
-                    },
-                },
-                "source_sha256": {"type": "string", "minLength": 64, "maxLength": 64},
-            },
-            "required": ["source_path", "source_sha256"],
-        }
-        schema_path.write_text(json.dumps(schema))
-        phase = self.contract["phases"][1]
-        phase["selectors"] = {
-            "artifact": "host.generic_json_extension",
-            "writer": "host.generic_json_extension",
-            "gate": "host.generic_json_extension",
-            "lineage": "host.generic_json_extension",
-        }
-        phase["extensionArtifact"] = {
-            "relativePath": "extensions/compose.json",
-            "schemaResource": "schemas/compose.schema.json",
-        }
-        self.write_fixture()
-        validate_pipeline_contract.validate_pack_manifest(
-            self.pack_manifest,
-            self.repository,
-        )
-
-        schema["properties"]["source_path"]["x-ngvProjectFile"]["kind"] = "movie-ish"
-        schema_path.write_text(json.dumps(schema))
-        self.assert_invalid("kind is unsupported")
-
-    def test_extension_artifact_paths_use_macos_collision_rules(self):
-        schemas = self.resource_root / "schemas"
-        schemas.mkdir()
-        schema = {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {},
-            "required": [],
-        }
-        for phase, path in (("setup", "extensions/Phase.json"), ("compose", "extensions/phase.json")):
-            schema_path = schemas / f"{phase}.schema.json"
-            schema_path.write_text(json.dumps(schema))
-            declaration = self.contract["phases"][0 if phase == "setup" else 1]
-            declaration["selectors"] = {
-                "artifact": "host.generic_json_extension",
-                "writer": "host.generic_json_extension",
-                "gate": "host.generic_json_extension",
-                "lineage": "host.generic_json_extension",
-            }
-            declaration["extensionArtifact"] = {
-                "relativePath": path,
-                "schemaResource": f"schemas/{phase}.schema.json",
-            }
-        self.write_fixture()
-        self.assert_invalid("extension artifact paths must be unique")
 
 class MusicvideoPipelineContractValidatorTests(unittest.TestCase):
     def setUp(self):

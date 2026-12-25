@@ -16,13 +16,6 @@ struct CutHandlesTests {
                  transitionIn: tin, transitionOut: tout)
     }
 
-    static func shotlist(_ shots: [Shot]) throws -> Shotlist {
-        try Shotlist(schema_: shotlistSchemaVersion, mode: .beat, project: "p",
-                     song: try Song(title: "t", audioPath: "audio/s.wav", analysisPath: "analysis/s.json",
-                                    bpm: 120, tempoMultiplier: 1, durationS: 180),
-                     generated: "t", generator: "g", shots: shots)
-    }
-
     // MARK: - Derivation
 
     @Test("a hard-cut shot carries no handle: gross equals net")
@@ -30,7 +23,6 @@ struct CutHandlesTests {
         let s = try Self.shot("s001")
         let h = CutHandles.handles(for: s, forceAll: false)
         #expect(h.pre == 0 && h.post == 0)
-        #expect(CutHandles.grossDuration(for: s, forceAll: false) == 4)
         #expect(CutHandles.temporalStructure(for: s, forceAll: false) == nil)
     }
 
@@ -40,7 +32,6 @@ struct CutHandlesTests {
         let h = CutHandles.handles(for: s, forceAll: false)
         #expect(h.pre == 0)
         #expect(h.post == CutHandles.handleSeconds)
-        #expect(CutHandles.grossDuration(for: s, forceAll: false) == 4 + CutHandles.handleSeconds)
     }
 
     @Test("crossfade on both sides handles both")
@@ -55,14 +46,12 @@ struct CutHandlesTests {
         let s = try Self.shot("s001")  // hard cut both sides
         let h = CutHandles.handles(for: s, forceAll: true)
         #expect(h.pre == CutHandles.handleSeconds && h.post == CutHandles.handleSeconds)
-        #expect(CutHandles.grossDuration(for: s, forceAll: true) == 4 + 2 * CutHandles.handleSeconds)
     }
 
     @Test("the orderable gross is a whole second, even for a fractional beat-derived net")
     func orderableGrossIsWholeSecond() throws {
         // A beat-derived net is routinely fractional; the ordered duration must still be orderable.
         let s = try Self.shot("s001", duration: 3.5, tout: .fade)
-        #expect(CutHandles.grossDuration(for: s, forceAll: false) == 4.5)
         #expect(CutHandles.orderableGrossDuration(for: s, forceAll: false) == 5)  // ceil(4.5)
         // Already whole → unchanged, no gratuitous inflation.
         let whole = try Self.shot("s002", duration: 4, tout: .fade)
@@ -108,53 +97,6 @@ struct CutHandlesTests {
         #expect(text.lowercased().contains("hold"))
     }
 
-    // MARK: - Cost bills gross
-
-    @Test("estimate feeds the gross duration into billing — handled bills at least as much as plain")
-    func estimateBillsGross() throws {
-        let plain = try Self.shotlist([try Self.shot("s001")])
-        let handled = try Self.shotlist([try Self.shot("s001", tout: .fade)])
-        let costs = CostsConfig.bundledDefault
-        let ePlain = estimate(shotlist: plain, costs: costs, phase: .final)
-        let eHandled = estimate(shotlist: handled, costs: costs, phase: .final)
-        // The billed duration can be clamped to the model's min/max, so assert the relationship, not a
-        // fixed number. The exact gross is pinned config-independently on CutHandles.grossDuration above.
-        #expect(eHandled.shotEstimates[0].eur >= ePlain.shotEstimates[0].eur)
-        #expect(eHandled.shotEstimates[0].durationS >= ePlain.shotEstimates[0].durationS)
-    }
-
-    @Test("a handled shot is priced at exactly the whole second the agent is told to order")
-    func pricesTheOrderedDuration() throws {
-        // Fractional net + a fade handle: ordered = ceil(3.5 + 1) = 5s. Pricing the raw 4.5 would
-        // under-estimate, and the budget stop (#198) is pre-flight — an under-estimate lets spend
-        // through that the user's limit should have blocked. Asserted on the pricing input directly, so
-        // it holds regardless of the provider's own min/max clamp.
-        let handled = try Self.shot("s001", duration: 3.5, tout: .fade)
-        let priced = seedanceRenderDuration(
-            handled, costs: CostsConfig.bundledDefault, mode: .beat, forceHandles: false)
-        #expect(priced == 5)
-        #expect(priced == Double(CutHandles.orderableGrossDuration(for: handled, forceAll: false)))
-    }
-
-    @Test("an unhandled shot's pricing is untouched by #213")
-    func unhandledPricingUnchanged() throws {
-        // No handle → the shot's own (possibly fractional) duration reaches pricing exactly as before.
-        // What the agent rounds a bare fractional net to is a separate, pre-existing question.
-        let plain = try Self.shot("s001", duration: 3.5)
-        let priced = seedanceRenderDuration(
-            plain, costs: CostsConfig.bundledDefault, mode: .beat, forceHandles: false)
-        #expect(priced == 3.5)
-    }
-
-    @Test("forceHandles feeds a larger gross into billing than the un-forced pass")
-    func estimateForceHandles() throws {
-        let sl = try Self.shotlist([try Self.shot("s001")])
-        let costs = CostsConfig.bundledDefault
-        let plain = estimate(shotlist: sl, costs: costs, phase: .final, forceHandles: false)
-        let forced = estimate(shotlist: sl, costs: costs, phase: .final, forceHandles: true)
-        #expect(forced.shotEstimates[0].durationS >= plain.shotEstimates[0].durationS)
-    }
-
     // MARK: - Backward compatibility
 
     @Test("a shotlist shot without transition fields decodes as hard cut")
@@ -166,6 +108,5 @@ struct CutHandlesTests {
         let shot = try JSONDecoder().decode(Shot.self, from: Data(json.utf8))
         #expect(shot.transitionIn == .hardCut)
         #expect(shot.transitionOut == .hardCut)
-        #expect(CutHandles.grossDuration(for: shot, forceAll: false) == 4)
     }
 }

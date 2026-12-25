@@ -159,14 +159,10 @@ enum NativeCockpitReader {
                 )
             }
         }
-        let recovery = ConfirmedIdentityProvenanceRecovery.status(
-            dataRoot: dataRoot
-        )
         return try serialize(stateDictionary(
             snapshot,
             spend: spend,
-            approvalEvidence: approvalEvidence,
-            confirmedIdentityRecovery: recovery
+            approvalEvidence: approvalEvidence
         ))
     }
 
@@ -174,9 +170,7 @@ enum NativeCockpitReader {
     static func stateDictionary(
         _ s: ProjectStateBuilder.ProjectState,
         spend: ProjectSpendSnapshot,
-        approvalEvidence: [String: PhaseApprovalEvidence] = [:],
-        confirmedIdentityRecovery:
-            ConfirmedIdentityProvenanceRecoveryStatus? = nil
+        approvalEvidence: [String: PhaseApprovalEvidence] = [:]
     ) -> [String: Any] {
         let phases: [[String: Any]] = s.phases.map { p in
             let evidence = approvalEvidence[p.phase]
@@ -203,17 +197,6 @@ enum NativeCockpitReader {
             "next_phase": s.nextPhase.map { $0 as Any } ?? NSNull(),
         ]
         state.merge(spendFields(spend)) { _, new in new }
-        if let confirmedIdentityRecovery {
-            state["confirmed_identity_recovery"] = [
-                "affected_targets": confirmedIdentityRecovery.affectedTargets,
-                "discarded_targets": confirmedIdentityRecovery.discardedTargets,
-                "eligible": confirmedIdentityRecovery.eligible,
-                "blocker": confirmedIdentityRecovery.blocker.map {
-                    $0 as Any
-                } ?? NSNull(),
-                "action": ConfirmedIdentityProvenanceRecoveryStatus.action,
-            ]
-        }
         return state
     }
 

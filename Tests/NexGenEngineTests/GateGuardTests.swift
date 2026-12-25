@@ -1281,17 +1281,6 @@ struct GateGuardTests {
         }
     }
 
-    @Test("requireChain blocks until every upstream gate is approved")
-    func requireChainBlocks() throws {
-        var gates = Gates(project: "p")
-        GatesOperations.approve(&gates, phase: "project_init")
-        #expect(throws: GateBlocked.self) {
-            try GateGuard.requireChain(gates, order: coreGatePhases, through: "brief")
-        }
-        GatesOperations.approve(&gates, phase: "brief")
-        try GateGuard.requireChain(gates, order: coreGatePhases, through: "brief")
-    }
-
     @Test("requirePriorApproved enforces in-order approval")
     func priorApproved() throws {
         var gates = Gates(project: "p")

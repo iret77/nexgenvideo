@@ -358,34 +358,6 @@ struct HardStepIntakeTests {
         #expect(IntakeLedger.load(dataRoot: root).declined.isEmpty)
     }
 
-    @Test("declines from the former Project Init cards migrate to their Brief ids")
-    func formerCreativeDeclinesSurviveUpgrade() throws {
-        let root = try makeDataRoot()
-        try write(
-            IntakeLedger.filename,
-            in: root,
-            contents: """
-            {
-              "schema": "intake/1.0",
-              "declined": [
-                "project_init.script",
-                "project_init.characters",
-                "project_init.locations",
-                "project_init.style"
-              ]
-            }
-            """
-        )
-
-        let ledger = IntakeLedger.load(dataRoot: root)
-        #expect(ledger.declined == Set([
-            "brief.script",
-            "brief.characters",
-            "brief.locations",
-            "brief.style",
-        ]))
-    }
-
     // MARK: - Ordering
 
     @Test("pending steps come in declared order")

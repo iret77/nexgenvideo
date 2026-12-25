@@ -97,9 +97,11 @@ approval requires a verified sketch for every Storyboard moment.
 
 Every generated still that is not a frame gets one recorded look in `image-verdicts.v1.json`, written by
 `record_image_verdict` and bound to the project, the exact file, its request, its target and the approved
-text. A generated Bible sheet or reference image and a generated sketch need a current match before they
-are bound or assigned. Images the user confirmed or chose and spatial geometry need none. Frames keep
-`save_frame_audit`.
+text. A generated Production Design reference or lighting anchor, every generated image a Bible binds and a
+generated sketch need a current match before they are bound or assigned. `GeneratedImageGate` decides this
+for the writers and approvals of both phases; it recognizes a generated image by its generation receipt or
+staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. Frames
+keep `save_frame_audit`.
 
 From the second run on for the same storyboard moment, shot frame, reference obligation and view, or shot
 video, a request carries `retake`: the newest result, the finding, one cause (wording, reference, model or
