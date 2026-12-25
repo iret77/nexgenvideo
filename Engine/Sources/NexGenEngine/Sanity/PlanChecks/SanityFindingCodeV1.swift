@@ -104,7 +104,7 @@ public enum SanityFindingCodeV1: String, Codable, Sendable, CaseIterable {
         case .noBlockingAtT0: (.warn, "the plan does not say what people do at the first moment.")
         case .continuityLocksMissing: (.warn, "nothing says what must stay the same.")
         case .productionRouteMissing: (.error, "no model is chosen.")
-        case .ratioNotSupported: (.error, "the chosen model cannot make the picture format of the Brief.")
+        case .ratioNotSupported: (.error, "the video would not have the picture format of the Brief.")
         case .shotUnderModelMinimum: (.info, "shorter than the chosen model can make; the rest is cut off.")
         case .longTakeRiskUndeclared: (.error, "longer than the chosen model can make.")
         case .tooManyVisibleCharacters: (.error, "more people than the chosen model can show.")

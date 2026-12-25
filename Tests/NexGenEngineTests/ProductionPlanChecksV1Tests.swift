@@ -288,6 +288,8 @@ struct ProductionPlanChecksV1Tests {
                  staysSilent: { $0.shots[1].route = route(ratios: ["1:1", "16:9"]) }),
         PlanCase(.ratioNotSupported, shot: 1, reports: { $0.shots[1].aspectRatio = "1:1"; $0.shots[1].route = route(ratios: ["1:1", "2.39:1"]) },
                  staysSilent: { $0.shots[1].route = route(ratios: ["1:1", "16:9"]) }),
+        PlanCase(.ratioNotSupported, shot: 1, reports: { $0.shots[1].aspectRatio = "1:1"; $0.shots[1].route = route(ratios: ["1:1", "16:9"]) },
+                 staysSilent: { $0.shots[1].aspectRatio = "16:9"; $0.shots[1].route = route(ratios: ["1:1", "16:9"]) }),
         PlanCase(.shotUnderModelMinimum, shot: 1, reports: { $0.shots[1].route = route(shortest: 4) },
                  staysSilent: { $0.shots[1].route = route(shortest: 3) }),
         PlanCase(.tooManyCharacters, shot: 1, reports: { $0.shots[1].shows = [PlanSketch.mara, PlanSketch.choir, PlanSketch.hall] },

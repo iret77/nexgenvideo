@@ -30,7 +30,7 @@ struct ProductionFinalPromptCompilationTests {
         let inputs = try await Task.detached { try PipelineProductionPlanWriter.nativeInputs(dataRoot: root) }.value
         let second = inputs.projection.timebase.ticksPerSecond
         #expect(inputs.projection.timings.allSatisfy { $0.durationTicks == 4 * second })
-        func proposed(seconds: Int64?) throws -> [PipelineProductionPlanWriter.ShotProposal] { try inputs.proposal.shots.map { input -> PipelineProductionPlanWriter.ShotProposal in
+        func proposed(seconds: Int64?, aspectRatio: String? = nil) throws -> [PipelineProductionPlanWriter.ShotProposal] { try inputs.proposal.shots.map { input -> PipelineProductionPlanWriter.ShotProposal in
             let old = input.execution
             let reference = try #require(input.referenceDemands.first)
             let demand = ReferenceDemandV1(id: reference.id, assetID: reference.assetID, modality: .image,
@@ -41,7 +41,7 @@ struct ProductionFinalPromptCompilationTests {
                 camera: old.camera, renderability: .green, acceptance: old.acceptance,
                 generationRequirement: .init(modalityID: "video", modeIDs: [mode], visibleEntityCount: 0,
                     referenceDemandIDs: [demand.id], duration: seconds.map { RequestedDurationV1(preferredSeconds: Double($0)) },
-                    resolution: "720p", aspectRatio: "16:9"))
+                    resolution: "720p", aspectRatio: aspectRatio))
             return .init(execution: shot, nativeDurationTicks: seconds.map { $0 * second }, sourceInTicks: 0, sourceInputRange: nil,
                 coreInputs: .init(), referenceDemands: [demand], selectedModelID: modelID,
                 selectedOffering: candidate.candidate.capabilities.offering)
@@ -56,6 +56,11 @@ struct ProductionFinalPromptCompilationTests {
         #expect(ToolHarness.textOf(withoutExtraFootage).contains("order 6 s (nativeDurationTicks \(6 * second))"))
         #expect(try ProductionPlanningLineageV2.projection(dataRoot: root).header.revision == inputs.projection.header.revision)
 
+        let square = await executor.execute(name: "write_shotlist", args: try arguments(proposed(seconds: nil, aspectRatio: "1:1")))
+        #expect(square.isError)
+        #expect(ToolHarness.textOf(square).contains("The shot orders 1:1; the Brief asks for 16:9."))
+        #expect(try ProductionPlanningLineageV2.projection(dataRoot: root).header.revision == inputs.projection.header.revision)
+
         let shots = try proposed(seconds: nil)
         let written = try await ProductionPlanningAcceptanceFixture.run("write_shotlist", args: arguments(shots), in: context)
         #expect(written.contains("ordered_lengths"))
@@ -65,6 +70,7 @@ struct ProductionFinalPromptCompilationTests {
             #expect(timing.nativeDurationTicks == 6 * second)
             #expect(timing.sourceInTicks == second)
             #expect(shot.generationRequirement?.duration?.preferredSeconds == 6)
+            #expect(shot.generationRequirement?.aspectRatio == "16:9")
             #expect(try PipelineProductionCutHandles.current(shotID: shot.id, projection: projection, dataRoot: root)
                 == PipelineProductionCutHandles.Planned(pre: 1, post: 1))
         }
