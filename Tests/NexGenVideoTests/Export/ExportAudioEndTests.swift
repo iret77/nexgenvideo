@@ -110,6 +110,139 @@ struct ExportAudioEndTests {
         high.remove()
     }
 
+    struct Placement: CustomTestStringConvertible, Sendable {
+        enum Kind: String, Sendable { case wav, stereoM4A, movStartingAtOneSecond, surround, trimmed, speed }
+        let kind: Kind
+        var testDescription: String { kind.rawValue }
+    }
+
+    nonisolated static let placements: [Placement] = ([.wav, .stereoM4A, .movStartingAtOneSecond, .surround, .trimmed, .speed]
+        as [Placement.Kind]).map { Placement(kind: $0) }
+
+    /// A pulse at a known source time comes out of the 48 kHz copy at the same film time within one sample, on its own
+    /// channel, with its level; the copy keeps the source's channel count.
+    @Test(arguments: placements)
+    func aSourcePulseKeepsItsFilmTimeChannelAndLevel(_ value: Placement) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("audio-place-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let rate = 44_100, fps = 30
+        // Pulse centres on 1/300 s, a whole sample at 44.1 and 48 kHz; per channel amplitude, zero for a silent channel.
+        let pulseTime = 2.0
+        var amplitudes: [Float] = [0.5]
+        var trimStart = 30, duration = 60, speed = 1.0
+        var soundStart = 0.0
+        let source: URL
+        // The file and time to read the source's own decoded pulse level from.
+        var reference: (url: URL, time: Double)? = nil
+        switch value.kind {
+        case .wav:
+            source = try Self.pulses(directory.appendingPathComponent("wav.wav"), rate: rate, seconds: 4, at: pulseTime, amplitudes: amplitudes)
+        case .stereoM4A:
+            amplitudes = [0.5, 0.25]
+            let wav = try Self.pulses(directory.appendingPathComponent("stereo.wav"), rate: rate, seconds: 4, at: pulseTime, amplitudes: amplitudes)
+            source = directory.appendingPathComponent("stereo.m4a")
+            _ = try await PipelineProductionInputMedia.exportRange(source: wav, range: CMTimeRange(start: .zero, duration: CMTime(value: 4, timescale: 1)),
+                modality: .audio, to: source)
+        case .movStartingAtOneSecond:
+            // The sound starts at 1 s of the movie; the clip uses 1 s to 2 s, so the copy begins before the sound.
+            soundStart = 1
+            let wav = try Self.pulses(directory.appendingPathComponent("late.wav"), rate: rate, seconds: 2, at: 0.5, amplitudes: amplitudes)
+            source = try await Self.movie(directory.appendingPathComponent("late.mov"), sound: wav, startingAt: 1)
+            reference = (wav, 0.5)
+            duration = 30
+        case .surround:
+            amplitudes = [0, 0, 0.5, 0, 0, 0]
+            source = try Self.pulses(directory.appendingPathComponent("surround.wav"), rate: rate, seconds: 4, at: pulseTime, amplitudes: amplitudes)
+        case .trimmed:
+            trimStart = 45
+            source = try Self.pulses(directory.appendingPathComponent("trimmed.wav"), rate: rate, seconds: 4, at: pulseTime, amplitudes: amplitudes)
+        case .speed:
+            speed = 2
+            duration = 30
+            source = try Self.pulses(directory.appendingPathComponent("speed.wav"), rate: rate, seconds: 4, at: pulseTime, amplitudes: amplitudes)
+        }
+        let absolutePulse = soundStart + (value.kind == .movStartingAtOneSecond ? 0.5 : pulseTime)
+        let effect = try Self.tone(directory.appendingPathComponent("effect48.wav"), rate: 48_000, samples: 2 * 48_000, frequency: 997)
+        let urls = ["source": source, "effect": effect]
+        let resolve: @Sendable (String) -> URL? = { urls[$0] }
+        var clip = Fixtures.clip(id: "source-clip", mediaRef: "source", mediaType: .audio, start: 0, duration: duration, trimStart: trimStart)
+        clip.speed = speed
+        let timeline = Fixtures.timeline(fps: fps, tracks: [Fixtures.audioTrack(clips: [clip]),
+            Fixtures.audioTrack(clips: [Fixtures.clip(id: "effect-clip", mediaRef: "effect", mediaType: .audio, start: 0, duration: 30)])])
+        let prepared = try await ExportAudioRates.uniform(timeline, resolveURL: resolve)
+        defer { prepared.remove() }
+        let converted = try #require(prepared.timeline.tracks[0].clips.first)
+        let copy = try AVAudioFile(forReading: try #require(prepared.copies[converted.mediaRef]))
+        #expect(copy.fileFormat.sampleRate == 48_000)
+        #expect(copy.fileFormat.channelCount == AVAudioChannelCount(amplitudes.count))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: copy.processingFormat, frameCapacity: AVAudioFrameCount(copy.length)))
+        try copy.read(into: buffer)
+        // The copy starts `trimStart - trim'` frames into the source; the clip's film time of the pulse follows from it.
+        let copyStart = Double(trimStart - converted.trimStartFrame) / Double(fps)
+        let expected = Int(((absolutePulse - copyStart) * 48_000).rounded())
+        let level = try Self.peak(of: reference?.url ?? source, at: reference?.time ?? absolutePulse, channels: amplitudes.count)
+        for (channel, amplitude) in amplitudes.enumerated() {
+            let samples = try #require(buffer.floatChannelData?[channel])
+            let frames = Int(buffer.frameLength)
+            let index = (0..<frames).max { abs(samples[$0]) < abs(samples[$1]) } ?? -1
+            if amplitude == 0 {
+                #expect(abs(samples[index]) < 0.001, "channel \(channel) gained sound")
+                continue
+            }
+            #expect(abs(index - expected) <= 1, "channel \(channel): the pulse is at sample \(index) instead of \(expected)")
+            #expect(abs(abs(samples[index]) - level[channel]) <= 0.01 * level[channel],
+                    "channel \(channel): the pulse level \(samples[index]) differs from \(level[channel])")
+        }
+    }
+
+    /// A Gaussian pulse of 0.5 ms around `at` on each channel with a nonzero amplitude.
+    private static func pulses(_ url: URL, rate: Int, seconds: Int, at time: Double, amplitudes: [Float]) throws -> URL {
+        let layout: AVAudioChannelLayout = amplitudes.count == 6
+            ? try #require(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_MPEG_5_1_A))
+            : try #require(AVAudioChannelLayout(layoutTag: amplitudes.count == 2 ? kAudioChannelLayoutTag_Stereo : kAudioChannelLayoutTag_Mono))
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), interleaved: false, channelLayout: layout)
+        let frames = rate * seconds
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let centre = time * Double(rate), sigma = 0.0005 * Double(rate)
+        for (channel, amplitude) in amplitudes.enumerated() {
+            let data = try #require(buffer.floatChannelData?[channel])
+            for index in 0..<frames {
+                let x = (Double(index) - centre) / sigma
+                data[index] = amplitude * Float(exp(-0.5 * x * x))
+            }
+        }
+        try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false).write(from: buffer)
+        return url
+    }
+
+    /// The source's own decoded peak around the pulse, per channel.
+    private static func peak(of url: URL, at time: Double, channels: Int) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        let centre = Int((time * file.processingFormat.sampleRate).rounded())
+        return (0..<channels).map { channel in
+            guard let data = buffer.floatChannelData?[channel] else { return 0 }
+            let range = max(0, centre - 200)..<min(Int(buffer.frameLength), centre + 200)
+            return range.map { abs(data[$0]) }.max() ?? 0
+        }
+    }
+
+    /// A movie whose only track is `sound`, starting at `startingAt` seconds.
+    private static func movie(_ url: URL, sound: URL, startingAt start: Double) async throws -> URL {
+        let composition = AVMutableComposition()
+        let asset = AVURLAsset(url: sound)
+        let source = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+        let range = try await source.load(.timeRange)
+        let track = try #require(composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+        try track.insertTimeRange(range, of: source, at: CMTime(seconds: start, preferredTimescale: 600))
+        let session = try #require(AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough))
+        try await session.export(to: url, as: .mov)
+        return url
+    }
+
     private static func tone(_ url: URL, rate: Int, samples: Int, frequency: Double) throws -> URL {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1))
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples)))

@@ -406,7 +406,9 @@ final class ExportService {
             let renderTimeline = try await Task.detached(priority: .userInitiated) {
                 try ProjectEffectResources.renderTimeline(timeline, bindings: effectResources)
             }.value
-            let audio = try await ExportAudioRates.uniform(renderTimeline, resolveURL: { resolver.resolveURL(for: $0) })
+            let cancellationFlag = cancellationFlag
+            let audio = try await ExportAudioRates.uniform(renderTimeline, resolveURL: { resolver.resolveURL(for: $0) },
+                isCancelled: { cancellationFlag.isCancelled })
             defer { audio.remove() }
             let result = try await Self.composition(audio: audio, resolver: resolver, renderSize: renderSize)
             if styleReview != nil || production != nil {
@@ -576,7 +578,9 @@ final class ExportService {
         let renderTimeline = try await Task.detached(priority: .userInitiated) {
             try ProjectEffectResources.renderTimeline(timeline, bindings: effectResources)
         }.value
-        let audio = try await ExportAudioRates.uniform(renderTimeline, resolveURL: { resolver.resolveURL(for: $0) })
+        let cancellationFlag = cancellationFlag
+        let audio = try await ExportAudioRates.uniform(renderTimeline, resolveURL: { resolver.resolveURL(for: $0) },
+            isCancelled: { cancellationFlag.isCancelled })
         do {
             let result = try await Self.composition(audio: audio, resolver: resolver, renderSize: renderSize)
             let presetName = exportPresetName(format: format, resolution: resolution)
