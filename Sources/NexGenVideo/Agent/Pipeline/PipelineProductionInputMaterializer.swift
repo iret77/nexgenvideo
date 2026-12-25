@@ -279,7 +279,7 @@ enum PipelineProductionInputMaterializer {
         guard let reference = references.first(where: { $0.role == "host.production-input-materialization" }) else { throw changed() }
         let receipt = try PlanningWriterIO.read(Receipt.self, at: reference.path, dataRoot: root)
         guard receipt.schema == "production-input-materialization/v1", receipt.shotID == shotID, receipt.requirement == requirement,
-              receipt.projectKey == ProjectIdentity.existingUUID(for: FrameInventory.projectHome(of: root)),
+              ProjectIdentity.recognizesEvidence(of: receipt.projectKey, in: FrameInventory.projectHome(of: root)),
               receipt.projection.path == ProductionPlanProjectionV1.versionPath(projection.header.revision) else { throw changed() }
         let chain = projection.chains.first(where: { $0.shotID == shotID })
         if let chain {

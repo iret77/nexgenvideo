@@ -59,4 +59,37 @@ struct ProductionAssemblyCheckpointTests {
             _ = try await ProductionExportBinding.capture(timeline: timeline, resolver: resolver)
         }
     }
+
+    @Test func aSavedCopyOfAFinishedProductionStaysAssembledAndExportable() async throws {
+        let fixture = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
+        defer { fixture.document.close() }
+        let copy = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("Assembled copy \(UUID().uuidString).ngv")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            fixture.document.save(to: copy, ofType: VideoProject.typeIdentifier, for: .saveToOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        #expect(ProjectIdentity.existingUUID(for: copy) != fixture.editor.projectId)
+
+        let reopened = try await VideoProject.load(from: copy)
+        defer { reopened.close() }
+        reopened.prepareEditorSession(presentation: .editorSession)
+        await reopened.generationRestorationTask?.value
+        let editor = reopened.editorViewModel
+        let working = try #require(editor.workingRoot)
+        let root = try #require(DataRootResolver.dataRoot(of: working))
+        let assembly = try await PipelineProductionAssemblyController.capture(editor: editor)
+        #expect(assembly.state == .assembled)
+        let export = try await ProductionExportBinding.capture(timeline: editor.timeline, resolver: editor.mediaResolver.snapshot())
+        #expect(export != nil)
+
+        // Without the recorded origin the same evidence belongs to another project.
+        let settings = working.appendingPathComponent(ProjectPluginSettings.filename)
+        var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])
+        json["copiedFrom"] = [UUID().uuidString]
+        try JSONSerialization.data(withJSONObject: json).write(to: settings, options: .atomic)
+        #expect(throws: (any Error).self) { _ = try PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: root) }
+    }
 }

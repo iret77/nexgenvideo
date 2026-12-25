@@ -54,6 +54,7 @@ enum ProjectWorkingCopy {
             )
         }
         let materialized = try materialize(key: key, packageURL: packageURL)
+        UnsavedFormatChoice.clear(key: key)
         return OpenResult(
             home: materialized,
             recoveredUnsaved: false,
@@ -98,27 +99,44 @@ enum ProjectWorkingCopy {
         }
     }
 
-    /// A production without a format pack that was started after the last save exists only in the Recovery copy.
-    /// The saved project may still name a format pack that was removed before the start. The copy is marked as
-    /// changed before the contract is declared, so an interrupted start may leave neither contract nor pipeline.
+    /// The unsaved Recovery copy whose format pack the user chose after the last save. Reads only, so the pack may
+    /// still have to be installed or loaded before the copy opens.
+    static func recoveryWithChosenPack(for packageURL: URL) -> URL? {
+        guard let key = ProjectIdentity.existingKey(for: packageURL) else { return nil }
+        let existing = home(key), fm = FileManager.default
+        guard isComplete(existing, fm: fm), fm.fileExists(atPath: existing.appendingPathComponent(dirtyMarker).path),
+              UnsavedFormatChoice.recovered(from: existing, packageURL: packageURL, key: key) != nil else { return nil }
+        return existing
+    }
+
+    /// A format choice or production start made after the last save exists only in the Recovery copy. The saved project
+    /// may still name another format pack. The copy is marked as changed before anything is declared, so an interrupted
+    /// start may leave neither contract nor pipeline.
     static func holdsUnsavedProductionStart(_ existing: URL, packageURL: URL, key: String) -> Bool {
         let declared = ProjectPluginSettings.productionContractResolution(projectURL: existing)
         guard ProjectIdentity.existingKey(for: packageURL) == key, ProjectIdentity.existingKey(for: existing) == key,
-              ProjectPluginSettings.bindingResolution(projectURL: existing) == .absent,
               ProjectPluginSettings.productionContractResolution(projectURL: packageURL) == .absent,
-              declared == .absent || declared == .bound(.current),
               DataRootResolver.dataRoot(of: packageURL) == nil else { return false }
+        let pack: ProjectPackBinding?
+        switch ProjectPluginSettings.bindingResolution(projectURL: existing) {
+        case .absent:
+            guard declared == .absent || declared == .bound(.current) else { return false }
+            pack = nil
+        case .bound:
+            guard declared == .absent,
+                  let chosen = UnsavedFormatChoice.recovered(from: existing, packageURL: packageURL, key: key) else { return false }
+            pack = chosen
+        case .unreadable: return false
+        }
         do {
-            guard let dataRoot = DataRootResolver.dataRoot(of: existing) else {
-                // The pipeline appears last; a crash before that leaves at most an empty folder.
-                let pipeline = existing.appendingPathComponent(pipelineDir, isDirectory: true)
-                return try !FileManager.default.fileExists(atPath: pipeline.path)
-                    || FileManager.default.contentsOfDirectory(at: pipeline, includingPropertiesForKeys: nil,
-                                                               options: .skipsHiddenFiles).isEmpty
-            }
-            guard declared == .bound(.current) else { return false }
+            // The pipeline appears last; a crash before that leaves at most an empty folder or earlier exports.
+            guard let dataRoot = DataRootResolver.dataRoot(of: existing) else { return try ExportDataRoot.holdsNoProduction(existing) }
+            guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: pack,
+                expectedProductionContract: pack == nil ? .current : nil) else { return false }
             _ = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile)
-            try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: dataRoot, workflow: .core(.current))
+            if workflow.isProductionV2 {
+                try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: dataRoot, workflow: workflow)
+            }
             return try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot) != nil
         } catch { return false }
     }
@@ -151,6 +169,7 @@ enum ProjectWorkingCopy {
                         throw POSIXError(.init(rawValue: errno) ?? .EIO)
                     }
                     state.available = false
+                    UnsavedFormatChoice.clear(key: key)
                     BpyMediaReadScope.register(root: destination.appendingPathComponent(pipelineDir), generation: generation)
                     return OpenResult(home: destination, recoveredUnsaved: false, generation: generation)
                 }
@@ -596,6 +615,7 @@ enum ProjectWorkingCopy {
 
     static func markSaved(key: String) {
         try? FileManager.default.removeItem(at: home(key).appendingPathComponent(dirtyMarker))
+        UnsavedFormatChoice.clear(key: key)
     }
 
     static func persist(
@@ -691,6 +711,7 @@ enum ProjectWorkingCopy {
         defer { generationLock.unlock() }
         BpyMediaReadScope.close(root: home(key).appendingPathComponent(pipelineDir))
         try? FileManager.default.removeItem(at: home(key))
+        UnsavedFormatChoice.clear(key: key)
     }
 
     @discardableResult
@@ -701,6 +722,7 @@ enum ProjectWorkingCopy {
         BpyMediaReadScope.close(root: home(key).appendingPathComponent(pipelineDir), generation: generation)
         do {
             try FileManager.default.removeItem(at: home(key))
+            UnsavedFormatChoice.clear(key: key)
             return true
         } catch {
             return false

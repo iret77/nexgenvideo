@@ -160,7 +160,6 @@ extension EditorViewModel {
         let before = mediaLibraryUndoSnapshot()
         let previousAnchorId = mediaManifest.songAnchorAssetId
         let previousAnchorOwned = mediaManifest.songAnchorOwnsAsset
-        let previousDigest = prepared.currentDigest
         let existing = mediaAssets.first {
             $0.url.standardizedFileURL.resolvingSymlinksInPath()
                 == prepared.durableCopy.url.standardizedFileURL.resolvingSymlinksInPath()
@@ -180,14 +179,6 @@ extension EditorViewModel {
         let ownsSongAsset = existing == nil
             || (previousAnchorId == song.id && previousAnchorOwned)
 
-        var anchorIds = Set([song.id])
-        if let previousAnchorId { anchorIds.insert(previousAnchorId) }
-        if let previousDigest {
-            for asset in mediaAssets where Self.contentDigestStem(asset.url) == previousDigest {
-                anchorIds.insert(asset.id)
-            }
-        }
-
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
@@ -203,7 +194,7 @@ extension EditorViewModel {
             } else {
                 updateManifestMetadata(for: song)
             }
-            try placeProjectSong(song, replacingAnchorIds: anchorIds)
+            mediaManifest.songAnchorClipId = try placeProjectSong(song)
             mediaManifest.songAnchorAssetId = song.id
             mediaManifest.songAnchorOwnsAsset = ownsSongAsset
             mediaManifest.intakeRoleByAssetID[song.id] = "song"
@@ -225,7 +216,7 @@ extension EditorViewModel {
 
             if let previousAnchorId, previousAnchorId != song.id {
                 mediaManifest.intakeRoleByAssetID.removeValue(forKey: previousAnchorId)
-                if previousAnchorOwned {
+                if previousAnchorOwned, !timeline.tracks.contains(where: { $0.clips.contains { $0.mediaRef == previousAnchorId } }) {
                     let retiredURL = mediaAssets.first { $0.id == previousAnchorId }?.url
                     mediaAssets.removeAll { $0.id == previousAnchorId }
                     mediaManifest.entries.removeAll { $0.id == previousAnchorId }
@@ -260,33 +251,20 @@ extension EditorViewModel {
         )
     }
 
-    private func placeProjectSong(
-        _ song: MediaAsset,
-        replacingAnchorIds anchorIds: Set<String>
-    ) throws {
-        let existingSongClips = timeline.tracks
-            .filter { $0.type == .audio }
-            .flatMap(\.clips)
-            .filter { anchorIds.contains($0.mediaRef) }
-        if existingSongClips.count == 1,
-           existingSongClips[0].mediaRef == song.id,
-           existingSongClips[0].startFrame == 0 {
-            return
-        }
-
-        var preferredTrackIndex: Int?
-        for index in timeline.tracks.indices where timeline.tracks[index].type == .audio {
-            if timeline.tracks[index].clips.contains(where: {
-                anchorIds.contains($0.mediaRef)
-            }) {
-                preferredTrackIndex = index
-            }
-            timeline.tracks[index].clips.removeAll {
-                anchorIds.contains($0.mediaRef)
+    /// Replaces only the clip the app placed itself and returns its ID, or nil when the user already placed the song.
+    private func placeProjectSong(_ song: MediaAsset) throws -> String? {
+        var freedTrack: Int?
+        if let placed = mediaManifest.songAnchorClipId, let location = findClip(id: placed) {
+            if timeline.tracks[location.trackIndex].clips[location.clipIndex].mediaRef == song.id { return placed }
+            timeline.tracks[location.trackIndex].clips.remove(at: location.clipIndex)
+            if timeline.tracks[location.trackIndex].type == .audio, timeline.tracks[location.trackIndex].clips.isEmpty {
+                freedTrack = location.trackIndex
             }
         }
-        let trackIndex = preferredTrackIndex
-            ?? timeline.tracks.firstIndex { $0.type == .audio }
+        let userClips = timeline.tracks.filter { $0.type == .audio }.flatMap(\.clips).filter { $0.mediaRef == song.id }
+        if userClips.count == 1, userClips[0].startFrame == 0 { return nil }
+        let trackIndex = freedTrack
+            ?? timeline.tracks.firstIndex { $0.type == .audio && $0.clips.isEmpty && !$0.muted }
             ?? insertTrack(at: timeline.tracks.count, type: .audio)
         let frames = max(
             1,
@@ -302,6 +280,7 @@ extension EditorViewModel {
         guard clipIds.count == 1 else {
             throw SongAnchorError.placementFailed
         }
+        return clipIds[0]
     }
 
     nonisolated private static func prepareProjectSong(
@@ -368,11 +347,5 @@ extension EditorViewModel {
             }
             throw SongAnchorError.preparationFailed(error.localizedDescription)
         }
-    }
-
-    nonisolated private static func contentDigestStem(_ url: URL) -> String? {
-        let stem = url.deletingPathExtension().lastPathComponent.lowercased()
-        guard stem.count == 64, stem.allSatisfy(\.isHexDigit) else { return nil }
-        return stem
     }
 }

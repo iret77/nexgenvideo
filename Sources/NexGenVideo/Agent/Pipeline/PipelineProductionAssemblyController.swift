@@ -91,7 +91,7 @@ enum PipelineProductionAssemblyController {
             if FileManager.default.fileExists(atPath: assemblyURL.path) {
                 let receipt = try PlanningWriterIO.read(PipelineProductionAssemblyWriter.Receipt.self,
                     at: PipelineProductionAssemblyWriter.receiptPath, dataRoot: root)
-                guard receipt.projectKey == context.projectKey, receipt.workflow == workflow else { throw changed() }
+                guard ProjectIdentity.recognizesEvidence(of: receipt.projectKey, in: context.home), receipt.workflow == workflow else { throw changed() }
                 refs.append(try PlanningWriterIO.reference(PipelineProductionAssemblyWriter.receiptPath,
                     id: "host-assembly", role: "host.production-assembly", dataRoot: root))
                 let urls = Dictionary(uniqueKeysWithValues: context.media.map { ($0.id, $0.url) })

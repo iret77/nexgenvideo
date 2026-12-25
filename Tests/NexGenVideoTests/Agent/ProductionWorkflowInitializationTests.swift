@@ -281,6 +281,64 @@ struct ProductionWorkflowInitializationTests {
         #expect(editor.declaredPluginName == nil && editor.declaredPluginBinding == nil)
     }
 
+    @Test(arguments: [false, true]) @MainActor
+    func formatChosenBeforeTheFirstSaveSurvivesCrashes(exportedBefore: Bool) async throws {
+        let home = try plainPackage(exportedBefore: exportedBefore)
+        let key = try ProjectIdentity.key(for: home)
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: home) }
+        try CurrentMusicvideoFixture.load()
+        let binding = try CurrentMusicvideoFixture.binding
+        let saved = try Data(contentsOf: home.appendingPathComponent(ProjectPluginSettings.filename))
+        let crashed = startupEditor()
+        crashed.projectURL = home
+        let working = try #require(crashed.workingRoot)
+        try UnsavedFormatChoice.choose(binding, workingCopy: working, packageURL: home, key: key)
+        try ProjectWorkingCopy.markDirty(key: key)
+        #expect(ProjectWorkingCopy.recoveryWithChosenPack(for: home) == working)
+
+        let chosen = startupEditor()
+        chosen.projectURL = home
+        #expect(chosen.recoveredUnsavedWork && chosen.declaredPluginBinding == binding && chosen.activePluginName == binding.id)
+        #expect(!chosen.hasProductionPipeline && chosen.canChangeFormat)
+        chosen.startProduction()
+        await chosen.waitForProductionStartup()
+        #expect(chosen.hasProductionPipeline)
+
+        let editor = startupEditor()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy() }
+        #expect(editor.recoveredUnsavedWork && editor.hasProductionPipeline)
+        #expect(editor.declaredPluginBinding == binding && editor.declaredProductionContract == nil)
+        #expect(FileManager.default.fileExists(atPath: working.appendingPathComponent("pipeline/delivery/job.json").path) == exportedBefore)
+        #expect(try Data(contentsOf: home.appendingPathComponent(ProjectPluginSettings.filename)) == saved)
+        try ProjectWorkingCopy.persist(key: key, to: home)
+        ProjectWorkingCopy.markSaved(key: key)
+        #expect(ProjectPluginSettings.bindingResolution(projectURL: home) == .bound(binding))
+        #expect(ProjectWorkingCopy.recoveryWithChosenPack(for: home) == nil)
+    }
+
+    @Test @MainActor func onlyTheRecordedFormatChoiceIsRecovered() throws {
+        let home = try plainPackage()
+        let key = try ProjectIdentity.key(for: home)
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: home) }
+        try CurrentMusicvideoFixture.load()
+        let binding = try CurrentMusicvideoFixture.binding
+        let other = try #require(ProjectPackBinding(id: binding.id, version: "0.7.3", projectSchema: binding.projectSchema))
+        let opened = try ProjectWorkingCopy.open(key: key, packageURL: home)
+        try UnsavedFormatChoice.choose(binding, workingCopy: opened.home, packageURL: home, key: key)
+        try ProjectWorkingCopy.markDirty(key: key)
+        #expect(try ProjectWorkingCopy.recoverableDirtyHome(for: home) == opened.home)
+        try ProjectPluginSettings.setActivePlugin(other, projectURL: opened.home)
+        #expect(throws: ProjectWorkingCopy.PersistError.self) { try ProjectWorkingCopy.open(key: key, packageURL: home) }
+
+        // Discarded work takes its record along: the same format in a later copy is no longer proven.
+        ProjectWorkingCopy.discard(key: key)
+        let later = try ProjectWorkingCopy.open(key: key, packageURL: home)
+        try ProjectPluginSettings.setActivePlugin(binding, projectURL: later.home)
+        try ProjectWorkingCopy.markDirty(key: key)
+        #expect(throws: ProjectWorkingCopy.PersistError.self) { try ProjectWorkingCopy.open(key: key, packageURL: home) }
+    }
+
     @Test @MainActor func startNeverOverwritesProductionFilesWhoseProjectFileIsDamaged() async throws {
         let home = try plainPackage()
         let key = try ProjectIdentity.key(for: home)
@@ -341,8 +399,9 @@ struct ProductionWorkflowInitializationTests {
         #expect(editor.hasProductionPipeline)
     }
 
-    @Test @MainActor func crashBetweenTheContractAndItsPipelineCanStartAgain() async throws {
-        let home = try plainPackage()
+    @Test(arguments: [false, true]) @MainActor
+    func crashBetweenTheContractAndItsPipelineCanStartAgain(exportedBefore: Bool) async throws {
+        let home = try plainPackage(exportedBefore: exportedBefore)
         let key = try ProjectIdentity.key(for: home)
         defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: home) }
         let opened = try ProjectWorkingCopy.open(key: key, packageURL: home)
@@ -394,8 +453,14 @@ struct ProductionWorkflowInitializationTests {
             runtimeReadinessOverride: { .upstream("The startup unit fixture does not launch an agent runtime.") }))
     }
 
-    private func plainPackage() throws -> URL {
-        try Fixtures.prepareProjectPackage(at: FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    private func plainPackage(exportedBefore: Bool = false) throws -> URL {
+        let home = try Fixtures.prepareProjectPackage(at: FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent(UUID().uuidString + ".ngv"))
+        if exportedBefore {
+            let delivery = home.appendingPathComponent("pipeline/delivery")
+            try FileManager.default.createDirectory(at: delivery, withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: delivery.appendingPathComponent("job.json"))
+        }
+        return home
     }
 }

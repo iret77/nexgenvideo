@@ -19,7 +19,7 @@ enum PipelineProductionRenderWriter {
 
     struct StillRecord: Codable, Sendable, Equatable {
         let schema: String
-        let projectKey: String
+        var projectKey: String
         let shotID: String
         let projection: CanonicalArtifactReferenceV1
         let frameReceipt: CanonicalArtifactReferenceV1
@@ -166,7 +166,10 @@ enum PipelineProductionRenderWriter {
     }
 
     nonisolated private static func recordedStill(shotID: String, dataRoot: URL) throws -> (record: StillRecord, reference: CanonicalArtifactReferenceV1) {
-        let expected = try stillCandidate(shotID: shotID, dataRoot: dataRoot)
+        var expected = try stillCandidate(shotID: shotID, dataRoot: dataRoot)
+        let recordedKey = try PlanningWriterIO.read(StillRecord.self, at: stillPath(shotID), dataRoot: dataRoot).projectKey
+        guard ProjectIdentity.recognizesEvidence(of: recordedKey, in: FrameInventory.projectHome(of: dataRoot)) else { throw changed() }
+        expected.projectKey = recordedKey
         let bytes = try PlanningWriterIO.json(expected)
         let hash = FileDigest.sha256(of: bytes)
         let path = "renders/still-deliveries/\(shotID)/\(hash).v1.json"
@@ -375,7 +378,7 @@ enum PipelineProductionRenderWriter {
         let home = FrameInventory.projectHome(of: dataRoot)
         let completed = try GenerationOutputReceipt.load(assetID: record.generation.id, home: home)
         guard record.schema == "production-render-record/v1", record.takeID == takeID,
-              record.projectKey == ProjectIdentity.existingUUID(for: home), record.durationValue > 0, record.durationTimescale > 0,
+              ProjectIdentity.recognizesEvidence(of: record.projectKey, in: home), record.durationValue > 0, record.durationTimescale > 0,
               record.takeID == PipelineRenderTakeStore.identity(eventID: completed.assetID, outputSHA256: completed.output.sha256),
               record.output.sha256 == completed.output.sha256,
               record.shotID == completed.input.promptShotId else { throw changed() }

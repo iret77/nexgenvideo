@@ -2967,6 +2967,42 @@ struct WorkflowToolsTests {
         #expect(audioClips.filter { $0.mediaRef == secondId && $0.startFrame == 0 }.count == 1)
     }
 
+    @Test("choosing or replacing the song keeps the user's own cuts of the same audio")
+    func attachSongKeepsUserCuts() async throws {
+        let (h, dataRoot, cleanup) = try scaffold()
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        let first = cleanup.appendingPathComponent("first.wav")
+        let second = cleanup.appendingPathComponent("second.wav")
+        try writeStub(first, frequency: 220)
+        try writeStub(second, frequency: 880)
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": first.path])
+        let asset = try #require(h.editor.mediaManifest.songAnchorAssetId)
+        let cuts = [10, 50].map {
+            Clip(mediaRef: asset, mediaType: .audio, sourceClipType: .audio, startFrame: $0, durationFrames: 2)
+        }
+        let userTrack = Track(type: .audio, clips: cuts)
+        // The state before a song is chosen: the audio is in the library and only the user's cuts use it.
+        h.editor.timeline.tracks = [userTrack]
+        h.editor.mediaManifest.songAnchorAssetId = nil
+        h.editor.mediaManifest.songAnchorClipId = nil
+
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": first.path])
+        let placed = try #require(h.editor.mediaManifest.songAnchorClipId)
+        #expect(h.editor.timeline.tracks.first { $0.id == userTrack.id }?.clips == cuts)
+        let songClips = h.editor.timeline.tracks.flatMap(\.clips).filter { !cuts.map(\.id).contains($0.id) }
+        #expect(songClips.map(\.id) == [placed] && songClips.first?.startFrame == 0)
+
+        h.editor.mediaManifest.songAnchorOwnsAsset = true
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": second.path, "replace": true])
+        #expect(h.editor.timeline.tracks.first { $0.id == userTrack.id }?.clips == cuts)
+        let replaced = h.editor.timeline.tracks.flatMap(\.clips).filter { !cuts.map(\.id).contains($0.id) }
+        let replacement = try #require(h.editor.mediaManifest.songAnchorClipId)
+        #expect(replaced.map(\.id) == [replacement] && replacement != placed)
+        #expect(replaced.first?.mediaRef == h.editor.mediaManifest.songAnchorAssetId && replaced.first?.mediaRef != asset)
+        let kept = try #require(h.editor.mediaAssets.first { $0.id == asset })
+        #expect(FileManager.default.fileExists(atPath: kept.url.path))
+    }
+
     @Test("attach_song preserves the current song when replacement staging fails")
     func attachSongFailedReplacementPreservesCurrentSong() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
