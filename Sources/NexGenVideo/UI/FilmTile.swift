@@ -11,16 +11,25 @@ struct FilmTileView: View {
 
     enum Mark: Equatable, CaseIterable {
         case chosen, reviewed, rejected
+        /// Blocks approval or damages the video.
+        case problem
 
         var symbol: String {
             switch self {
             case .chosen: "checkmark.circle.fill"
             case .reviewed: "checkmark.circle"
             case .rejected: "xmark.circle"
+            case .problem: "exclamationmark.triangle.fill"
             }
         }
 
-        var color: Color { self == .chosen ? AppTheme.Status.successColor : AppTheme.Text.secondaryColor }
+        var color: Color {
+            switch self {
+            case .chosen: AppTheme.Status.successColor
+            case .reviewed, .rejected: AppTheme.Text.secondaryColor
+            case .problem: AppTheme.Status.errorColor
+            }
+        }
     }
 
     let title: String
@@ -34,7 +43,7 @@ struct FilmTileView: View {
 
     var body: some View {
         StoryboardTileStack(maxHeight: maxHeight, spacing: AppTheme.Spacing.xs) {
-            AssetThumbnailFrame { content }
+            FilmTilePicture(picture: picture)
                 .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
                     .strokeBorder(selected ? palette.accent : AppTheme.Background.clearColor, lineWidth: AppTheme.BorderWidth.thick))
                 .overlay(alignment: .topTrailing) {
@@ -66,6 +75,20 @@ struct FilmTileView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Whole seconds without decimals, a fraction with one digit, less than a tenth with two.
+    nonisolated static func duration(_ seconds: Double) -> String? {
+        guard seconds.isFinite, seconds >= 0 else { return nil }
+        let text = String(format: seconds > 0 && seconds < 0.1 ? "%.2f" : "%.1f", locale: Locale(identifier: "en_US_POSIX"), seconds)
+        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + " s"
+    }
+}
+
+/// The 16:9 picture of a film tile: the whole image, or the symbol for one that is missing or cannot be shown.
+struct FilmTilePicture: View {
+    let picture: FilmTileView.Picture
+
+    var body: some View { AssetThumbnailFrame { content } }
+
     @ViewBuilder private var content: some View {
         switch picture {
         case .loading: ProgressView().controlSize(.small)
@@ -81,13 +104,6 @@ struct FilmTileView: View {
                 .interfaceFont(size: AppTheme.Typography.title)
                 .foregroundStyle(StoryboardBoardPresentation.color(sketch))
         }
-    }
-
-    /// Whole seconds without decimals, a fraction with one digit, less than a tenth with two.
-    static func duration(_ seconds: Double) -> String? {
-        guard seconds.isFinite, seconds >= 0 else { return nil }
-        let text = String(format: seconds > 0 && seconds < 0.1 ? "%.2f" : "%.1f", locale: Locale(identifier: "en_US_POSIX"), seconds)
-        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + " s"
     }
 }
 
