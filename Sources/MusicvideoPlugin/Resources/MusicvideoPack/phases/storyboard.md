@@ -14,7 +14,7 @@ A user may already choose an own image for a moment through the native Storyboar
 
 ## Musical and visual construction
 
-Translate approved Script scenes into stable planned shots with explicit adaptation links, visible action, framing and intra-shot moments. Every required Script action must be covered or have its explicitly reviewable adaptation decision. A second moment within a shot is not an editorial cut. Keep world chronology/causality separate from display order. Use native reorder/duplicate/split/delete/timing edits as genuine new canonical revisions; never overwrite a native decision with an older agent draft.
+Translate approved Script scenes into stable planned shots with explicit adaptation links, visible action, framing and intra-shot moments. Use every Script event in a step; name each event you leave out with one reason in proposal.unusedEvents, which the user sees in the approval. A second moment within a shot is not an editorial cut. Keep world chronology/causality separate from display order. Use native reorder/duplicate/split/delete/timing edits as genuine new canonical revisions; never overwrite a native decision with an older agent draft.
 
 Beat mode places cuts on measured beat/downbeat boundaries when appropriate. Section mode follows the actual musical structure and can use several atomic coverage shots within a section. Multicam uses two to five distinct camera setups across the complete song, each beginning at zero and ending at the exact original audio end. Do not invent section timestamps, shorten the song to a frame boundary, or duplicate a shot identity merely because it overlaps two musical sections.
 

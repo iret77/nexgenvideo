@@ -205,7 +205,8 @@ enum PromptComposer {
         imageContext: ImageContext? = nil,
         capturesImageIR: Bool = false,
         steering: [PromptSteeringV1] = [],
-        techniqueCandidate: ProductionTechniqueV1? = nil
+        techniqueCandidate: ProductionTechniqueV1? = nil,
+        subjects: LedgerDirectives.ShotRefs? = nil
     ) async throws -> Composition {
         let trimmed = normalize(intent)
         guard !trimmed.isEmpty else { throw ComposeError.emptyIntent }
@@ -245,7 +246,7 @@ enum PromptComposer {
         var directives = await lockedProjectDirectives(
             projectDir: projectDir,
             modality: modality,
-            shot: shot
+            references: shot?.ledgerReferences ?? subjects
         )
         // The preservation clause is COMPOSED IN, not asked for: it rides as a directive so it survives
         // into the built prompt deterministically, exactly like a locked ledger directive.
@@ -549,14 +550,14 @@ enum PromptComposer {
     private static func lockedProjectDirectives(
         projectDir: URL?,
         modality: Modality,
-        shot: ShotProjection?
+        references: LedgerDirectives.ShotRefs?
     ) async -> ProjectDirectives {
         guard modality.usesVisualStyle,
               let projectDir,
               let root = DataRootResolver.dataRoot(of: projectDir) else {
             return ProjectDirectives(all: [], locked: [])
         }
-        let references = shot?.ledgerReferences ?? LedgerDirectives.ShotRefs(
+        let references = references ?? LedgerDirectives.ShotRefs(
             id: nil,
             characterRefs: [],
             locationRef: nil,

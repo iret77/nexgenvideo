@@ -1,0 +1,170 @@
+import Foundation
+import NexGenEngine
+import Testing
+@testable import NexGenVideo
+
+/// A real Frames phase under a spending approval, counted at the isolated HTTP provider.
+@MainActor
+@Suite("Production frames, free images and frame upscales before money is spent", .serialized)
+struct ProductionFrameSpendTests {
+    private typealias Fixture = ProductionPlanningAcceptanceFixture
+    private static let imageModel = "fal-ai/gemini-25-flash-image/edit"
+    private static let upscaler = "fal-ai/clarity-upscaler"
+
+    private func framesProject() async throws -> (context: Fixture.Context, simulator: OwnerFlowData.Simulator) {
+        let live = FalModelRegistry.liveEntries(availableModelIds: [Self.imageModel])
+        // Package checks resolve the frame model through the shared catalog.
+        let route = try OwnerFlowData.Route(catalog: .shared)
+        ModelCatalog.shared.load(entries: ModelCatalog.launchEntries.filter { entry in !live.contains { $0.id == entry.id } } + live)
+        let original = try await Fixture.makePromotion(withLookObligation: true, presentation: .editorSession)
+        var ready = false
+        defer { if !ready { original.document.close() } }
+        let simulator = OwnerFlowData.Simulator(route: route)
+        simulator.configure(editor: original.editor)
+        let context = Fixture.Context(document: original.document, packageURL: original.packageURL, dataRoot: original.dataRoot,
+            executor: route.executor(editor: original.editor), presentation: .editorSession)
+        try await Fixture.approve("shotlist", in: context)
+        try await Fixture.prepareImportedSanity(in: context)
+        try await Fixture.approve("sanity", in: context)
+        try await Fixture.run("run_phase", args: ["phase": "frames"], in: context)
+        _ = try #require(context.editor.phaseSpendApproval.grant(phase: "frames", editor: context.editor, coversUnknownPrices: true))
+        ready = true
+        return (context, simulator)
+    }
+
+    private func object(_ tool: String, _ args: [String: Any], in context: Fixture.Context) async throws -> [String: Any] {
+        let text = try await Fixture.run(tool, args: args, in: context)
+        return try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    }
+
+    private func batch(_ request: [String: Any], purpose: String, in context: Fixture.Context) async -> ToolResult {
+        await context.executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString,
+            "items": [["tool": "generate_image", "purpose": purpose, "request": request]]])
+    }
+
+    private var submissions: Int {
+        MusicvideoGenerationHTTP.requests.filter { $0.method == "POST" && $0.url.hasPrefix("https://queue.fal.run/") }.count
+    }
+
+    /// The output of the one batch that started without a card.
+    private func finishedOutput(_ editor: EditorViewModel, known: Set<String>) async throws -> String {
+        let home = try #require(editor.workingRoot), clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(60))
+        while clock.now < deadline {
+            if editor.generationBatchCoordinator.activeBatchID == nil, editor.generationBatchCoordinator.autoApprovingPhase == nil,
+               let stored = try GenerationBatchStore.all(home: home).first(where: { !known.contains($0.batch.id) }),
+               let execution = stored.journal.executions.first, [.complete, .blocked, .failed, .canceled].contains(execution.state) {
+                try #require(execution.state == .complete, "\(execution.detail ?? "no detail")")
+                return try #require(execution.outputAssetIDs.first)
+            }
+            try await clock.sleep(for: .milliseconds(50))
+        }
+        throw GateBlocked(editor.generationBatchCoordinator.error ?? "The batch did not finish.")
+    }
+
+    @Test func framesRunUnderThePhaseApprovalFreeImagesAskAndUpscalesKeepTheirSource() async throws {
+        let (context, simulator) = try await framesProject()
+        let editor = context.editor, root = context.dataRoot, service = editor.agentService
+        defer { context.document.close(); simulator.close(); ModelCatalog.shared.load(entries: ModelCatalog.launchEntries) }
+        let home = try #require(editor.workingRoot)
+        let pending = try await object("next_render_shot", ["phase": "frames"], in: context)
+        let shotID = try #require(pending["shot_id"] as? String), role = try #require(pending["role"] as? String)
+        let compiled = try await object("compile_prompt", ["intent": try #require(pending["visual_prompt"]), "shotId": shotID,
+            "model": Self.imageModel, "frameRole": role], in: context)
+        let frame: [String: Any] = ["prompt": try #require(compiled["compiledPrompt"]), "compileToken": try #require(compiled["compileToken"]),
+            "shotId": shotID, "model": Self.imageModel, "aspectRatio": "16:9", "numImages": 1]
+
+        let referenceURL = FileManager.default.temporaryDirectory.appendingPathComponent("free-\(UUID().uuidString).png")
+        try Fixture.imageBytes(index: 1).write(to: referenceURL)
+        defer { try? FileManager.default.removeItem(at: referenceURL) }
+        let reference = MediaAsset(id: UUID().uuidString, url: referenceURL, type: .image, name: "Free reference")
+        editor.mediaAssets.append(reference)
+
+        // Several images or a mask are no production frame, whatever the model offers.
+        for change in [["numImages": 2], ["maskMediaRef": reference.id]] as [[String: Any]] {
+            let refused = await batch(frame.merging(change) { $1 }, purpose: "Frame", in: context)
+            #expect(refused.isError)
+            #expect(ToolHarness.textOf(refused).contains("one image without a mask"))
+        }
+
+        // A free image compiles its references and always asks, although the phase is approved.
+        func free(compiling references: [String]) async throws -> [String: Any] {
+            let value = try await object("compile_prompt", ["intent": "A plain color test card", "shotId": "none",
+                "model": Self.imageModel, "referenceMediaRefs": references], in: context)
+            return ["prompt": try #require(value["compiledPrompt"]), "compileToken": try #require(value["compileToken"]),
+                "shotId": "none", "model": Self.imageModel, "referenceMediaRefs": [reference.id], "aspectRatio": "16:9", "numImages": 1]
+        }
+        let unbound = await batch(try await free(compiling: []), purpose: "Test card", in: context)
+        #expect(unbound.isError)
+        #expect(ToolHarness.textOf(unbound).contains("differ from the ones its prompt was compiled with"))
+        let freeRequest = try await free(compiling: [reference.id])
+        let asked = await batch(freeRequest, purpose: "Test card", in: context)
+        #expect(!asked.isError, "\(ToolHarness.textOf(asked))")
+        #expect(editor.generationBatchCoordinator.autoApprovingPhase == nil)
+        #expect(editor.generationBatchCoordinator.pending != nil)
+        editor.generationBatchCoordinator.decline(editor: editor)
+        let single = await context.executor.execute(name: "generate_image", args: freeRequest)
+        #expect(single.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(single))")
+        #expect(service.pendingSpendApproval?.requiresConfirmation == true)
+        #expect(service.autoApprovingSpendPhase == nil)
+        service.declineSpend()
+        #expect(submissions == 0)
+
+        let frameBytes = try OwnerFlowData.distinctImage(from: Fixture.imageBytes(index: 0))
+        let upscaledBytes = try OwnerFlowData.distinctImage(from: Fixture.imageBytes(index: 1))
+        // The production frame runs under the same approval without a card.
+        let plan = try await PipelineProductionPromptCompiler.framePlan(shotID: shotID, modelID: Self.imageModel, dataRoot: root,
+            catalog: .shared, frameRole: role)
+        try MusicvideoGenerationHTTP.installFrameImage(endpoint: Self.imageModel, output: frameBytes,
+            referenceCount: plan.bindings.count)
+        var known = try Set(GenerationBatchStore.all(home: home).map(\.batch.id))
+        let started = await batch(frame, purpose: "Frame", in: context)
+        #expect(!started.isError, "\(ToolHarness.textOf(started))")
+        #expect(editor.generationBatchCoordinator.autoApprovingPhase == "frames")
+        let frameID = try await finishedOutput(editor, known: known)
+        #expect(submissions == 1)
+        try await Fixture.run("record_render", args: ["phase": "frames", "shot_id": shotID, "role": role, "status": "rendered",
+            "output": frameID], in: context)
+
+        // Its upscale is bound to the recorded candidate; a library image is not one.
+        #expect(try PipelineProductionFrameUpscale.source(assetID: reference.id, dataRoot: root) == nil)
+        let source = try #require(try PipelineProductionFrameUpscale.source(assetID: frameID, dataRoot: root))
+        #expect(source.shotID == shotID && source.role == role)
+        let asset = try #require(editor.mediaAssets.first { $0.id == frameID })
+        let entry = try #require(FalModelRegistry.entries.first { $0.id == Self.upscaler })
+        guard case .upscale(let caps) = entry.uiCapabilities else { Issue.record("Expected an upscaler"); return }
+        let target = ResolvedGenerationTarget(modelId: Self.upscaler, provider: .fal, endpoint: Self.upscaler, binding: nil)
+        func upscale(_ source: FrameUpscaleSourceV1) async throws -> (GenerationController.PreparedGeneration, GenerationPackageV1) {
+            let request = try EditSubmitter.upscaleRequest(asset: asset, model: UpscaleModelConfig(entry: entry, caps: caps),
+                origin: .agentTool, target: target, frameSource: source)
+            let prepared = try await GenerationController.prepare(request, editor: editor).get()
+            return (prepared, try await GenerationController.prepareReviewPackage(prepared, editor: editor,
+                quoteLoader: { _, _ in GenerationPackageFixture.money() }))
+        }
+        let foreign = FrameUpscaleSourceV1(candidate: .init(id: source.candidate.id, role: source.candidate.role, path: source.candidate.path,
+            sha256: String(repeating: "0", count: 64)), shotID: shotID, role: role, projectionSHA256: source.projectionSHA256)
+        await #expect(throws: (any Error).self) {
+            try await upscale(foreign).1.requireCurrentContext(editor: editor)
+        }
+        let (prepared, package) = try await upscale(source)
+        try await GenerationPackageInputs.persist(package: package, snapshot: #require(prepared.references), editor: editor)
+        try MusicvideoGenerationHTTP.installUpscale(endpoint: Self.upscaler, output: upscaledBytes)
+        known = try Set(GenerationBatchStore.all(home: home).map(\.batch.id))
+        let item = GenerationBatch.Item(id: UUID().uuidString, purpose: "Upscale the frame", package: package)
+        let upscaleBatch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey,
+            phase: "frames", items: [item]))
+        _ = try service.presentGenerationBatch(upscaleBatch, recoveries: [item.id: GenerationBatchRecovery(options: []) { _, _ in package }],
+            origin: .direct, editor: editor)
+        let upscaledID = try await finishedOutput(editor, known: known)
+        try await Fixture.run("record_render", args: ["phase": "frames", "shot_id": shotID, "role": role, "status": "rendered",
+            "output": upscaledID], in: context)
+        let snapshot = try #require(try await PipelineProductionFrameCandidates.capture(home: home).first {
+            $0.shotID == shotID && $0.role == role
+        })
+        #expect(snapshot.items.count == 2 && snapshot.items.allSatisfy { $0.unavailable == nil })
+        let upscaled = try #require(snapshot.items.first { $0.candidate.receipt.generation.assetID == upscaledID }).candidate
+        let original = try #require(snapshot.items.first { $0.candidate.receipt.generation.assetID == frameID }).candidate
+        #expect(upscaled.receipt.upscaleSource == source.candidate)
+        #expect(upscaled.usage.plan == original.usage.plan)
+        #expect(upscaled.usage.outputSHA256 == FileDigest.sha256(of: upscaledBytes))
+    }
+}

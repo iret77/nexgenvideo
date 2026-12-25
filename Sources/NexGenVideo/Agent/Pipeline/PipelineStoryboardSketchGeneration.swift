@@ -214,7 +214,8 @@ enum PipelineStoryboardSketchGeneration {
                         hasReferences: !references.bindings.isEmpty, detail: detail),
                     style: resolved.isEmpty ? StoryboardSketchContext.shortened(plan.look, detail: detail == .names ? .minimal : detail) : "",
                     medium: detail == .names ? "Storyboard sketch." : "Storyboard sketch, simply rendered in the project's own look.",
-                    shotId: "none", modelCatalog: catalog, referencePlan: references)
+                    shotId: "none", modelCatalog: catalog, referencePlan: references,
+                    subjects: StoryboardSketchContext.ledgerSubjects(plan.context))
             } catch PromptComposer.ComposeError.tooLong(_, _, _) where detail != .names {
                 continue
             }

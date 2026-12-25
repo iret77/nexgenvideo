@@ -200,7 +200,7 @@ struct SpendApprovalCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         } else if let selectedOption, requirement.isModelChange(selectedOption) {
-            Text("Model change: \(selectedOption.modelName) replaces \(requirement.modelName), set for \(requirement.source). Applies to this image only; the brief stays unchanged.")
+            Text("Model change: \(selectedOption.modelName) replaces \(requirement.modelName), set for \(requirement.source). \(requirement.isUserChoice ? "Applies to this request only." : "Applies to this image only; the brief stays unchanged.")")
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Status.warningColor)
                 .fixedSize(horizontal: false, vertical: true)
@@ -274,7 +274,7 @@ struct SpendApprovalCard: View {
 
     /// The user picked a model this request's use case may prefer project-wide.
     private var offersProjectScope: Bool {
-        guard let task = approval.modelTask, approval.modelRequirement == nil,
+        guard let task = approval.modelTask, approval.modelRequirement?.isUserChoice ?? true,
               let option = selectedOption, option.requiresCatalogAvailability else { return false }
         return ProjectModelRouting.canPrefer(
             option.modelId, for: task, preferences: editor.projectModelPreferences, state: ModelPreferences.shared.state

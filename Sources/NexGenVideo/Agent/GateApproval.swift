@@ -127,6 +127,8 @@ struct GateApproval: Identifiable, Equatable, Sendable {
     var priorChanges: ArtifactLineDiff.Result?
     /// The numbered file the fingerprinted artifact mirrors, e.g. `treatment/v2.md`.
     var versionedArtifactPath: String?
+    /// The Script events the Storyboard leaves out, with their reasons.
+    var unusedEventsLine: String?
 
     init(
         phase: String,
@@ -214,6 +216,7 @@ struct GateApproval: Identifiable, Equatable, Sendable {
         scoped.priorApproval = priorApproval
         scoped.priorChanges = priorChanges
         scoped.versionedArtifactPath = versionedArtifactPath
+        scoped.unusedEventsLine = unusedEventsLine
         return scoped
     }
 

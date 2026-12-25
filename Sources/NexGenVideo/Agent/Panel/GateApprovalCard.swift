@@ -207,6 +207,11 @@ struct GateApprovalCard: View {
                 Text("Approve the current \(approval.phaseLabel) as the basis for the next production step. This does not authorize generation costs.")
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .fixedSize(horizontal: false, vertical: true)
+                if let line = approval.unusedEventsLine {
+                    Text(line)
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let comparison = priorComparisonText {
                     Text(comparison)
                         .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)

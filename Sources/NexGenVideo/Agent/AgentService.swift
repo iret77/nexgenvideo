@@ -2197,7 +2197,8 @@ final class AgentService {
         }
 
         suspendToolCalls(from: origin)
-        if let phase = batch.payload.phase, let grant = editor.phaseSpendApproval.active(phase: phase, editor: editor) {
+        if !recoveries.values.contains(where: \.requiresConfirmation),
+           let phase = batch.payload.phase, let grant = editor.phaseSpendApproval.active(phase: phase, editor: editor) {
             editor.generationBatchCoordinator.approveUnderPhaseApproval(editor: editor, expectedBatchID: batch.id, grant: grant)
         }
         return .suspended(marker)
@@ -2379,7 +2380,7 @@ final class AgentService {
         )
         if let phase = pipelineScope?.phase,
            let grant = editor.phaseSpendApproval.active(phase: phase, editor: editor),
-           approval.modelRequirement?.unavailableReason == nil,
+           approval.modelRequirement?.unavailableReason == nil, !approval.requiresConfirmation,
            let option = approval.options.first(where: { $0.id == approval.recommendedOptionId }) {
             startPhaseApprovedSpend(option: option, grant: grant, editor: editor)
         }
@@ -3211,6 +3212,9 @@ final class AgentService {
         var scoped = approval.scoped(to: origin.chatSessionID)
         if let root = approval.dataRoot, let path = approval.artifactFingerprint?.path {
             scoped.versionedArtifactPath = PhaseArtifactVersion.versionedPath(path, dataRoot: root)
+        }
+        if let root = approval.dataRoot, approval.phase == "storyboard", !approval.isRewind {
+            scoped.unusedEventsLine = try StoryboardUnusedEventsV1.approvalLine(dataRoot: root)
         }
         scoped.priorApproval = GateApproval.priorApproval(
             phase: approval.phase,

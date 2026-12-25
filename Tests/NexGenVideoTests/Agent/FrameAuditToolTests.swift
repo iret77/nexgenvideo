@@ -52,6 +52,31 @@ struct FrameAuditToolTests {
         return url.path
     }
 
+    /// The receipt inspect_media issues for the bytes now at `path`.
+    private func inspected(_ path: String, _ h: ToolHarness, _ dataRoot: URL) throws -> String {
+        let url = URL(fileURLWithPath: path)
+        return try h.executor.imageObservations.observe(project: FrameInventory.projectHome(of: dataRoot),
+            sourceSHA256: FileDigest.sha256(of: url), image: Data(contentsOf: url), mediaID: "frame").id
+    }
+
+    @Test("an audit needs the observation of exactly the current image, also without a style")
+    func auditNeedsCurrentObservation() async throws {
+        let (h, dataRoot, cleanup) = try scaffold()
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        _ = try saveShotlist(try minimalShotlist(), to: dataRoot)
+        let path = try writeFrame("frameA", dataRoot: dataRoot)
+        var args: [String: Any] = ["project_dir": dataRoot.path, "shot_id": "s001", "auditor": "x",
+            "overall": "clean", "path": path, "checks": checks()]
+        #expect(await h.runRaw("save_frame_audit", args: args).isError)
+        args["observation_receipt"] = try inspected(path, h, dataRoot)
+        _ = try writeFrame("frameB", dataRoot: dataRoot)
+        #expect(await h.runRaw("save_frame_audit", args: args).isError)
+        #expect(try readFrameAudit(dataRoot: dataRoot, shotId: "s001", role: "start") == nil)
+        args["observation_receipt"] = try inspected(path, h, dataRoot)
+        let saved = try await h.runOK("save_frame_audit", args: args) as? [String: Any]
+        #expect(saved?["verdict"] as? String == "APPROVE")
+    }
+
     @Test("clean audit → APPROVE, with machine-set sha + spec-derived expected")
     func cleanApprove() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
@@ -61,7 +86,7 @@ struct FrameAuditToolTests {
 
         let res = try await h.runOK("save_frame_audit", args: [
             "project_dir": dataRoot.path, "shot_id": "s001", "auditor": "orchestrator-claude",
-            "overall": "clean", "path": path, "checks": checks(),
+            "overall": "clean", "path": path, "observation_receipt": try inspected(path, h, dataRoot), "checks": checks(),
         ]) as? [String: Any]
         #expect(res?["verdict"] as? String == "APPROVE")
         #expect(res?["has_blocking"] as? Bool == false)
@@ -82,7 +107,7 @@ struct FrameAuditToolTests {
 
         let res = try await h.runOK("save_frame_audit", args: [
             "project_dir": dataRoot.path, "shot_id": "s001", "auditor": "x", "overall": "clean",
-            "path": path, "checks": checks(extra: ["character_count": ["expected": "999 LIE"]]),
+            "path": path, "observation_receipt": try inspected(path, h, dataRoot), "checks": checks(extra: ["character_count": ["expected": "999 LIE"]]),
         ]) as? [String: Any]
         let ck = try #require(res?["checks"] as? [String: Any])
         let cc = try #require(ck["character_count"] as? [String: Any])
@@ -98,7 +123,7 @@ struct FrameAuditToolTests {
 
         let raw = await h.runRaw("save_frame_audit", args: [
             "project_dir": dataRoot.path, "shot_id": "s001", "auditor": "x", "overall": "clean",
-            "path": path, "checks": checks(["framing": "blocking"]),
+            "path": path, "observation_receipt": try inspected(path, h, dataRoot), "checks": checks(["framing": "blocking"]),
         ])
         #expect(raw.isError)
         #expect(ToolHarness.textOf(raw).contains("blocking"))
@@ -115,7 +140,7 @@ struct FrameAuditToolTests {
 
         let raw = await h.runRaw("save_frame_audit", args: [
             "project_dir": dataRoot.path, "shot_id": "s001", "auditor": "x", "overall": "clean",
-            "path": path, "checks": partial,
+            "path": path, "observation_receipt": try inspected(path, h, dataRoot), "checks": partial,
         ])
         #expect(raw.isError)
         #expect(ToolHarness.textOf(raw).contains("gaze"))
@@ -130,7 +155,7 @@ struct FrameAuditToolTests {
         let pathA = try writeFrame("frameA", dataRoot: dataRoot)
         let first = try await h.runOK("save_frame_audit", args: [
             "project_dir": dataRoot.path, "shot_id": "s001", "auditor": "x", "overall": "blocking",
-            "path": pathA, "checks": checks(["framing": "blocking"]),
+            "path": pathA, "observation_receipt": try inspected(pathA, h, dataRoot), "checks": checks(["framing": "blocking"]),
             "auto_rerender_patch": "STRICT: subject must face away",
         ]) as? [String: Any]
         #expect(first?["verdict"] as? String == "RERENDER")
@@ -142,7 +167,7 @@ struct FrameAuditToolTests {
         #expect(pathA == pathB)  // same filename, new content
         let second = try await h.runOK("save_frame_audit", args: [
             "project_dir": dataRoot.path, "shot_id": "s001", "auditor": "x", "overall": "blocking",
-            "path": pathB, "checks": checks(["framing": "blocking"]),
+            "path": pathB, "observation_receipt": try inspected(pathB, h, dataRoot), "checks": checks(["framing": "blocking"]),
         ]) as? [String: Any]
         #expect(second?["auto_rerender_attempt"] as? Int == 1)
         #expect(second?["verdict"] as? String == "RERENDER")
@@ -198,7 +223,7 @@ struct FrameAuditToolTests {
         let path = try writeFrame("end", dataRoot: root, name: "s001-end.png")
         let result = await h.runRaw("save_frame_audit", args: [
             "project_dir": root.path, "shot_id": "s001", "role": "end", "auditor": "fixture",
-            "overall": "clean", "path": path, "checks": checks(),
+            "overall": "clean", "path": path, "observation_receipt": try inspected(path, h, root), "checks": checks(),
         ])
         #expect(result.isError)
         #expect(ToolHarness.textOf(result).contains("declared end state"))
@@ -211,7 +236,7 @@ struct FrameAuditToolTests {
         let path = try writeFrame("frame", dataRoot: root)
         let result = await h.runRaw("save_frame_audit", args: [
             "project_dir": root.path, "shot_id": "invented", "auditor": "fixture",
-            "overall": "clean", "path": path, "checks": checks(),
+            "overall": "clean", "path": path, "observation_receipt": try inspected(path, h, root), "checks": checks(),
         ])
         #expect(result.isError)
         #expect(ToolHarness.textOf(result).contains("No canonical shot"))
@@ -226,7 +251,7 @@ struct FrameAuditToolTests {
         for status in ["clean", "n/a"] {
             let result = await h.runRaw("save_frame_audit", args: [
                 "project_dir": root.path, "shot_id": "s001", "auditor": "fixture", "overall": "clean", "path": path,
-                "checks": checks(["framing": status], extra: ["framing": ["observed": "  ", "note": ""]]),
+                "observation_receipt": try inspected(path, h, root), "checks": checks(["framing": status], extra: ["framing": ["observed": "  ", "note": ""]]),
             ])
             #expect(result.isError)
         }
@@ -238,7 +263,7 @@ struct FrameAuditToolTests {
         _ = try saveShotlist(try minimalShotlist(), to: root)
         let path = try writeFrame("frame", dataRoot: root)
         _ = try await h.runOK("save_frame_audit", args: ["project_dir": root.path, "shot_id": "s001",
-            "auditor": "fixture", "overall": "clean", "path": path, "checks": checks()])
+            "auditor": "fixture", "overall": "clean", "path": path, "observation_receipt": try inspected(path, h, root), "checks": checks()])
         let plan = PipelineLayout.url(PipelineLayout.executionPlanFile, in: root)
         try FileManager.default.createDirectory(at: plan.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("corrupt plan".utf8).write(to: plan)

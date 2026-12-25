@@ -81,7 +81,8 @@ enum EditSubmitter {
     static func upscaleRequest(asset: MediaAsset, model: UpscaleModelConfig, targetResolution: String? = nil,
                                trimmedSource: TrimmedSource? = nil, origin: GenerationRequest.Origin = .panel,
                                target: ResolvedGenerationTarget? = nil, name: String? = nil,
-                               placement: GenerationRequest.Placement? = nil) throws -> GenerationRequest {
+                               placement: GenerationRequest.Placement? = nil,
+                               frameSource: FrameUpscaleSourceV1? = nil) throws -> GenerationRequest {
         let duration = trimmedSource?.hasTrim == true ? trimmedSource!.durationSeconds : max(1, asset.duration)
         guard duration.isFinite, duration > 0,
               let selection = model.selection(sourceType: asset.type, sourceWidth: asset.sourceWidth,
@@ -91,6 +92,7 @@ enum EditSubmitter {
         var input = GenerationInput(prompt: "", model: model.id, duration: max(1, Int(duration.rounded(.up))),
             aspectRatio: "", resolution: selection.targetResolution)
         input.sourceRange = .init(trim: asset.type == .video && trimmedSource?.hasTrim == true ? trimmedSource?.record : nil)
+        input.frameUpscaleSource = frameSource
         recordUpscaleProvenance(in: &input, uploadedURLs: [], sourceAssetID: asset.id, sourceType: asset.type)
         let submission = UpscaleGenerationSubmission(genInput: input, source: asset, trimmedSource: trimmedSource,
             placeholderDuration: asset.type == .image ? Defaults.imageDurationSeconds : duration,

@@ -82,6 +82,12 @@ enum StoryboardSketchContext {
         return result
     }
 
+    /// The Bible subjects the moment shows, whose locked decisions its prompt must state.
+    static func ledgerSubjects(_ moment: Moment) -> LedgerDirectives.ShotRefs {
+        LedgerDirectives.ShotRefs(id: nil, characterRefs: moment.cast.map(\.id), locationRef: moment.location?.id,
+            propRefs: moment.props.map(\.id))
+    }
+
     static func words(_ text: String) -> [String] {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .lowercased()

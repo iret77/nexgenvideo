@@ -515,6 +515,9 @@ enum GenerationController {
                 referenceSnapshot = try await GenerationReferenceSnapshot.prepare(references: [upscale.source], trim: upscale.trimmedSource)
             default: referenceSnapshot = nil
             }
+            if let bound = request.precompiled?.binding.requestInputs, let referenceSnapshot, !bound.covers(referenceSnapshot.receipts) {
+                throw GenerationRequestError.optionsInvalid("A reference changed after its prompt was compiled. Compile the request again.")
+            }
         } catch { return .failure(.optionsInvalid(error.localizedDescription)) }
         do {
             let recipe = request.precompiled.flatMap {

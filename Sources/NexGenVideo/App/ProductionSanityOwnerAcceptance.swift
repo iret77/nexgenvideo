@@ -7,7 +7,7 @@ enum ProductionSanityOwnerAcceptance {
         guard WorkspaceUIAcceptance.isRequested else { throw GateBlocked("Sanity acceptance requires its isolated native process.") }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let runtime = ProductionRepairAcceptanceRuntime()
-        let context = try await ProductionPlanningAcceptanceFixture.makePromotion(agentService: runtime.service())
+        let context = try await ProductionPlanningAcceptanceFixture.makePromotion(withPerformer: true, agentService: runtime.service())
         defer { context.editor.agentService.cancel(); context.document.close() }
         let editor = context.editor, root = context.dataRoot
         NSDocumentController.shared.addDocument(context.document)
@@ -73,7 +73,7 @@ enum ProductionSanityOwnerAcceptance {
         editor.inspectedObject = .shot(target.id)
         guard editor.selectedObjectRevisionTask != nil else { throw GateBlocked("The selected shot has no actual scoped revision task.") }
         let fixedProposal = try await proposal(in: context, missingAnchor: false)
-        let direction = "Remove the unnecessary character blocking from this abstract shape shot; retain its action, source, framing and timing."
+        let direction = "Bind this shot's character blocking to the approved set image; retain its action, source, framing and timing."
         let arguments: [String: Any] = ["origin": "agentRevision", "proposal": try ProductionPlanningAcceptanceFixture.object(fixedProposal)]
         let json = try JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys])
         guard let serialized = String(data: json, encoding: .utf8) else { throw GateBlocked("The scoped revision arguments are not UTF-8.") }
@@ -90,7 +90,7 @@ enum ProductionSanityOwnerAcceptance {
         let corrected = try await projection(root)
         guard corrected.header.revision > invalid.header.revision,
               corrected.shots.map(\.id) == invalid.shots.map(\.id), corrected.timings == invalid.timings,
-              corrected.shots.first?.blocking.isEmpty == true else { throw GateBlocked("The correction lost canonical shot identity or timing.") }
+              corrected.shots.first?.blocking.first?.anchorAssetID != nil else { throw GateBlocked("The correction lost canonical shot identity or timing.") }
         try await ProductionV2PlanningAcceptance.approve("shotlist", artifact: ProductionPlanProjectionV1.versionPath(corrected.header.revision),
             next: "sanity", context: context, driver: driver)
         try await ProductionPlanningAcceptanceFixture.prepareImportedSanity(in: context)
@@ -119,14 +119,18 @@ enum ProductionSanityOwnerAcceptance {
     private static func proposal(in context: ProductionPlanningAcceptanceFixture.Context,
                                  missingAnchor: Bool) async throws -> PipelineProductionPlanWriter.Proposal {
         let root = context.dataRoot
-        let (plan, preparation) = try await Task.detached {
+        let (plan, preparation, set) = try await Task.detached {
             (try ProductionPlanningLineageV2.projection(dataRoot: root),
-             try PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: root))
+             try PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: root),
+             try PipelineShotPlanningPromotionStore.availableAssets(dataRoot: root).first { $0.path == "production_design/refs/lighting.png" })
         }.value
-        let shots = plan.shots.enumerated().map { index, shot in
+        guard let set else { throw GateBlocked("The approved set image is not prepared.") }
+        let shots = plan.shots.map { shot in
             let value = ExecutionShotV1(id: shot.id, sourceMode: shot.sourceMode, startState: shot.startState,
                 endState: shot.endState, primaryAction: shot.primaryAction, camera: shot.camera,
-                blocking: missingAnchor && index == 0 ? [.init(entityID: "shape", relation: "Beside the wall")] : [],
+                blocking: shot.blocking.map {
+                    .init(entityID: $0.entityID, anchorAssetID: missingAnchor ? nil : set.id, relation: $0.relation)
+                },
                 timedActionBeats: shot.timedActionBeats, continuityLocks: shot.continuityLocks,
                 transitionIntent: shot.transitionIntent, renderability: shot.renderability, risks: shot.risks,
                 rescue: shot.rescue, acceptance: shot.acceptance, generationRequirement: shot.generationRequirement)

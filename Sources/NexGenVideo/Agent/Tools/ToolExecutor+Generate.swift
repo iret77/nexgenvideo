@@ -510,11 +510,11 @@ extension ToolExecutor {
                         + "generation_model '\(productionRouting.selection.modelID)'."
                 )
             }
-            guard let modelId = productionRouting?.selection.modelID
-                ?? generationModelID(
-                    requested: requestedModelID, task: videoRequestTask(compiled: args), editor: editor, origin: origin,
-                    available: VideoModelConfig.allModels.map(\.id), fallback: VideoModelConfig.allModels.first?.id
-                ) else {
+            let routedModel = productionRouting == nil ? generationModel(
+                requested: requestedModelID, task: videoRequestTask(compiled: args), editor: editor, origin: origin,
+                available: VideoModelConfig.allModels.map(\.id), fallback: VideoModelConfig.allModels.first?.id
+            ) : nil
+            guard let modelId = productionRouting?.selection.modelID ?? routedModel?.id else {
                 throw ToolError("Model catalog not loaded yet. Try again in a moment.")
             }
             guard let model = VideoModelConfig.allModels.first(where: { $0.id == modelId }) else {
@@ -543,6 +543,7 @@ extension ToolExecutor {
                     offeringCapabilities: offeringCapabilities,
                     initialTarget: initialTarget,
                     productionRouting: productionRouting,
+                    replacedModelChoice: routedModel?.replacedChoice,
                     origin: origin
                 )
                 : try await generateVideoText(
@@ -550,6 +551,7 @@ extension ToolExecutor {
                     offeringCapabilities: offeringCapabilities,
                     initialTarget: initialTarget,
                     productionRouting: productionRouting,
+                    replacedModelChoice: routedModel?.replacedChoice,
                     origin: origin
                 )
         case .image:
@@ -578,6 +580,10 @@ extension ToolExecutor {
             guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
                   !(try ProductionPlanningLineageV2.projection(dataRoot: root)).requiredFrameRoles(for: shotId).isEmpty else {
                 throw ToolError("This production shot does not require generated Frames.")
+            }
+            guard (args.int("numImages") ?? 1) == 1, args.string("maskMediaRef") == nil else {
+                throw ToolError("A production frame is one image without a mask. Generate it with numImages 1 and no maskMediaRef; "
+                    + "for variants or a masked edit, compile a free image with shotId \"none\".")
             }
             return
         }
@@ -765,12 +771,70 @@ extension ToolExecutor {
         return ToolResult(content: content, isError: false)
     }
 
+    /// What this request sends beside its prompt. compile_prompt binds it and the generate tools compare it.
+    /// A shot's image and video references keep their plan's proof.
+    private func compileRequestInputs(
+        _ args: [String: Any],
+        editor: EditorViewModel,
+        staged: ProductionDesignReferenceSnapshot? = nil
+    ) async throws -> CompileRequestInputsV1? {
+        typealias Reference = CompileRequestInputsV1.Reference
+        var sources: [(role: String, asset: MediaAsset, id: String, range: Range<Int>?)] = []
+        func add(_ ids: [String], _ role: String, _ label: String) throws {
+            for id in ids {
+                let value = try asset(id, editor: editor, label: label)
+                sources.append((role, value, value.id, nil))
+            }
+        }
+        func one(_ name: String) -> [String] { args.string(name).map { [$0] } ?? [] }
+        if args.string("shotId") == "none" {
+            if let id = args.string("sourceVideoMediaRef") {
+                let source = try asset(id, editor: editor, label: "Source video")
+                let trim = try trimmedSource(args, editor: editor, source: source)
+                sources.append(("source_video", source, source.id,
+                    trim.map { $0.trimStartFrame..<($0.trimStartFrame + max(0, $0.sourceFramesConsumed)) }))
+            }
+            try add(one("startFrameMediaRef"), "start_frame", "Start frame")
+            try add(one("endFrameMediaRef"), "end_frame", "End frame")
+            try add(args.stringArray("referenceImageMediaRefs"), "image_reference", "Image reference")
+            try add(args.stringArray("referenceVideoMediaRefs"), "video_reference", "Video reference")
+            try add(args.stringArray("referenceAudioMediaRefs"), "audio_reference", "Audio reference")
+            if staged == nil {
+                try add(args.stringArray("referenceMediaRefs"), "image_reference", "Reference image")
+                for value in try projectImageReferences(args.stringArray("referenceProjectPaths"), editor: editor) {
+                    sources.append(("image_reference", value, value.id, nil))
+                }
+            }
+            try add(one("maskMediaRef"), "image_mask", "Edit mask")
+        }
+        try add(one("videoSourceMediaRef"), "source_video", "Video source")
+        let files = sources.map { (role: $0.role, id: $0.id, url: $0.asset.url, range: $0.range) }
+        var references = try await Task.detached(priority: .utility) {
+            try files.map {
+                Reference(role: $0.role, id: $0.id, sha256: try FileDigest.sha256(of: $0.url),
+                    startFrame: $0.range?.lowerBound, endFrame: $0.range?.upperBound)
+            }
+        }.value
+        if let staged, args.string("shotId") == "none" {
+            references = staged.entries.map { Reference(role: "image_reference", id: "pipeline-reference:\($0.path)", sha256: $0.sha256) }
+                + references
+        }
+        if args.string("videoSourceMediaRef") == nil,
+           let start = args.int("videoSourceStartFrame"), let end = args.int("videoSourceEndFrame") {
+            references.append(Reference(role: Reference.timelineRole, id: "timeline",
+                sha256: FileDigest.sha256(of: try GenerationPackageV1.canonicalData(editor.timeline)), startFrame: start, endFrame: end))
+        }
+        return CompileRequestInputsV1(lyrics: args.string("lyrics"), styleInstructions: args.string("styleInstructions"),
+            references: references)
+    }
+
     /// The agent's precompiled prompt (from compile_prompt) + token, or nil for the raw-prompt escape.
     private static func agentPrompt(
         _ args: [String: Any],
         prompt: String,
         modality: PromptComposer.Modality,
         modelId: String,
+        inputs: CompileRequestInputsV1?,
         editor: EditorViewModel,
         modelCatalog: ModelCatalog = .shared
     ) async throws -> (
@@ -792,6 +856,10 @@ extension ToolExecutor {
                     "A shot-bound generation requires a compiled prompt."
                 )
             }
+            guard inputs?.lyricsSHA256 == nil, inputs?.styleInstructionsSHA256 == nil else {
+                throw ToolError("Lyrics and style instructions need a compiled prompt. Pass them with the intent to compile_prompt, "
+                    + "then generate with its compiledPrompt and compileToken.")
+            }
             return (nil, false)
         }
         let remembered = args.string("compileToken").flatMap { PromptCompiler.rememberedBinding(token: $0, text: prompt, modelId: modelId) }
@@ -811,6 +879,10 @@ extension ToolExecutor {
             throw ToolError(
                 "The compiled prompt is stale or invalid. Compile the current shot again."
             )
+        }
+        guard binding.requestInputs == inputs else {
+            throw ToolError("This request's lyrics, style instructions or references differ from the ones its prompt was compiled with. "
+                + "Pass the same fields with the same values and order to compile_prompt, then use the new compileToken.")
         }
         return ((
             text: prompt,
@@ -836,12 +908,17 @@ extension ToolExecutor {
         targetIsCompatible: @escaping @MainActor (ResolvedGenerationTarget) -> Bool = { _ in true },
         diagnosticProviderScope: @escaping @MainActor () -> [GenerationProvider] = { [] },
         modelRequirement: SpendModelRequirementInput? = nil,
+        replacedModelChoice: SpendModelRequirement? = nil,
+        isFreeVisual: Bool = false,
         modelTask: GenerationTask? = nil,
         storyboardSketch: Bool = false,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
         execute: (@MainActor (EditorViewModel, SpendOption) async throws -> ToolResult)? = nil
     ) async throws -> ToolResult {
+        let pipelineScope = try spendPipelineScope(tool: pipelineTool, editor: editor)
+        let isFreeInProduction = isFreeVisual && ["frames", "render"].contains(pipelineScope?.phase)
+        let requiresConfirmation = replacedModelChoice != nil || isFreeInProduction
         var prepared: [String: AgentPreparedGeneration] = [:]
         func prepareSelected(_ editor: EditorViewModel, _ option: SpendOption) async throws -> GenerationPackageV1 {
             guard let prepare else { throw ToolError("This operation has no generation-package preparer.") }
@@ -868,8 +945,14 @@ extension ToolExecutor {
             let current = currentIsCompatible ? [SpendModelCandidate(
                 modelId: currentModelId, modelName: currentModelName
             )] : []
+            let replaced = replacedModelChoice.flatMap { choice in
+                choice.modelId.map { SpendModelCandidate(modelId: $0, modelName: choice.modelName) }
+            }
+            let others = alternatives()
             return SpendOptionBuilder.options(
-                candidates: current + alternatives(),
+                candidates: current + others + [replaced].compactMap { $0 }.filter { choice in
+                    !others.contains { $0.modelId == choice.modelId }
+                },
                 isModelAvailable: {
                     ModelRegistry.exists(id: $0) && ModelPreferences.shared.isEnabled($0)
                 },
@@ -890,7 +973,7 @@ extension ToolExecutor {
         }
         func requirementState(_ options: [SpendOption]) -> SpendModelRequirement? {
             guard let modelRequirement else {
-                guard !options.contains(where: { $0.modelId == currentModelId }) else { return nil }
+                guard !options.contains(where: { $0.modelId == currentModelId }) else { return replacedModelChoice }
                 return SpendModelRequirement(modelId: currentModelId, modelName: currentModelName,
                     source: "requested model", unavailableReason: noCompatibleModelReason
                         ?? "No active provider can run the requested model with these inputs. Choose a replacement explicitly.")
@@ -964,7 +1047,8 @@ extension ToolExecutor {
             try await GenerationPackageInputs.persist(package: value.package, snapshot: references, editor: editor)
             let recovery = GenerationBatchRecovery(
                 options: options,
-                pipelineScope: try spendPipelineScope(tool: pipelineTool, editor: editor)
+                pipelineScope: pipelineScope,
+                requiresConfirmation: requiresConfirmation
             ) { editor, option in
                 let replacement = try await prepare(editor, option)
                 guard replacement.package.payload.target == option.target,
@@ -983,7 +1067,7 @@ extension ToolExecutor {
         }
         // Only the reviewed live quote of the exact route can skip the card; unpriced routes always ask.
         let autoApproveLimit = CostGuard.autoApproveLimitCents(defaults: spendApprovalDefaults)
-        if let recommended, prepare != nil, autoApproveLimit > 0 {
+        if let recommended, prepare != nil, autoApproveLimit > 0, !requiresConfirmation {
             var selected = recommended
             do {
                 selected.generationPackage = try await prepareSelected(editor, selected)
@@ -1028,7 +1112,8 @@ extension ToolExecutor {
                 selectionScope: selectionScope,
                 requiresGenerationPackage: prepare != nil,
                 modelRequirement: latestRequirement,
-                modelTask: modelTask
+                modelTask: modelTask,
+                requiresConfirmation: requiresConfirmation
             )
         }
         // The card takes the job over: the approved run's result, not this suspension, settles its one-time choices.
@@ -1037,10 +1122,7 @@ extension ToolExecutor {
             makeApproval(),
             origin: origin,
             editor: editor,
-            pipelineScope: try spendPipelineScope(
-                tool: pipelineTool,
-                editor: editor
-            ),
+            pipelineScope: pipelineScope,
             storyboardSketch: storyboardSketch,
             refresh: makeApproval,
             cancel: { editor in
@@ -1306,6 +1388,7 @@ extension ToolExecutor {
             selection: PipelineProductionRouteSelection,
             dataRoot: URL
         )?,
+        replacedModelChoice: SpendModelRequirement?,
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         let model = modelIn
@@ -1328,6 +1411,7 @@ extension ToolExecutor {
             prompt: prompt,
             modality: .video,
             modelId: model.id,
+            inputs: try await compileRequestInputs(args, editor: editor),
             editor: editor
         )
 
@@ -1442,6 +1526,8 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            replacedModelChoice: replacedModelChoice,
+            isFreeVisual: args.string("shotId") == "none",
             modelTask: productionRouting == nil ? GenerationTaskInference.video(
                 startFrame: false, endFrame: false, references: false, sourceVideo: true,
                 extendsSource: offeringCapabilities.inputPolicy.sourceOperation.map { $0 != .transform } ?? false
@@ -1581,6 +1667,7 @@ extension ToolExecutor {
             selection: PipelineProductionRouteSelection,
             dataRoot: URL
         )?,
+        replacedModelChoice: SpendModelRequirement?,
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
@@ -1604,6 +1691,7 @@ extension ToolExecutor {
             prompt: prompt,
             modality: .video,
             modelId: model.id,
+            inputs: try await compileRequestInputs(args, editor: editor),
             editor: editor
         )
 
@@ -1732,6 +1820,8 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            replacedModelChoice: replacedModelChoice,
+            isFreeVisual: args.string("shotId") == "none",
             modelTask: productionRouting == nil ? Self.videoRequestTask(args) : nil,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
@@ -1899,7 +1989,8 @@ extension ToolExecutor {
                 try Self.requiredBriefImageModel(binding, requestedModelID: requestedModelID, catalog: self.modelCatalog.image)
             }
         }
-        let requestedEditInputs = sketch?.selection.references?.contains { !$0.path.isEmpty } == true
+        let hostFrameReferences = try await hasHostFrameReferences(args, prompt: prompt, requestedModelID: requestedModelID, editor: editor)
+        let requestedEditInputs = hostFrameReferences || sketch?.selection.references?.contains { !$0.path.isEmpty } == true
             || !args.stringArray("referenceMediaRefs").isEmpty
             || !args.stringArray("referenceProjectPaths").isEmpty
             || args.string("maskMediaRef") != nil
@@ -1913,10 +2004,11 @@ extension ToolExecutor {
         let imageTask = GenerationTaskInference.image(
             mask: args.string("maskMediaRef") != nil, references: requestedEditInputs
         )
-        guard let modelId = requiredModel?.id ?? generationModelID(
+        let routedModel = requiredModel == nil ? generationModel(
             requested: requestedModelID, task: imageTask, editor: editor, origin: origin,
             available: self.modelCatalog.image.map(\.id), fallback: defaultModel?.id
-        ) else {
+        ) : nil
+        guard let modelId = requiredModel?.id ?? routedModel?.id else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
         }
         guard let model = self.modelCatalog.image.first(where: { $0.id == modelId }) else {
@@ -1936,6 +2028,7 @@ extension ToolExecutor {
             prompt: prompt,
             modality: .image,
             modelId: model.id,
+            inputs: sketch == nil ? compileRequestInputs(args, editor: editor, staged: productionDesignSnapshot) : nil,
             editor: editor,
             modelCatalog: self.modelCatalog
         )
@@ -2093,6 +2186,8 @@ extension ToolExecutor {
             exactOptions: exactImageOptions,
             diagnosticProviderScope: { self.activeImageProviderScope() },
             modelRequirement: modelRequirement,
+            replacedModelChoice: modelRequirement == nil ? routedModel?.replacedChoice : nil,
+            isFreeVisual: shotId == "none" && sketch == nil,
             modelTask: imageTask,
             storyboardSketch: sketch != nil,
             prepare: { editor, approved in
@@ -2300,6 +2395,18 @@ extension ToolExecutor {
                 return try await submit(refs)
             }
         )
+    }
+
+    /// Whether the host adds reference images to this shot's frame, which makes the request an edit.
+    private func hasHostFrameReferences(
+        _ args: [String: Any], prompt: String, requestedModelID: String?, editor: EditorViewModel
+    ) async throws -> Bool {
+        guard let shotID = args.string("shotId"), shotID != "none", let token = args.string("compileToken"),
+              let modelID = requestedModelID ?? PromptCompiler.rememberedModelID(token: token, text: prompt),
+              let binding = PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: modelID) else { return false }
+        return try await PromptCompiler.currentFrameReferencePlan(
+            editor: editor, shotId: shotID, modelId: modelID, modelCatalog: modelCatalog, frameRole: binding.frameRole
+        )?.bindings.isEmpty == false
     }
 
     /// The compiled Storyboard sketch this image request runs; nil outside the sketch pass in Shot List.
@@ -2957,10 +3064,12 @@ extension ToolExecutor {
         let modelId = isImage ? imageID : ModelCatalog.shared.internalId(forLogical: requestedModel)
         let modality: PromptComposer.Modality = isImage ? .image : PromptCompiler.modalityForModel(modelId)
         let shotId = try args.requireString("shotId")
-        if modality == .image,
-           let binding = try productionDesignImageBinding(tool: .compilePrompt, editor: editor)?.binding {
+        let productionDesign = try modality == .image ? productionDesignImageBinding(tool: .compilePrompt, editor: editor) : nil
+        if let binding = productionDesign?.binding {
             _ = try Self.requiredBriefImageModel(binding, requestedModelID: modelId, catalog: modelCatalog.image)
         }
+        let requestInputs = try await compileRequestInputs(args, editor: editor,
+            staged: try productionDesign.map { try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot) })
         // #231: `shotId` is REQUIRED and has no default — "none" is the explicit free-intent choice. It
         // used to be optional, so forgetting it degraded the compile silently: no camera projection from
         // the spec, no drift lint, no error. The contract now forces the decision instead of asking the
@@ -2979,7 +3088,8 @@ extension ToolExecutor {
             style: args.string("style") ?? "",
             shotId: shotId, shot: projection, modelCatalog: isImage ? modelCatalog : .shared, frameRole: frameRole,
             beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
-            techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]))
+            techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]),
+            requestInputs: requestInputs)
         var body: [String: Any] = [
             "compiledPrompt": compiled.text,
             "compileToken": compiled.token,
@@ -3004,7 +3114,7 @@ extension ToolExecutor {
                 args, choices: editor.agentService.oneTimeModelChoices, sessionID: origin.chatSessionID,
                 scoresVideo: { id in AudioModelConfig.allModels.first(where: { $0.id == id })?.inputs.contains(.video) == true }
             )
-        guard let modelId = generationModelID(
+        guard let routedModel = generationModel(
             requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
             task: audioTask,
             editor: editor, origin: origin,
@@ -3012,8 +3122,8 @@ extension ToolExecutor {
         ) else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
         }
-        guard let model = AudioModelConfig.allModels.first(where: { $0.id == modelId }) else {
-            throw ToolError("Unknown model '\(modelId)'. Available: \(AudioModelConfig.allModels.map(\.id).joined(separator: ", "))")
+        guard let model = AudioModelConfig.allModels.first(where: { $0.id == routedModel.id }) else {
+            throw ToolError("Unknown model '\(routedModel.id)'. Available: \(AudioModelConfig.allModels.map(\.id).joined(separator: ", "))")
         }
 
         let prompt = (args.string("prompt") ?? "").trimmingCharacters(in: .whitespaces)
@@ -3094,6 +3204,7 @@ extension ToolExecutor {
             prompt: prompt,
             modality: .audio,
             modelId: model.id,
+            inputs: try await compileRequestInputs(args, editor: editor),
             editor: editor
         )
 
@@ -3149,6 +3260,7 @@ extension ToolExecutor {
             pipelineTool: .generateAudio,
             origin: origin,
             alternatives: { [] },
+            replacedModelChoice: routedModel.replacedChoice,
             modelTask: primaryTask(of: model.id),
             cancel: { _ in
                 for url in cleanupURLs { try? FileManager.default.removeItem(at: url) }
@@ -3200,31 +3312,27 @@ extension ToolExecutor {
             guard let targetResolution else { return true }
             return $0.targetResolution?.caseInsensitiveCompare(targetResolution) == .orderedSame
         }
-        let selection: UpscaleSelection
         let upscaleTask = GenerationTaskInference.upscale(video: asset.type == .video)
-        let oneTime = reserveOneTimeModelID(for: upscaleTask, editor: editor, origin: origin)
-        if let requested = args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }) {
-            guard let match = candidates.first(where: { $0.model.id == requested }) else {
-                let options = candidates.map(\.displayName).joined(separator: ", ")
-                throw ToolError(
-                    "Model '\(requested)' does not support this \(asset.type.rawValue) source"
-                        + (targetResolution.map { " at \($0)" } ?? "")
-                        + ". Available: \(options)"
-                )
-            }
-            selection = match
-        } else {
-            guard let first = candidates.first else {
-                throw ToolError(
-                    "No upscaler supports this \(asset.type.rawValue) source"
-                        + (targetResolution.map { " at \($0)" } ?? "")
-                )
-            }
-            let routed = routedModelID(for: upscaleTask, editor: editor)
-            selection = candidates.first { $0.model.id == oneTime }
-                ?? candidates.first { $0.model.id == routed } ?? first
+        guard let routedModel = generationModel(
+            requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
+            task: upscaleTask, editor: editor, origin: origin,
+            available: candidates.map(\.model.id), fallback: candidates.first?.model.id
+        ) else {
+            throw ToolError(
+                "No upscaler supports this \(asset.type.rawValue) source"
+                    + (targetResolution.map { " at \($0)" } ?? "")
+            )
+        }
+        guard let selection = candidates.first(where: { $0.model.id == routedModel.id }) else {
+            let options = candidates.map(\.displayName).joined(separator: ", ")
+            throw ToolError(
+                "Model '\(routedModel.id)' does not support this \(asset.type.rawValue) source"
+                    + (targetResolution.map { " at \($0)" } ?? "")
+                    + ". Available: \(options)"
+            )
         }
         let model = selection.model
+        let frameSource = frameUpscaleSource(asset, editor: editor)
 
         // Cost-Guard (M7): approval before this paid upscale. Upscalers are type-specific, so no swap.
         return try await withSpendApproval(
@@ -3234,17 +3342,28 @@ extension ToolExecutor {
             pipelineTool: .upscaleMedia,
             origin: origin,
             alternatives: { [] },
-            modelTask: GenerationTaskInference.upscale(video: asset.type == .video),
+            replacedModelChoice: routedModel.replacedChoice,
+            isFreeVisual: frameSource == nil,
+            modelTask: upscaleTask,
             prepare: { editor, approved in
                 let request = try EditSubmitter.upscaleRequest(asset: asset, model: model,
                     targetResolution: selection.targetResolution, trimmedSource: trimmed,
-                    origin: .agentTool, target: approved.target)
+                    origin: .agentTool, target: approved.target, frameSource: frameSource)
                 return try await self.prepareController(request, editor: editor,
                     success: { id in
                         "Upscale completed. Asset ID: \(id). Model: \(model.displayName)\(selection.targetResolution.map { ", target: \($0)" } ?? ""), source: \(asset.name)\(trimmed != nil ? " (trimmed range)" : "")"
+                            + (frameSource.map { ". Record it with record_render (phase frames, shot_id \($0.shotID), role \($0.role)); the new image needs its own audit." } ?? "")
                     })
             }
         )
+    }
+
+    /// Set in Frames for a proven candidate; any other image is upscaled as a free request.
+    private func frameUpscaleSource(_ asset: MediaAsset, editor: EditorViewModel) -> FrameUpscaleSourceV1? {
+        guard asset.type == .image, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              let declaration = try? mutationPackDeclaration(editor, dataRoot: root),
+              (try? PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "frames")) != nil else { return nil }
+        return try? PipelineProductionFrameUpscale.source(assetID: asset.id, dataRoot: root)
     }
 
     private func trimmedSource(
