@@ -105,7 +105,7 @@ enum ProductionV2TakeAcceptance {
                 && driver.state("take.repair.continue", in: sheet) == false
         }
         do {
-            _ = try await TakeRepairPlan.requireForGeneration(input: snapshot.take.generationInput, home: home)
+            _ = try await TakeRepairPlan.requireForGeneration(input: snapshot.take.generationInput, type: .video, editor: editor)
             throw failed("Reviewing the take cleared the explicit rescue decision.")
         } catch {
             guard error.localizedDescription.contains("Generation is paused by the recorded decision") else { throw error }

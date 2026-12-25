@@ -1,6 +1,6 @@
 # Production Design
 
-Use write_production_design for the approved Brief. compile_prompt, generate_image, prepare_generation_batch and import_media prepare candidates under native consent. Canonical style and reference bytes must be current.
+Use write_production_design for the approved Brief. compile_prompt, generate_image, prepare_generation_batch and import_media prepare candidates under native consent. Canonical style and reference bytes must be current. Look at every generated look image with inspect_media and record the results in one record_image_verdict call before you use or present it.
 
 Read the approved Brief and its concrete medium/style sentence. Curate imported style candidates with their actual filenames and intended role. Resolve contradictions with the chosen style before publication; changing approved Brief meaning requires rewind. Build a color script: palette, contrast, light direction, atmosphere, constant elements and their changes over the film. A director pattern supplies sourced guidance, not a second project truth.
 

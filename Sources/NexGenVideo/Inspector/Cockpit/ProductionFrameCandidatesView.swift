@@ -275,7 +275,7 @@ private struct ProductionFrameIterationSheet: View {
                     sources: aspects.mapValues { [$0] }, reason: reason, note: note, snapshot: snapshot, editor: editor)
                 guard editor.workingRoot == snapshot.home else { throw PipelineProductionFrameCandidates.changed() }
                 guard editor.agentService.send(controlTurn: AgentControlTurn(command:
-                    "Generate one new \(snapshot.role) frame for shot \(snapshot.shotID) using the host-recorded frame iteration \(ref.path), SHA256 \(ref.sha256). Compile the exact canonical boundary intent with frameRole=\(snapshot.role). Preserve every required canonical and candidate reference in the host frame plan. Prepare its generation package for approval and record the completed image; do not replace the current candidate selection.",
+                    "Generate one new \(snapshot.role) frame for shot \(snapshot.shotID) using the host-recorded frame iteration \(ref.path), SHA256 \(ref.sha256). Compile the exact canonical boundary intent with frameRole=\(snapshot.role). Preserve every required canonical and candidate reference in the host frame plan. Prepare its generation package for approval and record the completed image; do not replace the current candidate selection. " + GenerationRetake.instruction,
                     selections: [.init(label: "Action", values: [kind.rawValue]), .init(label: "Shot", values: [snapshot.shotID]),
                         .init(label: "Frame role", values: [snapshot.role]), .init(label: "Candidate IDs", values: candidateIDs)], typedText: note)) else {
                     throw GateBlocked("The frame request was saved, but the agent is busy. Close this sheet and continue Frames to run it.")
