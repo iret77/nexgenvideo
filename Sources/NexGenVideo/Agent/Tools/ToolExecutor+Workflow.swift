@@ -30,7 +30,7 @@ extension ToolExecutor {
         guard let explicit else { return openRoot! }
         guard let explicitRoot = DataRootResolver.dataRoot(of: explicit) else {
             throw ToolError(
-                "Not a project (no pipeline/project.yaml): \(explicit.path). Run init_project first."
+                "Not a project (no pipeline/project.yaml): \(explicit.path). Start Production in the app first."
             )
         }
         guard let openRoot else { return explicitRoot }
@@ -53,17 +53,17 @@ extension ToolExecutor {
         ProjectPluginSettings.activePlugin(projectURL: FrameInventory.projectHome(of: dataRoot))
     }
 
-    /// The active pack contract's pipeline order for a project.
-    private func resolvedWorkflow(dataRoot: URL, editor: EditorViewModel) throws -> HostWorkflowKey? {
-        let declaration = try mutationPackDeclaration(editor, dataRoot: dataRoot)
-        return try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)
+    /// The production workflow the project declares; the pipeline tools work on nothing else.
+    func resolvedWorkflow(dataRoot: URL, editor: EditorViewModel) throws -> HostWorkflowKey {
+        try resolvedWorkflow(dataRoot: dataRoot, declaration: mutationPackDeclaration(editor, dataRoot: dataRoot))
     }
 
-    private func requireProductionWorkflow(dataRoot: URL, editor: EditorViewModel) throws {
-        guard try resolvedWorkflow(dataRoot: dataRoot, editor: editor)?.isProductionV2 == true else {
-            throw ToolError("This project has no production plan, so it has no planned shots to work on.")
+    func resolvedWorkflow(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration) throws -> HostWorkflowKey {
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
+            expectedProductionContract: declaration.productionContract), workflow.isProductionV2 else {
+            throw ToolError("This project has no production to work on. Start Production in the app first.")
         }
+        return workflow
     }
 
     private func renderPhase(_ args: [String: Any]) throws -> String {
@@ -75,14 +75,15 @@ extension ToolExecutor {
     }
 
     private func phaseOrder(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration) throws -> [String] {
-        let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)
-        return try workflow.map { try PhaseContractRuntime.order(workflow: $0) }
-            ?? PhaseContractRuntime.order(activePack: declaration.packName)
+        try PhaseContractRuntime.order(workflow: resolvedWorkflow(dataRoot: dataRoot, declaration: declaration))
     }
 
-    private func mergedPhaseOrder(dataRoot: URL, editor: EditorViewModel) throws -> [String] {
-        try phaseOrder(dataRoot: dataRoot, declaration: mutationPackDeclaration(editor, dataRoot: dataRoot))
+    /// The open project's production, or the format-neutral one while no production is open.
+    private func openWorkflow(_ editor: EditorViewModel) throws -> HostWorkflowKey {
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
+            return try .core(.current)
+        }
+        return try resolvedWorkflow(dataRoot: root, editor: editor)
     }
 
     private func readGates(dataRoot: URL) throws -> Gates {
@@ -140,20 +141,9 @@ extension ToolExecutor {
     }
 
     func listPhasesTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
-        // An EXPLICIT project_dir must resolve or the error surfaces — silently answering with
-        // the core order would hide the pack (and its analysis gate) behind a typo. Only the
-        // truly projectless case (no arg, no open project) falls back to the bare core order.
-        let order: [String]
-        if args["project_dir"] != nil {
-            order = try mergedPhaseOrder(dataRoot: try resolveDataRoot(args, editor: editor), editor: editor)
-        } else {
-            if let root = try? resolveDataRoot(args, editor: editor) {
-                order = try mergedPhaseOrder(dataRoot: root, editor: editor)
-            } else {
-                order = coreGatePhases
-            }
-        }
-        return try jsonResult(order)
+        let workflow = args["project_dir"] == nil ? try openWorkflow(editor)
+            : try resolvedWorkflow(dataRoot: resolveDataRoot(args, editor: editor), editor: editor)
+        return try jsonResult(PhaseContractRuntime.order(workflow: workflow))
     }
 
     func getBible(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
@@ -164,7 +154,8 @@ extension ToolExecutor {
 
     func runSanityTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        guard let workflow = try resolvedWorkflow(dataRoot: root, editor: editor), workflow.isProductionV2 else {
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        guard try ProductionPlanningLineageV2.latestProjectionRevision(dataRoot: root) != nil else {
             throw ToolError("No production plan exists. Write and approve the shot list before running sanity.")
         }
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
@@ -319,19 +310,12 @@ extension ToolExecutor {
     /// YAML. The agent supplies the brief fields (validated against `BriefWriteContract`); the host
     /// injects the server-owned fields, decodes `Brief.self` (which enforces every enum + validation
     /// rule), and only then persists. On any violation nothing is written and the exact field is named.
-    func writeBriefTool(_ editor: EditorViewModel, _ args: [String: Any], allowsGenericMode: Bool = false) throws -> ToolResult {
+    func writeBriefTool(_ editor: EditorViewModel, _ args: [String: Any], acceptsGeneric: Bool) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         // `project_dir` is a control arg; every other key must be a known agent-facing brief field. The
         // server-owned fields are absent from allowedKeys, so passing one is rejected here.
         try validateUnknownKeys(args, allowed: BriefWriteContract.allowedKeys.union(["project_dir"]), path: "write_brief")
 
-        let acceptsGeneric: Bool
-        if allowsGenericMode {
-            let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-            let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-                expectedProductionContract: declaration.productionContract)
-            acceptsGeneric = workflow?.contractID == "core.production.v2" && workflow?.packID == nil
-        } else { acceptsGeneric = false }
         var payload: [String: Any] = [:]
         let packContract = try residentPackEngineContract(editor, dataRoot: root)
         for field in BriefWriteContract.fields where args[field.key] != nil {
@@ -419,18 +403,20 @@ extension ToolExecutor {
     }
 
     func getUIContractTool(_ editor: EditorViewModel) throws -> ToolResult {
-        let registry = PackCatalog.registry(activePack: editor.activePluginName)
-        let contract = UIContract.fullContract(packEntries: registry.uiContracts)
-        var phases: [String: Any] = [:]
-        for (phase, entry) in contract {
-            var info: [String: Any] = ["surface": entry.surface, "task_class": entry.taskClass]
+        let workflow = try openWorkflow(editor)
+        let contract = try JSONSerialization.jsonObject(
+            with: NativeCockpitReader.contractJSON(activePack: workflow.packID, workflow: workflow)) as? [String: Any]
+        guard var phases = contract?["phases"] as? [String: [String: Any]] else {
+            throw ToolError("The phase contract could not be read.")
+        }
+        let registry = PackCatalog.registry(activePack: workflow.packID)
+        for phase in phases.keys {
             // #174: engine-owned deterministic steps the host guarantees for this phase — the agent
             // orchestrates AROUND these (never re-runs or improvises a load-bearing step).
             let steps = registry.deterministicSteps(forPhase: phase)
             if !steps.isEmpty {
-                info["engine_steps"] = steps.map { ["id": $0.id, "summary": $0.summary] }
+                phases[phase]?["engine_steps"] = steps.map { ["id": $0.id, "summary": $0.summary] }
             }
-            phases[phase] = info
         }
         return try jsonResult(["surfaces": UIContract.surfaces, "phases": phases])
     }
@@ -440,96 +426,6 @@ extension ToolExecutor {
         let gate = try args.requireString("gate")
         let markdown = ShowArtifact.gate(gate, dataRoot: root)
         return try jsonResult(["gate": gate, "markdown": markdown])
-    }
-
-    // MARK: - Scaffold (WRITES)
-
-    /// Tool calls a Production V2 project refuses outright. The dispatcher checks them before it marks the
-    /// working copy dirty, so a refused call leaves a clean project clean.
-    func productionV2Refusal(tool: ToolName, args: [String: Any], editor: EditorViewModel) throws -> String? {
-        switch tool {
-        case .initProject:
-            // A production is started in the app, which creates its pipeline in one transaction; scaffolding here would bypass it.
-            let declaration = try mutationPackDeclaration(editor, projectURL: initProjectHome(editor, args))
-            guard declaration.productionContract != nil else { return nil }
-            return "Production is started in the app with Start Production; init_project sets up only format-pack projects."
-        default:
-            return nil
-        }
-    }
-
-    /// Defaults to the open project's working copy (⌘S syncs it into the package); an explicit
-    /// home_dir still works for out-of-band scaffolding.
-    private func initProjectHome(_ editor: EditorViewModel, _ args: [String: Any]) throws -> URL {
-        let home: URL
-        if let hd = args.string("home_dir"), !hd.isEmpty {
-            let explicit = URL(fileURLWithPath: hd)
-            if let projectURL = editor.projectURL {
-                guard let working = editor.workingRoot else {
-                    throw ToolError(
-                        "The project working copy is unavailable. Reopen the project before scaffolding."
-                    )
-                }
-                let requested = explicit.standardizedFileURL.resolvingSymlinksInPath()
-                let live = working.standardizedFileURL.resolvingSymlinksInPath()
-                let saved = projectURL.standardizedFileURL.resolvingSymlinksInPath()
-                guard requested == live || requested == saved else {
-                    throw ToolError("home_dir must name the open project's working copy.")
-                }
-                home = working
-            } else {
-                home = explicit
-            }
-        } else if let working = editor.workingRoot {
-            home = working
-        } else {
-            throw ToolError("No open project — pass home_dir to scaffold a project location.")
-        }
-        return home
-    }
-
-    func initProjectTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
-        let home = try initProjectHome(editor, args)
-        let name = try args.requireString("name")
-        let modeRaw = args.string("mode") ?? "beat"
-        guard let mode = Mode(rawValue: modeRaw) else {
-            throw ToolError("Unknown mode '\(modeRaw)'. Expected beat/phrase/section/multicam.")
-        }
-        let budget = args.double("budget_eur") ?? 50.0
-        let declaration = try mutationPackDeclaration(
-            editor,
-            projectURL: home
-        )
-        do {
-            _ = try ProjectPackGate.requireLiveMutation(
-                projectURL: home,
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding,
-                declaredProductionContract: declaration.productionContract
-            )
-        } catch {
-            throw ToolError(error.localizedDescription, kind: .reopenProject)
-        }
-        let extraDirs = PackCatalog.projectDirs(activePack: editor.activePluginName)
-        do {
-            _ = try ProjectPackGate.requireLiveMutation(
-                projectURL: home,
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding,
-                declaredProductionContract: declaration.productionContract
-            )
-            let dataRoot = try ProjectScaffold.initProject(
-                home: home, name: name, mode: mode, budgetEur: budget, extraDirs: extraDirs
-            )
-            // A new pipeline pins the current production knowledge; existing projects keep theirs.
-            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot)
-            // Refresh engine state now (not just at turn end) so the cockpit sees the pipeline
-            // immediately — the "Start production" affordances disable at once, no double-start window.
-            Task { await editor.refreshEngineState() }
-            return try jsonResult(["data_root": dataRoot.path, "project": name, "created": true])
-        } catch let e as ProjectScaffold.ScaffoldError {
-            throw ToolError("Couldn't scaffold project: \(e)")
-        }
     }
 
     // MARK: - Project files (list / copy — replaces shell Glob/cp in pack docs)
@@ -560,8 +456,7 @@ extension ToolExecutor {
 
     static func requirePipelineAssetCopyPath(
         _ relativePath: String,
-        source: Bool,
-        allowLightingArea: Bool = false
+        source: Bool
     ) throws {
         let path = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard path == relativePath,
@@ -584,7 +479,7 @@ extension ToolExecutor {
             let productionDesignAsset = path.hasPrefix(
                 "production_design/refs/"
             ) || path == fixedLightingAnchorPath
-                || (allowLightingArea && path.hasPrefix(lightingAnchorArea + "/"))
+                || path.hasPrefix(lightingAnchorArea + "/")
             let bibleAsset = path.hasPrefix("bible/")
                 && path != PipelineLayout.bibleFile
                 && path != PipelineLayout.assetProofFile(scope: "bible")
@@ -661,46 +556,34 @@ extension ToolExecutor {
             throw ToolError("Pass exactly one source: `from` or `media`.")
         }
         let requestedTo = try args.requireString("to")
-        var toRel = requestedTo
-        try Self.requirePipelineAssetCopyPath(toRel, source: false, allowLightingArea: true)
+        try Self.requirePipelineAssetCopyPath(requestedTo, source: false)
         try Self.requirePhaseOwnedCopyDestination(
-            toRel,
+            requestedTo,
             currentPhase: currentPhase
         )
         if let fromRel {
             try Self.requirePipelineAssetCopyPath(fromRel, source: true)
         }
-        let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)
-        if let workflow, workflow.isProductionV2 {
-            try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: root)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: root)
+        let toRel: String
+        do {
+            toRel = try ProductionWorkflowRecoveryMigration.namespacedNewOutput(
+                requestedTo == Self.fixedLightingAnchorPath
+                    ? Self.lightingAnchorArea + "/lighting_anchor.png"
+                    : requestedTo,
+                dataRoot: root
+            )
+        } catch {
             let lightingRequest = requestedTo == Self.fixedLightingAnchorPath
                 || requestedTo.hasPrefix(Self.lightingAnchorArea + "/")
-            if lightingRequest, !workflow.acceptsNamespacedLightingAnchor {
-                throw ToolError(
-                    "This production's Music Video version keeps its lighting anchor path fixed, so copy_project_file "
-                        + "can't write it. Stage the image under production_design/refs/ as a look reference instead."
-                )
-            }
-            do {
-                toRel = try ProductionWorkflowRecoveryMigration.namespacedNewOutput(
-                    requestedTo == Self.fixedLightingAnchorPath
-                        ? Self.lightingAnchorArea + "/lighting_anchor.png"
-                        : requestedTo,
-                    dataRoot: root
-                )
-            } catch {
-                throw ToolError(lightingRequest
-                    ? "'\(requestedTo)' already holds a lighting anchor in this production's output folder or isn't a new path. "
-                        + "Stage the new anchor under a new file name in production_design/lighting/ and bind the path it returns."
-                    : "'\(requestedTo)' already exists or isn't a new output path for this production. "
-                        + "Stage the image under a new file name in production_design/refs/ or bible/.")
-            }
-            try Self.requirePipelineAssetCopyPath(toRel, source: false, allowLightingArea: true)
-        } else {
-            try Self.requirePipelineAssetCopyPath(toRel, source: false)
+            throw ToolError(lightingRequest
+                ? "'\(requestedTo)' already holds a lighting anchor in this production's output folder or isn't a new path. "
+                    + "Stage the new anchor under a new file name in production_design/lighting/ and bind the path it returns."
+                : "'\(requestedTo)' already exists or isn't a new output path for this production. "
+                    + "Stage the image under a new file name in production_design/refs/ or bible/.")
         }
+        try Self.requirePipelineAssetCopyPath(toRel, source: false)
         let to = try Self.resolveInside(root, toRel)
         let sourceAsset = try mediaID.map {
             try asset($0, editor: editor)
@@ -765,11 +648,6 @@ extension ToolExecutor {
         } else {
             false
         }
-        if carriesConfirmedIdentity, workflow != (try HostWorkflowKey.core(.current)) {
-            try ConfirmedIdentityProvenanceRecovery.requireCompatibleBinding(
-                declaration.binding
-            )
-        }
         let scope = toRel.hasPrefix("production_design/")
             ? "production_design"
             : "bible"
@@ -793,9 +671,7 @@ extension ToolExecutor {
                 paths: transactionPaths,
                 dataRoot: root
             ) {
-                if workflow?.isProductionV2 == true {
-                    try ProductionWorkflowRecoveryMigration.requireNewOutput(toRel, dataRoot: root)
-                }
+                try ProductionWorkflowRecoveryMigration.requireNewOutput(toRel, dataRoot: root)
                 try FileManager.default.createDirectory(
                     at: to.deletingLastPathComponent(),
                     withIntermediateDirectories: true
@@ -875,62 +751,6 @@ extension ToolExecutor {
                 + "\(assignedRole) intake holds these exact bytes. Stage the confirmed copy from import/ "
                 + "instead, or ask the user to confirm this image in the \(assignedRole) intake first."
         )
-    }
-
-    func recoverConfirmedIdentityProvenanceTool(
-        _ editor: EditorViewModel,
-        _ args: [String: Any]
-    ) throws -> ToolResult {
-        let root = try resolveDataRoot(args, editor: editor)
-        let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        try ConfirmedIdentityProvenanceRecovery.requireCompatibleBinding(
-            declaration.binding
-        )
-        guard let status = ConfirmedIdentityProvenanceRecovery.status(
-            dataRoot: root
-        ) else {
-            throw ToolError(
-                "No legacy confirmed-identity provenance needs recovery."
-            )
-        }
-        guard status.eligible else {
-            throw ToolError(
-                status.blocker
-                    ?? "Confirmed-identity provenance is not recoverable."
-            )
-        }
-        let mutationID = try reservePipelineMutation(
-            label: "Recover identity-reference provenance",
-            dataRoot: root,
-            editor: editor
-        )
-        defer {
-            editor.pipelinePhaseRunCoordinator.endMutation(
-                projectRoot: root,
-                id: mutationID
-            )
-        }
-        _ = try ProjectPackGate.requireLiveMutation(
-            projectURL: FrameInventory.projectHome(of: root),
-            declaredPack: declaration.packName,
-            declaredBinding: declaration.binding,
-            declaredProductionContract: declaration.productionContract
-        )
-        guard let result = try ConfirmedIdentityAssetStoreV1
-            .recoverLegacyAdoptions(dataRoot: root) else {
-            throw ToolError(
-                "No legacy confirmed-identity provenance needs recovery."
-            )
-        }
-        return try jsonResult([
-            "recovered_targets": result.recoveredTargets,
-            "discarded_non_bible_targets": result.discardedNonBibleTargets,
-            "discarded_stale_targets": result.discardedStaleTargets,
-            "legacy_manifest_sha256": result.legacyManifestSHA256,
-            "recovered_manifest_sha256": result.recoveredManifestSHA256,
-            "receipt_id": result.receiptID,
-            "gates_changed": false,
-        ])
     }
 
     private func updatePipelineAssetProof(
@@ -1238,13 +1058,9 @@ extension ToolExecutor {
         phase: String,
         root: URL,
         declaredPack: String?
-    ) async throws -> GateArtifactFingerprint? {
-        let workflow: HostWorkflowKey?
-        if let editor { workflow = try resolvedWorkflow(dataRoot: root, editor: editor) }
-        else { workflow = nil }
+    ) async throws -> GateArtifactFingerprint {
         guard let snapshot = await hostArtifactSnapshot(phase: phase, dataRoot: root, declaredPack: declaredPack), snapshot.exists else {
-            if workflow?.isProductionV2 == true { throw ToolError("The current production artifact cannot be bound to this approval. Repair it before requesting approval.") }
-            return nil
+            throw ToolError("The current production artifact cannot be bound to this approval. Repair it before requesting approval.")
         }
         guard let bytes = snapshot.bytes else { throw ToolError("The artifact cannot be bound to this review. Repair it before requesting approval.") }
         return GateArtifactFingerprint(path: snapshot.path, sha256: FileDigest.sha256(of: bytes),
@@ -1614,7 +1430,7 @@ extension ToolExecutor {
     func nextRenderShotTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let phase = try renderPhase(args)
-        try requireProductionWorkflow(dataRoot: root, editor: editor)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         if phase == "frames" {
             let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "frames")
@@ -1670,7 +1486,7 @@ extension ToolExecutor {
     func recordRenderTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let phase = try renderPhase(args)
-        try requireProductionWorkflow(dataRoot: root, editor: editor)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         if phase == "frames" {
             let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "frames")
@@ -1707,7 +1523,7 @@ extension ToolExecutor {
     func getRenderManifestTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let phase = try renderPhase(args)
-        try requireProductionWorkflow(dataRoot: root, editor: editor)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
         let project = projection.header.projectID
         let shots = phase == "frames" ? frameRows(projection: projection, dataRoot: root)
@@ -2048,7 +1864,7 @@ extension ToolExecutor {
             }
             body["current_expected"] = expected
             body["current_expected_available"] = true
-            body["inspection_instruction"] = "Inspect the actual image against current_expected. The legacy anchor_at_t0 key describes the requested start or end boundary. Supply concrete observations, or explain why a check is not applicable."
+            body["inspection_instruction"] = "Inspect the actual image against current_expected. The anchor_at_t0 key describes the requested start or end boundary. Supply concrete observations, or explain why a check is not applicable."
         } catch {
             body["expected_unavailable"] = error.localizedDescription
             body["current_expected_available"] = false
@@ -2083,14 +1899,10 @@ extension ToolExecutor {
         guard (64...4096).contains(width), (64...4096).contains(height) else {
             throw ToolError("POV width and height must each be between 64 and 4096 pixels.")
         }
-        let outDir: URL
-        if try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible",
-                leaf: UUID().uuidString.lowercased() + "/" + locationId + "/scene3d/povs", dataRoot: root)
-            outDir = root.appendingPathComponent(path, isDirectory: true)
-        } else {
-            outDir = root.appendingPathComponent("bible/\(locationId)/scene3d/povs_clay", isDirectory: true)
-        }
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible",
+            leaf: UUID().uuidString.lowercased() + "/" + locationId + "/scene3d/povs", dataRoot: root)
+        let outDir = root.appendingPathComponent(path, isDirectory: true)
 
         let written: [String: URL]
         do {
@@ -2241,7 +2053,7 @@ extension ToolExecutor {
         _ args: [String: Any]
     ) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        try requireProductionWorkflow(dataRoot: root, editor: editor)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
         let aspect = try args.requireString("aspect")
         let shotID = try args.requireString("shot_id")
         let role = args.string("role") ?? "start"
@@ -2398,7 +2210,7 @@ extension ToolExecutor {
     /// Apply the exact approved production sources through the core assembly contract.
     func assembleTimelineTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        try requireProductionWorkflow(dataRoot: root, editor: editor)
+        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
         let access = try PipelinePlanningWriteAccess(dataRoot: root,
             declaration: mutationPackDeclaration(editor, dataRoot: root), phase: "render")
         let proof = try await PipelineProductionAssemblyWriter.assemble(editor: editor, access: access,
@@ -2535,8 +2347,7 @@ extension ToolExecutor {
         let declaredPack = declaration.packName
         let declaredBinding = declaration.binding
         let declaredProductionContract = declaration.productionContract
-        let workflow = try resolvedWorkflow(dataRoot: root, editor: editor)
-        let normalized = workflow?.isProductionV2 == true
+        _ = try resolvedWorkflow(dataRoot: root, declaration: declaration)
         let resolvedPack: String?
         do {
             resolvedPack = try ProjectPackGate.requireLiveMutation(
@@ -2559,40 +2370,10 @@ extension ToolExecutor {
         // agent can neither skip nor improvise (file intake into the right dir, the one-song contract,
         // the assembly hand-off). A step that throws blocks the phase with its actionable message.
         let steps = registry.deterministicSteps(forPhase: phase)
-        let preparationArtifactPhase: String?
-        if steps.contains(where: { $0.id == "prepare_frames_manifest" }) {
-            preparationArtifactPhase = "frames"
-        } else if steps.contains(where: { $0.id == "prepare_final_render_manifest" }) {
-            preparationArtifactPhase = "final"
-        } else {
-            preparationArtifactPhase = nil
-        }
         let runDeterministicSteps: @Sendable (URL) throws -> Void = { dataRoot in
-            if normalized && phase == "frames" {
+            if phase == "frames" {
                 try PipelineProductionFramesWriter.prepare(access: PipelinePlanningWriteAccess(dataRoot: dataRoot,
                     declaration: declaration, phase: "frames"))
-            }
-            if !normalized, let preparationArtifactPhase {
-                guard let shotlist = try loadShotlist(dataRoot: dataRoot) else {
-                    throw PipelinePhaseBlocked(
-                        "\(phase) blocked by host preparation: the approved Shot List is missing."
-                    )
-                }
-                do {
-                    try PipelineRenderRecordWriter.reconcilePhasePreparation(
-                        shotlist: shotlist,
-                        phase: preparationArtifactPhase,
-                        dataRoot: dataRoot,
-                        declaredPack: declaredPack,
-                        declaredBinding: declaredBinding,
-                        declaredProductionContract: declaration.productionContract
-                    )
-                } catch {
-                    throw PipelinePhaseBlocked(
-                        "\(phase) blocked by host render-record preparation: "
-                            + error.localizedDescription
-                    )
-                }
             }
             for step in steps {
                 do {
@@ -2608,11 +2389,11 @@ extension ToolExecutor {
         let engineSteps: [[String: Any]] = steps.map { ["id": $0.id, "summary": $0.summary] }
 
         let runner: EngineRegistry.PhaseRunner?
-        if normalized && phase == "sanity" {
+        if phase == "sanity" {
             runner = { dataRoot in
                 _ = try ProductionPlanAuditV1.save(projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot), dataRoot: dataRoot)
             }
-        } else if normalized && phase == "frames" {
+        } else if phase == "frames" {
             runner = { _ in }
         } else {
             runner = registry.phases[phase]
@@ -2629,8 +2410,8 @@ extension ToolExecutor {
         let sourceFilename = AudioProjectLayout.songFiles(dataRoot: root)
             .first?
             .lastPathComponent
-        // V2 render lineage needs the assembled film; the assembly writer captures it.
-        let captureLineage = !(normalized && phase == "render")
+        // Render lineage needs the assembled film; the assembly writer captures it.
+        let captureLineage = phase != "render"
         let coordinatedRunner: EngineRegistry.PhaseRunner = { dataRoot in
             try ProjectWorkingCopy.transactPipeline(
                 at: dataRoot,
@@ -2668,7 +2449,7 @@ extension ToolExecutor {
             }
         }
         let coordinatedProgressRunner: EngineRegistry.ProgressPhaseRunner?
-        if runner != nil, !(normalized && ["sanity", "frames"].contains(phase)),
+        if runner != nil, !["sanity", "frames"].contains(phase),
            let progressRunner = registry.progressPhaseRunners[phase] {
             coordinatedProgressRunner = { dataRoot, progress in
                 try ProjectWorkingCopy.transactPipeline(

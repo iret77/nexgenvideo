@@ -205,7 +205,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   workflow), persisted in `<project>/ngv.json` as `activePlugin`,
   `activePluginVersion`, and `activePluginProjectSchema`. The active pack's
   `name` threads into the engine paths that consume it: `get_ui_contract` overlays its
-  entries, `init_project` creates its extra dirs, and the agent context line names it.
+  entries, project setup creates its extra dirs, and the agent context line names it.
 - **Opening a project gates on its exact binding.** Before the document is loaded,
   `AppState` reads all three binding fields and checks that exact version/schema is
   installed and live (`ProjectPackGate`).
@@ -292,7 +292,7 @@ One always-available MCP server, registered with the embedded claude (see
 - **`nexgen`** (Swift, `127.0.0.1`) — the whole surface: generation + timeline
   (`import_media`, `add_clips`, `generate_video`/`generate_image`/…, `get_timeline`,
   `export_project`) **and** the production-pipeline tools backed by `NexGenEngine`
-  (`get_project_state`, `list_phases`, `run_sanity`, `get_ui_contract`, `init_project`,
+  (`get_project_state`, `list_phases`, `run_sanity`, `get_ui_contract`,
   gates, ledger, render manifest, …). Pack-registered contract entries surface
   through these; the tool surface stays standard so packs are swappable.
 

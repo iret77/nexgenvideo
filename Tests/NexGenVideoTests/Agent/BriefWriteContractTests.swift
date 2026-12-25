@@ -86,8 +86,8 @@ struct BriefWriteContractTests {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("write-brief-\(UUID().uuidString)", isDirectory: true)
         let home = tmp.appendingPathComponent("proj", isDirectory: true)
-        let dataRoot = try ProjectScaffold.initProject(home: home, name: "demo", mode: .beat)
-        return (ToolHarness(modelCatalog: catalog), dataRoot, tmp)
+        let harness = ToolHarness(modelCatalog: catalog)
+        return (harness, try harness.editor.openCoreBrief(at: home), tmp)
     }
 
     private func validArgs(dataRoot: URL) -> [String: Any] {
@@ -103,7 +103,7 @@ struct BriefWriteContractTests {
     @Test("a valid payload passes through the executor and reloads as a valid Brief")
     func validRoundTrip() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
 
         let res = try await h.runOK("write_brief", args: validArgs(dataRoot: dataRoot)) as? [String: Any]
         #expect(res?["written"] as? Bool == true)
@@ -128,7 +128,7 @@ struct BriefWriteContractTests {
         let catalog = ModelCatalog()
         catalog.load(entries: RunwayModelRegistry.discoveredEntries(availableModelIds: ["gen4_image_turbo"]))
         let (h, root, cleanup) = try scaffold(catalog: catalog)
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: root)
         args["frame_image_model"] = "other"
         for value in [nil, "unknown-image"] as [String?] {
@@ -148,7 +148,7 @@ struct BriefWriteContractTests {
     @Test("a successful writer records draft then exact persisted host state")
     func successfulWriterRecordsHostState() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         h.editor.agentService.newChat()
         let sessionID = try #require(h.editor.agentService.currentSessionId)
         h.editor.agentService.messages = [AgentMessage(
@@ -177,7 +177,7 @@ struct BriefWriteContractTests {
     @Test("a writer validation failure keeps the stored-byte result separate")
     func writerValidationFailureRecordsUnchangedAttempt() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         h.editor.agentService.newChat()
         let sessionID = try #require(h.editor.agentService.currentSessionId)
         h.editor.agentService.messages = [AgentMessage(
@@ -206,7 +206,7 @@ struct BriefWriteContractTests {
     @Test("rejected writes pause per phase even when the agent switches chat sessions")
     func repeatedRejectionsPauseAcrossSessions() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var invalid = validArgs(dataRoot: dataRoot)
         invalid["visual_medium"] = "2d_animation"
         h.editor.agentService.newChat()
@@ -233,7 +233,7 @@ struct BriefWriteContractTests {
     @Test("resume recovery chain keeps truthful host states and resets the limit on real progress")
     func resumeRecoveryChain() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         let service = h.editor.agentService
         service.newChat()
         let session = try #require(service.currentSessionId)
@@ -284,16 +284,16 @@ struct BriefWriteContractTests {
     @Test("the first shot list write has a host snapshot instead of an unverifiable outcome")
     func firstShotlistSnapshotIsAbsentNotUnknown() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         let snapshot = try #require(await h.executor.hostArtifactSnapshot(phase: "shotlist", dataRoot: dataRoot))
-        #expect(snapshot.path == PipelineLayout.shotlistVersionFile(1))
+        #expect(snapshot.path == ProductionPlanProjectionV1.versionPath(1))
         #expect(!snapshot.exists)
     }
 
     @Test("artifact snapshots reject project-local symlink escapes")
     func artifactSnapshotRejectsSymlinkEscape() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         let outside = cleanup.appendingPathComponent("outside-brief.yaml")
         try Data("outside".utf8).write(to: outside)
         let artifact = PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
@@ -317,7 +317,7 @@ struct BriefWriteContractTests {
     @Test("GPT Image 2.5 routes are schema-valid and round-trip through write_brief")
     func gptImage25RoutesRoundTrip() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args["frame_image_model"] = FrameImageModel.falGptImage25FlareEdit.rawValue
         args["bible_image_model"] = FrameImageModel.falGptImage25SunburstEdit.rawValue
@@ -337,7 +337,7 @@ struct BriefWriteContractTests {
     @Test("an image model named in write_brief is the user's choice for Storyboard sketches, also Gemini 3 Pro")
     func namedImageModelIsTheSketchChoice() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
         func standing() -> PipelineStoryboardSketchModel.Choice? {
             PipelineStoryboardSketchModel.standing(editor: editor, dataRoot: dataRoot, references: true, catalog: ModelCatalog())
@@ -355,7 +355,7 @@ struct BriefWriteContractTests {
     @Test("an invalid enum value is rejected and names the field")
     func invalidEnumRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args["visual_medium"] = "hologram"
 
@@ -369,7 +369,7 @@ struct BriefWriteContractTests {
     @Test("a missing required field is rejected and names the field")
     func missingRequiredRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args.removeValue(forKey: "mission")
 
@@ -381,7 +381,7 @@ struct BriefWriteContractTests {
     @Test("visual_medium_notes required for a stylized medium — validation error names it")
     func stylizedMediumNeedsNotes() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args["visual_medium"] = "2d_animation"  // no visual_medium_notes
 
@@ -393,7 +393,7 @@ struct BriefWriteContractTests {
     @Test("a deferred cut mode is rejected — project_mode is constrained, not free text")
     func deferredProjectModeRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         // `phrase` lacks an artifact and gate contract; the pack docs tell the agent to fall back from
         // it. Before it was constrained, this wrote a brief no phase could execute.
         var args = validArgs(dataRoot: dataRoot)
@@ -411,7 +411,7 @@ struct BriefWriteContractTests {
     @Test("a server-owned field supplied by the agent is rejected as an unknown key")
     func serverOwnedFieldRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args["generator"] = "agent-tried-to-set-this"
 

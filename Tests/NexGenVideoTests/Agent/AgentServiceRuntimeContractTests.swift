@@ -826,16 +826,6 @@ struct AgentServiceRuntimeContractTests {
             let cleanup = FileManager.default.temporaryDirectory
                 .appendingPathComponent("runtime-host-state-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: cleanup) }
-            let dataRoot = try ProjectScaffold.initProject(
-                home: cleanup.appendingPathComponent("project"),
-                name: "runtime",
-                mode: .beat
-            )
-            let store = YAMLArtifactStore(dataRoot: dataRoot)
-            var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-            GatesOperations.approve(&gates, phase: "project_init")
-            try store.save(gates, to: PipelineLayout.gatesFile)
-
             let adapter = FakeRuntimeAdapter(
                 backend: backend,
                 toolNames: Set(ToolDefinitions.all.map { $0.name.rawValue })
@@ -846,6 +836,8 @@ struct AgentServiceRuntimeContractTests {
                 context: .hostOwned(tools: ToolDefinitions.all)
             )
             let editor = EditorViewModel(agentService: service)
+            defer { editor.releaseWorkingCopy() }
+            let dataRoot = try editor.openCoreBrief(at: cleanup.appendingPathComponent("project"))
             let writerArgs: [String: Any] = [
                 "project_dir": dataRoot.path,
                 "mission": "single_release",

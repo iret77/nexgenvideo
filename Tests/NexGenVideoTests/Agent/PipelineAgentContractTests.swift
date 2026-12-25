@@ -103,11 +103,11 @@ struct PipelineAgentContractTests {
         let manifest = try #require(HardStepManifest.load(pack: pack))
         let failures = PipelineAgentContract.failures(
             registry: registry, manifest: manifest,
-            phaseBoundCapabilities: ["brief": [.writeStoryboard]],
+            phaseBoundCapabilities: ["brief": [.writeStoryboardBundle]],
             supportingCapabilities: ["bible": [.writeBrief]],
             phaseDocument: { _ in ToolName.allCases.map(\.rawValue).joined(separator: " ") }
         )
-        #expect(failures.contains("write_storyboard is not hard-gated to brief"))
+        #expect(failures.contains("write_storyboard_bundle is not hard-gated to brief"))
         #expect(failures.contains("bible grants write_brief, which isn't guarded as a current-phase tool"))
         #expect(failures.contains { $0.contains("phase-bound tool coverage differs") && $0.contains("write_brief") })
     }

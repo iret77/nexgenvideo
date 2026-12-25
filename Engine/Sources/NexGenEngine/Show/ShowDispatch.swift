@@ -15,16 +15,20 @@ public enum ShowArtifact {
             return ShowFormatters.showProductionDesign(dataRoot)
         case "treatment":
             return normalizingMissing(gate) { try ShowFormatters.showTreatment(dataRoot) }
+        case "script":
+            return normalizingMissing(gate) { try ShowFormatters.showScript(dataRoot) }
         case "storyboard":
-            return ShowFormatters.showStoryboard(dataRoot)
+            return normalizingMissing(gate) { try ShowFormatters.showStoryboard(dataRoot) }
+        case "shot_planning":
+            return normalizingMissing(gate) { try ShowFormatters.showShotPlanning(dataRoot) }
         case "bible":
             return ShowFormatters.showBible(dataRoot)
         case "shotlist":
-            return ShowFormatters.showShotlist(dataRoot)
+            return normalizingMissing(gate) { try ShowFormatters.showShotlist(dataRoot) }
         case "analysis":
             return ShowFormatters.showAnalysis(dataRoot)
         case "render":
-            return ShowFormatters.showRenders(dataRoot)
+            return normalizingMissing(gate) { try ShowFormatters.showRenders(dataRoot) }
         default:
             return "_Gate `\(gate)` has no display artifact._"
         }
