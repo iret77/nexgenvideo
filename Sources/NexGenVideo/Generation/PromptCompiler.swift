@@ -54,11 +54,11 @@ struct PromptBinding: Codable, Sendable, Equatable {
     let frameReferencePlanSHA256: String
     private(set) var promptIRSHA256: String
     let frameRole: String?
-    /// Schema v2 compile identity: the digest of the 3.6.0 projection a video prompt was compiled
+    /// Schema v2 compile identity: the digest of the projection a video prompt was compiled
     /// under (revision, steering, technique and technique-candidate status;
     /// `ProductionCompiledPromptStore.projectionSHA256`). It binds the compile token and the compiled
     /// record's address, so a candidate and a production compile of the same text stay apart. Nil,
-    /// and absent from the encoded bytes, for every legacy compile.
+    /// and absent from the encoded bytes, for every image and audio compile.
     private(set) var projectionSHA256: String?
     /// Lyrics, style instructions and references this request was compiled with; absent from the encoded bytes without any.
     private(set) var requestInputs: CompileRequestInputsV1?
@@ -256,6 +256,7 @@ enum PromptCompiler {
         }
         var productionShot = shot
         var frameRole: String?
+        var aspectRatio = aspectRatio, durationSeconds = durationSeconds
         if workflowBefore?.isProductionV2 == true, shotId != "none", case .image = modality,
            let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
@@ -275,6 +276,12 @@ enum PromptCompiler {
         if workflowBefore?.isProductionV2 == true, shotId != "none", case .video = modality, let editor,
            let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             let plan = try ProductionPlanningLineageV2.projection(dataRoot: root)
+            guard let planned = plan.shots.first(where: { $0.id == shotId }), let timing = plan.timing(for: shotId) else {
+                throw ToolError("The production shot has no exact timing.")
+            }
+            // Every caller compiles a planned video with the format and length of the plan.
+            aspectRatio = planned.generationRequirement?.aspectRatio ?? ""
+            durationSeconds = plan.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks)
             if plan.chains.allSatisfy({ $0.shotID != shotId }) {
                 _ = try await PipelineProductionInputMaterializer.prepare(shotID: shotId, editor: editor, catalog: modelCatalog,
                     revalidate: revalidate)
@@ -671,8 +678,7 @@ enum PromptCompiler {
                 let modeID = inferredFreeVideoModeID(modelId)
                 dialect = try PromptDialectRegistry.requireVideoDialect(
                     modelID: modelId,
-                    modeID: modeID,
-                    revision: PromptComposer.knowledgeRevision(projectDir: editor?.workingRoot)
+                    modeID: modeID
                 )
             } else {
                 dialect = nil
@@ -727,8 +733,7 @@ enum PromptCompiler {
                 modeID: modeID,
                 dialect: try PromptDialectRegistry.requireVideoDialect(
                     modelID: modelId,
-                    modeID: modeID,
-                    revision: PromptComposer.knowledgeRevision(projectDir: editor?.workingRoot)
+                    modeID: modeID
                 ),
                 references: [],
                 startState: "",

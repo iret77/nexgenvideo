@@ -65,13 +65,8 @@ struct TimelineStyleReview: Codable, Sendable {
         let style: ResolvedProductionStyleV1
         let targetsByCriterion: [String: [String]]
         let evidenceByCriterion: [String: [TimelineStyleEvidenceReference]]
-        /// The project's knowledge pin. From 3.6.0 a failed Verify check is flagged off-recipe and a
-        /// kept deviation is logged as the director's decision.
-        var knowledgeRevision: ProductionKnowledgeRevisionV1 = .legacy
         /// Assembly checks (`[edit]`): reviewed on the cut at the NLE stage, never a reroll gate.
         var assemblyOnlyKeys: Set<String> = []
-
-        var logsDeviations: Bool { knowledgeRevision != .legacy }
     }
 
     @MainActor
@@ -82,12 +77,8 @@ struct TimelineStyleReview: Codable, Sendable {
         let urls = references.map { ($0, resolver.resolveURL(for: $0)) }
         return try await Task.detached(priority: .utility) { () throws -> Snapshot? in
             guard let style = try ProductionStyleStoreV1.load(dataRoot: root) else { return nil }
-            let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
-            var assemblyOnlyKeys = Set<String>()
-            if revision != .legacy {
-                assemblyOnlyKeys = try style.assemblyOnlyAuditKeys(
-                    catalog: EngineProductionKnowledgeResourcesV1.loadCatalog(revision: revision))
-            }
+            let assemblyOnlyKeys = try style.assemblyOnlyAuditKeys(
+                catalog: EngineProductionKnowledgeResourcesV1.loadCatalog(dataRoot: root))
             let before = try ProductionStyleStoreV1.snapshot(dataRoot: root)
             guard style == (try ProductionStyleStoreV1.load(dataRoot: root)) else {
                 throw ToolError("Production Design changed during review. Refresh the review.")
@@ -125,7 +116,6 @@ struct TimelineStyleReview: Codable, Sendable {
                 style: style,
                 targetsByCriterion: evidence.mapValues { $0.map(\.clipID) },
                 evidenceByCriterion: evidence,
-                knowledgeRevision: revision,
                 assemblyOnlyKeys: assemblyOnlyKeys
             )
         }.value
@@ -152,7 +142,7 @@ struct TimelineStyleReview: Codable, Sendable {
                 || ($0.result == .fail && !$0.acceptedDeviation)
         }
         guard unresolved.isEmpty else {
-            if snapshot.logsDeviations, unresolved.contains(where: { $0.result == .fail }) {
+            if unresolved.contains(where: { $0.result == .fail }) {
                 throw ToolError(
                     "The current timeline has \(unresolved.count) unobserved or off-recipe production-style "
                         + "criteria. A failed check is the director's call: keep it as a deliberate deviation "
@@ -164,13 +154,12 @@ struct TimelineStyleReview: Codable, Sendable {
                     + "criteria. Review actual matching media before export."
             )
         }
-        if snapshot.logsDeviations {
-            let logged = Set((try ProductionStyleDeviationLogStoreV1.load(dataRoot: root)?.entries ?? [])
-                .map { $0.criterionID + "@" + $0.reviewFingerprint })
-            let kept = review.findings.filter { $0.result == .fail && $0.acceptedDeviation }
-            guard kept.allSatisfy({ logged.contains($0.criterionID + "@" + snapshot.fingerprint) }) else {
-                throw ToolError("A kept style deviation is missing from the deviation log. Record the timeline review again.")
-            }
+        // A kept deviation is logged as the director's decision.
+        let logged = Set((try ProductionStyleDeviationLogStoreV1.load(dataRoot: root)?.entries ?? [])
+            .map { $0.criterionID + "@" + $0.reviewFingerprint })
+        let kept = review.findings.filter { $0.result == .fail && $0.acceptedDeviation }
+        guard kept.allSatisfy({ logged.contains($0.criterionID + "@" + snapshot.fingerprint) }) else {
+            throw ToolError("A kept style deviation is missing from the deviation log. Record the timeline review again.")
         }
     }
 
@@ -281,10 +270,8 @@ struct TimelineStyleReview: Codable, Sendable {
             throw ToolError("The review cannot be saved through a symbolic link.")
         }
         try ProjectWorkingCopy.markDirty(key: key)
-        if snapshot.logsDeviations {
-            try ProductionStyleDeviationLogStoreV1.record(
-                deviations(findings, snapshot: snapshot, recordedAt: review.reviewedAt), dataRoot: root)
-        }
+        try ProductionStyleDeviationLogStoreV1.record(
+            deviations(findings, snapshot: snapshot, recordedAt: review.reviewedAt), dataRoot: root)
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(review).write(to: path, options: .atomic)
         editor.onPipelineChanged?()

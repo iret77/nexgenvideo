@@ -160,7 +160,7 @@ struct ProductionKnowledgeEvidenceToolTests {
             try JSONDecoder().decode(ProductionKnowledgeArchiveV1.Receipt.self, from: Data($0.1.utf8))
         }
         #expect(receipts.count == test.expect.requiredReads.count)
-        let archive = try #require(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0))
+        let archive = try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
         for receipt in receipts {
             #expect(try archive.read(receipt.recordID).receipt == receipt, "\(receipt.recordID)")
         }

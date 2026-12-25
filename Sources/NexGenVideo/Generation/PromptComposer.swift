@@ -29,10 +29,10 @@ enum PromptComposer {
         let endState: String
         let blocking: [String]
         let timedActionBeats: [TimedActionBeatV1]
-        /// The approved plan's continuity locks, a model-owned axis from knowledge 3.6.0 on.
+        /// The approved plan's continuity locks, a model-owned axis: stated only when steered.
         let continuityLocks: [String]
         let transitionIntent: String?
-        /// Pack policy lines (performance, lip sync, audio timing) that every revision states after the locks.
+        /// Pack policy lines (performance, lip sync, audio timing) stated after the locks.
         var packDirectives: [String] = []
     }
 
@@ -99,13 +99,13 @@ enum PromptComposer {
         /// The deterministic cut-handle timing for this shot (#213), empty when it carries no handle.
         /// `forceHandles` is the project-wide override (brief.cut_handles_mode == with_overlap).
         let temporalStructure: String
-        /// Legacy shot-list plan, kept to project its directives per knowledge revision.
+        /// Legacy shot-list plan, kept to project its directives.
         let legacyShot: Shot?
 
-        /// The plan directives this shot's video prompt states under `projection`. Legacy returns
-        /// exactly `videoDirectives`; V2 plans carry locks and cues through the video context.
+        /// The plan directives this shot's video prompt states under `projection`. V2 plans
+        /// carry locks and cues through the video context.
         func videoDirectives(projection: VideoPromptProjectionV1) -> [String] {
-            guard projection.appliesEconomy, let legacyShot, let plan = legacyShot.productionPlan else {
+            guard let legacyShot, let plan = legacyShot.productionPlan else {
                 return videoDirectives
             }
             return plan.providerDirectives(projection: projection) + legacyShot.productionBlockingDirectives
@@ -123,8 +123,7 @@ enum PromptComposer {
             cameraMovementDetail = productionPlan?.cameraMovementDetail
             composition = shot.framing?.compositionProse ?? ""
             videoSubject = productionPlan?.primaryAction
-            videoDirectives = (productionPlan?.providerDirectives ?? [])
-                + shot.productionBlockingDirectives
+            videoDirectives = shot.productionBlockingDirectives
             imageDirectives = (productionPlan?.stillProviderDirectives ?? [])
                 + shot.productionBlockingDirectives
             ledgerReferences = LedgerDirectives.ShotRefs(
@@ -281,18 +280,20 @@ enum PromptComposer {
         switch modality {
         case .video:
             let revision = try knowledgeRevision(projectDir: projectDir)
-            let videoContext = try videoContext ?? freeVideoContext(modelId: modelId, revision: revision)
+            let videoContext = try videoContext ?? freeVideoContext(modelId: modelId)
             let technique = try projectionTechnique(projectDir: projectDir, candidate: techniqueCandidate)
+            // Without a production there is no approved camera to state: a free prompt carries it in its own words.
+            let hasProduction = shot != nil || projectDir.flatMap { DataRootResolver.dataRoot(of: $0) } != nil
             let projection = try VideoPromptProjectionV1(
                 revision: revision, steering: steering, technique: technique,
-                cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect),
+                cameraDuty: hasProduction && VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect),
                 techniqueCandidate: techniqueCandidate != nil)
             videoProjection = projection
-            let filmLight = try lightingFragment(projectDir: projectDir, revision: projection.revision)
+            let filmLight = try lightingFragment(projectDir: projectDir)
             let projectsCamera = projection.projects(.camera)
-            // Veo states its one camera line in every 3.6.0 prompt: the approved setup and movement,
+            // Veo states its one camera line in every prompt: the approved setup and movement,
             // together in the camera line so the movement appears exactly once.
-            let cameraLineCarriesMovement = projection.appliesEconomy && projection.cameraDuty
+            let cameraLineCarriesMovement = projection.cameraDuty
             let continuityLocks = (projection.projects(.continuityLocks) ? videoContext.continuityLocks : [])
                 + videoContext.packDirectives
             let acceptsFreeContext = shot == nil
@@ -316,7 +317,7 @@ enum PromptComposer {
                 payload.temporalStructure = shot.temporalStructure
             }
             if let filmLight {
-                // Renderability §5b (3.6.0): the film has one lighting fragment, written once in the bible and
+                // Renderability §5b: the film has one lighting fragment, written once in the bible and
                 // pasted verbatim into every prompt; a free request may repeat it but never rephrase it.
                 guard payload.light.isEmpty || payload.light == filmLight else {
                     throw ComposeError.lintBlocked(code: "LIGHTING_FRAGMENT_CONFLICT",
@@ -365,7 +366,7 @@ enum PromptComposer {
                 projection: projection
             )
             if let filmLight, !ProductionLightingFragmentV1.shotsMissingVerbatimFragment(
-                fragment: filmLight, promptsByShotID: [ir.modeID: composed], revision: projection.revision
+                fragment: filmLight, promptsByShotID: [ir.modeID: composed]
             ).isEmpty {
                 throw ComposeError.lintBlocked(code: "LIGHTING_FRAGMENT_NOT_VERBATIM",
                     message: "The film's lighting fragment does not reach the compiled prompt word for word: the compiler "
@@ -378,13 +379,14 @@ enum PromptComposer {
                    composed,
                    expectedMovement: shot.cameraMovementKind,
                    expectedMovementDetail: shot.cameraMovementDetail,
-                   revision: projection.revision,
                    projectsCamera: projectsCamera
                ).first {
                 throw ComposeError.lintBlocked(code: "PRODUCTION_PLAN_CAMERA_CONFLICT", message: violation)
             }
             notes.append(contentsOf: try lint(composed, lockedDirectives: directives.locked))
         case .image:
+            // A still states no knowledge revision, but a project with a missing or unknown pin compiles nothing.
+            _ = try knowledgeRevision(projectDir: projectDir)
             let acceptsFreeContext = shot == nil
             var payload = PromptPayload(
                 subject: trimmed,
@@ -417,8 +419,7 @@ enum PromptComposer {
                let violation = ProductionPromptPolicy.stillPromptViolations(composed).first {
                 throw ComposeError.lintBlocked(code: "STILL_PROMPT_CAMERA_MOTION", message: violation)
             }
-            notes.append(contentsOf: PromptDialectRegistry.imageDialectNotes(
-                modelID: modelId, revision: try knowledgeRevision(projectDir: projectDir)))
+            notes.append(contentsOf: PromptDialectRegistry.imageDialectNotes(modelID: modelId))
             notes.append(contentsOf: try lint(composed, lockedDirectives: directives.locked))
         case .audio, .music:
             sourceIRSHA256 = nil
@@ -452,11 +453,11 @@ enum PromptComposer {
         )
     }
 
-    /// The film's lighting fragment a 3.6.0 video prompt carries verbatim (renderability §5b): the Bible
+    /// The film's lighting fragment a video prompt carries verbatim (renderability §5b): the Bible
     /// look guide's lighting text with whitespace runs collapsed. It replaces any other lighting text in the
-    /// prompt's light block. Nil for 3.1.1 projects, without a project or Bible, or without a lighting text.
-    static func lightingFragment(projectDir: URL?, revision: ProductionKnowledgeRevisionV1) throws -> String? {
-        guard ProductionReferencePlanningRevisionV1.applies(revision), let projectDir,
+    /// prompt's light block. Nil without a project or Bible, or without a lighting text.
+    static func lightingFragment(projectDir: URL?) throws -> String? {
+        guard let projectDir,
               let root = DataRootResolver.dataRoot(of: projectDir),
               let bible = try loadBible(dataRoot: root),
               let fragment = ProductionLightingFragmentV1.fragment(bible: bible) else { return nil }
@@ -464,14 +465,14 @@ enum PromptComposer {
         return value.isEmpty ? nil : value
     }
 
-    /// The production knowledge revision of the open project: its pin, or legacy without a project.
+    /// The production knowledge revision of the open project: its pin, or the current one without a project.
     static func knowledgeRevision(projectDir: URL?) throws -> ProductionKnowledgeRevisionV1 {
-        guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir) else { return .legacy }
+        guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir) else { return .current }
         return try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
     }
 
-    /// The recorded prompting technique a video prompt is compiled in: nil for a legacy project or
-    /// without a project; a 3.6.0 project that has not decided its technique cannot compile one.
+    /// The recorded prompting technique a video prompt is compiled in: nil without a
+    /// project; a project that has not decided its technique cannot compile one.
     static func promptTechnique(projectDir: URL?) throws -> ProductionTechniqueV1? {
         guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir) else { return nil }
         return try ProductionTechniqueStoreV1.requireForCompile(dataRoot: root)
@@ -582,9 +583,8 @@ enum PromptComposer {
             if let technique = try ProductionTechniqueStoreV1.compilerFingerprint(dataRoot: root) {
                 hashes[ProductionTechniqueStateV1.filename] = technique
             }
-            // 3.6.0 only: a changed lighting fragment changes every video prompt, so it stales the compile.
-            if let fragment = try lightingFragment(projectDir: projectDir,
-                                                   revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root)) {
+            // A changed lighting fragment changes every video prompt, so it stales the compile.
+            if let fragment = try lightingFragment(projectDir: projectDir) {
                 hashes[PipelineLayout.bibleFile + "#look.lighting"] = FileDigest.sha256(of: Data(fragment.utf8))
             }
             let values = loadDirectives(dataRoot: root, references: [])
@@ -686,17 +686,13 @@ enum PromptComposer {
         return modelId.replacingCharacters(in: slash...slash, with: ":")
     }
 
-    private static func freeVideoContext(
-        modelId: String,
-        revision: ProductionKnowledgeRevisionV1
-    ) throws -> VideoContext {
+    private static func freeVideoContext(modelId: String) throws -> VideoContext {
         let modeID = PromptCompiler.inferredFreeVideoModeID(modelId)
         return VideoContext(
             modeID: modeID,
             dialect: try PromptDialectRegistry.requireVideoDialect(
                 modelID: modelId,
-                modeID: modeID,
-                revision: revision
+                modeID: modeID
             ),
             references: [],
             startState: "",

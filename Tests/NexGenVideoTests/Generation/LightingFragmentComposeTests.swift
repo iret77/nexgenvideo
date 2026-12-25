@@ -20,29 +20,26 @@ struct LightingFragmentComposeTests {
         return try PromptComposerShotTests.shot(height: .eyeLevel, framing: .full, productionPlan: plan)
     }
 
-    /// A project home, pinned to 3.6.0 with a decided technique or left on 3.1.1, with an optional Bible lighting text.
-    private static func project(pinned: Bool, lighting: String?) throws -> URL {
+    /// A project home with a decided technique and an optional Bible lighting text.
+    private static func project(lighting: String?) throws -> URL {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("lighting-fragment-\(UUID().uuidString)", isDirectory: true)
         let root = try ProjectScaffold.initProject(home: home, name: "lighting-test")
-        if pinned {
-            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root, revision: .v3_6_0)
-            try ProductionTechniqueStoreV1.record(
-                technique: .captionSpine,
-                status: .confirmed,
-                recommended: .captionSpine,
-                reason: "One steered axis at most.",
-                phase: "brief",
-                answer: .init(
-                    sectionID: "production_technique",
-                    question: "Which prompting technique?",
-                    optionIDs: ["A", "B", "C"],
-                    selectedOptionIDs: [ProductionTechniqueV1.captionSpine.rawValue],
-                    answer: ProductionTechniqueV1.captionSpine.title
-                ),
-                dataRoot: root
-            )
-        }
+        try ProductionTechniqueStoreV1.record(
+            technique: .captionSpine,
+            status: .confirmed,
+            recommended: .captionSpine,
+            reason: "One steered axis at most.",
+            phase: "brief",
+            answer: .init(
+                sectionID: "production_technique",
+                question: "Which prompting technique?",
+                optionIDs: ["A", "B", "C"],
+                selectedOptionIDs: [ProductionTechniqueV1.captionSpine.rawValue],
+                answer: ProductionTechniqueV1.captionSpine.title
+            ),
+            dataRoot: root
+        )
         if let lighting {
             let bible = try Bible(project: "lighting-test", generated: "2026-12-11", generator: "test",
                                   look: LookGuide(lighting: lighting))
@@ -62,10 +59,10 @@ struct LightingFragmentComposeTests {
         )
     }
 
-    @Test("every 3.6.0 video prompt carries the Bible's lighting fragment verbatim, once")
-    func fragmentEntersEvery360Prompt() async throws {
+    @Test("every video prompt carries the Bible's lighting fragment verbatim, once")
+    func fragmentEntersEveryPrompt() async throws {
         // Extra whitespace in the Bible collapses; the words stay exactly as written.
-        let home = try Self.project(pinned: true, lighting: "  low warm key from the left,  cool rim light from behind,\n the right side in shadow ")
+        let home = try Self.project(lighting: "  low warm key from the left,  cool rim light from behind,\n the right side in shadow ")
         defer { try? FileManager.default.removeItem(at: home) }
 
         let planned = try await Self.compose(home, shot: try Self.shot())
@@ -82,14 +79,14 @@ struct LightingFragmentComposeTests {
             #expect(!text.contains("LIGHTING / COLOR:"))
             #expect(text.components(separatedBy: Self.fragment).count == 2)
             #expect(ProductionLightingFragmentV1.shotsMissingVerbatimFragment(
-                fragment: Self.fragment, promptsByShotID: ["shot": text], revision: .v3_6_0).isEmpty)
+                fragment: Self.fragment, promptsByShotID: ["shot": text]).isEmpty)
         }
         #expect(repeated.text == free.text)
     }
 
     @Test("a different free lighting request and a fragment the compiler would rephrase both block")
     func rephrasedLightingBlocks() async throws {
-        let home = try Self.project(pinned: true, lighting: Self.fragment)
+        let home = try Self.project(lighting: Self.fragment)
         defer { try? FileManager.default.removeItem(at: home) }
         do {
             _ = try await Self.compose(home, shot: nil, lighting: "bright soft daylight everywhere")
@@ -98,7 +95,7 @@ struct LightingFragmentComposeTests {
             #expect(code == "LIGHTING_FRAGMENT_CONFLICT")
         }
 
-        let slop = try Self.project(pinned: true, lighting: "cinematic low key from the left")
+        let slop = try Self.project(lighting: "cinematic low key from the left")
         defer { try? FileManager.default.removeItem(at: slop) }
         do {
             _ = try await Self.compose(slop, shot: try Self.shot())
@@ -108,31 +105,13 @@ struct LightingFragmentComposeTests {
         }
     }
 
-    @Test("a 3.1.1 project compiles byte-identically whatever its Bible's lighting says")
-    func legacyIgnoresTheBibleLighting() async throws {
-        let shot = try Self.shot()
-        let withBible = try Self.project(pinned: false, lighting: Self.fragment)
-        defer { try? FileManager.default.removeItem(at: withBible) }
-        let withoutBible = try Self.project(pinned: false, lighting: nil)
-        defer { try? FileManager.default.removeItem(at: withoutBible) }
-
-        let legacy = try await Self.compose(withBible, shot: shot)
-        let reference = try await Self.compose(withoutBible, shot: shot)
-        #expect(legacy.text == reference.text)
-        #expect(!legacy.text.contains(Self.fragment))
-        #expect(legacy.sourceIRData == reference.sourceIRData)
-        let legacyInputs = try await PromptComposer.inputFingerprint(projectDir: withBible)
-        let referenceInputs = try await PromptComposer.inputFingerprint(projectDir: withoutBible)
-        #expect(legacyInputs == referenceInputs)
-    }
-
-    @Test("changing the 3.6.0 lighting fragment stales every compiled prompt")
+    @Test("changing the lighting fragment stales every compiled prompt")
     func fragmentChangeStalesTheCompile() async throws {
-        let first = try Self.project(pinned: true, lighting: Self.fragment)
+        let first = try Self.project(lighting: Self.fragment)
         defer { try? FileManager.default.removeItem(at: first) }
-        let second = try Self.project(pinned: true, lighting: "hard noon key from above, deep shadow under the brim")
+        let second = try Self.project(lighting: "hard noon key from above, deep shadow under the brim")
         defer { try? FileManager.default.removeItem(at: second) }
-        let unlit = try Self.project(pinned: true, lighting: nil)
+        let unlit = try Self.project(lighting: nil)
         defer { try? FileManager.default.removeItem(at: unlit) }
 
         let firstInputs = try await PromptComposer.inputFingerprint(projectDir: first)

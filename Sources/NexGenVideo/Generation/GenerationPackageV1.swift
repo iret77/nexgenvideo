@@ -71,8 +71,7 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
         let routeReceipt: GenerationRouteReceipt
         let estimate: GenerationMoney?
         let pricingFailure: GenerationPricingFailure?
-        /// The Render Slate of a prompt executed in a 3.6.0 project (skill rule 11). Absent for
-        /// legacy projects, so their package bytes and identities stay unchanged.
+        /// The Render Slate of an executed prompt (skill rule 11).
         var renderSlate: RenderSlateV1? = nil
     }
     let schema: String
@@ -251,6 +250,8 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
         default: throw GenerationRequestError.gate("The generation package has an unsupported modality.")
         }
         let home = editor.workingRoot
+        // A reviewed package runs only while its project still names a known knowledge revision.
+        _ = try PromptComposer.knowledgeRevision(projectDir: home)
         guard try await PromptCompiler.currentBinding(
             editor: editor,
             shotId: payload.binding.shotId,

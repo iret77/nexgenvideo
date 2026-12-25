@@ -254,12 +254,9 @@ enum PipelineRenderReviewWriter {
                 }
                 let inputs = try PipelineProductionPromptCompiler.videoInputs(shotID: shot.id, dataRoot: root,
                     editor: editor, catalog: editor.generationBatchCoordinator.modelCatalog)
-                guard let timing = projection.timing(for: shot.id) else { throw GateBlocked("The production shot has no exact timing.") }
                 try ProjectWorkingCopy.markDirty(key: workingCopyKey)
                 let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: inputs.modelID,
-                    modality: .video, aspectRatio: shot.generationRequirement?.aspectRatio ?? "",
-                    durationSeconds: projection.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks),
-                    editor: editor, shotId: shot.id,
+                    modality: .video, editor: editor, shotId: shot.id,
                     shot: PipelineProductionPromptCompiler.shotProjection(shotID: shot.id, dataRoot: root),
                     modelCatalog: editor.generationBatchCoordinator.modelCatalog, revalidate: validatePreparation)
                 try validatePreparation()

@@ -83,7 +83,7 @@ struct ResolvedPhaseContract: Sendable {
 
     static func overlayPath(for phase: String, revision: ProductionKnowledgeRevisionV1,
                             in contract: ResolvedPhaseContract) -> String? {
-        guard revision != .legacy, let declaration = contract.phase(phase)?.declaration else { return nil }
+        guard let declaration = contract.phase(phase)?.declaration else { return nil }
         return "\(revisionOverlayDirectory)/\(revision.rawValue)/\(declaration.instructions)"
     }
 }

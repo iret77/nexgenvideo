@@ -402,20 +402,20 @@ extension ProductionV2TakeAcceptance {
         return try await Task.detached {
             let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
             let projection = productionV2 ? try ProductionPlanningLineageV2.projection(dataRoot: root) : nil
-            let takes = try ["preview", "final"].flatMap { phase in
+            let recorded = try ["preview", "final"].map { phase in
                 try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: phase).takeIDs.map {
                     try PipelineRenderTakeStore.take(id: $0, dataRoot: root)
                 }
-            }.sorted { $0.recordedAt > $1.recordedAt }
-            guard let index = takes.firstIndex(where: { $0.id == takeID }) else {
+            }
+            guard let takes = recorded.first(where: { $0.contains { $0.id == takeID } }),
+                  let take = takes.first(where: { $0.id == takeID }),
+                  let title = TakeTilePresentation.titles(takes.map { .init($0) })[takeID] else {
                 throw GateBlocked("The native take picker candidate is unavailable.")
             }
-            let take = takes[index]
             let number = projection?.shots.firstIndex { $0.id == take.shotID }
             let shot = number.map { String(localized: "Shot \($0 + 1)") }
                 ?? (productionV2 ? String(localized: "Previous plan shot") : take.shotID)
-            let phase = take.phase == "preview" ? String(localized: "Draft") : String(localized: "Production")
-            return "\(shot) · \(phase) · Take \(index + 1) · \(take.recordedAt)"
+            return "\(shot) · \(title) · \(TakeTilePresentation.date(take.recordedAt))"
         }.value
     }
 }

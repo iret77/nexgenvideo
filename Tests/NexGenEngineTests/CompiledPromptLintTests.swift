@@ -65,24 +65,4 @@ struct CompiledPromptLintTests {
             #expect(slate.lint?.fails == [], "\(family)")
         }
     }
-
-    /// The legacy wording of the scoped reference lines adds a prohibition per line. Where the
-    /// references do not open the prompt line, the lint counts them as negations; the legacy OUTPUT
-    /// line repeats the ratio, which an agent's slate refuses. 3.6.0 output must never regress to it.
-    @Test("the legacy wording fails the 3.6.0 gates the economy output passes")
-    func legacyWordingFails() throws {
-        for family in [VideoPromptDialectFamilyV1.h3, .styleFirst] {
-            let legacy = try PromptGenerator.buildVideoPrompt(
-                ir: Self.ir, dialect: Self.dialect(family), projection: .legacy
-            )
-            let report = VideoPromptLintV1.lint(legacy)
-            #expect(report.negations > 1, "\(family): \(report.lintRow)")
-            #expect(!report.passes, "\(family)")
-        }
-        let seedance = try PromptGenerator.buildVideoPrompt(
-            ir: Self.ir, dialect: Self.dialect(.seedance), projection: .legacy
-        )
-        #expect(seedance.contains("16:9"))
-        #expect(throws: RenderSlateV1.ValidationError.self) { try Self.agentSlate(seedance) }
-    }
 }
