@@ -5,7 +5,7 @@ import Testing
 @Suite("Production style source selection")
 struct ProductionStyleAdvisorTests {
     private var catalog: ProductionKnowledgeCatalogV1 {
-        get throws { try EngineProductionKnowledgeResourcesV1.loadCatalog() }
+        get throws { try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current) }
     }
 
     @Test("genre and constraints return at most two source candidates without approving spend")
@@ -174,16 +174,13 @@ struct ProductionStyleAdvisorTests {
         #expect(tension.tension?.contains("the director decides") == true)
         #expect(tension.candidate.pairing.requiresExplicitTradeoffAcceptance)
 
-        let legacy = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let withoutRecipes = try EngineProductionKnowledgeResourcesV1.loadBaseCatalog()
         #expect(throws: ProductionKnowledgeErrorV1.self) {
-            _ = try ProductionStyleAdvisorV2.recommend(revision: .v3_1_1, genre: "action", catalog: legacy)
-        }
-        #expect(throws: ProductionKnowledgeErrorV1.self) {
-            _ = try ProductionStyleAdvisorV2.recommend(revision: .v3_6_0, genre: "action", catalog: legacy)
+            _ = try ProductionStyleAdvisorV2.recommend(revision: .v3_6_0, genre: "action", catalog: withoutRecipes)
         }
     }
 
-    @Test("assembly-only Verify checks come from the 3.6.0 [edit] marker and never from 3.1.1")
+    @Test("assembly-only Verify checks come from the [edit] marker")
     func assemblyOnlyCriteria() throws {
         let selection = ProductionStyleSelectionV1(directorID: "director-edgar-wright-comedy-in-the-cut")
         let current = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_6_0)
@@ -194,13 +191,6 @@ struct ProductionStyleAdvisorTests {
             "style.director-edgar-wright-comedy-in-the-cut.verify.1",
         ])
         #expect(keys.count < style.criteria.count)
-
-        let legacyCatalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
-        let legacy = try ResolvedProductionStyleV1.resolve(selection, catalog: legacyCatalog)
-        #expect(try legacy.assemblyOnlyAuditKeys(catalog: legacyCatalog).isEmpty)
-        #expect(throws: ProductionKnowledgeErrorV1.self) {
-            _ = try legacy.assemblyOnlyAuditKeys(catalog: current)
-        }
     }
 
     @Test("no 3.6.0 assembly check can enter a still or frame gate")

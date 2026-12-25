@@ -9,7 +9,7 @@ struct ProductionKnowledgeLoadingMapTests {
     private let genreEntry = "genre-baselines-c1ea9b0b61cc", musicFilm = "genre-baselines-2e86fb41eb39"
 
     private func archive() throws -> ProductionKnowledgeArchiveV1 {
-        try #require(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0))
+        try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
     }
 
     private func brief(model: ModelPreference, other: String? = nil, tone: [ToneTag] = [],

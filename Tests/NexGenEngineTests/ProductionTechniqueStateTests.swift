@@ -4,11 +4,11 @@ import Testing
 
 @Suite("Production technique state")
 struct ProductionTechniqueStateTests {
-    private func dataRoot(pinned revision: ProductionKnowledgeRevisionV1?) throws -> URL {
+    private func dataRoot(pinned: Bool = true) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        if let revision { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: url, revision: revision) }
+        if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: url) }
         return url
     }
 
@@ -30,21 +30,18 @@ struct ProductionTechniqueStateTests {
             now: Date(timeIntervalSince1970: 1_796_000_000))
     }
 
-    @Test("an unpinned 3.1.1 project has no technique and cannot record one")
-    func legacyProjectHasNoTechnique() throws {
-        let root = try dataRoot(pinned: nil)
-        #expect(try !ProductionTechniqueStoreV1.offersMenu(dataRoot: root))
-        #expect(throws: GateBlocked.self) { try record(.blockStructure, .confirmed, at: root) }
+    @Test("a project without a knowledge pin cannot record a technique")
+    func unpinnedProjectRecordsNoTechnique() throws {
+        let root = try dataRoot(pinned: false)
+        #expect(throws: ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)) {
+            try record(.blockStructure, .confirmed, at: root)
+        }
         #expect(!FileManager.default.fileExists(atPath: ProductionTechniqueStoreV1.url(dataRoot: root).path))
-        #expect(try ProductionTechniqueStoreV1.technique(dataRoot: root) == nil)
-        #expect(try ProductionTechniqueStoreV1.requireForCompile(dataRoot: root) == nil)
-        #expect(try ProductionTechniqueStoreV1.compilerFingerprint(dataRoot: root) == nil)
     }
 
-    @Test("a 3.6.0 project compiles only after its technique is recorded, which survives a reload")
+    @Test("a project compiles only after its technique is recorded, which survives a reload")
     func recordedTechniquePersists() throws {
-        let root = try dataRoot(pinned: .v3_6_0)
-        #expect(try ProductionTechniqueStoreV1.offersMenu(dataRoot: root))
+        let root = try dataRoot()
         #expect(throws: GateBlocked.self) { try ProductionTechniqueStoreV1.requireForCompile(dataRoot: root) }
 
         try record(.blockStructure, .confirmed, at: root)
@@ -70,7 +67,7 @@ struct ProductionTechniqueStateTests {
 
     @Test("confirming an ASSUMED technique keeps compiled prompts; a change makes them stale")
     func changesInvalidateOnlyOnATechniqueChange() throws {
-        let root = try dataRoot(pinned: .v3_6_0)
+        let root = try dataRoot()
         try record(.captionSpine, .assumed, at: root)
         let assumed = try #require(try ProductionTechniqueStoreV1.compilerFingerprint(dataRoot: root))
 
@@ -100,7 +97,7 @@ struct ProductionTechniqueStateTests {
 
     @Test("v1 decodes an absent answer only for the initial recommendation")
     func missingAnswer() throws {
-        let root = try dataRoot(pinned: .v3_6_0)
+        let root = try dataRoot()
         let url = ProductionTechniqueStoreV1.url(dataRoot: root)
         let json = """
         {"schema":"production-technique/v1","knowledgeRevision":"3.6.0",
@@ -121,7 +118,7 @@ struct ProductionTechniqueStateTests {
 
     @Test("a technique cannot drift outside its recorded lineage or its knowledge pin")
     func driftIsRejected() throws {
-        let root = try dataRoot(pinned: .v3_6_0)
+        let root = try dataRoot()
         try record(.blockStructure, .confirmed, at: root)
         let url = ProductionTechniqueStoreV1.url(dataRoot: root)
         let original = try Data(contentsOf: url)
@@ -148,9 +145,5 @@ struct ProductionTechniqueStateTests {
 
         try original.write(to: url)
         #expect(try ProductionTechniqueStoreV1.technique(dataRoot: root) == .blockStructure)
-
-        let legacy = try dataRoot(pinned: .v3_1_1)
-        try original.write(to: ProductionTechniqueStoreV1.url(dataRoot: legacy))
-        #expect(throws: ProductionKnowledgeErrorV1.self) { try ProductionTechniqueStoreV1.technique(dataRoot: legacy) }
     }
 }

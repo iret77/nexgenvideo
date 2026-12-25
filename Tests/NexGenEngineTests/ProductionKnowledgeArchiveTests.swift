@@ -5,10 +5,10 @@ import Testing
 @Suite("Version-keyed production knowledge retrieval archive")
 struct ProductionKnowledgeArchiveTests {
     private func archive() throws -> ProductionKnowledgeArchiveV1 {
-        try #require(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0))
+        try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
     }
 
-    @Test("the 3.6.0 archive is complete with exact receipts and 3.1.1 has none")
+    @Test("the 3.6.0 archive is complete with exact receipts")
     func completeInventoryAndExactReceipts() throws {
         let archive = try archive()
         #expect(archive.sourceVersion == "3.6.0")
@@ -28,7 +28,6 @@ struct ProductionKnowledgeArchiveTests {
         let w10 = try archive.read("W10")
         #expect(w10.record.text.contains("W10 — Storyboard-first production model"))
         #expect(w10.record.text == archive.record(w10.record.sectionID)?.text)
-        #expect(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_1_1)?.sourceVersion == nil)
     }
 
     @Test("technique reads use the 3.6.0 shared lint units, never the 3.4 ones")
@@ -165,7 +164,7 @@ struct ProductionKnowledgeArchiveTests {
         let archives = root.appendingPathComponent("archives", isDirectory: true)
         try FileManager.default.copyItem(at: original.appendingPathComponent("archives", isDirectory: true), to: archives)
         let loader = ProductionKnowledgeLoaderV1(rootURL: root)
-        #expect(try loader.loadArchive(revision: .v3_6_0)?.records.count == 1206)
+        #expect(try loader.loadArchive(revision: .v3_6_0).records.count == 1206)
 
         let archiveURL = archives.appendingPathComponent("ai-film-production-3.6.0.json")
         let manifestURL = archives.appendingPathComponent("manifest.json")

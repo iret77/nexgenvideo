@@ -6,17 +6,17 @@ import Testing
 struct ProductionKnowledgeV1Tests {
     @Test("bundled catalog loads every initial profile and library")
     func bundledCatalog() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
 
         #expect(catalog.profiles.map(\.id.rawValue) == [
             "generative_film",
             "narrative_storytelling",
         ])
-        let legacyLibraries = catalog.libraries.filter {
+        let coreLibraries = catalog.libraries.filter {
             !$0.id.rawValue.hasPrefix("film-production-")
                 && $0.id.rawValue != "musicvideo-performance-planning"
         }
-        #expect(legacyLibraries.map(\.id.rawValue) == [
+        #expect(coreLibraries.map(\.id.rawValue) == [
             "camera-recipes",
             "continuity-and-coverage",
             "film-craft-baseline",
@@ -28,7 +28,7 @@ struct ProductionKnowledgeV1Tests {
         #expect(catalog.profiles.allSatisfy {
             $0.provenance.sourceCommit == "d07a1ce5c54b899b7c565d3e3cc4aac40b8363e2"
         })
-        #expect(legacyLibraries.allSatisfy {
+        #expect(coreLibraries.allSatisfy {
             $0.provenance.sourceCommit == "d07a1ce5c54b899b7c565d3e3cc4aac40b8363e2"
         })
         let musicvideoLibraries = catalog.libraries.filter {
@@ -41,11 +41,11 @@ struct ProductionKnowledgeV1Tests {
         })
         let migrated = catalog.libraries.filter { $0.id.rawValue.hasPrefix("film-production-") }
         #expect(migrated.count == 21)
-        #expect(migrated.filter { $0.id.rawValue != "film-production-blueprints" }.flatMap(\.entries).count == 254)
+        #expect(migrated.filter { $0.id.rawValue != "film-production-blueprints" }.flatMap(\.entries).count == 306)
         #expect(catalog.library(id: "film-production-blueprints")?.entries.count == 42)
         #expect(migrated.allSatisfy {
-            $0.version.rawValue == "3.1.1"
-                && $0.provenance.sourceCommit == "0333751214c7af17977dd33f0ba88ba9c352421e"
+            $0.version.rawValue == "3.6.0"
+                && $0.provenance.sourceCommit == "46a02f2038df1944ff58ff435fb406010f76b3e8"
         })
     }
 
@@ -80,7 +80,7 @@ struct ProductionKnowledgeV1Tests {
 
     @Test("effective profile composition is deterministic")
     func effectiveProfileComposition() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let reversed = try EffectiveProductionProfileV1(
             descriptors: Array(catalog.profiles.reversed())
         )
@@ -92,7 +92,7 @@ struct ProductionKnowledgeV1Tests {
 
     @Test("duplicate resource identity fails closed")
     func duplicateIdentity() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let profile = try #require(catalog.profiles.first)
         let library = try #require(catalog.libraries.first)
 
@@ -166,7 +166,7 @@ struct ProductionKnowledgeV1Tests {
 
     @Test("selective assembly is deterministic, bounded, and keeps predicates out of prose")
     func selectiveAssembly() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let assembler = ProductionKnowledgeContextAssemblerV1(
             catalog: catalog,
             predicates: try ProductionMachinePredicateRegistryV1.standard()
@@ -200,7 +200,7 @@ struct ProductionKnowledgeV1Tests {
 
     @Test("required guidance fails closed while optional entries respect a smaller budget")
     func assemblyBudget() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let assembler = ProductionKnowledgeContextAssemblerV1(
             catalog: catalog,
             predicates: try ProductionMachinePredicateRegistryV1.standard()
@@ -254,7 +254,7 @@ struct ProductionKnowledgeV1Tests {
 
     @Test("the assembler refuses a whole-corpus prompt")
     func wholeCorpusAssemblyIsForbidden() throws {
-        let bundled = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let bundled = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let profile = try #require(bundled.profile(id: "narrative_storytelling"))
         let library = try #require(bundled.library(id: "camera-recipes"))
         let catalog = try ProductionKnowledgeCatalogV1(
@@ -319,7 +319,7 @@ struct ProductionKnowledgeV1Tests {
         let registry = try ProductionKnowledgeConsumerRegistryV1(
             registrations: [registration]
         )
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         try registry.validateResources(in: catalog)
         let resolved = try #require(registry.registration(for: "fixture-film"))
         let metadata = try resolved.metadataProvider(
@@ -378,7 +378,7 @@ struct ProductionKnowledgeV1Tests {
 
     @Test("schema lint is structural and does not reject prose keywords")
     func structuralLintHasNoKeywordFalsePositives() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog()
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
         let prose = catalog.libraries.flatMap(\.entries).flatMap {
             $0.guidance + $0.verifyCriteria + $0.incompatibilities
         }.joined(separator: " ")

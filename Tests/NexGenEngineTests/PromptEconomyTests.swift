@@ -31,7 +31,7 @@ struct PromptEconomyTests {
         #expect(!plannedBytes.contains("\"camera\":"))
     }
 
-    @Test("steering is one entry per axis with a basis, and only under the economy doctrine")
+    @Test("steering is one entry per axis with a basis")
     func steeringValidation() throws {
         let camera = PromptSteeringV1(axis: .camera, reason: .canon, basis: "Treatment: the camera rises with the kite.")
         let locks = PromptSteeringV1(axis: .continuityLocks, reason: .failedBatch, basis: "TK02 batch: scarf swapped sides.")
@@ -41,7 +41,6 @@ struct PromptEconomyTests {
         #expect(projection.projects(.continuityLocks))
         #expect(!projection.projects(.matchActionCue))
         #expect(!projection.projects(.rescueCut))
-        #expect(!projection.emitsOutputLine)
 
         #expect(throws: PromptEconomyErrorV1.duplicateAxis("camera")) {
             _ = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [camera, camera])
@@ -52,18 +51,7 @@ struct PromptEconomyTests {
                 steering: [PromptSteeringV1(axis: .rescueCut, reason: .deliberateLook, basis: " ")]
             )
         }
-        #expect(throws: PromptEconomyErrorV1.steeringWithoutEconomy) {
-            _ = try VideoPromptProjectionV1(revision: .v3_1_1, steering: [camera])
-        }
-        #expect(throws: PromptEconomyErrorV1.techniqueWithoutEconomy) {
-            _ = try VideoPromptProjectionV1(revision: .v3_1_1, technique: .captionSpine)
-        }
         #expect(try VideoPromptProjectionV1(revision: .v3_6_0, technique: .blockStructure).technique == .blockStructure)
-
-        let legacy = try VideoPromptProjectionV1(revision: .v3_1_1)
-        #expect(legacy == VideoPromptProjectionV1.legacy)
-        #expect(PromptSteeringAxisV1.allCases.allSatisfy { legacy.projects($0) })
-        #expect(legacy.emitsOutputLine)
     }
 
     @Test("3.6.0 states the approved action and adds each model-owned axis only when steered")
@@ -77,7 +65,6 @@ struct PromptEconomyTests {
             matchActionCue: "Hand reaches the latch.",
             continuityLocks: ["Scarf on the left shoulder"]
         )
-        #expect(plan.providerDirectives(projection: .legacy) == plan.providerDirectives)
         #expect(plan.providerDirectives(projection: .unsteered(.v3_6_0))
             == ["Single approved subject action: Ari turns toward Bea."])
 
@@ -98,7 +85,7 @@ struct PromptEconomyTests {
         ])
     }
 
-    @Test("shot requirements: legacy keeps every directive, 3.6.0 the core plus the steered camera line")
+    @Test("shot requirements: the core plus the steered camera line")
     func shotRequirements() throws {
         let plan = try ShotProductionPlan(
             primaryAction: "The subject crosses the doorway.",
@@ -121,13 +108,6 @@ struct PromptEconomyTests {
             productionPlan: plan
         )
         let core = ["Single approved subject action: The subject crosses the doorway."]
-        #expect(shot.videoProductionPromptRequirements == [
-            "locked-off static camera",
-            "Single approved subject action: The subject crosses the doorway.",
-            "Continuity lock: subject exits screen-right",
-        ])
-        #expect(shot.videoProductionPromptRequirements(projection: .legacy) == shot.videoProductionPromptRequirements)
-        #expect(shot.requiredVideoPromptDirectives(revision: .v3_1_1) == shot.videoProductionPromptRequirements)
         #expect(shot.videoProductionPromptRequirements(projection: .unsteered(.v3_6_0)) == core)
         #expect(shot.requiredVideoPromptDirectives(revision: .v3_6_0) == core)
 
@@ -143,28 +123,21 @@ struct PromptEconomyTests {
         let unsteered = "ACTION: Ari turns toward Bea."
         func violations(
             _ prompt: String,
-            _ revision: ProductionKnowledgeRevisionV1,
             _ projectsCamera: Bool?
         ) -> [String] {
             ProductionPromptPolicy.videoPromptViolations(
                 prompt,
                 expectedMovement: .pan,
                 expectedMovementDetail: nil,
-                revision: revision,
                 projectsCamera: projectsCamera
             )
         }
-        let legacyCheck = ProductionPromptPolicy.videoPromptViolations(
-            unsteered, expectedMovement: .pan, expectedMovementDetail: nil
-        )
-        #expect(!legacyCheck.isEmpty)
-        #expect(violations(unsteered, .v3_1_1, nil) == legacyCheck)
-        #expect(violations(unsteered, .v3_6_0, false).isEmpty)
-        #expect(!violations(steered, .v3_6_0, false).isEmpty)
-        #expect(violations(steered, .v3_6_0, true).isEmpty)
-        #expect(!violations(unsteered, .v3_6_0, true).isEmpty)
-        #expect(violations(steered, .v3_6_0, nil).isEmpty)
-        #expect(violations(unsteered, .v3_6_0, nil).isEmpty)
-        #expect(!violations("ACTION: Ari turns toward Bea. Single controlled tilt.", .v3_6_0, nil).isEmpty)
+        #expect(violations(unsteered, false).isEmpty)
+        #expect(!violations(steered, false).isEmpty)
+        #expect(violations(steered, true).isEmpty)
+        #expect(!violations(unsteered, true).isEmpty)
+        #expect(violations(steered, nil).isEmpty)
+        #expect(violations(unsteered, nil).isEmpty)
+        #expect(!violations("ACTION: Ari turns toward Bea. Single controlled tilt.", nil).isEmpty)
     }
 }

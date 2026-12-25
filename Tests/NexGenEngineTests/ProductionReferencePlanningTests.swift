@@ -6,26 +6,26 @@ import Testing
 struct ProductionReferencePlanningTests {
     private let framing = StoryboardTimingV1.FramingIntent(scale: "medium", composition: "center", cameraView: "front")
 
-    @Test func subjectReferenceOutsideIdentityLocksBlocksOn360() throws {
+    @Test func subjectReferenceOutsideIdentityLocksBlocks() throws {
         let (graph, demands) = fixture()
         let requirement = GenerationRequirementV1(modalityID: "video", modeIDs: ["reference"], visibleEntityCount: 1,
             identityLockAssetIDs: ["asset-anna-sheet"], referenceDemandIDs: demands.map(\.id))
         let found = ProductionReferenceIdentityPolicyV1.violations(demands: demands, requirement: requirement,
-                                                                   graph: graph, subjects: subjects, revision: .v3_6_0)
+                                                                   graph: graph, subjects: subjects)
         #expect(found == [ProductionReferenceIdentityViolationV1(demandID: "demand-composition", assetID: "asset-composition",
                                                                  entityID: "anna", semanticJobID: "core.reference-anchor")])
         #expect(throws: GateBlocked.self) {
             try ProductionReferenceIdentityPolicyV1.requireIdentityReferences(demands: demands, requirement: requirement,
-                                                                               graph: graph, subjects: subjects, revision: .v3_6_0)
+                                                                               graph: graph, subjects: subjects)
         }
     }
 
-    @Test func subjectReferencePlannedAsIdentityPassesOn360() throws {
+    @Test func subjectReferencePlannedAsIdentityPasses() throws {
         let (graph, demands) = fixture()
         let requirement = GenerationRequirementV1(modalityID: "video", modeIDs: ["reference"], visibleEntityCount: 1,
             identityLockAssetIDs: ["asset-anna-sheet", "asset-composition"], referenceDemandIDs: demands.map(\.id))
         try ProductionReferenceIdentityPolicyV1.requireIdentityReferences(demands: demands, requirement: requirement,
-                                                                           graph: graph, subjects: subjects, revision: .v3_6_0)
+                                                                           graph: graph, subjects: subjects)
     }
 
     @Test func referencesWithoutSubjectNeedNoIdentityLock() throws {
@@ -42,20 +42,10 @@ struct ProductionReferencePlanningTests {
         let requirement = GenerationRequirementV1(modalityID: "video", modeIDs: ["reference"], visibleEntityCount: 1,
                                                   referenceDemandIDs: demands.map(\.id))
         #expect(ProductionReferenceIdentityPolicyV1.violations(demands: demands, requirement: requirement,
-                                                               graph: graph, subjects: subjects, revision: .v3_6_0).isEmpty)
+                                                               graph: graph, subjects: subjects).isEmpty)
     }
 
-    @Test func legacyProjectKeepsSubjectReferencesOutsideIdentityLocks() throws {
-        let (graph, demands) = fixture()
-        let requirement = GenerationRequirementV1(modalityID: "video", modeIDs: ["reference"], visibleEntityCount: 1,
-            identityLockAssetIDs: ["asset-anna-sheet"], referenceDemandIDs: demands.map(\.id))
-        #expect(ProductionReferenceIdentityPolicyV1.violations(demands: demands, requirement: requirement,
-                                                               graph: graph, subjects: subjects, revision: .v3_1_1).isEmpty)
-        try ProductionReferenceIdentityPolicyV1.requireIdentityReferences(demands: demands, requirement: requirement,
-                                                                           graph: graph, subjects: subjects, revision: .v3_1_1)
-    }
-
-    @Test func sheetsAreOrderedOnlyForRecurringElementsOn360() {
+    @Test func sheetsAreOrderedOnlyForRecurringElements() {
         let draft = shotPlanning([
             ("shot-1", [("anna", .characterIdentity), ("lamp", .prop), ("kitchen", .locationAppearance)]),
             ("shot-2", [("Anna", .characterIdentity)]),
@@ -63,17 +53,10 @@ struct ProductionReferencePlanningTests {
         ])
         let appearances = ProductionSheetOrderPolicyV1.appearances(in: draft)
         #expect(appearances["kitchen"] == nil)
-        let decisions = ProductionSheetOrderPolicyV1.decisions(appearances: appearances, revision: .v3_6_0)
+        let decisions = ProductionSheetOrderPolicyV1.decisions(appearances: appearances)
         #expect(decisions.map(\.entityID) == ["anna", "courier", "lamp"])
         #expect(decisions.map(\.ordersSheet) == [true, false, false])
         #expect(decisions.first?.shotIDs == ["shot-1", "shot-2"])
-    }
-
-    @Test func legacyProjectOrdersSheetsForEveryElement() {
-        let draft = shotPlanning([("shot-1", [("anna", .characterIdentity), ("lamp", .prop)])])
-        let decisions = ProductionSheetOrderPolicyV1.decisions(
-            appearances: ProductionSheetOrderPolicyV1.appearances(in: draft), revision: .v3_1_1)
-        #expect(decisions.map(\.ordersSheet) == [true, true])
     }
 
     @Test func unrecurringSheetsNameOneShotCharactersAndProps() throws {
@@ -85,10 +68,7 @@ struct ProductionReferencePlanningTests {
             ],
             props: [Prop(id: "lamp", name: "Lamp", visualPrompt: "l", sheets: ["front": "lamp-front.png"])])
         let appearances: [String: Set<String>] = ["anna": ["shot-1", "shot-2"], "courier": ["shot-3"], "guard": ["shot-3"]]
-        #expect(ProductionSheetOrderPolicyV1.unrecurringSheets(bible: bible, appearances: appearances,
-                                                               revision: .v3_6_0) == ["courier", "lamp"])
-        #expect(ProductionSheetOrderPolicyV1.unrecurringSheets(bible: bible, appearances: appearances,
-                                                               revision: .v3_1_1).isEmpty)
+        #expect(ProductionSheetOrderPolicyV1.unrecurringSheets(bible: bible, appearances: appearances) == ["courier", "lamp"])
     }
 
     @Test func requiredObligationsNeedAnAnchoredBibleEntity() throws {

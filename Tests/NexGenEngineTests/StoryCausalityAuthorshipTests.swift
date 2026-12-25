@@ -101,12 +101,6 @@ struct StoryCausalityAuthorshipTests {
             _ = try StoryCausalityAuthorshipStoreV1.make(causality: episodic(), causalityBytes: bytes,
                 treatment: try treatment(.agentProposal), claims: nil, previous: nil, knowledge: .v3_6_0, dataRoot: root)
         }
-        #expect(throws: GateBlocked.self) {
-            _ = try StoryCausalityAuthorshipStoreV1.make(causality: chain(), causalityBytes: bytes,
-                treatment: try treatment(.agentProposal), claims: nil, previous: nil, knowledge: .v3_1_1, dataRoot: root)
-        }
-        #expect(!ProductionKnowledgeRevisionV1.v3_1_1.bindsStoryLintToAgentProposals)
-        #expect(ProductionKnowledgeRevisionV1.v3_6_0.bindsStoryLintToAgentProposals)
     }
 
     @Test func storedRecordIsRecomputedAndCannotHideAgentGaps() throws {

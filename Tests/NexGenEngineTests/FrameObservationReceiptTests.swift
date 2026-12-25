@@ -10,7 +10,7 @@ struct FrameObservationReceiptTests {
         defer { try? FileManager.default.removeItem(at: home) }
         let root = try ProjectScaffold.initProject(home: home, name: "review")
         let style = try ResolvedProductionStyleV1.resolve(.init(directorID: "director-wes-anderson-symmetry-deadpan"),
-            catalog: EngineProductionKnowledgeResourcesV1.loadCatalog())
+            catalog: EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current))
         let hash = FileDigest.sha256(of: Data("fixture original image".utf8))
         var checks = Dictionary(uniqueKeysWithValues: style.criteria.filter { $0.source.scope == .frame }.map {
             ($0.auditKey, AuditCheck(status: .clean, expected: $0.expected, observed: "Attributed fixture observation"))
@@ -42,7 +42,7 @@ struct FrameObservationReceiptTests {
         defer { try? FileManager.default.removeItem(at: home) }
         let root = try ProjectScaffold.initProject(home: home, name: "review")
         let style = try ResolvedProductionStyleV1.resolve(.init(directorID: "director-wes-anderson-symmetry-deadpan"),
-            catalog: EngineProductionKnowledgeResourcesV1.loadCatalog())
+            catalog: EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current))
         let path = "frames/shot-1-start.png"
         try FileManager.default.createDirectory(at: root.appendingPathComponent("frames"), withIntermediateDirectories: true)
         try FrameRasterizer.savePNG(FrameRasterizerTests.solidColorImage(), to: root.appendingPathComponent(path))
