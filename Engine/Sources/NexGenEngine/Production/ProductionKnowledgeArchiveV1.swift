@@ -7,7 +7,7 @@ import Foundation
 /// `scripts/bundle_production_knowledge_archive.py --version <revision>`.
 ///
 /// Revisions are keyed by `ProductionKnowledgeRevisionV1`; a project reads only the archive of its
-/// pinned revision. 3.1.1 has no archive (its projects read the materialized libraries).
+/// pinned revision.
 public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
     public static let schemaVersion = "production-knowledge-archive.v1"
 
@@ -328,7 +328,7 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
                 throw ProductionKnowledgeErrorV1.invalidValue(path: "archives/\(sourceVersion)", reason: reason)
             }
         }
-        guard let revision = self.revision, revision != .legacy else {
+        guard let revision = self.revision else {
             throw ProductionKnowledgeErrorV1.invalidValue(
                 path: "archives/\(sourceVersion)",
                 reason: "no knowledge revision \(sourceVersion) has a retrieval archive"
@@ -400,9 +400,9 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
 }
 
 extension ProductionKnowledgeLoaderV1 {
-    /// The retrieval archive of `revision` below this knowledge root, or nil when the archive
-    /// manifest lists none for it. The archive bytes must match the manifest digest.
-    public func loadArchive(revision: ProductionKnowledgeRevisionV1) throws -> ProductionKnowledgeArchiveV1? {
+    /// The retrieval archive of `revision` below this knowledge root. The archive bytes must match the
+    /// manifest digest.
+    public func loadArchive(revision: ProductionKnowledgeRevisionV1) throws -> ProductionKnowledgeArchiveV1 {
         struct Manifest: Decodable {
             struct Entry: Decodable {
                 let sourceVersion: String
@@ -429,7 +429,7 @@ extension ProductionKnowledgeLoaderV1 {
             throw ProductionKnowledgeErrorV1.invalidValue(path: "archives/manifest.json", reason: "unsupported archive manifest")
         }
         guard let entry = manifest.archives.first(where: { $0.sourceVersion == revision.rawValue }) else {
-            return nil
+            throw ProductionKnowledgeErrorV1.missingResource("archives/\(revision.rawValue)")
         }
         guard !entry.path.contains("/"), entry.path.hasSuffix(".json") else {
             throw ProductionKnowledgeErrorV1.invalidValue(path: "archives/manifest.json", reason: "invalid archive path")
@@ -461,17 +461,17 @@ extension ProductionKnowledgeLoaderV1 {
 
 final class ProductionKnowledgeArchiveCache: @unchecked Sendable {
     private let lock = NSLock()
-    private var archives: [ProductionKnowledgeRevisionV1: ProductionKnowledgeArchiveV1?] = [:]
+    private var archives: [ProductionKnowledgeRevisionV1: ProductionKnowledgeArchiveV1] = [:]
 
     func load(
         _ revision: ProductionKnowledgeRevisionV1,
-        _ loader: () throws -> ProductionKnowledgeArchiveV1?
-    ) rethrows -> ProductionKnowledgeArchiveV1? {
+        _ loader: () throws -> ProductionKnowledgeArchiveV1
+    ) rethrows -> ProductionKnowledgeArchiveV1 {
         lock.lock()
         defer { lock.unlock() }
         if let cached = archives[revision] { return cached }
         let loaded = try loader()
-        archives[revision] = .some(loaded)
+        archives[revision] = loaded
         return loaded
     }
 }
@@ -479,16 +479,16 @@ final class ProductionKnowledgeArchiveCache: @unchecked Sendable {
 private let archiveCache = ProductionKnowledgeArchiveCache()
 
 extension EngineProductionKnowledgeResourcesV1 {
-    /// The bundled retrieval archive of one knowledge revision, or nil when that revision has none
-    /// (3.1.1). Validated once per process; a failure is not cached.
-    public static func loadArchive(revision: ProductionKnowledgeRevisionV1) throws -> ProductionKnowledgeArchiveV1? {
+    /// The bundled retrieval archive of one knowledge revision. Validated once per process; a failure
+    /// is not cached.
+    public static func loadArchive(revision: ProductionKnowledgeRevisionV1) throws -> ProductionKnowledgeArchiveV1 {
         try archiveCache.load(revision) {
             try ProductionKnowledgeLoaderV1(rootURL: rootURL()).loadArchive(revision: revision)
         }
     }
 
-    /// The retrieval archive of the project's pinned revision (nil for an unpinned 3.1.1 project).
-    public static func loadArchive(dataRoot: URL) throws -> ProductionKnowledgeArchiveV1? {
+    /// The retrieval archive of the project's pinned revision.
+    public static func loadArchive(dataRoot: URL) throws -> ProductionKnowledgeArchiveV1 {
         try loadArchive(revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
     }
 }

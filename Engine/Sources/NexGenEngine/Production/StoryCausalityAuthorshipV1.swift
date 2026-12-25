@@ -7,15 +7,6 @@ public enum StoryBeatAuthorV1: String, Codable, Sendable, CaseIterable {
     case agent
 }
 
-extension ProductionKnowledgeRevisionV1 {
-    /// True when the story change lint binds only the agent's own proposals and the director's material
-    /// gets one note instead of a block (skill 3.6.0 rule 16). Treatment revisions of such projects carry a
-    /// `StoryCausalityAuthorshipV1` record next to their causality.
-    public var bindsStoryLintToAgentProposals: Bool {
-        self != .v3_1_1
-    }
-}
-
 extension StoryCausalityDraftV1.ReviewQuestion {
     /// The item number in the 3.6.0 change lint (story-structures ch. 23g).
     public var changeLintItem: Int {
@@ -208,7 +199,7 @@ public enum StoryChangeLintV1 {
 
 /// The 3.6.0 story-causality artifact version: the revision's `TreatmentCausalityV2`, bound by hash, plus
 /// who authored each beat and the change lint result. `TreatmentCausalityV2` and `StoryCausalityPlanV1`
-/// stay unchanged; projects pinned to 3.1.1 never write or require this record.
+/// stay unchanged.
 public struct StoryCausalityAuthorshipV1: Codable, Sendable, Equatable {
     public static let schemaVersion = "story-causality-authorship/v1"
     public static let currentPath = "treatment/causality-authorship-current.v1.json"
@@ -302,9 +293,6 @@ public enum StoryCausalityAuthorshipStoreV1 {
         knowledge: ProductionKnowledgeRevisionV1,
         dataRoot: URL
     ) throws -> StoryCausalityAuthorshipV1 {
-        guard knowledge.bindsStoryLintToAgentProposals else {
-            throw GateBlocked("Knowledge \(knowledge.rawValue) records no story beat authorship.")
-        }
         guard let changeAuthor = StoryCausalityAuthorshipV1.changeAuthor(of: treatment.meta.origin) else {
             throw GateBlocked("Choose a Treatment proposal or revision origin for this production workflow.")
         }
@@ -372,7 +360,6 @@ public enum StoryCausalityAuthorshipStoreV1 {
         let value = try JSONDecoder().decode(StoryCausalityAuthorshipV1.self, from: currentBytes)
         let causalityBytes = try read(TreatmentCausalityV2.versionPath(revision), dataRoot: dataRoot)
         guard value.schema == StoryCausalityAuthorshipV1.schemaVersion, value.revision == revision,
-              value.knowledgeRevision.bindsStoryLintToAgentProposals,
               value.changeAuthor == StoryCausalityAuthorshipV1.changeAuthor(of: treatment.meta.origin),
               value.causalityReference.path == TreatmentCausalityV2.versionPath(revision),
               value.causalityReference.sha256 == FileDigest.sha256(of: causalityBytes) else {
@@ -416,17 +403,16 @@ public enum StoryCausalityAuthorshipStoreV1 {
         return value
     }
 
-    /// The current record, or nil when the project has none (3.1.1 projects, or no Treatment yet).
+    /// The current record, or nil when the project has no Treatment yet.
     public static func loadCurrentIfPresent(dataRoot: URL) throws -> StoryCausalityAuthorshipV1? {
         let url = dataRoot.appendingPathComponent(StoryCausalityAuthorshipV1.currentPath)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return try JSONDecoder().decode(StoryCausalityAuthorshipV1.self, from: read(StoryCausalityAuthorshipV1.currentPath, dataRoot: dataRoot))
     }
 
-    /// Paths the Treatment phase lineage covers for a pinned revision; empty for 3.1.1 projects.
-    public static func artifactPaths(revision: Int, dataRoot: URL) throws -> [String] {
-        guard try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).bindsStoryLintToAgentProposals else { return [] }
-        return [StoryCausalityAuthorshipV1.currentPath, StoryCausalityAuthorshipV1.versionPath(revision)]
+    /// Paths the Treatment phase lineage covers.
+    public static func artifactPaths(revision: Int) -> [String] {
+        [StoryCausalityAuthorshipV1.currentPath, StoryCausalityAuthorshipV1.versionPath(revision)]
     }
 
     private static func assemble(

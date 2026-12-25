@@ -70,17 +70,9 @@ public enum VideoPromptCanonicalCodecV1 {
 }
 
 public enum VideoPromptDialectCompilerV1 {
-    public static func compile(
-        _ ir: VideoPromptIRV1,
-        dialect: VideoPromptDialectV1
-    ) throws -> String {
-        try compile(ir, dialect: dialect, projection: .legacy)
-    }
-
-    /// Compile for a knowledge revision. The legacy projection yields exactly the bytes of
-    /// `compile(_:dialect:)`. From 3.6.0 on the prose carries no `OUTPUT:` settings line (the Render
-    /// Slate records it), the project's technique sets the layout (A Caption Spine, B labelled blocks,
-    /// C Master Style Block + story; no technique compiles as B), and the vendor containers apply:
+    /// The prose carries no settings (the Render Slate records them), the project's technique sets the
+    /// layout (A Caption Spine, B labelled blocks, C Master Style Block + story; no technique compiles
+    /// as B), and the vendor containers apply:
     /// Kling 4.x and Gemini Omni with their single-take clause, Veo one scene per clip, Seedance audio
     /// in one notation, one Kling 4.x style exclusion. Which plan directives the IR carries is decided
     /// by the composer.
@@ -90,30 +82,14 @@ public enum VideoPromptDialectCompilerV1 {
         projection: VideoPromptProjectionV1
     ) throws -> String {
         try validate(ir, dialect: dialect)
-        guard projection.appliesEconomy else { return compileLegacy(ir, dialect: dialect) }
         return try compileEconomy(ir, dialect: dialect, technique: projection.technique)
     }
 
-    private static func compileLegacy(_ ir: VideoPromptIRV1, dialect: VideoPromptDialectV1) -> String {
-        switch dialect.family {
-        case .seedance:
-            return compileBlocks(ir, syntax: .seedance, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output], economy: false)
-        case .h3:
-            return compileH3(ir, economy: false)
-        case .cameraFirst, .kling4:
-            return compileBlocks(ir, syntax: .descriptive, order: [.references, .optics, .start, .action, .blocking, .setting, .light, .style, .ending, .locks, .exclusions, .output], economy: false)
-        case .styleFirst:
-            return compileBlocks(ir, syntax: .descriptive, order: [.style, .references, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions, .output], economy: false)
-        case .generic, .geminiOmni:
-            return compileBlocks(ir, syntax: .descriptive, order: [.references, .start, .action, .blocking, .setting, .optics, .light, .style, .ending, .locks, .exclusions, .output], economy: false)
-        }
-    }
-
-    private static func compileH3(_ ir: VideoPromptIRV1, economy: Bool) -> String {
+    private static func compileH3(_ ir: VideoPromptIRV1) -> String {
         if ir.references.contains(where: {
             ![VideoPromptReferenceRoleV1.startFrame, .endFrame].contains($0.role)
         }) {
-            let definitions = referenceLines(ir.references, syntax: .h3, economy: economy).joined(separator: " ")
+            let definitions = referenceLines(ir.references, syntax: .h3).joined(separator: " ")
             let retention = ir.references.map { reference in
                 let marker: String
                 switch reference.role {
@@ -126,8 +102,7 @@ public enum VideoPromptDialectCompilerV1 {
             let detail = compileBlocks(
                 ir,
                 syntax: .h3,
-                order: [.style, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions],
-                economy: economy
+                order: [.style, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions]
             )
             return [
                 "subject_definitions: \(definitions)",
@@ -141,8 +116,7 @@ public enum VideoPromptDialectCompilerV1 {
         let detail = compileBlocks(
             ir,
             syntax: .h3,
-            order: [.references, .style, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions],
-            economy: economy
+            order: [.references, .style, .optics, .start, .action, .blocking, .setting, .light, .ending, .locks, .exclusions]
         )
         return [
             "integrated_multimodal_description: [Shot 1] \(detail)",
@@ -151,7 +125,7 @@ public enum VideoPromptDialectCompilerV1 {
         ].joined(separator: "\n\n")
     }
 
-    // MARK: - Knowledge 3.6.0: technique layout and vendor containers
+    // MARK: - Technique layout and vendor containers
 
     /// Kling 4.x cuts by default (Smart Storyboard is always on); a one-shot take says so once, in
     /// Kling's own words (video-prompting 12g).
@@ -186,7 +160,7 @@ public enum VideoPromptDialectCompilerV1 {
         switch dialect.family {
         case .h3:
             // H3's official field schema is the container in every technique.
-            return compileH3(ir, economy: true)
+            return compileH3(ir)
         case .kling4:
             switch technique {
             case .blockStructure?, nil: return layout.klingLongForm()
@@ -250,7 +224,7 @@ public enum VideoPromptDialectCompilerV1 {
         var cameraFirst: Bool { family == .cameraFirst || family == .geminiOmni }
 
         func labeledBlock(_ value: Block) -> String? {
-            block(ir, value, syntax: syntax, economy: true, bracketsIdentity: bracketsIdentity)
+            block(ir, value, syntax: syntax, bracketsIdentity: bracketsIdentity)
         }
 
         /// The content of a block without its label.
@@ -260,7 +234,7 @@ public enum VideoPromptDialectCompilerV1 {
         }
 
         var references: [String] {
-            referenceLines(ir.references, syntax: syntax, economy: true, bracketsIdentity: bracketsIdentity)
+            referenceLines(ir.references, syntax: syntax, bracketsIdentity: bracketsIdentity)
         }
 
         var exclusions: [String] { ir.exclusions.map(clean).filter { !$0.isEmpty } }
@@ -415,7 +389,7 @@ public enum VideoPromptDialectCompilerV1 {
 
     private enum Block {
         case references, start, action, blocking, setting, optics, light, style
-        case ending, locks, exclusions, output
+        case ending, locks, exclusions
     }
 
     private enum ReferenceSyntax {
@@ -425,10 +399,9 @@ public enum VideoPromptDialectCompilerV1 {
     private static func compileBlocks(
         _ ir: VideoPromptIRV1,
         syntax: ReferenceSyntax,
-        order: [Block],
-        economy: Bool
+        order: [Block]
     ) -> String {
-        let blocks = order.compactMap { block(ir, $0, syntax: syntax, economy: economy) }
+        let blocks = order.compactMap { block(ir, $0, syntax: syntax) }
         return BuilderSupport.joinClean(blocks + ir.directives)
     }
 
@@ -436,12 +409,11 @@ public enum VideoPromptDialectCompilerV1 {
         _ ir: VideoPromptIRV1,
         _ block: Block,
         syntax: ReferenceSyntax,
-        economy: Bool,
         bracketsIdentity: Bool = true
     ) -> String? {
         switch block {
         case .references:
-            let lines = referenceLines(ir.references, syntax: syntax, economy: economy, bracketsIdentity: bracketsIdentity)
+            let lines = referenceLines(ir.references, syntax: syntax, bracketsIdentity: bracketsIdentity)
             return lines.isEmpty ? nil : "ACTIVE REFERENCES: " + lines.joined(separator: " ")
         case .start:
             return labeled("FIRST FRAME", ir.startState)
@@ -461,9 +433,8 @@ public enum VideoPromptDialectCompilerV1 {
         case .setting:
             return labeled("SETTING", ir.setting)
         case .optics:
-            // 3.6.0 states only an approved or steered camera, and keeps its reasoned technical
-            // values (lens, stop) word for word (SKILL rule 7); the legacy path still strips them.
-            let values = [ir.composition, ir.camera].map(economy ? verbatim : clean).filter { !$0.isEmpty }
+            // Reasoned technical values (lens, stop) stay word for word (SKILL rule 7).
+            let values = [ir.composition, ir.camera].map(verbatim).filter { !$0.isEmpty }
             return values.isEmpty ? nil : "OPTICS / CAMERA: " + values.joined(separator: " ")
         case .light:
             return labeled("LIGHTING / COLOR", ir.light)
@@ -481,22 +452,15 @@ public enum VideoPromptDialectCompilerV1 {
         case .exclusions:
             return ir.exclusions.isEmpty ? nil : "EXCLUSIONS: "
                 + ir.exclusions.map(clean).filter { !$0.isEmpty }.joined(separator: "; ") + "."
-        case .output:
-            let duration = ir.durationSeconds.map {
-                String(format: "%.3g", $0) + "s"
-            } ?? "automatic duration"
-            let aspect = clean(ir.aspectRatio).isEmpty ? "provider aspect" : clean(ir.aspectRatio)
-            return "OUTPUT: \(duration), \(aspect), mode \(clean(ir.modeID))."
         }
     }
 
-    /// One line per reference. From knowledge 3.6.0 on (`economy`) a scoped reference states its scope
-    /// positively ("only"), without a second prohibition: SKILL rule 4 allows one prohibition sentence,
+    /// One line per reference. A scoped reference states its scope positively ("only"), without a
+    /// second prohibition: SKILL rule 4 allows one prohibition sentence,
     /// and a reference line outside an ACTIVE REFERENCES block counts in the lint.
     private static func referenceLines(
         _ references: [VideoPromptReferenceV1],
         syntax: ReferenceSyntax,
-        economy: Bool,
         bracketsIdentity: Bool = true
     ) -> [String] {
         var lines = references.map { reference in
@@ -518,12 +482,11 @@ public enum VideoPromptDialectCompilerV1 {
             case .lighting:
                 return "\(label) defines lighting direction, color, and material response."
             case .motion:
-                return economy ? "\(label) defines motion and pacing only." : "\(label) defines motion and pacing only, not identity."
+                return "\(label) defines motion and pacing only."
             case .audioTiming:
                 return "\(label) defines timing and rhythm only; preserve the project track."
             case .voice:
-                return economy ? "\(label) defines \(identity) voice timbre and delivery only."
-                    : "\(label) defines \(identity) voice timbre and delivery only; do not reuse its words."
+                return "\(label) defines \(identity) voice timbre and delivery only."
             case .startFrame:
                 return "\(label) is the exact first frame at t=0."
             case .endFrame:
@@ -535,8 +498,7 @@ public enum VideoPromptDialectCompilerV1 {
             }
         }
         if references.filter({ $0.role == .character }).count > 1 {
-            lines.append(economy ? "Keep every named character bound to its own reference."
-                : "Keep every named character bound to its own reference; do not interchange appearances.")
+            lines.append("Keep every named character bound to its own reference.")
         }
         return lines
     }

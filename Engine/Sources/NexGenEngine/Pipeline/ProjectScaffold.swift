@@ -55,6 +55,7 @@ public enum ProjectScaffold {
         }
 
         try makeDirs(dataRoot, PipelineLayout.coreSubdirs + extraDirs)
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot)
 
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         try store.save(

@@ -24,8 +24,7 @@ public struct ProductionSheetOrderViolationV1: Codable, Sendable, Equatable {
 
 /// Production-pipeline ch. 3–4 (knowledge 3.6.0) at the Bible order: a multi-view sheet is ordered only for a
 /// character, ensemble or prop that appears in at least two planned shots. A single view or reference still stays
-/// open to every element, a sheet the Bible already holds unchanged is never re-judged, and projects on 3.1.1
-/// keep ordering sheets for every element.
+/// open to every element, and a sheet the Bible already holds unchanged is never re-judged.
 public enum ProductionSheetOrderGateV1 {
     /// Per shot, the texts that name what the shot shows: the subjects of its identity, prop and state
     /// obligations and its blocking lines.
@@ -102,19 +101,17 @@ public enum ProductionSheetOrderGateV1 {
     }
 
     /// Every new multi-view sheet for an element that appears in fewer than
-    /// `ProductionSheetOrderPolicyV1.minimumRecurringShots` planned shots. Empty for 3.1.1 projects.
+    /// `ProductionSheetOrderPolicyV1.minimumRecurringShots` planned shots.
     public static func violations(
         bible: Bible,
         previous: Bible?,
-        appearances: [String: Set<String>],
-        revision: ProductionKnowledgeRevisionV1
+        appearances: [String: Set<String>]
     ) -> [ProductionSheetOrderViolationV1] {
-        guard ProductionReferencePlanningRevisionV1.applies(revision) else { return [] }
         let orders = newMultiViewOrders(bible: bible, previous: previous)
         guard !orders.isEmpty else { return [] }
         var known = appearances
         for id in orders.keys where known[id] == nil { known[id] = [] }
-        let decisions = Dictionary(ProductionSheetOrderPolicyV1.decisions(appearances: known, revision: revision)
+        let decisions = Dictionary(ProductionSheetOrderPolicyV1.decisions(appearances: known)
             .map { ($0.entityID, $0) }, uniquingKeysWith: { first, _ in first })
         return orders.keys.sorted().compactMap { id -> ProductionSheetOrderViolationV1? in
             guard decisions[id]?.ordersSheet != true else { return nil }
@@ -122,14 +119,13 @@ public enum ProductionSheetOrderGateV1 {
         }
     }
 
-    /// Blocks a Bible write that orders a multi-view sheet for a one-off element (3.6.0 only).
+    /// Blocks a Bible write that orders a multi-view sheet for a one-off element.
     public static func requireRecurringSheets(
         bible: Bible,
         previous: Bible?,
-        appearances: [String: Set<String>],
-        revision: ProductionKnowledgeRevisionV1
+        appearances: [String: Set<String>]
     ) throws {
-        let found = violations(bible: bible, previous: previous, appearances: appearances, revision: revision)
+        let found = violations(bible: bible, previous: previous, appearances: appearances)
         guard found.isEmpty else { throw GateBlocked(found.map(\.message).joined(separator: " ")) }
     }
 

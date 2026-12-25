@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 /// The cold tests of skill 3.6.0 (agent-models, "The cold-test protocol"), adapted to NGV's local
 /// retrieval instead of an installed skill: a fresh agent session gets only the harness, the project
@@ -312,5 +313,33 @@ extension ProductionKnowledgeColdTestV1 {
             findings.append("no speech count lock for the canon's \(words) words")
         }
         return findings
+    }
+}
+
+private enum Rx {
+    static func compile(_ pattern: String, caseInsensitive: Bool = false) -> NSRegularExpression {
+        // swiftlint:disable:next force_try
+        try! NSRegularExpression(pattern: pattern, options: caseInsensitive ? [.caseInsensitive] : [])
+    }
+
+    static func fullRange(_ text: String) -> NSRange {
+        NSRange(text.startIndex..<text.endIndex, in: text)
+    }
+
+    static func search(_ text: String, _ pattern: NSRegularExpression) -> Bool {
+        pattern.firstMatch(in: text, range: fullRange(text)) != nil
+    }
+
+    static func allGroup0(_ text: String, _ pattern: NSRegularExpression) -> [String] {
+        pattern.matches(in: text, range: fullRange(text)).map { (text as NSString).substring(with: $0.range) }
+    }
+
+    static func group(_ match: NSTextCheckingResult, _ index: Int, in text: String) -> String? {
+        guard index < match.numberOfRanges, match.range(at: index).location != NSNotFound else { return nil }
+        return (text as NSString).substring(with: match.range(at: index))
+    }
+
+    static func escape(_ literal: String) -> String {
+        NSRegularExpression.escapedPattern(for: literal)
     }
 }

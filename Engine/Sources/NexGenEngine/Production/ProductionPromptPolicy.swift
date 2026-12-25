@@ -92,21 +92,18 @@ public enum ProductionPromptPolicy {
         }
     }
 
-    /// Camera policy for a video prompt of a project on `revision`. Legacy projects state the
-    /// approved movement exactly once (`videoPromptViolations(_:expectedMovement:expectedMovementDetail:)`).
-    /// From 3.6.0 on the camera is a model-owned axis: a prompt states either exactly the approved
-    /// movement once (steered) or no camera movement at all. `projectsCamera` is the compiler's
-    /// steering decision; a gate that does not know it passes nil and admits either form.
+    /// Camera policy for a video prompt. The camera is a model-owned axis: a prompt states either
+    /// exactly the approved movement once (steered) or no camera movement at all. `projectsCamera` is
+    /// the compiler's steering decision; a gate that does not know it passes nil and admits either form.
     public static func videoPromptViolations(
         _ prompt: String,
         expectedMovement: CameraMovement?,
         expectedMovementDetail: String?,
-        revision: ProductionKnowledgeRevisionV1,
         projectsCamera: Bool? = nil
     ) -> [String] {
-        guard revision.appliesEconomyDoctrine, projectsCamera != true else {
-            return videoPromptViolations(prompt, expectedMovement: expectedMovement,
-                                         expectedMovementDetail: expectedMovementDetail)
+        guard projectsCamera != true else {
+            return approvedMovementViolations(prompt, expectedMovement: expectedMovement,
+                                              expectedMovementDetail: expectedMovementDetail)
         }
         if projectsCamera == nil, let expectedMovement {
             let approved = Rx.compile(
@@ -114,8 +111,8 @@ public enum ProductionPromptPolicy {
                 caseInsensitive: true
             )
             if !Rx.allGroup0(prompt, approved).isEmpty {
-                return videoPromptViolations(prompt, expectedMovement: expectedMovement,
-                                             expectedMovementDetail: expectedMovementDetail)
+                return approvedMovementViolations(prompt, expectedMovement: expectedMovement,
+                                                  expectedMovementDetail: expectedMovementDetail)
             }
         }
         let unsteered = detectedMovementOccurrences(in: prompt)
@@ -131,7 +128,7 @@ public enum ProductionPromptPolicy {
         return []
     }
 
-    public static func videoPromptViolations(
+    private static func approvedMovementViolations(
         _ prompt: String,
         expectedMovement: CameraMovement?,
         expectedMovementDetail: String?

@@ -158,12 +158,18 @@ let package = Package(
             ]
         ),
         .target(name: "BpyProcessTestSupport", path: "Tests/BpyProcessTestSupport"),
+        .target(
+            name: "ProductionKnowledgeColdTestSupport",
+            dependencies: [.product(name: "NexGenEngine", package: "Engine")],
+            path: "Tests/ProductionKnowledgeColdTestSupport"
+        ),
         .testTarget(
             name: "NexGenVideoTests",
             dependencies: [
                 "BpyRuntimeProtocol",
                 "BpySupervisorPOSIX",
                 "BpyProcessTestSupport",
+                "ProductionKnowledgeColdTestSupport",
                 "HangDiagnostics",
                 "NexGenVideo",
                 .product(name: "NexGenEngine", package: "Engine"),
@@ -181,6 +187,7 @@ let package = Package(
                 .product(name: "NexGenEngine", package: "Engine"),
                 "MusicvideoPlugin",
                 "FixtureFictionPlugin",
+                "ProductionKnowledgeColdTestSupport",
             ],
             path: "Tests/NexGenEngineTests",
             resources: [

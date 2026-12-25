@@ -1,18 +1,7 @@
 import Foundation
 
-extension ProductionKnowledgeRevisionV1 {
-    /// True when drafts, repairs and the production take follow skill 3.6.0 (SKILL rules 2, 13 and 15,
-    /// W3 steps 5–6, W8 step 1b): drafts run in the planned take length, a repair never raises the
-    /// prompt's word count, the production take is the Draft→Final render of the approved draft roll
-    /// where the route offers Draft mode, and an asset swap re-drafts every approved shot that used
-    /// the asset. Projects pinned to 3.1.1 keep their behavior.
-    public var appliesProductionTakeDoctrine: Bool {
-        self != .v3_1_1
-    }
-}
-
-/// Knowledge-3.6.0 rules for drafts, repairs and the production take. Pure decisions; the host
-/// supplies the recorded takes, the route's catalog capability and the project's pinned revision.
+/// Rules for drafts, repairs and the production take (SKILL rules 2, 13 and 15, W3 steps 5–6, W8 step
+/// 1b). Pure decisions; the host supplies the recorded takes and the route's catalog capability.
 public enum ProductionTakePolicyV1 {
     /// How a shot's production take is made.
     public enum ProductionTakeV1: Sendable, Equatable {
@@ -42,15 +31,12 @@ public enum ProductionTakePolicyV1 {
         }
     }
 
-    /// The production-take path for a shot, or nil for a project that does not follow the 3.6.0
-    /// production-take doctrine. Draft→Final is chosen only when the route exposes the operation in
-    /// the live catalog and the approved draft is a Draft-mode roll of that route.
+    /// The production-take path for a shot. Draft→Final is chosen only when the route exposes the
+    /// operation in the live catalog and the approved draft is a Draft-mode roll of that route.
     public static func productionTake(
-        revision: ProductionKnowledgeRevisionV1,
         routeOffersDraftToFinal: Bool,
         approvedDraft: ApprovedDraftV1?
-    ) -> ProductionTakeV1? {
-        guard revision.appliesProductionTakeDoctrine else { return nil }
+    ) -> ProductionTakeV1 {
         if routeOffersDraftToFinal, let approvedDraft, approvedDraft.renderedInDraftMode {
             return .draftToFinal(draftTakeID: approvedDraft.takeID)
         }
@@ -59,13 +45,12 @@ public enum ProductionTakePolicyV1 {
 
     /// A reason why a draft is not in the take's planned length, or nil. A draft runs as long as the
     /// planned take (SKILL rule 2, W3 step 5); a route with discrete durations may round up, never
-    /// down by a second or more. Without a planned length, or for 3.1.1 projects, there is no rule.
+    /// down by a second or more. Without a planned length there is no rule.
     public static func draftLengthViolation(
-        revision: ProductionKnowledgeRevisionV1,
         plannedSeconds: Double?,
         requestedSeconds: Double?
     ) -> String? {
-        guard revision.appliesProductionTakeDoctrine, let plannedSeconds, plannedSeconds > 0 else { return nil }
+        guard let plannedSeconds, plannedSeconds > 0 else { return nil }
         guard let requestedSeconds else {
             return "The draft has no fixed length. Drafts run in the take's planned length of \(Self.seconds(plannedSeconds))."
         }
@@ -83,15 +68,13 @@ public enum ProductionTakePolicyV1 {
             .count
     }
 
-    /// A reason why a repaired prompt breaks the 3.6.0 repair budget, or nil. A repair per iteration
+    /// A reason why a repaired prompt breaks the repair budget, or nil. A repair per iteration
     /// is one line (remove, change, add) and the word count never rises; a clean rewrite is never
     /// longer than the prompt that failed (SKILL rule 15).
     public static func repairWordBudgetViolation(
-        revision: ProductionKnowledgeRevisionV1,
         failedPrompt: String,
         repairedPrompt: String
     ) -> String? {
-        guard revision.appliesProductionTakeDoctrine else { return nil }
         let before = wordCount(failedPrompt), after = wordCount(repairedPrompt)
         guard after <= before else {
             return "The repaired prompt has \(after) words, more than the \(before) of the prompt that failed. A repair never raises the word count: remove or change a line instead of adding one."
@@ -124,13 +107,10 @@ public enum ProductionTakePolicyV1 {
     /// Every approved shot whose approved take used an asset whose current bytes differ from the
     /// bytes it was generated with (W8 step 1b: an asset swap is never a drop-in). A missing file
     /// counts as replaced. `currentSHA256` returns the asset's current hash, or nil when it is gone.
-    /// Nothing is reported for 3.1.1 projects.
     public static func redraftsAfterAssetSwap(
-        revision: ProductionKnowledgeRevisionV1,
         approvedInputs: [ApprovedTakeInputV1],
         currentSHA256: (String) -> String?
     ) -> [RedraftV1] {
-        guard revision.appliesProductionTakeDoctrine else { return [] }
         var hashes: [String: String] = [:]
         var missing: Set<String> = []
         var takes: [String: Set<String>] = [:]

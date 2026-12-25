@@ -1119,12 +1119,10 @@ public func loadShotlist(dataRoot: URL) throws -> Shotlist? {
 }
 
 extension ShotProductionPlan {
-    /// The plan directives a video prompt states under `projection`. The legacy projection returns
-    /// exactly `providerDirectives`; from 3.6.0 on the approved action is always stated and the
+    /// The plan directives a video prompt states under `projection`: the approved action always, the
     /// continuity locks, match-action cue and rescue cut only when steered with a recorded reason.
     /// The plan itself stays complete and approved either way.
     public func providerDirectives(projection: VideoPromptProjectionV1) -> [String] {
-        guard projection.appliesEconomy else { return providerDirectives }
         var directives = ["Single approved subject action: \(primaryAction)"]
         if projection.projects(.continuityLocks) {
             directives.append(contentsOf: stillProviderDirectives)
@@ -1144,9 +1142,7 @@ extension ShotProductionPlan {
 
 extension Shot {
     /// The plan directives a compiled video prompt states under `projection`, camera line first.
-    /// The legacy projection returns exactly `videoProductionPromptRequirements`.
     public func videoProductionPromptRequirements(projection: VideoPromptProjectionV1) -> [String] {
-        guard projection.appliesEconomy else { return videoProductionPromptRequirements }
         guard let productionPlan else { return [] }
         let camera = projection.projects(.camera)
             ? [productionPlan.cameraMovement.promptProse(detail: productionPlan.cameraMovementDetail)]
@@ -1154,17 +1150,15 @@ extension Shot {
         return camera + productionPlan.providerDirectives(projection: projection) + productionBlockingDirectives
     }
 
-    /// What a Render gate requires in a stored video prompt of a project on `revision`: every plan
-    /// directive for legacy projects; from 3.6.0 on the unsteered core (approved action and blocking).
+    /// What a Render gate requires in a stored video prompt: the unsteered core (approved action and blocking).
     /// A steered directive is admissible only verbatim from the plan, which the camera policy and
     /// the compile token enforce.
     /// `cameraDuty` is the model container's camera duty (`VideoPromptCameraDutyV1`, Veo): its
-    /// approved camera line is required in every 3.6.0 prompt.
+    /// approved camera line is required in every prompt.
     public func requiredVideoPromptDirectives(
         revision: ProductionKnowledgeRevisionV1,
         cameraDuty: Bool = false
     ) -> [String] {
-        guard revision.appliesEconomyDoctrine else { return videoProductionPromptRequirements }
-        return videoProductionPromptRequirements(projection: .unsteered(revision, cameraDuty: cameraDuty))
+        videoProductionPromptRequirements(projection: .unsteered(revision, cameraDuty: cameraDuty))
     }
 }

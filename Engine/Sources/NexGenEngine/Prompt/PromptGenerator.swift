@@ -54,13 +54,6 @@ public enum PromptGenerator {
 
     public static func buildVideoPrompt(
         ir: VideoPromptIRV1,
-        dialect: VideoPromptDialectV1
-    ) throws -> String {
-        try VideoPromptDialectCompilerV1.compile(ir, dialect: dialect)
-    }
-
-    public static func buildVideoPrompt(
-        ir: VideoPromptIRV1,
         dialect: VideoPromptDialectV1,
         projection: VideoPromptProjectionV1
     ) throws -> String {

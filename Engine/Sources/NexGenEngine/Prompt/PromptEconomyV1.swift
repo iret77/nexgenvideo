@@ -1,7 +1,7 @@
 import Foundation
 
-/// A model-owned prompt axis that the approved plan records but a 3.6.0 video prompt states only
-/// when it is deliberately steered (economy doctrine, skill 3.6.0 rules 4, 6 and 7).
+/// A model-owned prompt axis that the approved plan records but a video prompt states only when it is
+/// deliberately steered (economy doctrine, skill 3.6.0 rules 4, 6 and 7).
 public enum PromptSteeringAxisV1: String, Codable, Sendable, CaseIterable, Comparable {
     /// The camera line: planned camera movement and the structured camera setup (lens and height).
     case camera
@@ -24,7 +24,7 @@ public enum PromptSteeringReasonV1: String, Codable, Sendable, CaseIterable {
     case failedBatch = "failed_batch"
 }
 
-/// One recorded reason for projecting a model-owned axis into a 3.6.0 video prompt.
+/// One recorded reason for projecting a model-owned axis into a video prompt.
 /// It is listed in the Render Slate's Crew choices.
 public struct PromptSteeringV1: Codable, Sendable, Equatable {
     public let axis: PromptSteeringAxisV1
@@ -66,8 +66,6 @@ public struct PromptSteeringV1: Codable, Sendable, Equatable {
 public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
     case duplicateAxis(String)
     case missingBasis(String)
-    case steeringWithoutEconomy
-    case techniqueWithoutEconomy
     case candidateWithoutTechnique
     case cameraOffAxis(String)
 
@@ -77,10 +75,6 @@ public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
             return "Steer the \(axis) axis at most once per prompt."
         case .missingBasis(let axis):
             return "Steering the \(axis) axis needs its basis: the canon line, the look decision or the failed batch."
-        case .steeringWithoutEconomy:
-            return "This project's production knowledge projects every plan directive; steering applies only to projects pinned to knowledge 3.6.0 or later."
-        case .techniqueWithoutEconomy:
-            return "A prompting technique applies only to projects pinned to knowledge 3.6.0 or later."
         case .candidateWithoutTechnique:
             return "A technique candidate compile names the candidate technique."
         case .cameraOffAxis(let axis):
@@ -89,24 +83,21 @@ public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
-/// Which plan directives a compiled video prompt states, and how the prompt is wrapped.
-/// Legacy (3.1.1) projects every plan directive and keeps the `OUTPUT:` line, byte for byte.
+/// Which plan directives a compiled video prompt states, and how the prompt is laid out.
+/// Image prompts have no projection: they state their whole payload.
 public struct VideoPromptProjectionV1: Sendable, Equatable {
     public let revision: ProductionKnowledgeRevisionV1
-    /// Canonical steering (axis order). Always empty for a revision without the economy doctrine.
+    /// Canonical steering (axis order).
     public let steering: [PromptSteeringV1]
     /// The project's recorded prompting technique (`ProductionTechniqueStoreV1.requireForCompile`);
-    /// nil for legacy projects and for gates that only check the projected directives. It sets the
-    /// 3.6.0 layout (A Caption Spine, B labelled blocks, C Master Style Block; nil compiles as B).
+    /// nil without a project and for gates that only check the projected directives. It sets the
+    /// layout (A Caption Spine, B labelled blocks, C Master Style Block; nil compiles as B).
     public let technique: ProductionTechniqueV1?
     /// The model's container states the approved camera in every prompt (Veo); see `VideoPromptCameraDutyV1`.
     public let cameraDuty: Bool
     /// The prompt compiles a technique candidate for the director's draft-batch test while the
     /// recorded technique is ASSUMED; such a compile never counts as a production compile.
     public let techniqueCandidate: Bool
-
-    public static let legacy = VideoPromptProjectionV1(
-        uncheckedRevision: .legacy, steering: [], technique: nil, cameraDuty: false, techniqueCandidate: false)
 
     /// The projection of `revision` with nothing steered: the core every compiled prompt states,
     /// plus the camera where the model's container states it in every prompt.
@@ -115,7 +106,7 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
         cameraDuty: Bool = false
     ) -> VideoPromptProjectionV1 {
         VideoPromptProjectionV1(uncheckedRevision: revision, steering: [], technique: nil,
-                                cameraDuty: cameraDuty && revision.appliesEconomyDoctrine, techniqueCandidate: false)
+                                cameraDuty: cameraDuty, techniqueCandidate: false)
     }
 
     public init(
@@ -125,18 +116,11 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
         cameraDuty: Bool = false,
         techniqueCandidate: Bool = false
     ) throws {
-        guard revision.appliesEconomyDoctrine || technique == nil else {
-            throw PromptEconomyErrorV1.techniqueWithoutEconomy
-        }
-        guard revision.appliesEconomyDoctrine || steering.isEmpty else {
-            throw PromptEconomyErrorV1.steeringWithoutEconomy
-        }
         guard !techniqueCandidate || technique != nil else {
             throw PromptEconomyErrorV1.candidateWithoutTechnique
         }
         self.init(uncheckedRevision: revision, steering: try PromptSteeringV1.canonical(steering),
-                  technique: technique, cameraDuty: cameraDuty && revision.appliesEconomyDoctrine,
-                  techniqueCandidate: techniqueCandidate)
+                  technique: technique, cameraDuty: cameraDuty, techniqueCandidate: techniqueCandidate)
     }
 
     private init(uncheckedRevision revision: ProductionKnowledgeRevisionV1,
@@ -149,16 +133,11 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
         self.techniqueCandidate = techniqueCandidate
     }
 
-    public var appliesEconomy: Bool { revision.appliesEconomyDoctrine }
-
-    /// True when the prompt states this axis: always for legacy; otherwise when steered, and the
-    /// camera also where the model's container requires its camera line.
+    /// True when the prompt states this axis: when steered, and the camera also where the model's
+    /// container requires its camera line.
     public func projects(_ axis: PromptSteeringAxisV1) -> Bool {
-        !appliesEconomy || (axis == .camera && cameraDuty) || steering.contains { $0.axis == axis }
+        (axis == .camera && cameraDuty) || steering.contains { $0.axis == axis }
     }
-
-    /// Settings (duration, aspect, mode) belong to the Render Slate from 3.6.0 on, not the prose.
-    public var emitsOutputLine: Bool { !appliesEconomy }
 
     public var steeredAxes: Set<PromptSteeringAxisV1> { Set(steering.map(\.axis)) }
 }

@@ -21,7 +21,7 @@ public enum ProductionStyleDecisionStatusV2: String, Codable, Sendable {
     case assumed = "ASSUMED"
 }
 
-/// One recipe proposal for a project pinned to knowledge 3.6.0 or later.
+/// One recipe proposal.
 public struct ProductionStyleProposalV2: Codable, Sendable, Equatable {
     public let candidate: ProductionStyleCandidateV1
     public let status: ProductionStyleDecisionStatusV2
@@ -34,7 +34,7 @@ public struct ProductionStyleProposalV2: Codable, Sendable, Equatable {
     public let decision: String
 }
 
-/// Style recommendation for projects pinned to 3.6.0: the V1 candidates offered as proposals.
+/// Style recommendation: the V1 candidates offered as proposals.
 public struct ProductionStyleRecommendationV2: Codable, Sendable, Equatable {
     public static let schemaVersion = "production-style-recommendation/v2"
 
@@ -47,13 +47,9 @@ public struct ProductionStyleRecommendationV2: Codable, Sendable, Equatable {
     public let authority: String
 }
 
-/// Creative-authority recommendation for 3.6.0-pinned projects (skill 3.6.0 director-recipes and
-/// genre-baselines): recipes, pairings and genre defaults are proposals marked ASSUMED, documented
+/// Creative-authority recommendation (skill 3.6.0 director-recipes and genre-baselines): recipes, pairings and genre defaults are proposals marked ASSUMED, documented
 /// pairs are safe proposals, cross-pairings informed experiments, and clashes are tensions whose
 /// cost is named while the director decides.
-///
-/// Projects without a pin (3.1.1) keep `ProductionStyleAdvisorV1.recommend` and its unchanged
-/// output; this advisor refuses the legacy revision.
 public enum ProductionStyleAdvisorV2 {
     public static let authority = "Creative choices belong to the director. Recipes, DoP pairings and genre defaults are proposals marked ASSUMED until the director confirms, adapts or replaces them; technical limits (route capacity, canon) still block."
 
@@ -65,9 +61,6 @@ public enum ProductionStyleAdvisorV2 {
         constraints: [ProductionStyleConstraintV1] = [],
         catalog: ProductionKnowledgeCatalogV1
     ) throws -> ProductionStyleRecommendationV2 {
-        guard revision != .legacy else {
-            throw invalid("Projects without a knowledge pin keep the 3.1.1 style recommendation unchanged.")
-        }
         guard let library = catalog.library(id: "film-production-blueprints") else {
             throw ProductionKnowledgeErrorV1.missingResource("film-production-blueprints")
         }
@@ -157,7 +150,7 @@ public enum ProductionStyleAdvisorV2 {
 extension ResolvedProductionStyleV1 {
     /// Audit keys of the criteria that are assembly checks (`[edit]` in the source Verify line): they
     /// run at the NLE stage and never gate a still, a take or a reroll. Read from the catalog the
-    /// style was resolved against; libraries without the marker (3.1.1) yield an empty set.
+    /// style was resolved against.
     public func assemblyOnlyAuditKeys(catalog: ProductionKnowledgeCatalogV1) throws -> Set<String> {
         guard let library = catalog.library(id: "film-production-blueprints") else {
             throw ProductionKnowledgeErrorV1.missingResource("film-production-blueprints")

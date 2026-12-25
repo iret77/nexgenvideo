@@ -46,9 +46,7 @@ public enum TreatmentCausalityStoreV2 {
                                            "treatmentCausality.priorBytes")
         }
         try value.validate(treatmentBody: treatment.bodyMarkdown, previous: prior, approval: approval)
-        if try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).bindsStoryLintToAgentProposals {
-            try StoryCausalityAuthorshipStoreV1.requireCurrent(causality: value, prior: prior, treatment: treatment, dataRoot: dataRoot)
-        }
+        try StoryCausalityAuthorshipStoreV1.requireCurrent(causality: value, prior: prior, treatment: treatment, dataRoot: dataRoot)
         try value.header.requireCurrentInputs(dataRoot: dataRoot)
         try PlanningValidation.require(currentBytes == read(TreatmentCausalityV2.currentPath, dataRoot: dataRoot),
                                        "treatmentCausality.changedDuringRead")

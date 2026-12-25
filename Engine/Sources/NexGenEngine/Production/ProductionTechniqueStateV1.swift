@@ -84,11 +84,6 @@ public struct ProductionTechniqueStateV1: Codable, Sendable, Equatable {
         }
     }
 
-    /// Whether projects on this revision decide a technique from the menu.
-    public static func offersMenu(_ revision: ProductionKnowledgeRevisionV1) -> Bool {
-        revision != .v3_1_1
-    }
-
     func validate(pinned: ProductionKnowledgeRevisionV1) throws {
         func require(_ condition: Bool, _ reason: String) throws {
             guard condition else {
@@ -96,8 +91,7 @@ public struct ProductionTechniqueStateV1: Codable, Sendable, Equatable {
             }
         }
         try require(schema == Self.schemaVersion, "unsupported schema")
-        try require(Self.offersMenu(knowledgeRevision) && sourceCommit == knowledgeRevision.sourceCommit,
-                    "the technique does not belong to bundled knowledge with a technique menu")
+        try require(sourceCommit == knowledgeRevision.sourceCommit, "the technique does not belong to bundled knowledge")
         try require(knowledgeRevision == pinned,
                     "recorded for knowledge \(knowledgeRevision.rawValue), but the project is pinned to \(pinned.rawValue)")
         try require(!decisions.isEmpty, "no decision recorded")
@@ -149,11 +143,6 @@ public enum ProductionTechniqueStoreV1 {
         dataRoot.appendingPathComponent(ProductionTechniqueStateV1.filename, isDirectory: false)
     }
 
-    /// Whether the project decides a technique: false for an unpinned (3.1.1) project.
-    public static func offersMenu(dataRoot: URL) throws -> Bool {
-        ProductionTechniqueStateV1.offersMenu(try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
-    }
-
     /// The recorded state, or nil when no technique has been decided.
     public static func load(dataRoot: URL) throws -> ProductionTechniqueStateV1? {
         let url = url(dataRoot: dataRoot)
@@ -171,14 +160,13 @@ public enum ProductionTechniqueStoreV1 {
         return state
     }
 
-    /// The technique prompts are written in, or nil for a legacy project or one that has not decided yet.
+    /// The technique prompts are written in, or nil for a project that has not decided yet.
     public static func technique(dataRoot: URL) throws -> ProductionTechniqueV1? {
         try load(dataRoot: dataRoot)?.current?.technique
     }
 
-    /// Nil for a revision without the menu; a project with the menu must have recorded a technique.
-    public static func requireForCompile(dataRoot: URL) throws -> ProductionTechniqueV1? {
-        guard try offersMenu(dataRoot: dataRoot) else { return nil }
+    /// The recorded technique; a project without one cannot compile a video prompt.
+    public static func requireForCompile(dataRoot: URL) throws -> ProductionTechniqueV1 {
         guard let technique = try technique(dataRoot: dataRoot) else {
             throw GateBlocked(
                 "Read the approved Brief and Production Design and call record_prompt_technique with the pinned recommendation and its reason before compiling. Never ask the user to select a technique."
@@ -205,11 +193,6 @@ public enum ProductionTechniqueStoreV1 {
         now: Date = Date()
     ) throws -> ProductionTechniqueDecisionV1 {
         let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
-        guard ProductionTechniqueStateV1.offersMenu(revision) else {
-            throw GateBlocked(
-                "This project runs on production knowledge \(revision.rawValue), whose prompt shape is fixed. It has no prompting technique to decide."
-            )
-        }
         let reason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reason.isEmpty else {
             throw GateBlocked("Give the one-sentence reason for the recommended prompting technique.")
