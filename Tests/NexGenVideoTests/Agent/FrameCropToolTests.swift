@@ -78,4 +78,38 @@ struct FrameCropToolTests {
         #expect(rows.first?["invalid_reason"] is String)
         #expect(rows.last?["status"] as? String == "pending")
     }
+
+    @Test("Frames can be entered again after the plan dropped every end image")
+    func droppedEndImagesReconcile() async throws {
+        let fixture = try await ProductionFramesFixture.make()
+        defer { fixture.context.document.close() }
+        for _ in 0..<2 {
+            let image = try await fixture.generateNextImage(width: 320)
+            _ = try await fixture.object("record_render", ["phase": "frames", "shot_id": image.shotID, "output": image.asset.id])
+        }
+        let current = try loadFramesManifest(dataRoot: fixture.root)
+        try #require(current.shots.count == 2)
+        var frames = current
+        var ledger = try loadRenderManifest(dataRoot: fixture.root, phase: "frames")
+        for shot in current.shots {
+            let end = "frames/\(shot.shotId)-end.png"
+            try ProductionFramesFixture.writeImage(width: 320, to: fixture.root.appendingPathComponent(end))
+            frames = frames.upserting(shotId: shot.shotId, keyframeStrategy: "start_end", frame: .init(role: "end", path: end))
+            ledger.entries[shot.shotId]?.output = end
+        }
+        let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: fixture.home)
+        let publication = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: fixture.root, phase: "frames")
+        _ = try PipelineRenderRecordWriter.publish(manifest: ledger, proof: nil, routingProof: nil, framesManifest: frames,
+            replacingShotID: nil, preparedLastFrame: nil, reconciledLastFrames: [:],
+            expectedPublicationTransactionID: publication?.transactionID, dataRoot: fixture.root,
+            declaredPack: declaration.packName, declaredBinding: declaration.binding,
+            declaredProductionContract: declaration.productionContract)
+
+        // The plan asks for start images only.
+        let next = try await fixture.object("next_render_shot", ["phase": "frames"])
+        #expect(next["done"] as? Bool == true)
+        #expect(try loadFramesManifest(dataRoot: fixture.root).shots.map(\.frames) == current.shots.map(\.frames))
+        let entries = try loadRenderManifest(dataRoot: fixture.root, phase: "frames").entries
+        #expect(current.shots.allSatisfy { entries[$0.shotId]?.output == $0.frames.first?.path })
+    }
 }

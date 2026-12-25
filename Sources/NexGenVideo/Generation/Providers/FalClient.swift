@@ -235,6 +235,7 @@ actor FalClient {
         var invalidStatusResponses = 0
         var finalPollAvailable = true
         var providerReachedTerminalState = false
+        var reportedFailure = false
         do {
             while true {
                 try Task.checkCancellation()
@@ -264,6 +265,8 @@ actor FalClient {
                 switch status {
                 case "COMPLETED":
                     providerReachedTerminalState = true
+                    // fal also completes a failed request and names its error here.
+                    reportedFailure = Self.errorMessage(in: json) != nil || json?["error_type"] is String
                     invalidStatusResponses = 0
                     let resultRequest = makeRequest(url: resultURL, method: "GET", body: nil)
                     let resultResponse = try await send(
@@ -307,7 +310,7 @@ actor FalClient {
             let message =
                 "fal.ai generation timed out for \(route.application), request \(Self.safeRequestID(requestId))"
             guard !providerReachedTerminalState else {
-                throw ProviderRunEndedError(message: message)
+                throw ProviderRunEndedError(message: message, resultUnread: !reportedFailure)
             }
             let error = await abandonmentError(
                 message,
@@ -317,7 +320,7 @@ actor FalClient {
         } catch is CancellationError {
             if GenerationBatchExecutionLifetime.current?.isAbandoned == true { throw CancellationError() }
             guard !providerReachedTerminalState else {
-                throw ProviderRunEndedError(message: "Generation cancelled.")
+                throw ProviderRunEndedError(message: "Generation cancelled.", resultUnread: !reportedFailure)
             }
             if let warning = await cancellationFailureWarning(url: cancelURL) {
                 throw CancellationFailedError(
@@ -329,7 +332,8 @@ actor FalClient {
             if GenerationBatchExecutionLifetime.current?.isAbandoned == true { throw CancellationError() }
             guard !providerReachedTerminalState else {
                 if error is ProviderRunEndedError { throw error }
-                throw ProviderRunEndedError(message: error.localizedDescription)
+                throw ProviderRunEndedError(message: error.localizedDescription,
+                    resultUnread: !reportedFailure && Self.canReadResultAgain(after: error))
             }
             if let warning = await cancellationFailureWarning(url: cancelURL) {
                 throw CancellationFailedError(
@@ -338,6 +342,12 @@ actor FalClient {
             }
             throw error
         }
+    }
+
+    /// Only a rejection of this very request is final; access, rate and server errors can pass.
+    private static func canReadResultAgain(after error: any Error) -> Bool {
+        guard let error = error as? GenerationBackendError, case .api(let status, _, _) = error else { return true }
+        return status >= 500 || [401, 403, 408, 429].contains(status)
     }
 
     /// One status read for a queued request; never retries, cancels or fetches the result.

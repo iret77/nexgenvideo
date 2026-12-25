@@ -49,15 +49,18 @@ struct MediaInspectorTests {
 
     @Test("a shot is lost only while the plan has it and nothing fills it")
     func lossLookup() {
-        func find(_ failed: ClipType, _ finished: [(shotID: String?, type: ClipType)]) -> Int? {
-            MediaInspectorLoss.find(shotID: "c", failed: failed, finished: finished, order: ["a", "b", "c"])?.shotNumber
+        func find(_ type: ClipType, role: String? = nil, _ available: Set<ShotResult>) -> Int? {
+            MediaInspectorLoss.find(.init(shotID: "c", type: type, frameRole: role), available: available,
+                order: ["a", "b", "c"], dataRoot: nil)?.shotNumber
         }
         #expect(find(.image, []) == 3)
-        #expect(find(.image, [("b", .image), (nil, .image)]) == 3)
-        #expect(find(.image, [("c", .image)]) == nil)
-        #expect(find(.image, [("c", .video)]) == nil)
-        #expect(find(.video, [("c", .image)]) == 3)
-        #expect(MediaInspectorLoss.find(shotID: "removed", failed: .image, finished: [], order: ["a"]) == nil)
+        #expect(find(.image, [.init(shotID: "b", type: .image)]) == 3)
+        #expect(find(.image, [.init(shotID: "c", type: .image)]) == nil)
+        #expect(find(.image, role: "end", [.init(shotID: "c", type: .image, frameRole: "start")]) == 3)
+        #expect(find(.image, role: "end", [.init(shotID: "c", type: .image, frameRole: "end")]) == nil)
+        #expect(find(.image, role: "end", [.init(shotID: "c", type: .video)]) == nil)
+        #expect(find(.video, [.init(shotID: "c", type: .image)]) == 3)
+        #expect(MediaInspectorLoss.find(.init(shotID: "removed", type: .image), available: [], order: ["a"], dataRoot: nil) == nil)
     }
 
     @Test("after reopening, a missing file takes its state from the batch journal and the verified output")

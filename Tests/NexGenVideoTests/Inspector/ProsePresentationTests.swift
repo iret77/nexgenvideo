@@ -39,7 +39,7 @@ struct ProsePresentationTests {
 
     @Test func cardWithoutProseHasNoShowAll() {
         let bare = TreatmentVariants.Variant(id: "bare", title: "Bare", logline: "One line.", approach: "",
-            songUse: "", keyImages: [])
+            songUse: nil, keyImages: [])
         #expect(TreatmentVariantCardLayout.fields(bare, expanded: true) == [.logline("One line.")])
         #expect(!TreatmentVariantCardLayout.hasMore(bare))
     }

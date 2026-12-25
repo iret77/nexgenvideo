@@ -2251,6 +2251,7 @@ extension ToolExecutor {
                             resolution: finalResolution,
                             quality: finalQuality)
                         input.promptShotId = approvedPrompt?.binding.shotId
+                        input.frameRole = approvedPrompt?.binding.frameRole
                         input.promptProjectKey = approvedPrompt?.binding.projectKey
                         input.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         input.frameReferencePlan = framePlan

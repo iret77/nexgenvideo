@@ -149,6 +149,8 @@ struct GenerationInput: Codable, Sendable, Equatable {
     var frameUpscaleSource: FrameUpscaleSourceV1? = nil
     /// The check of the previous result; nil for the first run of a target and for free media.
     var retake: GenerationRetake? = nil
+    /// Production frames only: the frame of the shot this image was made for.
+    var frameRole: String? = nil
 }
 
 struct GenerationSourceRange: Codable, Sendable, Equatable {

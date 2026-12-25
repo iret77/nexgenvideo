@@ -52,8 +52,7 @@ enum PipelineProductionRenderWriter {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
         let path = PipelineLayout.renderManifestFile(phase: "final")
         guard !FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) else {
-            _ = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: root, phase: "final")
-            return
+            return try reconcile(projection: projection, dataRoot: root, declaration: access.declaration)
         }
         _ = try PipelineRenderRecordWriter.publish(manifest: RenderManifest(project: projection.header.projectID, phase: "final"),
             proof: RenderProofManifest(project: projection.header.projectID, phase: "final"),
@@ -62,6 +61,36 @@ enum PipelineProductionRenderWriter {
             expectedPublicationTransactionID: nil, dataRoot: root,
             declaredPack: access.declaration.packName, declaredBinding: access.declaration.binding,
             declaredProductionContract: access.declaration.productionContract)
+    }
+
+    /// Takes shots out of the current renders that the plan no longer has, or now delivers another way. Their takes stay archived.
+    nonisolated static func reconcile(projection: ProductionPlanProjectionV1, dataRoot: URL,
+                                      declaration: ProjectPackGate.MutationDeclaration) throws {
+        let snapshot = try PipelineRenderRecordWriter.loadMutationSnapshot(dataRoot: dataRoot, phase: "final",
+            declaredPack: declaration.packName, declaredBinding: declaration.binding,
+            declaredProductionContract: declaration.productionContract)
+        guard let publication = snapshot.publication else { return }
+        guard var proof = snapshot.proof, var routing = snapshot.routingProof else { throw changed() }
+        let planned = Dictionary(uniqueKeysWithValues: projection.shots.compactMap { shot -> (String, ShotDeliveryModeV1)? in
+            ShotDeliveryModeResolverV1.resolve(shot).map { (shot.id, $0) }
+        })
+        let stills = Set(publication.stillShotIDs)
+        var manifest = snapshot.manifest
+        let kept = Set(manifest.entries.keys.filter { shotID in
+            let recorded: ShotDeliveryModeV1 = stills.contains(shotID) ? .timelineAnimatedStill : .providerVideo
+            return planned[shotID] == recorded
+        })
+        guard kept.count != manifest.entries.count else { return }
+        manifest.entries = manifest.entries.filter { kept.contains($0.key) }
+        proof.entries = proof.entries.filter { kept.contains($0.key) }
+        routing.entries = routing.entries.filter { kept.contains($0.key) }
+        _ = try PipelineRenderRecordWriter.publish(manifest: manifest, proof: proof, routingProof: routing,
+            framesManifest: nil, replacingShotID: nil, preparedLastFrame: nil,
+            reconciledLastFrames: publication.lastFrames.filter { kept.contains($0.key) },
+            stillShotIDs: stills.intersection(kept),
+            expectedPublicationTransactionID: publication.transactionID, dataRoot: dataRoot,
+            declaredPack: declaration.packName, declaredBinding: declaration.binding,
+            declaredProductionContract: declaration.productionContract)
     }
 
     nonisolated static func nextPending(dataRoot: URL) throws -> ExecutionShotV1? {
@@ -169,10 +198,10 @@ enum PipelineProductionRenderWriter {
         proof.entries[shotID] = .init(shotId: shotID, output: record.output.path, outputSha256: record.output.sha256,
             providerPrompt: frame.providerPrompt, generationModel: frame.runwayModel)
         routing.entries.removeValue(forKey: shotID)
-        let stills = ShotDeliveryModeResolverV1.stillShotIDs(in: projection.executionPlan).intersection(Set(manifest.entries.keys))
         _ = try PipelineRenderRecordWriter.publish(manifest: manifest, proof: proof, routingProof: routing,
             framesManifest: nil, replacingShotID: shotID, preparedLastFrame: nil,
-            additionalArtifacts: [path: bytes, stillPath(shotID): bytes], stillShotIDs: stills,
+            additionalArtifacts: [path: bytes, stillPath(shotID): bytes],
+            stillShotIDs: Set(snapshot.publication?.stillShotIDs ?? []).union([shotID]),
             expectedPublicationTransactionID: snapshot.publication?.transactionID, dataRoot: root,
             declaredPack: access.declaration.packName, declaredBinding: access.declaration.binding,
             declaredProductionContract: access.declaration.productionContract)
@@ -473,12 +502,11 @@ enum PipelineProductionRenderWriter {
             files[selectionPath(record.shotID)] = bytes
             files["renders/selections/\(record.shotID)/\(FileDigest.sha256(of: bytes)).v1.json"] = bytes
         }
-        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-        let stills = ShotDeliveryModeResolverV1.stillShotIDs(in: projection.executionPlan).intersection(Set(manifest.entries.keys))
         _ = try PipelineRenderRecordWriter.publish(manifest: manifest, proof: proof, routingProof: routingProof,
             framesManifest: nil, replacingShotID: record.shotID, preparedLastFrame: preparedLastFrame,
             completedTake: .init(eventID: eventID, generationInput: input, reviewedSelection: reviewedSelection),
-            additionalArtifacts: files, stillShotIDs: stills,
+            additionalArtifacts: files,
+            stillShotIDs: Set(snapshot.publication?.stillShotIDs ?? []).subtracting([record.shotID]),
             expectedPublicationTransactionID: snapshot.publication?.transactionID, dataRoot: root,
             declaredPack: access.declaration.packName, declaredBinding: access.declaration.binding,
             declaredProductionContract: access.declaration.productionContract)
