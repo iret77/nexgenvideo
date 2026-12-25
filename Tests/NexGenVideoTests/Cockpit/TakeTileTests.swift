@@ -62,6 +62,18 @@ struct TakeTilePresentationTests {
         }
     }
 
+    @Test func anOlderRenderOrARejectedTakeIsNotInTheFilm() {
+        func inFilm(_ output: String?, status: RenderStatus = .rendered, accepted: Bool = true) -> Bool {
+            TakeTilePresentation.isInFilm(output: "renders/a.mp4", accepted: accepted,
+                entry: .init(shotId: "a", phase: "final", status: status, output: output))
+        }
+        #expect(inFilm("renders/a.mp4"))
+        #expect(!inFilm("renders/newer.mp4") && !inFilm(nil))
+        #expect(!inFilm("renders/a.mp4", accepted: false))
+        #expect(!inFilm("renders/a.mp4", status: .failed))
+        #expect(!TakeTilePresentation.isInFilm(output: "renders/a.mp4", accepted: true, entry: nil))
+    }
+
     @Test func equalTimesKeepTheLaterRecordedTakeFirst() {
         func item(_ id: String) -> PipelineHistoricalTakeStore.Item {
             .init(historyID: "plan", take: take(id: id, shot: "x", at: "2026-03-01T12:00:00Z"), previouslySelected: false,
