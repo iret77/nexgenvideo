@@ -76,7 +76,7 @@ struct ExportAudioEndTests {
                              "naturalTimeScale": try await track.load(.naturalTimeScale)])
         }
         let measured: [String: Any] = ["case": value.testDescription, "expectedEnd": Self.time(expected),
-            "compositionDuration": Self.time(built.composition.duration), "compositionNaturalTimeScale": built.composition.naturalTimeScale,
+            "compositionDuration": Self.time(built.composition.duration),
             "compositionAudio": composed, "exportedDuration": Self.time(try await film.load(.duration)), "exportedAudio": exported]
         let line = try JSONSerialization.data(withJSONObject: measured, options: [.sortedKeys])
         print("[export-audio-end] " + String(decoding: line, as: UTF8.self))
