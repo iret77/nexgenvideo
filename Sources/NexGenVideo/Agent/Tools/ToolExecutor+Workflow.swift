@@ -1464,12 +1464,8 @@ extension ToolExecutor {
         }
         try PipelineRenderReviewWriter.requireCurrent(review, root)
         let approved = try ProductionCompiledPromptStore.load(ref, dataRoot: root)
-        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-        guard let timing = projection.timing(for: shot.id) else { throw ToolError("The final shot has no canonical timing.") }
         let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: approved.modelID,
-            modality: .video, aspectRatio: shot.generationRequirement?.aspectRatio ?? "",
-            durationSeconds: projection.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks),
-            editor: editor, shotId: shot.id,
+            modality: .video, editor: editor, shotId: shot.id,
             shot: PipelineProductionPromptCompiler.shotProjection(shotID: shot.id, dataRoot: root),
             modelCatalog: editor.generationBatchCoordinator.modelCatalog)
         guard compiled.text == approved.text, compiled.binding == approved.binding else {

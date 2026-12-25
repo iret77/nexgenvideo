@@ -3036,7 +3036,7 @@ extension ToolExecutor {
             setting: args.string("setting") ?? "",
             lighting: args.string("lighting") ?? "",
             style: args.string("style") ?? "",
-            shotId: shotId, shot: projection, modelCatalog: isImage ? modelCatalog : .shared, frameRole: frameRole,
+            shotId: shotId, shot: projection, modelCatalog: modelCatalog, frameRole: frameRole,
             beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
             techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]),
             subjects: try imageObligation(args, editor: editor)?.subjects ?? [],

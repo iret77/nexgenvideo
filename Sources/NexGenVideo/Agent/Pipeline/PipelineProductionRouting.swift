@@ -103,6 +103,7 @@ enum PipelineProductionRouting {
 
     static func validateSubmission(
         genInput: GenerationInput,
+        binding: PromptBinding?,
         target: ResolvedGenerationTarget,
         references: [MediaAsset],
         editor: EditorViewModel
@@ -132,7 +133,7 @@ enum PipelineProductionRouting {
                 "The generation-routing proof does not match the submitted job."
             )
         }
-        try PipelineProductionSubmissionAuthority.requireReviewed(input: genInput, proof: proof, editor: editor, dataRoot: dataRoot)
+        try PipelineProductionSubmissionAuthority.requireReviewed(input: genInput, binding: binding, proof: proof, editor: editor, dataRoot: dataRoot)
         let selection = try requireCurrent(
             shotID: proof.shotID,
             dataRoot: dataRoot,
