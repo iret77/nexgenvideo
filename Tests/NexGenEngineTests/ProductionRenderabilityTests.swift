@@ -46,6 +46,8 @@ struct ProductionRenderabilityTests {
             == ["IN_FRAME_TEXT_PROMPT_EXCEPTION"])
         #expect(ProductionRenderabilityAuditV1.findings(shot: text, modelIdentity: "bytedance/seedance-2.5/text-to-video")
             .map(\.code) == ["IN_FRAME_TEXT_IMAGE_REPAIR"])
+        #expect(ProductionRenderabilityAuditV1.findings(shot: text, modelIdentity: "minimax-h3").map(\.code)
+            == ["IN_FRAME_TEXT_QUOTED_CHANNEL"])
         #expect(ProductionRenderabilityAuditV1.findings(shot: text, modelIdentity: "veo-3.1").map(\.code)
             == ["IN_FRAME_TEXT_POST"])
     }

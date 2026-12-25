@@ -228,7 +228,9 @@ public enum ProductionRenderabilityAuditV1 {
                     "If generated text comes out misspelled, supply the exact text as an image reference (exception d) as a repair; "
                     + "the default stays post-compositing."))
             case .minimaxH3:
-                break
+                out.append(.init(level: .info, code: "IN_FRAME_TEXT_QUOTED_CHANNEL", shotId: shot.id, message:
+                    "This model can render short static text written verbatim in double quotes (exception b); "
+                    + "check every frame before delivery. Timed and changing text stays in post."))
             case .other:
                 out.append(.init(level: .info, code: "IN_FRAME_TEXT_POST", shotId: shot.id, message:
                     "Exact on-screen text goes to post-compositing on this model."))
