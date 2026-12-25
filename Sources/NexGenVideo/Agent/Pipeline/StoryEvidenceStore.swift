@@ -77,7 +77,10 @@ struct StoryImageRequestV1: Codable, Sendable, Equatable {
     var depicts: String?
     /// The approved Production Design image a look without an obligation comes from.
     var designReference: String?
+    /// The name of the look a Production Design image sets.
+    var look: String?
 
+    /// An image of References.
     var isReference: Bool { obligationID != nil || designReference != nil }
 }
 

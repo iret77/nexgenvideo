@@ -656,17 +656,21 @@ struct PipelineRenderRecordWriterTests {
             routingProof: PipelineRenderRoutingProofManifestV1(project: project, phase: "final", entries: [shot.id: .init(
                 shotID: shot.id, output: output, outputSHA256: sha256, generation: generation)]),
             framesManifest: nil, replacingShotID: shot.id, preparedLastFrame: nil,
-            completedTake: .init(eventID: "event-video", generationInput: input), expectedPublicationTransactionID: nil,
+            completedTake: .init(eventID: "event-video", generationInput: input, reviewedSelection: true), expectedPublicationTransactionID: nil,
             dataRoot: root, declaredPack: declaration.packName, declaredBinding: declaration.binding,
             declaredProductionContract: declaration.productionContract)
         #expect(try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: root, phase: "final") == video)
+        let takeID = PipelineRenderTakeStore.identity(eventID: "event-video", outputSHA256: sha256)
+        #expect(try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: "final").selected == [shot.id: takeID])
 
         try PipelineProductionRenderWriter.reconcile(projection: projection, dataRoot: root, declaration: declaration)
 
         #expect(try loadRenderManifest(dataRoot: root, phase: "final").entries.isEmpty)
         #expect(try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: root, phase: "final") != nil)
-        #expect(try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: "final").takeIDs
-            == [PipelineRenderTakeStore.identity(eventID: "event-video", outputSHA256: sha256)])
+        let history = try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: "final")
+        #expect(history.takeIDs == [takeID])
+        #expect(history.selected.isEmpty)
+        #expect(history.decisions.map(\.takeID) == [takeID, nil])
         #expect(try PipelineProductionRenderWriter.nextPending(dataRoot: root)?.id == shot.id)
     }
 

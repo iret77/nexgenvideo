@@ -494,6 +494,7 @@ extension ToolExecutor {
                 meta["expected"] = request.expected
                 meta["referenceShotID"] = request.referenceShotID
                 meta["obligationID"] = request.obligationID
+                meta["look"] = request.look
             }
         }
 

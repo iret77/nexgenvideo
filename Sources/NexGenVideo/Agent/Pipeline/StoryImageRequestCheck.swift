@@ -6,6 +6,7 @@ struct StoryImageRequestInput: Sendable, Equatable {
     enum Kind: String, Sendable, CaseIterable { case character, ensemble, prop, location, look }
 
     static let maximumExpectedLength = 160
+    static let maximumLookLength = 80
 
     let expected: String
     let shotID: String?
@@ -15,6 +16,7 @@ struct StoryImageRequestInput: Sendable, Equatable {
     let view: String?
     let stateID: String?
     let depicts: String?
+    let look: String?
     /// The project images the request sends along.
     let referencePaths: [String]
 
@@ -32,7 +34,7 @@ struct StoryImageRequestInput: Sendable, Equatable {
         let subject = args["referenceSubject"] as? [String: Any] ?? [:]
         return Self(expected: expected, shotID: text("referenceShotID", in: args), obligationID: text("obligationID", in: args),
             kind: text("kind", in: subject).flatMap(Kind.init(rawValue:)), name: text("name", in: subject), view: text("view", in: subject),
-            stateID: text("stateID", in: subject), depicts: text("depicts", in: args),
+            stateID: text("stateID", in: subject), depicts: text("depicts", in: args), look: text("look", in: args),
             referencePaths: args["referenceProjectPaths"] as? [String] ?? [])
     }
 }
@@ -42,7 +44,7 @@ extension StoryImageRequestInput {
     init(_ request: StoryImageRequestV1) {
         self.init(expected: request.expected, shotID: request.referenceShotID, obligationID: request.obligationID,
             kind: request.kind.flatMap(Kind.init(rawValue:)), name: request.name, view: request.view, stateID: request.stateID,
-            depicts: request.depicts, referencePaths: [request.designReference].compactMap { $0 })
+            depicts: request.depicts, look: request.look, referencePaths: [request.designReference].compactMap { $0 })
     }
 }
 
