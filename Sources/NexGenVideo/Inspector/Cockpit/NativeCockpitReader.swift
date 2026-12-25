@@ -440,57 +440,27 @@ enum NativeCockpitReader {
         return try serialize(["project": plan.header.projectID, "shots": shots])
     }
 
-    /// `read.py` "sanity": `mcp_server.run_sanity` → `{project, findings:[{level, code, shot_id,
-    /// message}]}`, or `{error:"no shotlist", project_dir}` when there's no shotlist yet.
-    static func sanityJSON(dataRoot: URL, activePack: String? = nil, workflow: HostWorkflowKey? = nil) throws -> Data {
-        if workflow?.isProductionV2 == true {
-            guard let plan = try ProductionPlanPresentation.projectionIfPresent(dataRoot: dataRoot) else {
-                return try serialize(["error": "no shotlist", "project_dir": dataRoot.path])
-            }
-            return try sanityJSON(ProductionPlanAuditV1.report(projection: plan, dataRoot: dataRoot))
-        }
-        guard let report = sanityReport(dataRoot: dataRoot, activePack: activePack) else {
+    /// The production plan check: `{project, shot_ids, findings:[{level, code, shot_id, related_shot_ids, message}]}`,
+    /// or `{error:"no shotlist", project_dir}` when there is no plan to check yet.
+    static func sanityJSON(dataRoot: URL, workflow: HostWorkflowKey? = nil) throws -> Data {
+        guard workflow?.isProductionV2 == true,
+              let plan = try ProductionPlanPresentation.projectionIfPresent(dataRoot: dataRoot) else {
             return try serialize(["error": "no shotlist", "project_dir": dataRoot.path])
         }
-        return try sanityJSON(report)
+        return try serialize(sanityDictionary(ProductionPlanAuditV1.report(projection: plan, dataRoot: dataRoot), plan: plan))
     }
 
-    static func sanityReport(
-        dataRoot: URL,
-        activePack: String? = nil
-    ) -> SanityReport? {
-        guard let shotlist = try? loadShotlist(dataRoot: dataRoot) else { return nil }
-        let store = YAMLArtifactStore(dataRoot: dataRoot)
-        let brief = try? store.load(Brief.self, at: PipelineLayout.briefFile)
-        let bible = (try? loadBible(dataRoot: dataRoot)) ?? nil
-        let registry = PackCatalog.registry(activePack: activePack)
-        let productionProfileIDs = registry.activeProductionProfileIDs(metadata: [
-            "concept_type": brief?.conceptType.rawValue ?? "",
-        ])
-        var context = AuditContext(
-            shotlist: shotlist,
-            brief: brief,
-            bible: bible,
-            extra: ["data_root": dataRoot.path],
-            productionProfileIDs: productionProfileIDs
-        )
-        context.productionDisciplineSidecar = PipelineProductionRouting.disciplineSidecar(
-            shotlist: shotlist,
-            dataRoot: dataRoot
-        )
-        return audit(context, checks: registry.sanityChecks)
-    }
-
-    static func sanityJSON(_ report: SanityReport) throws -> Data {
+    static func sanityDictionary(_ report: SanityReport, plan: ProductionPlanProjectionV1) -> [String: Any] {
         let findings: [[String: Any]] = report.findings.map { f in
             [
                 "level": f.level.rawValue,
                 "code": f.code,
                 "shot_id": f.shotId.map { $0 as Any } ?? NSNull(),
+                "related_shot_ids": f.relatedShotIds,
                 "message": f.message,
             ]
         }
-        return try serialize(["project": report.project, "findings": findings])
+        return ["project": report.project, "shot_ids": plan.shots.map(\.id), "findings": findings]
     }
 
     /// The `estimate_cost` result: the verified spend picture, not a forward per-shot estimate.

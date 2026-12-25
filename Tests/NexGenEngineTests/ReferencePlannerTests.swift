@@ -3,9 +3,9 @@ import Testing
 @testable import MusicvideoPlugin
 @testable import NexGenEngine
 
-/// references / REF_BUDGET (reference-planner). The planner filters by on-disk file
+/// The planner filters by on-disk file
 /// existence, so the fixture tests create real (empty) files in a temp project dir.
-@Suite("references / REF_BUDGET")
+@Suite("Reference planner")
 struct ReferencePlannerTests {
     @Test("view scoring priority matches the reference")
     func scoring() {
@@ -115,51 +115,6 @@ struct ReferencePlannerTests {
         })
     }
 
-    static func briefWith(_ model: FrameImageModel) throws -> Brief {
-        try Brief(project: "p", generated: "t", mission: .demo, targetPlatform: "web",
-                  aspectRatio: .landscape16x9, projectMode: "beat", frameImageModel: model,
-                  conceptType: .abstract, visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)
-    }
-
-    static func shotlist(_ shot: Shot) throws -> Shotlist {
-        try Shotlist(
-            schema_: shotlistSchemaVersion, mode: .beat, project: "p",
-            song: try Song(title: "t", audioPath: "audio/s.wav", analysisPath: "analysis/s.json",
-                           bpm: 120, tempoMultiplier: 1, durationS: 180),
-            generated: "t", generator: "g", shots: [shot])
-    }
-
-    @Test("optional alternate views may be dropped without violating the semantic budget")
-    func refBudgetCheck() throws {
-        let sheets = ["front": "b/front.png", "side": "b/side.png",
-                      "back": "b/back.png", "expression_smile": "b/smile.png"]
-        let dir = try Self.fixtureDir(Array(sheets.values))
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let char = try Character(id: "hero", name: "Hero", visualPrompt: "p", sheets: sheets)
-        let bible = try Bible(project: "p", generated: "t", generator: "g", characters: [char])
-        let shot = try Shot(id: "s001", section: "verse", timeStart: 0, timeEnd: 4, durationS: 4,
-                            type: .performance, description: "d", visualPrompt: "p", mood: "m",
-                            characterRefs: ["hero"], keyframeStrategy: .start)
-        let ctx = AuditContext(shotlist: try Self.shotlist(shot),
-                               brief: try Self.briefWith(.runwayGen4Image),   // cap 3 → 4 sheets → 1 dropped
-                               bible: bible, extra: ["data_root": dir.path])
-        #expect(try MusicvideoChecks.referenceBudgetCheck(ctx).isEmpty)
-    }
-
-    @Test("no finding when refs fit under the cap")
-    func underCapClean() throws {
-        let dir = try Self.fixtureDir(["b/front.png"])
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let char = try Character(id: "hero", name: "Hero", visualPrompt: "p", sheets: ["front": "b/front.png"])
-        let bible = try Bible(project: "p", generated: "t", generator: "g", characters: [char])
-        let shot = try Shot(id: "s001", section: "verse", timeStart: 0, timeEnd: 4, durationS: 4,
-                            type: .performance, description: "d", visualPrompt: "p", mood: "m",
-                            characterRefs: ["hero"], keyframeStrategy: .start)
-        let ctx = AuditContext(shotlist: try Self.shotlist(shot),
-                               brief: try Self.briefWith(.googleGemini3Pro), bible: bible, extra: ["data_root": dir.path])
-        #expect(try MusicvideoChecks.referenceBudgetCheck(ctx).isEmpty)
-    }
-
     @Test("multiple identities location prop and lighting all remain required")
     func semanticCoverageIsRequired() throws {
         let files = [
@@ -209,24 +164,6 @@ struct ReferencePlannerTests {
         ]))
         #expect(plan.deficits.contains {
             $0.requirementID == "offering:image-reference-capacity"
-        })
-
-        let ctx = AuditContext(
-            shotlist: try Self.shotlist(try Shot(
-                id: "s001", section: "verse", timeStart: 0, timeEnd: 4,
-                durationS: 4, type: .performance, description: "d",
-                visualPrompt: "p", mood: "m", characterRefs: ["ari", "bea"],
-                locationRef: "studio", keyframeStrategy: .start,
-                propRefs: ["mic"]
-            )),
-            brief: try Self.briefWith(.runwayGen4Image),
-            bible: bible,
-            extra: ["data_root": dir.path]
-        )
-        #expect(try MusicvideoChecks.referenceBudgetCheck(ctx).contains {
-            $0.level == .error
-                && $0.code == "REF_BUDGET_EXCEEDED"
-                && $0.shotId == "s001"
         })
     }
 

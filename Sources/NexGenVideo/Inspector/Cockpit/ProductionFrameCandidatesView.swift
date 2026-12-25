@@ -103,6 +103,14 @@ struct ProductionFrameCandidatesView: View {
                                 .reviewAcceptanceProbe("frames.current.\(snapshot.shotID).\(snapshot.role)", text: item.id)
                         }
                         if let unavailable = item.unavailable { Text(unavailable).foregroundStyle(AppTheme.Text.secondaryColor) }
+                        ForEach(item.problems, id: \.self) { problem in
+                            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
+                                Image(systemName: problem.level == .error ? "exclamationmark.octagon.fill" : "info.circle.fill")
+                                    .foregroundStyle(problem.level == .error ? AppTheme.Status.errorColor : AppTheme.Text.mutedColor)
+                                Text(problem.line(shotNumbers: [])).foregroundStyle(AppTheme.Text.secondaryColor)
+                            }
+                            .reviewAcceptanceProbe("frames.problem.\(item.id)", text: problem.level.rawValue)
+                        }
                         HStack(spacing: AppTheme.Spacing.sm) {
                             Button("Use") { select(item.id, snapshot: snapshot) }
                                 .buttonStyle(InlineActionButtonStyle(variant: .approval))
@@ -275,7 +283,7 @@ private struct ProductionFrameIterationSheet: View {
                     sources: aspects.mapValues { [$0] }, reason: reason, note: note, snapshot: snapshot, editor: editor)
                 guard editor.workingRoot == snapshot.home else { throw PipelineProductionFrameCandidates.changed() }
                 guard editor.agentService.send(controlTurn: AgentControlTurn(command:
-                    "Generate one new \(snapshot.role) frame for shot \(snapshot.shotID) using the host-recorded frame iteration \(ref.path), SHA256 \(ref.sha256). Compile the exact canonical boundary intent with frameRole=\(snapshot.role). Preserve every required canonical and candidate reference in the host frame plan. Prepare its generation package for approval and record the completed image; do not replace the current candidate selection.",
+                    "Generate one new \(snapshot.role) frame for shot \(snapshot.shotID) using the host-recorded frame iteration \(ref.path), SHA256 \(ref.sha256). Compile the exact canonical boundary intent with frameRole=\(snapshot.role). Preserve every required canonical and candidate reference in the host frame plan. Prepare its generation package for approval and record the completed image; do not replace the current candidate selection. " + GenerationRetake.instruction,
                     selections: [.init(label: "Action", values: [kind.rawValue]), .init(label: "Shot", values: [snapshot.shotID]),
                         .init(label: "Frame role", values: [snapshot.role]), .init(label: "Candidate IDs", values: candidateIDs)], typedText: note)) else {
                     throw GateBlocked("The frame request was saved, but the agent is busy. Close this sheet and continue Frames to run it.")

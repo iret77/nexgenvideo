@@ -6,12 +6,15 @@ struct ValueChip<Icon: View>: View {
     /// What the value is, read by VoiceOver before it, e.g. "Duration".
     var label: String?
     var tint: Color?
+    /// Cuts a value wider than its container to one line; the caller keeps the full text as help.
+    var truncates = false
     let icon: Icon
 
-    init(_ value: String, label: String? = nil, tint: Color? = nil, @ViewBuilder icon: () -> Icon) {
+    init(_ value: String, label: String? = nil, tint: Color? = nil, truncates: Bool = false, @ViewBuilder icon: () -> Icon) {
         self.value = value
         self.label = label
         self.tint = tint
+        self.truncates = truncates
         self.icon = icon()
     }
 
@@ -26,14 +29,14 @@ struct ValueChip<Icon: View>: View {
         .padding(.horizontal, AppTheme.Spacing.smMd)
         .padding(.vertical, AppTheme.Spacing.xs)
         .background(Capsule().fill(tint.map { $0.opacity(AppTheme.Opacity.muted) } ?? AppTheme.Background.prominentColor))
-        .fixedSize()
+        .fixedSize(horizontal: !truncates, vertical: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label.map { "\($0), \(value)" } ?? value)
     }
 }
 
 extension ValueChip where Icon == Image {
-    init(_ value: String, systemImage: String, label: String? = nil, tint: Color? = nil) {
-        self.init(value, label: label, tint: tint) { Image(systemName: systemImage) }
+    init(_ value: String, systemImage: String, label: String? = nil, tint: Color? = nil, truncates: Bool = false) {
+        self.init(value, label: label, tint: tint, truncates: truncates) { Image(systemName: systemImage) }
     }
 }

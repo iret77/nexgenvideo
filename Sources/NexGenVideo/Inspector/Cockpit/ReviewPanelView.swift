@@ -395,6 +395,7 @@ struct ReviewPanelView: View {
         var command = "Regenerate the keyframe for shot \(target.shotId) "
             + "(rejected candidate: \u{201C}\(target.frameName)\u{201D}). Reason: \(redoReason.rawValue)."
         if !note.isEmpty { command += " Note: \(note)" }
+        command += " " + GenerationRetake.instruction
         if send(Self.regenerateTurn(
             command: command,
             frameName: target.frameName,

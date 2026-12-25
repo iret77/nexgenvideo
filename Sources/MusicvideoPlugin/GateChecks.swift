@@ -2200,31 +2200,6 @@ enum MusicvideoGateChecks {
         }
     }
 
-    static func requireCurrentSanity(dataRoot: URL) throws {
-        let artifact: SanityArtifact
-        do {
-            artifact = try SanityArtifactStore.load(dataRoot: dataRoot)
-        } catch {
-            throw GateBlocked(
-                "Can't approve \"sanity\": no persisted sanity report exists. Run run_sanity first."
-            )
-        }
-        try requireProjectIdentity(artifact.project, phase: "sanity", dataRoot: dataRoot)
-        let current = SanityArtifactStore.inputFingerprint(dataRoot: dataRoot)
-        guard artifact.inputFingerprint == current else {
-            throw GateBlocked(
-                "Can't approve \"sanity\": its report is stale because an audited artifact changed. "
-                    + "Run run_sanity again."
-            )
-        }
-        guard artifact.errors.isEmpty else {
-            throw GateBlocked(
-                "Can't approve \"sanity\": \(artifact.errors.count) blocking error(s) remain. "
-                    + "Fix them and run run_sanity again."
-            )
-        }
-    }
-
     /// `bible`: a schema-valid bible (decode enforces global-unique ids + the per-entity anchor rule),
     /// at least one character/ensemble/location, and every reference image / sheet it lists must
     /// ACTUALLY exist on disk — the agent can't record art it never generated.

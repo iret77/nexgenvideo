@@ -9,10 +9,8 @@ public enum FramesManifestReconciliationError: Swift.Error, Sendable, Equatable 
 }
 
 /// Per-frame generation manifest — records each generated keyframe together with the
-/// exact prompt sent to the image provider (`provider_prompt`), for reproducibility + audit and
-/// for the frame sanity checks (ratio / size / builder-bypass). Generic like
-/// `RenderManifest`: the app's frame-recording path writes it, a format pack's checks
-/// read it. Port of `frames/schema.py::FramesManifest`. Frames are nested under
+/// exact prompt sent to the image provider (`provider_prompt`), for reproducibility + audit.
+/// Generic like `RenderManifest`: the app's frame-recording path writes it. Port of `frames/schema.py::FramesManifest`. Frames are nested under
 /// `shots[].frames[]` with a `role` (start/end) — the shot id lives on the parent
 /// `ShotFrames`, not the frame. `path` is relative to the pipeline data root.
 public struct FramesManifest: Codable, Sendable, Equatable {
@@ -159,7 +157,7 @@ public struct FrameEntry: Codable, Sendable, Equatable {
     public var runwayModel: String
     public var approved: Bool
     /// The exact instruction sent to the image provider.
-    /// Empty only for legacy / bypassed frames — which is what `builder_bypass` flags.
+    /// Empty only for legacy or bypassed frames; `ProductionPlanFramesV1` refuses them.
     public var providerPrompt: String
     public var multiRefHints: [String]
 

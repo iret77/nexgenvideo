@@ -130,6 +130,7 @@ struct ProductionPlanView: View {
     private func select(_ tile: ProductionShotTile, in snapshot: ProductionPlanPresentation.Snapshot) {
         guard let home = editor.workingRoot, home == loadedHome else { return }
         editor.productionPlanSelection = .init(home: home, snapshot: snapshot, shotID: tile.id, picture: tile.picture, reloading: loading)
+        editor.inspectProductionShot()
         editor.revealInspector()
     }
 
