@@ -45,12 +45,9 @@ enum ProductionTakeRepairAcceptance {
               stopped.plan.decidedBy == "native-user" else { throw failed("The saved stop decision differs from its actual native fields.") }
         let stoppedTurn = try await continueDecision(stopped.plan, editor: editor, driver: driver, sheet: sheet)
         // The same request again, with the check of the reviewed take it repeats.
-        guard let review = try await Task.detached(operation: { try TakeReview.load(take: snapshot.take, dataRoot: root) }).value else {
-            throw failed("The reviewed take has no recorded review.")
-        }
         var request = snapshot.take.generationInput
         request.retake = GenerationRetake(previousAssetID: snapshot.take.generationEventID, previousSHA256: snapshot.take.output.sha256,
-            cause: .chance, finding: review.findings.first { $0.verdict == .rejected }?.observation ?? "The take misses the planned action.", change: nil)
+            cause: .chance, finding: initialReview.findings[0].observation, change: nil)
         var denied = false
         do { _ = try await TakeRepairPlan.requireForGeneration(input: request, type: .video, editor: editor) }
         catch { denied = error.localizedDescription.contains("Generation is paused by the recorded decision") }
