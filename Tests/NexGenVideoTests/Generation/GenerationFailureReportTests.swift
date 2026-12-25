@@ -75,6 +75,19 @@ struct GenerationFailureReportTests {
         #expect(editor.currentGenerationFailure?.message == "Red lantern was not generated.")
     }
 
+    @Test func aStartFrameDoesNotClearTheLossOfAnEndFrame() {
+        let editor = EditorViewModel()
+        let failed = asset("Closing frame", .failed("Refused")), later = asset("later", .none)
+        for item in [failed, later] { item.generationInput?.promptShotId = "shot" }
+        failed.generationInput?.frameRole = "end"
+        later.generationInput?.frameRole = "start"
+        editor.mediaAssets = [failed, later]
+        editor.generationFailure = GenerationFailureReport(projectGeneration: nil, items: [item("Closing frame", loss: 3)])
+        #expect(editor.currentGenerationFailure?.message == "Closing frame is missing in Shot 3.")
+        later.generationInput?.frameRole = "end"
+        #expect(editor.currentGenerationFailure?.message == "Closing frame was not generated.")
+    }
+
     @Test func anotherProjectDoesNotInheritTheReport() {
         let report = GenerationFailureReport(projectGeneration: UUID(), items: [item("Red lantern")])
         #expect(report.current(projectGeneration: UUID(), failedIDs: ["Red lantern"]) == nil)

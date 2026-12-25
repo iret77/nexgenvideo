@@ -27,6 +27,7 @@ extension MCPProviderClient: MCPToolCalling {}
 enum MCPGenerationExecutor {
     private struct TerminalProviderState: LocalizedError {
         let message: String
+        var resultUnread = false
         var errorDescription: String? { message }
     }
 
@@ -35,6 +36,7 @@ enum MCPGenerationExecutor {
         let message: String
         /// True only when the provider itself reported a terminal state for every job of the request.
         var providerRunEnded = false
+        var resultUnread = false
         /// Every job the request started, when the provider accepted more than one.
         var requestJobIDs: [String] = []
 
@@ -139,7 +141,8 @@ enum MCPGenerationExecutor {
                         )
                     )
                 } catch {
-                    throw JobFailure(jobID: jobID, message: error.localizedDescription, providerRunEnded: true)
+                    throw JobFailure(jobID: jobID, message: error.localizedDescription, providerRunEnded: true,
+                        resultUnread: (error as? TerminalProviderState)?.resultUnread == true)
                 }
             }
             throw ProviderRunEndedError(
@@ -188,7 +191,8 @@ enum MCPGenerationExecutor {
             )
             return Result(jobIDs: [jobID], output: output)
         } catch let terminal as TerminalProviderState {
-            throw JobFailure(jobID: jobID, message: terminal.message, providerRunEnded: true)
+            throw JobFailure(jobID: jobID, message: terminal.message, providerRunEnded: true,
+                resultUnread: terminal.resultUnread)
         } catch {
             let cancellation = await cancelAcceptedJobIndependently(
                 jobID: jobID,
@@ -417,7 +421,8 @@ enum MCPGenerationExecutor {
             do {
                 return try await fetchResult(jobID: jobID, provider: provider, tools: tools, client: client)
             } catch {
-                throw ProviderRunEndedError(message: error.localizedDescription)
+                throw ProviderRunEndedError(message: error.localizedDescription,
+                    resultUnread: (error as? TerminalProviderState)?.resultUnread == true)
             }
         case .failed(let message):
             throw ProviderRunEndedError(message: message)
@@ -511,7 +516,7 @@ enum MCPGenerationExecutor {
                         client: client
                     )
                 } catch {
-                    throw TerminalProviderState(message: error.localizedDescription)
+                    throw error as? TerminalProviderState ?? TerminalProviderState(message: error.localizedDescription)
                 }
             }
         }
@@ -536,7 +541,9 @@ enum MCPGenerationExecutor {
             jobID: jobID,
             schema: resultTool.inputSchema
         )
-        let payloads = try await client.callTool(name: resultTool.name, arguments: arguments)
+        let payloads: [String]
+        do { payloads = try await client.callTool(name: resultTool.name, arguments: arguments) }
+        catch { throw TerminalProviderState(message: error.localizedDescription, resultUnread: true) }
         if case .failed(let message) = MCPGenerationLifecycle.status(from: payloads) {
             throw GenerationBackendError.transport(message)
         }
