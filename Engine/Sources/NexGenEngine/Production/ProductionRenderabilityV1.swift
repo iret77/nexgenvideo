@@ -21,119 +21,6 @@ public enum ProductionVideoModelFamilyV1: String, Codable, Sendable, CaseIterabl
     }
 }
 
-/// The documented exceptions to "all exact on-screen text goes to post-compositing" (renderability §2).
-public enum ProductionInFrameTextExceptionV1: String, Codable, Sendable, CaseIterable {
-    /// (a) Static short text locked via a master plate and a prompt lock.
-    case masterPlateLock = "master_plate_lock"
-    /// (b) MiniMax H3's quoted-text channel.
-    case quotedTextChannel = "quoted_text_channel"
-    /// (c) Designed typography as the product (motion-design presets), not a film shot.
-    case designedTypography = "designed_typography"
-    /// (d) The exact text supplied as an image reference, as a repair (3.6.0).
-    case imageReferenceRepair = "image_reference_repair"
-    /// (e) Short static text written in the prompt on Kling 4.0 and Gemini Omni (3.6.0).
-    case promptStaticText = "prompt_static_text"
-
-    public var isNewIn360: Bool { self == .imageReferenceRepair || self == .promptStaticText }
-
-    /// The model families the exception covers; nil means every model.
-    public var modelFamilies: Set<ProductionVideoModelFamilyV1>? {
-        switch self {
-        case .masterPlateLock: nil
-        case .quotedTextChannel: [.minimaxH3]
-        case .designedTypography: []
-        case .imageReferenceRepair: [.seedance25, .kling40]
-        case .promptStaticText: [.kling40, .geminiOmni]
-        }
-    }
-}
-
-public struct ProductionInFrameTextRequestV1: Codable, Sendable, Equatable {
-    /// The exact text the frame must show.
-    public let text: String
-    /// True for changing, animated or timed text (for example burned-in subtitles with stated windows).
-    public let changesOverTime: Bool
-
-    public init(text: String, changesOverTime: Bool) {
-        self.text = text
-        self.changesOverTime = changesOverTime
-    }
-}
-
-public struct ProductionInFrameTextAssessmentV1: Codable, Sendable, Equatable {
-    public enum Route: String, Codable, Sendable {
-        case inModel = "in_model"
-        case postCompositing = "post_compositing"
-    }
-
-    public let route: Route
-    public let exception: ProductionInFrameTextExceptionV1?
-    /// Every in-model text is checked frame by frame against the script before delivery.
-    public let requiresFrameByFrameCheck: Bool
-    /// False only under exception (e): the take's prohibition sentence then leaves out `no text` and keeps
-    /// `no subtitles`.
-    public let prohibitionKeepsNoText: Bool
-    public let reason: String
-
-    public init(route: Route, exception: ProductionInFrameTextExceptionV1?, requiresFrameByFrameCheck: Bool,
-                prohibitionKeepsNoText: Bool, reason: String) {
-        self.route = route
-        self.exception = exception
-        self.requiresFrameByFrameCheck = requiresFrameByFrameCheck
-        self.prohibitionKeepsNoText = prohibitionKeepsNoText
-        self.reason = reason
-    }
-}
-
-/// Renderability §2 "In-frame text: unified rule".
-public enum ProductionInFrameTextPolicyV1 {
-    /// The longest text the frame-checked evidence for exceptions (d) and (e) covers: a two-word sign.
-    public static let testedShortTextMaximumWords = 2
-
-    public static func assess(
-        _ request: ProductionInFrameTextRequestV1,
-        exception: ProductionInFrameTextExceptionV1?,
-        modelIdentity: String,
-        revision: ProductionKnowledgeRevisionV1
-    ) -> ProductionInFrameTextAssessmentV1 {
-        func post(_ reason: String) -> ProductionInFrameTextAssessmentV1 {
-            .init(route: .postCompositing, exception: nil, requiresFrameByFrameCheck: false,
-                  prohibitionKeepsNoText: true, reason: reason)
-        }
-        let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !request.changesOverTime else {
-            return post("Changing, animated or timed text stays in post on every model.")
-        }
-        guard let exception else {
-            return post("All exact on-screen text goes to post-compositing by default.")
-        }
-        if exception.isNewIn360 && !ProductionReferencePlanningRevisionV1.applies(revision) {
-            return post("Exception \(exception.rawValue) belongs to knowledge 3.6.0; this project runs on \(revision.rawValue).")
-        }
-        if exception == .designedTypography {
-            return post("Designed typography is a motion-design generation class; for a generative film shot the text goes to post.")
-        }
-        let family = ProductionVideoModelFamilyV1.classify(modelIdentity)
-        if let families = exception.modelFamilies, !families.contains(family) {
-            return post("Exception \(exception.rawValue) does not cover this model (\(family.rawValue)).")
-        }
-        guard !text.isEmpty, !text.contains(where: \.isNewline) else {
-            return post("In-model text is limited to one static line.")
-        }
-        if exception == .imageReferenceRepair || exception == .promptStaticText {
-            let words = text.split(whereSeparator: \.isWhitespace).count
-            guard words <= testedShortTextMaximumWords else {
-                return post("The evidence for exception \(exception.rawValue) covers short static text of at most "
-                    + "\(testedShortTextMaximumWords) words; this text has \(words).")
-            }
-        }
-        return .init(route: .inModel, exception: exception, requiresFrameByFrameCheck: true,
-                     prohibitionKeepsNoText: exception != .promptStaticText,
-                     reason: "Exception \(exception.rawValue) covers this short static text on this model; "
-                        + "check every frame against the script before delivery.")
-    }
-}
-
 /// A red or yellow element of renderability §2 that the planner declares as a shot risk.
 public struct ProductionFailureClassV1: Codable, Sendable, Equatable {
     public let riskID: String
@@ -341,7 +228,8 @@ public enum ProductionRenderabilityAuditV1 {
                     "If generated text comes out misspelled, supply the exact text as an image reference (exception d) as a repair; "
                     + "the default stays post-compositing."))
             case .minimaxH3, .other:
-                break
+                out.append(.init(level: .info, code: "IN_FRAME_TEXT_POST", shotId: shot.id, message:
+                    "Exact on-screen text goes to post-compositing on this model."))
             }
         }
         return out

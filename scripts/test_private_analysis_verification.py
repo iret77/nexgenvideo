@@ -119,6 +119,11 @@ class PrivateAnalysisVerificationTests(unittest.TestCase):
             'section_labels': ['Verse', None], 'section_boundaries_s': [4], 'section_boundary_tolerance_s': 0.1,
             'expect_boundary_reduction': True}
         verify.numeric_expectations(analysis, expected)
+        system = copy.deepcopy(analysis)
+        system['structure_resolution'].update(method='music_understanding_hierarchy', hierarchy={'segments': [], 'phrases': []})
+        verify.numeric_expectations(system, expected)
+        del system['structure_resolution']['hierarchy']
+        with self.assertRaises(ValueError):verify.numeric_expectations(system, expected)
         for changed in ('bpm', 'section-time', 'duplicate-beat', 'fake-resolution'):
             candidate = copy.deepcopy(analysis)
             if changed == 'bpm':candidate['bpm'] = 90

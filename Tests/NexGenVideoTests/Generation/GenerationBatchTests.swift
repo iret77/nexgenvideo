@@ -1194,7 +1194,7 @@ struct GenerationBatchTests {
         try JSONDecoder().decode(GenerationBatchJournal.self, from: legacyData).validate(batch: original)
     }
 
-    @Test func unknownCostReservationsNeverLockLaterWorkEvenAboveTheBudget() async throws {
+    @Test func unknownCostReservationsNeverLockLaterWorkEvenAboveAStoredStop() async throws {
         let (root, editor, original) = try await fixture(budget: 0.6)
         defer { cleanup(root) }
         let batch = try await unpricedBatch(original, editor: editor)

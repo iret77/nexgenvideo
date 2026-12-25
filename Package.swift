@@ -27,7 +27,8 @@ precondition(
 let package = Package(
     name: "NexGenVideo",
     defaultLocalization: "en",
-    // Music Understanding is weakly linked and used only on macOS 27 and later.
+    // macOS 26 is the newest released product floor. Xcode 27 keeps the dormant
+    // Music Understanding adapter compiling behind its macOS 27 availability gate.
     platforms: [.macOS(.v26)],
     products: [
         .executable(name: "NexGenVideo", targets: ["NexGenVideo"]),
