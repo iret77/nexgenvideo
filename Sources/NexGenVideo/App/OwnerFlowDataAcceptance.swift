@@ -290,7 +290,7 @@ enum OwnerFlowData {
 
     /// The bible sheet path of one typed entity.
     static func typedSheetPath(_ id: String, dataRoot: URL) throws -> String {
-        try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "typed-" + id + ".png", dataRoot: dataRoot)
+        try ProductionOutputNamespace.outputPath(area: "bible", leaf: "typed-" + id + ".png", dataRoot: dataRoot)
     }
 
     /// Without the image provider the sheets come from one confirmed project image, the way a user supplies them.

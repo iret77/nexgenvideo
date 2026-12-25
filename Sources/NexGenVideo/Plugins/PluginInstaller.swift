@@ -317,30 +317,17 @@ enum PluginInstaller {
         let versioned = versionDirectory
             .appendingPathComponent(version)
             .appendingPathExtension(PluginPaths.bundleExtension)
-        let legacy = installDirectory
-            .appendingPathComponent(id)
-            .appendingPathExtension(PluginPaths.bundleExtension)
+            .standardizedFileURL
         let selected = bundleURL.standardizedFileURL
-        let allowed = [versioned, legacy].map(\.standardizedFileURL)
         // Directory enumeration adds a trailing slash; URL equality treats it as a different URL.
-        guard allowed.contains(where: { $0.path == selected.path }),
+        guard versioned.path == selected.path,
               isContainedInstall(selected, in: installDirectory),
               let selectedInfo = PluginBundleInfo(bundleURL: selected),
               selectedInfo.id == id,
               selectedInfo.version == version else {
             throw InstallError.uninstallMismatch(id: id, version: version)
         }
-        let targets = allowed.filter { candidate in
-            guard isContainedInstall(candidate, in: installDirectory),
-                  let info = PluginBundleInfo(bundleURL: candidate) else { return false }
-            return info.id == id && info.version == version
-        }
-        guard !targets.isEmpty else {
-            throw InstallError.uninstallMissing(id: id, version: version)
-        }
-        for target in targets {
-            try FileManager.default.removeItem(at: target)
-        }
+        try FileManager.default.removeItem(at: versioned)
         if let remaining = try? FileManager.default.contentsOfDirectory(
             at: versionDirectory,
             includingPropertiesForKeys: nil

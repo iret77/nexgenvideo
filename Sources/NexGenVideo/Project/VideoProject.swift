@@ -37,12 +37,6 @@ private struct ProjectPackageSnapshot: Sendable {
     var modelPreferences: ProjectModelPreferences
 }
 
-private enum PackBindingFinalization: Equatable {
-    case none
-    case legacyPin
-    case upgrade
-}
-
 final class VideoProject: NSDocument {
 
     static let typeIdentifier = Project.typeIdentifier
@@ -102,8 +96,7 @@ final class VideoProject: NSDocument {
         doc.fileURL = url
         doc.fileType = typeIdentifier
         doc.applyLoadedContents(contents)
-        let finalization = try doc.finalizePackBindingAfterOpen()
-        if finalization == .upgrade {
+        if try doc.applyPendingPackUpgrade() {
             contents = try await Task.detached(priority: .userInitiated) {
                 try readProjectPackage(at: url)
             }.value
@@ -145,25 +138,17 @@ final class VideoProject: NSDocument {
     }
 
     @MainActor
-    private func finalizePackBindingAfterOpen() throws -> PackBindingFinalization {
+    private func applyPendingPackUpgrade() throws -> Bool {
         guard let projectURL = fileURL,
-              let key = loadedWorkingCopyKey else { return .none }
-        if try ProjectPackMigration.applyPending(
+              let key = loadedWorkingCopyKey else { return false }
+        return try ProjectPackMigration.applyPending(
             projectURL: projectURL,
             workingCopyKey: key
-        ) {
-            return .upgrade
-        }
-        if try ProjectPackMigration.bindLegacyProject(
-            projectURL: projectURL,
-            workingCopyKey: key
-        ) {
-            return .legacyPin
-        }
-        return .none
+        )
     }
 
     private nonisolated static func readProjectPackage(at url: URL) throws -> ProjectPackageContents {
+        try ProjectPluginSettings.validateProductionContractForOpen(projectURL: url)
         if ProjectIdentity.existingKey(for: url) == nil {
             try ProjectWorkingCopy.validateForOpen(url)
             _ = try readEditableContents(at: url, normalizeResources: false)
@@ -383,11 +368,6 @@ final class VideoProject: NSDocument {
             return PackUnavailableError(packID: id, detail: nil)
         case .needsRestart(let binding):
             return PackUnavailableError(packID: binding.id, detail: nil)
-        case .legacyMigration(let target):
-            return PackUnavailableError(
-                packID: target.id,
-                detail: "The legacy project hasn't been migrated."
-            )
         case .incompatible(let id, let reason):
             return PackUnavailableError(packID: id, detail: reason)
         }

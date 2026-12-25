@@ -749,12 +749,6 @@ final class EditorViewModel {
             activePluginName = nil
             declaredPluginName = nil
             declaredPluginBinding = nil
-        case .legacy(let id):
-            activePluginName = id
-            declaredPluginName = id
-            declaredPluginBinding = projectURL.flatMap {
-                ProjectPackMigration.legacyTarget(for: $0)
-            }.flatMap { $0.id == id ? $0 : nil }
         case .bound(let binding):
             activePluginName = binding.id
             declaredPluginName = binding.id
@@ -820,10 +814,7 @@ final class EditorViewModel {
                 )
                 binding = resolvedBinding
             } else {
-                try ProjectPluginSettings.setActivePlugin(
-                    nil as ProjectPackBinding?,
-                    projectURL: home
-                )
+                try ProjectPluginSettings.setActivePlugin(nil, projectURL: home)
                 binding = nil
             }
             activePluginName = name

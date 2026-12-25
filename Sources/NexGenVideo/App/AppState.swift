@@ -247,11 +247,11 @@ final class AppState {
             )
             return
         }
-        guard ProjectPackMigration.upgradeKind(
-                  source: source,
-                  target: target
-              ) == .bindingOnly
-                || installed.info.migratesFrom.contains(source.projectSchema) else {
+        guard ProjectPackMigration.declaresUpgrade(
+            source: source,
+            target: target,
+            targetMigratesFrom: installed.info.migratesFrom
+        ) else {
             notify(
                 message: "This project can't be upgraded automatically",
                 informative: "The installed pack doesn't declare a migration from "
@@ -263,14 +263,10 @@ final class AppState {
         do { lease = try acquireProductionUpgradeLease(projectURL: projectURL) }
         catch { NSAlert(error: error).runModal(); return }
         defer { releaseProductionUpgradeLease(lease) }
-        let reset: ProductionWorkflowRecoveryMigration.Intent?
-        do { reset = try productionResetPreview(projectURL: projectURL, source: .pack(source), target: target) }
-        catch is CancellationError { return }
-        catch { NSAlert(error: error).runModal(); return }
         guard confirm(
             message: "Upgrade this project to \(source.id) \(target.version)",
             informative: "NexGenVideo will restart, upgrade a Recovery copy, and keep "
-                + "the saved project untouched until you save." + (reset.map { "\n\n" + $0.explanation } ?? ""),
+                + "the saved project untouched until you save.",
             action: "Upgrade and Restart"
         ) else { return }
         do {
@@ -278,9 +274,7 @@ final class AppState {
             let request = try ProjectPackMigration.prepareSchedule(
                 projectURL: projectURL,
                 source: source,
-                target: target,
-                productionReset: reset,
-                sourceRoot: productionUpgradeSourceRoot(projectURL)
+                target: target
             )
             AppRelaunch.now {
                 ProjectPackMigration.commitForRelaunch(request)
@@ -346,12 +340,6 @@ final class AppState {
         return true
     }
 
-    private func productionUpgradeSourceRoot(_ projectURL: URL) throws -> URL {
-        if let project = productionUpgradeProject(projectURL),
-           let root = project.editorViewModel.workingRoot { return root }
-        return try ProjectWorkingCopy.recoverableDirtyHome(for: projectURL) ?? projectURL
-    }
-
     private func productionUpgradeProject(_ projectURL: URL) -> VideoProject? {
         let documents = NSDocumentController.shared.documents.compactMap { $0 as? VideoProject }
         return documents.first { $0.fileURL?.standardizedFileURL == projectURL.standardizedFileURL }
@@ -385,17 +373,6 @@ final class AppState {
 
     private func releaseProductionUpgradeLease(_ lease: ProductionUpgradeLease?) {
         if let lease { lease.editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: lease.root, id: lease.id) }
-    }
-
-    private func productionResetPreview(projectURL: URL, source: ProductionWorkflowRecoveryMigration.Source,
-                                        target: ProjectPackBinding) throws -> ProductionWorkflowRecoveryMigration.Intent? {
-        guard ProductionWorkflowRecoveryMigration.isProductionTarget(target) else { return nil }
-        _ = try ProjectIdentity.key(for: projectURL)
-        try productionUpgradeProject(projectURL)?.checkpointForProductionUpgrade()
-        let root = try productionUpgradeSourceRoot(projectURL)
-        guard ProjectPackMigration.requiresProductionReset(target: target, roots: [root, projectURL]) else { return nil }
-        return try ProductionWorkflowRecoveryMigration.preview(projectURL: projectURL,
-            sourceRoot: root, source: source, target: .pack(target))
     }
 
     func revealGeneratedAssetFromNotification(assetId: String?, projectURL: URL?) {
@@ -614,13 +591,6 @@ final class AppState {
                 }
                 return nil
             }
-            if ProjectPackMigration.legacyTarget(for: resolved) != nil {
-                offerLegacyUpgradeCancellation(
-                    projectURL: resolved,
-                    reason: error.localizedDescription
-                )
-                return nil
-            }
             throw error
         }
         do { try projectOpenAdmission.requireOpen() }
@@ -694,36 +664,6 @@ final class AppState {
                 projectURL: projectURL
             )
 
-        case .legacyMigration(let target):
-            let lease: ProductionUpgradeLease?
-            do { lease = try acquireProductionUpgradeLease(projectURL: projectURL) }
-            catch { NSAlert(error: error).runModal(); return false }
-            defer { releaseProductionUpgradeLease(lease) }
-            let reset: ProductionWorkflowRecoveryMigration.Intent?
-            do { reset = try productionResetPreview(projectURL: projectURL, source: .legacyPack(target.id), target: target) }
-            catch is CancellationError { return false }
-            catch { NSAlert(error: error).runModal(); return false }
-            guard confirm(
-                message: "Upgrade this legacy \(target.id) project",
-                informative: "NexGenVideo will migrate a Recovery copy to "
-                    + "\(target.projectSchema). The saved project stays untouched until Save."
-                    + (reset.map { "\n\n" + $0.explanation } ?? ""),
-                action: "Upgrade"
-            ) else { return false }
-            do {
-                try requireProductionUpgradeLease(lease)
-                try ProjectPackMigration.scheduleLegacy(
-                    projectURL: projectURL,
-                    target: target,
-                    productionReset: reset,
-                    sourceRoot: productionUpgradeSourceRoot(projectURL)
-                )
-                return true
-            } catch {
-                NSAlert(error: error).runModal()
-                return false
-            }
-
         case .missing(let id):
             guard confirm(
                 message: "Install the “\(id)” format pack",
@@ -748,13 +688,6 @@ final class AppState {
                     reason: reason
                 )
             }
-            if ProjectPackMigration.legacyTarget(for: projectURL) != nil {
-                offerLegacyUpgradeCancellation(
-                    projectURL: projectURL,
-                    reason: reason
-                )
-                return false
-            }
             guard case .bound(let source) = ProjectPluginSettings.bindingResolution(
                 projectURL: projectURL
             ) else {
@@ -766,8 +699,7 @@ final class AppState {
             }
             guard confirm(
                 message: "Install a compatible “\(id)” format pack",
-                informative: "\(reason) NexGenVideo will install the compatible pack. "
-                    + "A production workflow change requires a separate review of its approval reset.",
+                informative: "\(reason) NexGenVideo will install the compatible pack.",
                 action: "Install") else { return false }
             return await installPack(
                 id: id,
@@ -799,10 +731,6 @@ final class AppState {
             do { lease = try acquireProductionUpgradeLease(projectURL: projectURL) }
             catch { NSAlert(error: error).runModal(); return false }
             defer { releaseProductionUpgradeLease(lease) }
-            let reset: ProductionWorkflowRecoveryMigration.Intent?
-            do { reset = try productionResetPreview(projectURL: projectURL, source: .pack(source), target: offer.target) }
-            catch is CancellationError { return false }
-            catch { NSAlert(error: error).runModal(); return false }
             let projectName = Self.projectName(projectURL)
             let packName = Self.packDisplayName(offer.target)
             let alert = NSAlert()
@@ -812,7 +740,6 @@ final class AppState {
                 "“\(projectName)” uses \(packName) \(source.version). "
                     + "NexGenVideo can update a protected copy and open it with "
                     + "\(offer.target.version). The saved project remains unchanged until you save."
-                    + (reset.map { "\n\n" + $0.explanation } ?? "")
             )
             alert.addButton(withTitle: "Update and Open")
             alert.addButton(withTitle: "Open with \(source.version)")
@@ -825,9 +752,7 @@ final class AppState {
                         try ProjectPackMigration.prepareSchedule(
                             projectURL: projectURL,
                             source: source,
-                            target: offer.target,
-                            productionReset: reset,
-                            sourceRoot: productionUpgradeSourceRoot(projectURL)
+                            target: offer.target
                         )
                     )
                     return true
@@ -866,12 +791,6 @@ final class AppState {
                 request,
                 projectURL: projectURL
             )
-        case .legacy(let target):
-            resolveLegacyUpgradeRestart(
-                target,
-                projectURL: projectURL
-            )
-            return false
         case .versionConflict(let binding):
             return resolveProjectVersionConflict(
                 required: binding,
@@ -957,50 +876,6 @@ final class AppState {
         )
     }
 
-    private func resolveLegacyUpgradeRestart(
-        _ target: ProjectPackBinding,
-        projectURL: URL
-    ) {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "Finish upgrading this legacy project"
-        alert.accessoryView = Self.bodyText(
-            "Restart to load \(target.id) \(target.version), "
-                + "or cancel the pending upgrade."
-        )
-        alert.addButton(withTitle: "Restart")
-        alert.addButton(withTitle: "Cancel Upgrade")
-        alert.addButton(withTitle: "Keep Closed")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            restartAndContinue(
-                with: target,
-                intent: .openProject(projectURL)
-            )
-        case .alertSecondButtonReturn:
-            ProjectPackMigration.cancel(projectURL: projectURL)
-        default:
-            break
-        }
-    }
-
-    private func offerLegacyUpgradeCancellation(
-        projectURL: URL,
-        reason: String
-    ) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "The legacy project upgrade couldn't complete"
-        alert.accessoryView = Self.bodyText(
-            "\(reason) The saved legacy project is untouched."
-        )
-        alert.addButton(withTitle: "Cancel Upgrade")
-        alert.addButton(withTitle: "Keep Closed")
-        if alert.runModal() == .alertFirstButtonReturn {
-            ProjectPackMigration.cancel(projectURL: projectURL)
-        }
-    }
-
     private func cancelPendingUpgrade(
         projectURL: URL,
         source: ProjectPackBinding
@@ -1084,8 +959,11 @@ final class AppState {
             guard let target = upgradeTarget,
                   target.id == source.id, target != source,
                   let installed = PluginLoader.usableInstalledInfo(for: target),
-                  ProjectPackMigration.upgradeKind(source: source, target: target) == .bindingOnly
-                    || installed.info.migratesFrom.contains(source.projectSchema) else {
+                  ProjectPackMigration.declaresUpgrade(
+                      source: source,
+                      target: target,
+                      targetMigratesFrom: installed.info.migratesFrom
+                  ) else {
                 notify(
                     message: "This project can't use the installed format-pack update",
                     informative: "The saved project is untouched. Install a pack that declares "
@@ -1097,20 +975,12 @@ final class AppState {
             do { lease = try acquireProductionUpgradeLease(projectURL: projectURL) }
             catch { NSAlert(error: error).runModal(); return false }
             defer { releaseProductionUpgradeLease(lease) }
-            let reset: ProductionWorkflowRecoveryMigration.Intent?
-            do { reset = try productionResetPreview(projectURL: projectURL, source: .pack(source), target: target) }
-            catch is CancellationError { return false }
-            catch { NSAlert(error: error).runModal(); return false }
-            if let reset, !confirm(message: "Upgrade this production workflow", informative: reset.explanation,
-                                   action: "Upgrade Project") { return false }
             do {
                 try requireProductionUpgradeLease(lease)
                 ProjectPackMigration.commit(try ProjectPackMigration.prepareSchedule(
                     projectURL: projectURL,
                     source: source,
-                    target: target,
-                    productionReset: reset,
-                    sourceRoot: productionUpgradeSourceRoot(projectURL)
+                    target: target
                 ))
             } catch {
                 NSAlert(error: error).runModal()
@@ -1144,8 +1014,6 @@ final class AppState {
                 required: binding,
                 projectURL: projectURL
             )
-        case .legacyMigration:
-            return await ensurePackAvailable(for: projectURL)
         case .missing, .missingVersion, .incompatible:
             notify(message: "Couldn't install the “\(id)” format pack",
                    informative: "It installed but didn't come online. Restart NexGenVideo and open the project again.")

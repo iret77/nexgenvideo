@@ -311,7 +311,7 @@ enum PipelineStoryboardSketchGeneration {
         guard source.standardizedFileURL == media.url.standardizedFileURL else { throw changed() }
         _ = try FrameRasterizer.loadImage(at: source)
         let imageBytes = try Data(contentsOf: source)
-        let imagePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
+        let imagePath = try ProductionOutputNamespace.outputPath(area: "storyboard/sketches",
             leaf: UUID().uuidString.lowercased() + "." + source.pathExtension.lowercased(), dataRoot: root)
         let image = PlanningWriterIO.reference(imagePath, id: "sketch-" + completed.output.sha256,
             role: "core.storyboard-sketch", bytes: imageBytes)

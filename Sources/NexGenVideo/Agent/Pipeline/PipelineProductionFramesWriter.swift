@@ -161,7 +161,7 @@ enum PipelineProductionFramesWriter {
         _ = try FrameRasterizer.loadImage(at: source)
         let bytes = try Data(contentsOf: source)
         guard FileDigest.sha256(of: bytes) == completed.output.sha256 else { throw changed() }
-        let output = try ProductionWorkflowRecoveryMigration.outputPath(area: "frames",
+        let output = try ProductionOutputNamespace.outputPath(area: "frames",
             leaf: "\(shotID)-\(role)-\(UUID().uuidString.lowercased()).\(source.pathExtension.lowercased())", dataRoot: root)
         let frame = FrameEntry(role: role, path: output, prompt: input.intent ?? "", runwayModel: input.model,
             providerPrompt: input.prompt, multiRefHints: PromptComposer.frameReferenceHints(plan.bindings))
@@ -189,7 +189,7 @@ enum PipelineProductionFramesWriter {
             PipelineLayout.gatesFile, PipelineLayout.lineageFile, output] + files.map(\.path)
         try ArtifactTransaction.perform(paths: canonical.map { root.appendingPathComponent($0) }, dataRoot: root) {
             try access.revalidate()
-            try ProductionWorkflowRecoveryMigration.requireNewOutput(output, dataRoot: root)
+            try ProductionOutputNamespace.requireNewOutput(output, dataRoot: root)
             _ = try ProjectLocalFile.ensureDirectory((output as NSString).deletingLastPathComponent, dataRoot: root)
             try bytes.write(to: root.appendingPathComponent(output), options: .withoutOverwriting)
             if candidateIndex.active == (try candidate.id) {

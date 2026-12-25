@@ -204,8 +204,6 @@ enum CockpitDataService {
                     if let declaration {
                         workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
                             expectedProductionContract: declaration.productionContract)
-                    } else if case .legacy = ProjectPluginSettings.bindingResolution(projectURL: projectDir) {
-                        workflow = nil
                     } else {
                         let captured = try ProjectPackGate.captureMutationDeclaration(projectURL: projectDir)
                         workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: captured.binding,

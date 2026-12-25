@@ -188,7 +188,7 @@ enum PipelineSpatialDerivationWriter {
     static func storyboardSketchEntry(derivationID: UUID, derivationData: Data, outputFilename: String, outputSHA256: String,
                                       projectID: String, binding: StoryboardBinding, dataRoot: URL) throws -> StoryboardSketchEntry {
         let name = "spatial-" + derivationID.uuidString.lowercased()
-        let derivationPath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
+        let derivationPath = try ProductionOutputNamespace.outputPath(area: "storyboard/sketches",
             leaf: name + "/derivation.v1.json", dataRoot: dataRoot)
         let directory = (derivationPath as NSString).deletingLastPathComponent
         let derivation = PlanningWriterIO.reference(derivationPath, id: "spatial-derivation.\(derivationID)",

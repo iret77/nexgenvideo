@@ -79,12 +79,29 @@ extension ProjectPluginSettings {
 
     static func validateProductionContractForOpen(projectURL: URL) throws {
         switch productionContractResolution(projectURL: projectURL) {
-        case .absent: return
+        case .absent:
+            guard case .absent = bindingResolution(projectURL: projectURL),
+                  holdsProductionData(projectURL) else { return }
+            throw UnsupportedProductionError()
         case .unreadable: throw ProjectFormatSettingsUnavailableError()
         case .bound(let binding):
             guard binding == .current, case .absent = bindingResolution(projectURL: projectURL) else {
                 throw ProjectFormatSettingsUnavailableError(problem: "declare an unavailable or conflicting production workflow")
             }
         }
+    }
+
+    /// Early versions kept the production data in `_studio` or directly in the project.
+    private static func holdsProductionData(_ projectURL: URL) -> Bool {
+        [DataRootResolver.pipelineDirname, "_studio", ""].contains {
+            FileManager.default.fileExists(atPath: projectURL.appendingPathComponent($0)
+                .appendingPathComponent(PipelineLayout.projectFile).path)
+        }
+    }
+}
+
+struct UnsupportedProductionError: LocalizedError {
+    var errorDescription: String? {
+        "This project can't be opened because its production was made with an early version of NexGenVideo."
     }
 }

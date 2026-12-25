@@ -40,7 +40,7 @@ struct ProductionWorkflowInitializationTests {
         #expect(gates.gates.values.allSatisfy { !$0.approved && $0.notes == nil })
         #expect(try Data(contentsOf: root.appendingPathComponent("shotlist/.gitkeep")).isEmpty)
         let gateBytes = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
-        let namespaceURL = root.appendingPathComponent(ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)
+        let namespaceURL = root.appendingPathComponent(ProductionOutputNamespace.relativePath)
         let namespaceBytes = try Data(contentsOf: namespaceURL)
         try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: root, workflow: HostWorkflowKey.core(.current))
         #expect(try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile)) == gateBytes)
@@ -54,7 +54,7 @@ struct ProductionWorkflowInitializationTests {
         try ProjectPluginSettings.setProductionContract(.current, projectURL: home)
         let gateURL = root.appendingPathComponent(PipelineLayout.gatesFile)
         let gates = try Data(contentsOf: gateURL)
-        let path = ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath
+        let path = ProductionOutputNamespace.relativePath
         let namespaceURL = root.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: namespaceURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let invalid = Data("invalid namespace".utf8)
@@ -165,7 +165,7 @@ struct ProductionWorkflowInitializationTests {
         #expect(!editor.productionStarting)
         #expect(editor.mediaPanelToast != nil)
         #expect(DataRootResolver.dataRoot(of: working) == nil)
-        #expect(!FileManager.default.fileExists(atPath: working.appendingPathComponent("pipeline/" + ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath).path))
+        #expect(!FileManager.default.fileExists(atPath: working.appendingPathComponent("pipeline/" + ProductionOutputNamespace.relativePath).path))
         #expect(try Data(contentsOf: declarationURL) != original)
     }
 

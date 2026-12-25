@@ -1855,7 +1855,7 @@ struct WorkflowToolsTests {
             let styleURL = dataRoot.appendingPathComponent("import/western.png")
             try FullflowAcceptanceFixture.writeReference(to: styleURL)
             let styleBytes = try Data(contentsOf: styleURL)
-            let stylePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "production_design/refs", leaf: "western.png", dataRoot: dataRoot)
+            let stylePath = try ProductionOutputNamespace.outputPath(area: "production_design/refs", leaf: "western.png", dataRoot: dataRoot)
             _ = try await h.runOK("copy_project_file", args: [
                 "project_dir": dataRoot.path,
                 "from": "import/western.png",
@@ -1876,8 +1876,8 @@ struct WorkflowToolsTests {
         let cleanup = context.packageURL.deletingLastPathComponent().appendingPathComponent("copy-escape-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: cleanup) }
         let importDir = dataRoot.appendingPathComponent("import/characters/mouse", isDirectory: true)
-        let mousePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/front.png", dataRoot: dataRoot)
-        let variantPath = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse-red/front.png", dataRoot: dataRoot)
+        let mousePath = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/front.png", dataRoot: dataRoot)
+        let variantPath = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse-red/front.png", dataRoot: dataRoot)
 
         let confirmationURL = dataRoot.appendingPathComponent(
             PipelineLayout.confirmedIdentityAssetsFile
@@ -1984,7 +1984,7 @@ struct WorkflowToolsTests {
         ])
         #expect(canonicalArtifact.isError == true)
 
-        let canonicalSourceDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/gates.png", dataRoot: dataRoot)
+        let canonicalSourceDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/gates.png", dataRoot: dataRoot)
         let gatesBeforeCanonicalSource = try Data(contentsOf: dataRoot.appendingPathComponent(PipelineLayout.gatesFile))
         let canonicalSource = await h.runRaw("copy_project_file", args: [
             "project_dir": dataRoot.path,
@@ -1999,7 +1999,7 @@ struct WorkflowToolsTests {
         // A symlink escaping the project is refused too.
         let outside = cleanup.appendingPathComponent("outside", isDirectory: true)
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-        let symlinkDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "link/stolen.png", dataRoot: dataRoot)
+        let symlinkDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "link/stolen.png", dataRoot: dataRoot)
         try FileManager.default.createSymbolicLink(
             at: dataRoot.appendingPathComponent(symlinkDestination).deletingLastPathComponent(),
             withDestinationURL: outside
@@ -2093,7 +2093,7 @@ struct WorkflowToolsTests {
             let generated = try #require(try await h.runOK("copy_project_file", args: anchorArgs) as? [String: Any])
             let generatedPath = try #require(generated["to"] as? String)
             #expect(generatedPath.hasSuffix("/lighting_anchor.png"))
-            #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(generatedPath, area: "production_design/lighting", dataRoot: dataRoot))
+            #expect(ProductionOutputNamespace.isNamespacedOutput(generatedPath, area: "production_design/lighting", dataRoot: dataRoot))
             #expect(generated["generated_provenance"] as? Bool == true)
             #expect(try Data(contentsOf: dataRoot.appendingPathComponent(generatedPath)) == Data(contentsOf: generatedURL))
             #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/lighting_anchor.png").path))
@@ -2113,7 +2113,7 @@ struct WorkflowToolsTests {
             ]) as? [String: Any])
             let identityPath = try #require(identity["to"] as? String)
             #expect(identityPath.hasSuffix("/harbor.png"))
-            #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(identityPath, area: "production_design/lighting", dataRoot: dataRoot))
+            #expect(ProductionOutputNamespace.isNamespacedOutput(identityPath, area: "production_design/lighting", dataRoot: dataRoot))
             #expect(identity["identity_look_reference_provenance"] as? Bool == true)
             #expect(identity["confirmed_identity_provenance"] as? Bool == false)
             let proof = try PipelineAssetProofDocument.load(dataRoot: dataRoot, scope: "production_design")
@@ -2139,7 +2139,7 @@ struct WorkflowToolsTests {
         let dataRoot = context.dataRoot
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         var design = try store.load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
-        #expect(ProductionWorkflowRecoveryMigration.isNamespacedOutput(design.lightingAnchor, area: "production_design/lighting", dataRoot: dataRoot))
+        #expect(ProductionOutputNamespace.isNamespacedOutput(design.lightingAnchor, area: "production_design/lighting", dataRoot: dataRoot))
         #expect(try store.load(Gates.self, at: PipelineLayout.gatesFile).gates["production_design"]?.approved == true)
         try MusicvideoProductionGateV2.requireCurrent(phase: "production_design", dataRoot: dataRoot)
 
@@ -2288,8 +2288,8 @@ struct WorkflowToolsTests {
         try await ProductionPlanningAcceptanceFixture.approve("shot_planning", in: context)
         let h = ToolHarness(editor: context.editor, executor: context.executor)
         let dataRoot = context.dataRoot
-        let confirmedDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/confirmed.png", dataRoot: dataRoot)
-        let generatedDestination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible", leaf: "mouse/generated.png", dataRoot: dataRoot)
+        let confirmedDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/confirmed.png", dataRoot: dataRoot)
+        let generatedDestination = try ProductionOutputNamespace.outputPath(area: "bible", leaf: "mouse/generated.png", dataRoot: dataRoot)
         let confirmedPath = "import/characters/mouse/front.png"
         let confirmedURL = dataRoot.appendingPathComponent(confirmedPath)
         try FileManager.default.createDirectory(
@@ -2356,7 +2356,7 @@ struct WorkflowToolsTests {
     }
 
     private func outputNamespaceID(dataRoot: URL) throws -> String {
-        let url = dataRoot.appendingPathComponent(ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)
+        let url = dataRoot.appendingPathComponent(ProductionOutputNamespace.relativePath)
         let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         return try #require(object["id"] as? String)
     }
