@@ -201,7 +201,8 @@ struct GenerationRenderSlateTests {
         let editor = EditorViewModel()
         editor.projectURL = home
         let (generation, package) = try await GenerationPackageFixture.prepare(editor: editor)
-        let root = try #require(DataRootResolver.dataRoot(of: try #require(editor.workingRoot)))
+        let workingRoot = try #require(editor.workingRoot)
+        let root = try #require(DataRootResolver.dataRoot(of: workingRoot))
         try FileManager.default.removeItem(at: root.appendingPathComponent(ProductionKnowledgePinV1.filename))
         let missing = ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)
         await #expect(throws: missing) { try await package.requireCurrentContext(editor: editor) }

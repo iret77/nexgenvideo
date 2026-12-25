@@ -232,6 +232,42 @@ struct GenerationRetakeTests {
         #expect(try asks(2))
     }
 
+    @Test func aProductionDesignLookIsOneTargetWhateverItsNumber() throws {
+        let project = try Project()
+        defer { project.remove() }
+        func target(_ look: String) throws -> GenerationRetakeTarget {
+            .reference(try #require(.init(StoryImageRequestV1(expected: "A wet street under lamps.", look: look))))
+        }
+        func run(_ id: String, look: String, minute: Int) throws -> GenerationRunHistory.Run {
+            var made = input(plan: "none")
+            made.promptShotId = "none"; made.generationPackageID = "package-" + id
+            try project.save(.init(expected: "A wet street under lamps.", look: look), as: "package-" + id)
+            return try project.run(id, minute: minute, input: made)
+        }
+        func look(_ id: String) throws {
+            var document = try ImageVerdictDocument.load(dataRoot: project.root)
+            try document.record(ImageVerdictFixture.verdict(media: id, sha256: project.sha(id),
+                subject: .init(kind: .look, entityID: "Night street light", name: "Night street light"), mismatch: "The street is dry."))
+            try document.save(dataRoot: project.root)
+        }
+        let runs = try [run("first", look: "Night street light", minute: 1), run("second", look: "New night street light 2", minute: 2),
+                        run("third", look: "night street light, version 3", minute: 3)]
+        for name in ["The night street light", "Night street light 4", "Another night street light"] {
+            #expect(try refusal(target(name), runs[0].input, nil, project.history([runs[0]]))?.contains("first") == true, "\(name)")
+        }
+        for name in ["Day street light", "Blue hour"] {
+            #expect(try refusal(target(name), runs[0].input, nil, project.history(runs)) == nil, "\(name)")
+        }
+        func asks(_ count: Int, checked: String) throws -> Bool {
+            try GenerationRetake.needUserDecision([(target: target("Night street light"), plan: "none", retake: project.retake(checked, .chance))],
+                history: project.history(Array(runs.prefix(count))))
+        }
+        for id in ["first", "second", "third"] { try look(id) }
+        #expect(try !asks(1, checked: "first"))
+        #expect(try !asks(2, checked: "second"))
+        #expect(try asks(3, checked: "third"))
+    }
+
     @Test func theUserDecidesAboutEveryRepeatOfASketch() throws {
         let project = try Project()
         defer { project.remove() }
@@ -325,7 +361,7 @@ struct GenerationRetakeTests {
         #expect(editor.generationLog.spendEvents.isEmpty)
     }
 
-    @Test func rerunOfAProductionResultIsATaskForTheAgentAndFreeMediaRunsDirectly() throws {
+    @Test func rerunOfAProductionResultIsATaskForTheAgentAndFreeMediaRunsDirectly() async throws {
         let project = try Project()
         defer { project.remove() }
         let runtime = SilentRuntime(), service = runtime.service()
@@ -340,9 +376,14 @@ struct GenerationRetakeTests {
             assets.append(MediaAsset(id: id, url: url, type: .image, name: id, generationInput: request))
         }
         editor.mediaAssets = assets
-        #expect(try editor.startProductionRerun(asset: assets[0]) == false)
+        #expect(try await editor.startProductionRerun(asset: assets[0]) == false)
+        // The plan is read in the background: the window stays usable, and a result that goes away meanwhile is not sent.
+        let removal = Task { @MainActor in editor.mediaAssets.removeAll() }
+        await #expect(throws: ToolError.self) { try await editor.startProductionRerun(asset: assets[1]) }
+        await removal.value
         #expect(service.messages.isEmpty)
-        #expect(try editor.startProductionRerun(asset: assets[1]))
+        editor.mediaAssets = assets
+        #expect(try await editor.startProductionRerun(asset: assets[1]))
         let sent = try #require(service.messages.last { $0.role == .user })
         let text = sent.blocks.compactMap { block -> String? in
             if case .text(let text) = block { return text }
@@ -353,7 +394,7 @@ struct GenerationRetakeTests {
         #expect(sent.userPresentation?.choiceRecord?.summary == "Action: Regenerate · Shot: No longer in the Shot List · Frame: Start")
         #expect(editor.pendingPanelSeed == nil && editor.mediaAssets.count == 2 && editor.generationLog.spendEvents.isEmpty)
         // While the agent works, a second click is refused with a reason instead of being dropped.
-        #expect(throws: ToolError.self) { try editor.startProductionRerun(asset: assets[1]) }
+        await #expect(throws: ToolError.self) { try await editor.startProductionRerun(asset: assets[1]) }
     }
 }
 

@@ -67,16 +67,17 @@ struct AIEditMenu: View {
     }
 
     private func rerun() {
-        do { if try editor.startProductionRerun(asset: asset) { return } }
-        catch { editor.mediaPanelToast = MediaPanelToast(message: error.localizedDescription); return }
-        let modelId = asset.generationInput?.model ?? ""
-        if UpscaleModelConfig.allIds.contains(modelId) {
-            Task { @MainActor in
-                do { _ = try await EditSubmitter.rerun(asset: asset, editor: editor) }
-                catch { editor.mediaPanelToast = MediaPanelToast(message: error.localizedDescription) }
+        Task { @MainActor in
+            do {
+                if try await editor.startProductionRerun(asset: asset) { return }
+                if UpscaleModelConfig.allIds.contains(asset.generationInput?.model ?? "") {
+                    _ = try await EditSubmitter.rerun(asset: asset, editor: editor)
+                } else if let stored = asset.generationInput {
+                    editor.seedGenerationPanel(asset: asset, stored: stored)
+                }
+            } catch {
+                editor.mediaPanelToast = MediaPanelToast(message: error.localizedDescription)
             }
-        } else if let stored = asset.generationInput {
-            editor.seedGenerationPanel(asset: asset, stored: stored)
         }
     }
 
