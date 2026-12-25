@@ -57,12 +57,15 @@ enum PipelineRenderTakeStore {
     static func indexPath(phase: String) -> String { "renders/takes/index-\(phase).v1.json" }
     static func takePath(id: String, phase: String) -> String { "renders/takes/\(phase)/\(id).v1.json" }
 
+    /// A take's extracted last frame stays recorded with the take, also while another take is selected.
+    static func lastFrameProofPath(id: String) -> String { "renders/last-frames/\(id).v1.json" }
+
     static func isRecoveryPath(_ path: String, phase: String) -> Bool {
         guard ["preview", "final"].contains(phase) else { return false }
         if path == indexPath(phase: phase) { return true }
-        let prefix = "renders/takes/\(phase)/"
         let suffix = ".v1.json"
-        guard path.hasPrefix(prefix), path.hasSuffix(suffix) else { return false }
+        guard let prefix = ["renders/takes/\(phase)/", "renders/last-frames/"].first(where: { path.hasPrefix($0) }),
+              path.hasSuffix(suffix) else { return false }
         let id = path.dropFirst(prefix.count).dropLast(suffix.count)
         return id.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
