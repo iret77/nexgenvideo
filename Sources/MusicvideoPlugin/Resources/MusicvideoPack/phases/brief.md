@@ -1,27 +1,13 @@
-# Brief
-
-Read `recognized_lyrics` from the approved analysis when no lyrics were supplied. Its `recognized` text and word/line times are unreviewed speech-recognition context, with model confidence where available. Keep lyrical interpretations provisional; these timestamps do not qualify as known-text alignment or performance timing proof. `no_vocals_detected`, `unavailable` and `failed` have distinct meanings; never invent missing words. Supplied lyrics take priority. Do not create a lyrics assignment or change conversation language from recognized text.
-
-After this phase’s required work and independent checks pass, request phase approval directly through approve_gate. The native gate card alone records approval; a show_dialog answer never approves this phase.
+# Music Video: Brief
 
 The host has already collected Track, optional Lyrics, Project Init and approved Audio Analysis, in that order. Only now does it offer optional existing story, character, location and style material. Each is optional. The host's native confirmed source selection is authoritative: neither an existing import file nor a library candidate establishes the user's choice. Explicit Greenfield means develop from the approved song analysis and optional lyrics. Never move story intake before Analysis.
 
 Read the approved analysis, its stage diagnostics, actual measured sections and optional lyrics. Use record_affect to record the reasoned emotional register before suggest_patterns. A deliberate contrary mood is an explicit override, not a changed interpretation of the measured song. Suggested director patterns retain their actual sources and measured/documented/inferred basis.
 
-## Creative and technical choices
+Also establish the project mode, the full song or the native-selected excerpt and the lyric relationship. Modes are Beat, Section or Multicam; Phrase remains unavailable. Multicam plans retain the full original song; a selected output excerpt does not shorten their source plans.
 
-Use short show_dialog questions only for unanswered choices, with at most three sections and useful custom answers. Preserve already valid answers on resume. Establish mission/platform, aspect ratio, full song or native-selected excerpt, project mode, concept type, visual medium, concrete style, tone, figures and lyric relationship. Modes are Beat, Section or Multicam; Phrase remains unavailable. Multicam plans retain the full original song; a selected output excerpt does not shorten their source plans.
+Shots that run on a song phrase get no editing handles.
 
-Concrete visual_medium_notes are required for stylized media. Keep the user's chosen visual language instead of silently replacing it with generic animation or realism. Resolve image/video models from the actual enabled catalog; only executable offerings are choices. Distinguish the Bible image model, compositing model and Frames model when the chosen workflow needs different strengths. Confirm their real reference/ratio/duration/audio capabilities. Do not infer capability from a provider name or assume a premium model is automatically preferable.
+Offer chord/stem use only when the approved analysis actually produced those data; an absent optional stage is not a new failure. Never claim chord or lyric timing was computed from a nonempty-looking label. Surface real failed/degraded stages accurately.
 
-These decisions must finish before Brief approval. The final resolution is already set: the host binds final_resolution to the project resolution from Project Settings, so never ask for it, never offer resolution options and omit it from write_brief; a change goes through Project Settings. Set editing handles deliberately. There is no preview pass: never offer one, and if the user asks, say that it is not available. Explain cut_handles_mode: with_overlap orders real motion handles that are trimmed to the canonical net interval; back_to_back orders the planned net duration, and only a shot with a planned fade or crossfade gets a longer one in Shot List. With a one-second moving handle on each side the net action interval stays and the real extra material is billed: a 4-second net shot orders 6 gross seconds. Shot List sets these lengths and says where the selected model cannot deliver both handles. Shots that run on a song phrase and native extensions get none. A later change requires an explicit Brief rewind and renewed dependent approvals.
-
-Use estimate_cost for proven money, provider credits in their own units, unknown-cost runs and in-flight runs. The budget is a display, never a limit: budget_eur is a planning display, never a cap or an amount of remaining credit. Missing prices do not block work. Paid requests still require native batch/phase consent. Before a Shot List exists, say that no per-shot forward estimate is available.
-
-Offer chord/stem use only when the approved analysis actually produced those data; an absent optional stage is not a new failure. Never claim chord or lyric timing was computed from a nonempty-looking label. Surface real failed/degraded stages accurately. Check contradictions among concept, figures, medium, mode, target and executable model choices without inventing another startup interview.
-
-Call list_models with task="image_concept", or task="image_edit" when the image must use reference images, before choosing an image offering. Pick from that setup by fit: drop models lacking a reference, ratio or output capability the image needs, then choose by knowledge card and tier (pass needs such as text-rendering or photoreal to rank them), and state the reason in one sentence. A project's preferred model is binding; when no card says enough, call propose_model. A model name never proves availability.
-
-## Canonical publication
-
-Use write_brief with the complete schema-valid semantic fields; the host binds the actual source decision, original track and current native full-song/excerpt selection. Preserve its exact audio end. Do not supply a replacement full-song range when an excerpt was chosen. Display the finished Brief in the native Story workspace or show_artifact, then request approve_gate for brief. The host card owns approval; a show_dialog answer never substitutes for it.
+write_brief binds the original track and the current native full-song/excerpt selection. Preserve its exact audio end. Do not supply a replacement full-song range when an excerpt was chosen.
