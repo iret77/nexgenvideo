@@ -4,6 +4,8 @@ import NexGenEngine
 struct NativeGateApprovalReadiness: Sendable, Equatable {
     let blocker: String?
     var userMessage: String? = nil
+    /// What the user must see before approving, e.g. the Script events a Storyboard leaves out.
+    var note: String? = nil
 
     var isReady: Bool { blocker == nil }
 
@@ -707,7 +709,8 @@ enum NativeGateWriter {
             try FileDigest.$readinessCache.withValue(readinessDigests) {
                 try checkApproval(context: context, gates: gates, onStage: { stage = $0 })
             }
-            return .ready
+            return try NativeGateApprovalReadiness(blocker: nil,
+                note: context.phase == "storyboard" ? StoryboardUnusedEventsV1.approvalLine(dataRoot: context.dataRoot) : nil)
         } catch {
             var message = (error as? PhaseArtifactFailure).map {
                 PipelineReadinessPresentation.message(for: $0.requirement, phase: context.phase)

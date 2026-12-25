@@ -126,6 +126,22 @@ struct StoryEvidenceTests {
             extra: ["stateID": "letter_torn"])))
     }
 
+    @Test func aReferenceImageStatesTheLockedDecisionsOfItsSubjectAndItsState() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-subjects-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lock = ["decision": Attribute(tag: "decided", locked: true)]
+        try YAMLArtifactStore(dataRoot: root).save(Ledger(objects: ["prop:sealed_letter": lock, "prop:letter_open": lock,
+            "prop:easel": lock, "location:sealed_letter_office": lock]), to: PipelineLayout.ledgerFile)
+        let named = obligation("letter", .prop, "Sealed letter")
+        let opened = obligation("state", .stateVariant, "letter_open")
+        let context = check([named, opened], story: "Cleo reads the letter.", planned: [
+            Row(kind: .prop, entityID: "sealed_letter", stateID: "letter_open")]).context
+        #expect(try context.ledgerSubjects(of: named, dataRoot: root).map(\.propRefs) == [["sealed_letter"]])
+        #expect(try context.ledgerSubjects(of: opened, dataRoot: root).map(\.propRefs) == [["sealed_letter"], ["letter_open"]])
+        #expect(try context.ledgerSubjects(of: obligation("look", .look, "Easel"), dataRoot: root).isEmpty)
+    }
+
     @Test func aRequestThatFulfilsNoObligationIsRefused() throws {
         let plan = check([obligation("letter", .prop, "Letter"), obligation("clay", .geometry, "Main Street"), obligation("skipped", .prop, "Letter")],
             story: "She reads the letter on Main Street.")
@@ -355,12 +371,24 @@ struct StoryEvidenceTests {
         let editor = context.editor, executor = makeExecutor(editor), root = context.dataRoot
         let shot = try #require(try StoryContext.load(dataRoot: root).draft.shots.first?.shotID)
         let model = "fal-ai/nano-banana-2"
-        let compiled = await executor.execute(name: "compile_prompt", args: ["intent": "One sealed envelope on a pale surface.", "shotId": "none", "model": model])
-        #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
-        let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
+        func compile(_ obligation: [String: Any]) async throws -> [String: Any] {
+            var args = obligation
+            args["intent"] = "One sealed envelope on a pale surface."
+            args["shotId"] = "none"
+            args["model"] = model
+            let compiled = await executor.execute(name: "compile_prompt", args: args)
+            #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
+            return try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
+        }
         var letter = request("letter", "prop", "Sealed letter", view: "front", expected: "The sealed letter from the front.",
             extra: ["model": model, "aspectRatio": "16:9", "numImages": 1])
         letter["referenceShotID"] = shot
+        let unnamed = try await compile([:])
+        letter["prompt"] = try #require(unnamed["compiledPrompt"])
+        letter["compileToken"] = try #require(unnamed["compileToken"])
+        let unbound = await executor.execute(name: "prepare_generation_batch", args: batch([letter]))
+        #expect(unbound.isError && ToolHarness.textOf(unbound).contains("differ from the ones its prompt was compiled with"))
+        let value = try await compile(["referenceShotID": shot, "obligationID": "letter"])
         letter["prompt"] = try #require(value["compiledPrompt"])
         letter["compileToken"] = try #require(value["compileToken"])
         let prepared = await executor.execute(name: "prepare_generation_batch", args: batch([letter]))
