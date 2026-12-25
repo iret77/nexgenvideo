@@ -175,6 +175,8 @@ struct ProductionPlanView: View {
         } catch {
             guard token == generation, editor.workingRoot == home, !Task.isCancelled else { return }
             failure = error.localizedDescription
+            // The former plan may no longer be true, so nothing of it stays visible beside the reason.
+            snapshot = nil; pictures = [:]; song = nil
             editor.productionPlanSelection = nil
         }
     }

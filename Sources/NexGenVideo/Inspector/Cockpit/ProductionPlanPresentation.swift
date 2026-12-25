@@ -167,7 +167,7 @@ extension ProductionPlanPresentation {
         ProductionPictureLoader.withCachedDigests {
             let projection = snapshot.projection
             // Later sketch assignments replace the Storyboard's own sketches; without them no sketch counts as current.
-            let sketched = Result { try PlanningWriterIO.sketchedStoryboard(dataRoot: dataRoot) }
+            let sketched = Result { try PipelineStoryboardSketchAssignments.apply(to: snapshot.storyboard, dataRoot: dataRoot) }
             return Dictionary(uniqueKeysWithValues: projection.shots.map { shot -> (String, ProductionShotPicture) in
                 let frame = framesApproved
                     ? PipelineFrameContinuity.approvedFrame(shotID: shot.id, role: "start", projection: projection, dataRoot: dataRoot) : nil
