@@ -9,9 +9,10 @@ struct ProductionReferenceTests {
     private static let timebase = RationalTimebaseV1(ticksPerSecond: 24, fpsNumerator: 24)
 
     private static func asset(_ id: String, path: String, sha256: String = String(repeating: "a", count: 64),
-                              modality: AssetPhysicalModalityV1 = .image, entity: String? = nil, view: String? = nil) -> AssetGraphNodeV1 {
+                              modality: AssetPhysicalModalityV1 = .image, entity: String? = nil, view: String? = nil,
+                              duration: Double? = nil) -> AssetGraphNodeV1 {
         .init(id: id, version: 1, path: path, sha256: sha256, modality: modality, entityID: entity, viewID: view, approval: .approved,
-              provenance: .init(kindID: "core.planning-asset", recordedAt: "2026-12-25T00:00:00Z"), allowedUseIDs: [])
+              provenance: .init(kindID: "core.planning-asset", recordedAt: "2026-12-25T00:00:00Z"), allowedUseIDs: [], durationSeconds: duration)
     }
 
     private static func obligation(_ id: String, kind: ShotPlanningDraftV1.Obligation.Kind = .look, subject: String = "Light",
@@ -116,5 +117,42 @@ struct ProductionReferenceTests {
         #expect(candidates[0].picture(root: root, range: range) == .picture(.init(root: root, path: "clip.mov", sha256: candidates[0].asset.sha256, range: range)))
         #expect(candidates[1].picture(root: root, range: nil) == .missing)
         #expect(candidates[2].picture(root: root, range: range) == .picture(.init(root: root, path: "still.png", sha256: candidates[2].asset.sha256)))
+    }
+
+    /// One shot of three seconds.
+    private static let timing = StoryboardTimingV1(header: .init(projectID: "fixture", revision: 1, origin: .userRevision, inputs: []),
+        timebase: timebase, mode: .generic, rangeDurationTicks: 72, shots: [
+            .init(id: "shot", primaryStepID: "step", startTicks: 0, durationTicks: 72,
+                  framing: .init(scale: "wide", composition: "centered", cameraView: "front"), moments: [])])
+
+    @Test func aNewlySelectedVideoStartsWithItsOwnRange() throws {
+        let first = Self.asset("first", path: "first.mov", modality: .video, duration: 10)
+        let second = Self.asset("second", path: "second.mov", modality: .video, duration: 8)
+        let saved = SourceFootageRangeV1(source: .init(id: "first", role: "core.production-asset", path: first.path, sha256: first.sha256),
+            timebase: Self.timebase, startTicks: 48, durationTicks: 72)
+        func entry(_ asset: AssetGraphNodeV1, _ mode: SourceMode) -> ProductionReferenceFootage {
+            .init(for: asset, recorded: saved, shotID: "shot", sourceMode: mode, timing: Self.timing)
+        }
+        #expect(entry(first, .imported) == .init(start: "2", end: "5"))
+        // Another video never inherits the recorded range.
+        #expect(entry(second, .imported) == .init(start: "0", end: "3"))
+        #expect(entry(second, .aiEnhanced) == .init(start: "0", end: "8"))
+        // What a tile plays right after its first selection is valid without any typing.
+        let range = try entry(second, .imported).range(in: second, shotID: "shot", sourceMode: .imported, timing: Self.timing)
+        #expect(range.source.path == "second.mov" && range.startTicks == 0 && range.durationTicks == 72)
+        #expect(try entry(first, .imported).range(in: first, shotID: "shot", sourceMode: .imported, timing: Self.timing) == saved)
+    }
+
+    @Test func aRangeOutsideTheVideoOrOfAnotherLengthIsRefused() {
+        let video = Self.asset("video", path: "clip.mov", modality: .video, duration: 10)
+        func accepted(_ start: String, _ end: String, _ mode: SourceMode) -> Bool {
+            (try? ProductionReferenceFootage(start: start, end: end).range(in: video, shotID: "shot", sourceMode: mode, timing: Self.timing)) != nil
+        }
+        #expect(accepted("7", "10", .imported))
+        #expect(!accepted("8", "11", .imported))
+        #expect(!accepted("2", "4", .imported))
+        #expect(accepted("2", "4", .aiEnhanced))
+        #expect(!accepted("4", "4", .aiEnhanced))
+        #expect(!accepted("", "3", .imported))
     }
 }

@@ -68,7 +68,8 @@ struct ProductionPlanView: View {
         }
         .sheet(isPresented: $assigningReferences, onDismiss: { referenceImage = nil }) {
             VStack(spacing: AppTheme.Spacing.sm) {
-                HStack { Spacer(); Button("Done") { assigningReferences = false }.keyboardShortcut(.cancelAction) }
+                HStack { Spacer(); Button("Done") { assigningReferences = false }
+                    .keyboardShortcut(referenceImage == nil ? KeyboardShortcut.cancelAction : nil) }
                     .padding(.horizontal, AppTheme.Spacing.lg).padding(.top, AppTheme.Spacing.md)
                 ProductionObligationView().environment(editor)
                     .modifier(ProductionImageViewerHost(presentation: $referenceImage))

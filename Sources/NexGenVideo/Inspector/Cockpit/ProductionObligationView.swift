@@ -79,10 +79,14 @@ struct ProductionObligationView: View {
     private func load() async {
         let token = UUID(); generation = token
         let home = editor.workingRoot
-        if loadedHome != home { snapshot = nil; names = .init(); editing = nil; loadedHome = home }
-        loading = true; failure = nil
+        if loadedHome != home { snapshot = nil; names = .init(); editing = nil; failure = nil; loadedHome = home }
+        // A former failure stands until a read succeeds; until then nothing read earlier is shown again.
+        loading = true
         defer { if generation == token { loading = false } }
-        guard let home, let root = DataRootResolver.dataRoot(of: home) else { return }
+        guard let home, let root = DataRootResolver.dataRoot(of: home) else {
+            snapshot = nil; names = .init(); failure = nil
+            return
+        }
         do {
             _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
@@ -98,7 +102,7 @@ struct ProductionObligationView: View {
             }.value
             guard generation == token, !Task.isCancelled, editor.workingRoot == home else { return }
             if read == nil, snapshot != nil { throw ToolError("The prepared references are no longer available. Restore them before assigning a shot.") }
-            snapshot = read?.0; names = read?.1 ?? .init()
+            snapshot = read?.0; names = read?.1 ?? .init(); failure = nil
         } catch {
             guard generation == token, !Task.isCancelled, editor.workingRoot == home else { return }
             failure = error.localizedDescription
@@ -123,13 +127,18 @@ private struct ProductionObligationRow: View {
     @State private var baseline: PipelineShotPlanningPromotionStore.Snapshot
     @State private var assetID: String
     @State private var skip: Bool
-    @State private var sourceStart: String
-    @State private var sourceEnd: String
+    @State private var footage: ProductionReferenceFootage
     @State private var saving = false
     @State private var failure: String?
     @State private var showsDetails = false
     @State private var inspectingGeometry = false
-    @State private var playing: ProductionReferenceCandidate?
+    @State private var playing: Playback?
+
+    private struct Playback: Identifiable {
+        let candidate: ProductionReferenceCandidate
+        let range: ProductionInputRange?
+        var id: String { candidate.id }
+    }
 
     init(shot: ShotPlanningDraftV1.ShotIntent, obligation: ShotPlanningDraftV1.Obligation, number: Int,
          snapshot: PipelineShotPlanningPromotionStore.Snapshot, names: ProductionReferenceNames, home: URL, dataRoot: URL,
@@ -141,16 +150,13 @@ private struct ProductionObligationRow: View {
         let resolution = snapshot.resolutions.first { $0.shotID == shot.shotID && $0.obligationID == obligation.id }
         if case .asset(let id, _) = resolution?.outcome { _assetID = State(initialValue: id) } else { _assetID = State(initialValue: "") }
         if case .skipped = resolution?.outcome { _skip = State(initialValue: true) } else { _skip = State(initialValue: false) }
-        let range = snapshot.sourceRanges[shot.shotID]
-        _sourceStart = State(initialValue: range.map { ProductionTimeEntry.seconds($0.startTicks, timebase: $0.timebase) } ?? "0")
-        _sourceEnd = State(initialValue: Self.endText(range))
+        _footage = State(initialValue: snapshot.sourceRanges[shot.shotID].map { ProductionReferenceFootage($0) } ?? .init())
     }
 
     /// What the user edits; a change of any part makes this the card being edited.
     private struct Edit: Equatable {
         let choice: ProductionReferenceChoice
-        let start: String
-        let end: String
+        let footage: ProductionReferenceFootage
     }
 
     private var key: String { shot.shotID + "." + obligation.id }
@@ -162,8 +168,7 @@ private struct ProductionObligationRow: View {
         baseline.eligibleAssets(shotID: shot.shotID, obligationID: obligation.id).first { $0.id == assetID }
     }
     private var stale: Bool { baseline.fingerprint != snapshot.fingerprint }
-    private var canChoose: Bool { editable && !stale }
-    private var canEdit: Bool { canChoose && !saving }
+    private var canEdit: Bool { editable && !stale && !saving }
     private var resolution: ShotPlanningPromotionV1.Resolution? {
         baseline.resolutions.first { $0.shotID == shot.shotID && $0.obligationID == obligation.id }
     }
@@ -182,6 +187,7 @@ private struct ProductionObligationRow: View {
     private var unavailableReason: String? {
         if stale { return "Reload this reference before choosing." }
         if !editable { return lockedReason ?? "The references are being read." }
+        if saving { return "The choice is being confirmed." }
         return nil
     }
 
@@ -232,12 +238,12 @@ private struct ProductionObligationRow: View {
                 baseline = value
             }
         }
-        .onChange(of: Edit(choice: choice, start: sourceStart, end: sourceEnd)) { _, _ in
+        .onChange(of: Edit(choice: choice, footage: footage)) { _, _ in
             if changed { editing = key } else if editing == key { editing = nil }
         }
-        .onChange(of: assetID) { _, value in startRange(for: value) }
         .sheet(item: $playing) { item in
-            ProductionVideoInspectionView(reference: item.reference, dataRoot: dataRoot, title: title + " · " + item.name, sourceRange: shownRange(item))
+            ProductionVideoInspectionView(reference: item.candidate.reference, dataRoot: dataRoot,
+                title: title + " · " + item.candidate.name, sourceRange: item.range)
         }
         .sheet(isPresented: $inspectingGeometry) {
             VStack(spacing: AppTheme.Spacing.md) {
@@ -265,10 +271,14 @@ private struct ProductionObligationRow: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.sheetTileMinWidth), spacing: AppTheme.Spacing.sm)],
                   alignment: .leading, spacing: AppTheme.Spacing.sm) {
             ForEach(candidates) { candidate in
-                ProductionReferenceTile(candidate: candidate, content: candidate.picture(root: dataRoot, range: shownRange(candidate)),
-                    recorded: candidate.id == recordedID, selected: !skip && candidate.id == assetID, unavailableReason: canChoose ? nil : unavailableReason,
+                let chosen = !skip && candidate.id == assetID
+                // While the typed range is not valid there is no frame that stands for it.
+                let rangeError = chosen && obligation.kind == .sourceFootage ? selectionError : nil
+                ProductionReferenceTile(candidate: candidate,
+                    content: rangeError == nil ? candidate.picture(root: dataRoot, range: shownRange(candidate)) : .missing,
+                    recorded: candidate.id == recordedID, selected: chosen, unavailableReason: unavailableReason, playbackError: rangeError,
                     image: image(candidate), probe: key + "." + candidate.id,
-                    select: { if canEdit { skip = false; assetID = candidate.id } },
+                    select: { choose(candidate) },
                     open: { open(candidate) })
             }
         }
@@ -287,10 +297,10 @@ private struct ProductionObligationRow: View {
 
     @ViewBuilder private var rangeFields: some View {
         LabeledContent("Source start (seconds)") {
-            TextField("Source start (seconds)", text: $sourceStart).labelsHidden().frame(minWidth: AppTheme.ComponentSize.sheetTileMinWidth)
+            TextField("Source start (seconds)", text: $footage.start).labelsHidden().frame(minWidth: AppTheme.ComponentSize.sheetTileMinWidth)
         }.lineLimit(1).disabled(!canEdit)
         LabeledContent("Source end (seconds)") {
-            TextField("Source end (seconds)", text: $sourceEnd).labelsHidden().frame(minWidth: AppTheme.ComponentSize.sheetTileMinWidth)
+            TextField("Source end (seconds)", text: $footage.end).labelsHidden().frame(minWidth: AppTheme.ComponentSize.sheetTileMinWidth)
         }.lineLimit(1).disabled(!canEdit)
     }
 
@@ -342,7 +352,11 @@ private struct ProductionObligationRow: View {
     /// Plays a video or opens the geometry; the tile itself shows an image large.
     private func open(_ candidate: ProductionReferenceCandidate) {
         switch candidate.asset.modality {
-        case .video: if obligation.kind != .sourceFootage || candidate.id != assetID || selectionError == nil { playing = candidate }
+        case .video:
+            guard obligation.kind == .sourceFootage else { playing = .init(candidate: candidate, range: nil); return }
+            let entry = !skip && candidate.id == assetID ? footage : initialFootage(candidate.asset)
+            guard let range = try? validated(entry, in: candidate.asset) else { return }
+            playing = .init(candidate: candidate, range: Self.input(range))
         case .geometry: inspectingGeometry = true
         case .image, .audio: break
         }
@@ -351,24 +365,30 @@ private struct ProductionObligationRow: View {
     /// The selected footage shows the range being edited, the recorded footage its recorded range.
     private func shownRange(_ candidate: ProductionReferenceCandidate) -> ProductionInputRange? {
         guard obligation.kind == .sourceFootage else { return nil }
-        let edited = !skip && candidate.id == assetID ? try? selection() : nil
-        let saved = baseline.sourceRanges[shot.shotID].flatMap { $0.source.path == candidate.asset.path && $0.source.sha256 == candidate.asset.sha256 ? $0 : nil }
-        return (edited ?? saved).map { .init(timebase: $0.timebase, startTicks: $0.startTicks, durationTicks: $0.durationTicks) }
+        let edited = !skip && candidate.id == assetID ? (try? selection()) : nil
+        let saved = baseline.sourceRanges[shot.shotID].flatMap { ProductionReferenceFootage.uses($0, candidate.asset) ? $0 : nil }
+        return (edited ?? saved).map(Self.input)
     }
 
-    private func startRange(for value: String) {
-        guard obligation.kind == .sourceFootage, let asset = selected, asset.id == value else { return }
-        if let range = baseline.sourceRanges[shot.shotID], range.source.path == asset.path, range.source.sha256 == asset.sha256 {
-            sourceStart = ProductionTimeEntry.seconds(range.startTicks, timebase: range.timebase); sourceEnd = Self.endText(range)
-        } else {
-            sourceStart = "0"
-            if shot.sourceMode == .imported, let timing = baseline.timing.shots.first(where: { $0.id == shot.shotID }) {
-                sourceEnd = ProductionTimeEntry.seconds(timing.durationTicks, timebase: baseline.timing.timebase)
-            } else if let duration = asset.durationSeconds,
-                      let end = try? ProductionTimeEntry.containedEndTicks(duration, timebase: baseline.timing.timebase) {
-                sourceEnd = ProductionTimeEntry.seconds(end, timebase: baseline.timing.timebase)
-            } else { sourceEnd = "" }
-        }
+    private static func input(_ range: SourceFootageRangeV1) -> ProductionInputRange {
+        .init(timebase: range.timebase, startTicks: range.startTicks, durationTicks: range.durationTicks)
+    }
+
+    /// The range belongs to the video, so both change together.
+    private func choose(_ candidate: ProductionReferenceCandidate) {
+        guard canEdit else { return }
+        skip = false
+        guard assetID != candidate.id else { return }
+        assetID = candidate.id
+        if obligation.kind == .sourceFootage { footage = initialFootage(candidate.asset) }
+    }
+
+    private func initialFootage(_ asset: AssetGraphNodeV1) -> ProductionReferenceFootage {
+        .init(for: asset, recorded: baseline.sourceRanges[shot.shotID], shotID: shot.shotID, sourceMode: shot.sourceMode, timing: baseline.timing)
+    }
+
+    private func validated(_ entry: ProductionReferenceFootage, in asset: AssetGraphNodeV1) throws -> SourceFootageRangeV1 {
+        try entry.range(in: asset, shotID: shot.shotID, sourceMode: shot.sourceMode, timing: baseline.timing)
     }
 
     private func selection() throws -> SourceFootageRangeV1? {
@@ -378,19 +398,7 @@ private struct ProductionObligationRow: View {
         }
         guard let asset = selected else { throw ToolError("Choose a prepared asset.") }
         guard obligation.kind == .sourceFootage else { return nil }
-        let timebase = baseline.timing.timebase
-        let start = try ProductionTimeEntry.ticks(sourceStart, timebase: timebase)
-        let end = try ProductionTimeEntry.ticks(sourceEnd, timebase: timebase)
-        guard end > start, let duration = asset.durationSeconds, timebase.seconds(for: end) <= duration else {
-            throw ToolError("Choose a start and end inside this source video.")
-        }
-        if shot.sourceMode == .imported, let timing = baseline.timing.shots.first(where: { $0.id == shot.shotID }), end - start != timing.durationTicks {
-            throw ToolError("Choose exactly \(ProductionTimeEntry.seconds(timing.durationTicks, timebase: timebase)) seconds to match this shot.")
-        }
-        let value = SourceFootageRangeV1(source: .init(id: asset.id, role: "core.production-asset", path: asset.path, sha256: asset.sha256),
-            timebase: timebase, startTicks: start, durationTicks: end - start)
-        try value.validate()
-        return value
+        return try validated(footage, in: asset)
     }
 
     private func save() async {
@@ -421,15 +429,7 @@ private struct ProductionObligationRow: View {
         case .skipped: assetID = ""; skip = true
         case nil: assetID = ""; skip = false
         }
-        let range = baseline.sourceRanges[shot.shotID]
-        sourceStart = range.map { ProductionTimeEntry.seconds($0.startTicks, timebase: $0.timebase) } ?? "0"
-        sourceEnd = Self.endText(range)
-    }
-
-    private static func endText(_ range: SourceFootageRangeV1?) -> String {
-        guard let range else { return "" }
-        let end = range.startTicks.addingReportingOverflow(range.durationTicks)
-        return end.overflow ? "" : ProductionTimeEntry.seconds(end.partialValue, timebase: range.timebase)
+        footage = baseline.sourceRanges[shot.shotID].map { ProductionReferenceFootage($0) } ?? .init()
     }
 }
 
@@ -441,6 +441,8 @@ private struct ProductionReferenceTile: View {
     let selected: Bool
     /// Why it cannot be selected now; it stays visible and can still be shown large.
     let unavailableReason: String?
+    /// Why the video cannot be played now.
+    let playbackError: String?
     /// Nil for a video or geometry, which `open` shows.
     let image: ProductionImage?
     let probe: String
@@ -514,7 +516,9 @@ private struct ProductionReferenceTile: View {
             ProductionPictureOpenButton(image: image, backLabel: "Shot references", probe: "production.references.enlarge." + probe) { glyph(.enlarge) }
         } else {
             Button(action: open) { glyph(.enlarge) }.buttonStyle(FilmTileButtonStyle())
-                .help("Play \(candidate.name)").accessibilityLabel("Play \(candidate.name)")
+                .disabled(playbackError != nil)
+                .help(playbackError ?? "Play \(candidate.name)").accessibilityLabel("Play \(candidate.name)")
+                .accessibilityHint(playbackError ?? "")
                 .reviewAcceptanceProbe("production.references.enlarge." + probe)
         }
     }

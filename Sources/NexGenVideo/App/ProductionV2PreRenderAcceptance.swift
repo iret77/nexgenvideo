@@ -30,10 +30,14 @@ enum ProductionV2PreRenderAcceptance {
             let tile = prefix + "." + candidate.id
             try await driver.wait("native reference choices loaded") { driver.text(asset, in: window) != nil }
             // Nothing is selected or recorded, so no confirmation is offered.
-            guard driver.text(asset, in: window) == "", driver.state(confirm, in: window) != true else {
+            guard driver.text(asset, in: window) == "", driver.state(confirm, in: window) == nil else {
                 throw GateBlocked("An unselected style reference can already be confirmed.")
             }
-            try await driver.reveal(asset, in: window)
+            // The card's header leads to its tiles, which the grid builds only near the visible part.
+            let details = "production.references.details." + prefix
+            try await driver.reveal(details, in: window)
+            try await driver.realizeLazyControl("production.references.choice." + tile, order: [details]
+                + snapshot.eligibleAssets(shotID: shot.shotID, obligationID: "look").map { "production.references.choice." + prefix + "." + $0.id }, in: window)
             try await driver.wait("reference tile selectable") { driver.state("production.references.choice." + tile, in: window) == true }
             try await driver.click("production.references.choice." + tile, in: window)
             try await driver.wait("reference tile selected") {
@@ -52,7 +56,7 @@ enum ProductionV2PreRenderAcceptance {
             try await driver.click(confirm, in: window)
             // The confirmation leaves once the choice equals the persisted assignment; the tile then carries the check mark.
             try await driver.wait("native reference choice committed", seconds: 30) {
-                guard driver.state(confirm, in: window) != true,
+                guard driver.state(confirm, in: window) == nil,
                       driver.text(asset, in: window) == candidate.id,
                       driver.text("production.references.choice." + tile, in: window) == "selected|confirmed",
                       context.editor.pipelinePhaseRunCoordinator.activeMutation(projectRoot: root) == nil,

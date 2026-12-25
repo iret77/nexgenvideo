@@ -103,6 +103,50 @@ enum ProductionReferenceChoice: Equatable, Sendable {
     }
 }
 
+/// The part of a source video a shot uses, as the user types it.
+struct ProductionReferenceFootage: Equatable, Sendable {
+    var start = "0"
+    var end = ""
+
+    init(start: String = "0", end: String = "") { self.start = start; self.end = end }
+
+    init(_ range: SourceFootageRangeV1) {
+        start = ProductionTimeEntry.seconds(range.startTicks, timebase: range.timebase)
+        let last = range.startTicks.addingReportingOverflow(range.durationTicks)
+        end = last.overflow ? "" : ProductionTimeEntry.seconds(last.partialValue, timebase: range.timebase)
+    }
+
+    /// What a newly selected video starts with: its recorded range, else the shot's length or the whole video.
+    init(for asset: AssetGraphNodeV1, recorded: SourceFootageRangeV1?, shotID: String, sourceMode: SourceMode, timing: StoryboardTimingV1) {
+        if let recorded, Self.uses(recorded, asset) { self.init(recorded); return }
+        self.init()
+        if sourceMode == .imported, let shot = timing.shots.first(where: { $0.id == shotID }) {
+            end = ProductionTimeEntry.seconds(shot.durationTicks, timebase: timing.timebase)
+        } else if let duration = asset.durationSeconds, let ticks = try? ProductionTimeEntry.containedEndTicks(duration, timebase: timing.timebase) {
+            end = ProductionTimeEntry.seconds(ticks, timebase: timing.timebase)
+        }
+    }
+
+    static func uses(_ range: SourceFootageRangeV1, _ asset: AssetGraphNodeV1) -> Bool {
+        range.source.path == asset.path && range.source.sha256 == asset.sha256
+    }
+
+    func range(in asset: AssetGraphNodeV1, shotID: String, sourceMode: SourceMode, timing: StoryboardTimingV1) throws -> SourceFootageRangeV1 {
+        let timebase = timing.timebase
+        let first = try ProductionTimeEntry.ticks(start, timebase: timebase), last = try ProductionTimeEntry.ticks(end, timebase: timebase)
+        guard last > first, let duration = asset.durationSeconds, timebase.seconds(for: last) <= duration else {
+            throw ToolError("Choose a start and end inside this source video.")
+        }
+        if sourceMode == .imported, let shot = timing.shots.first(where: { $0.id == shotID }), last - first != shot.durationTicks {
+            throw ToolError("Choose exactly \(ProductionTimeEntry.seconds(shot.durationTicks, timebase: timebase)) seconds to match this shot.")
+        }
+        let value = SourceFootageRangeV1(source: .init(id: asset.id, role: "core.production-asset", path: asset.path, sha256: asset.sha256),
+            timebase: timebase, startTicks: first, durationTicks: last - first)
+        try value.validate()
+        return value
+    }
+}
+
 enum ProductionReferencePresentation {
     static func title(shot number: Int, obligation: ShotPlanningDraftV1.Obligation, names: ProductionReferenceNames) -> String {
         "Shot \(number) · \(names.subject(obligation.subject))"
