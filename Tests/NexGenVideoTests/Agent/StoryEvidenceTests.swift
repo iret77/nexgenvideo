@@ -712,24 +712,22 @@ struct StoryEvidenceTests {
         #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
         let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
         let prompt = try #require(value["compiledPrompt"] as? String), token = try #require(value["compileToken"] as? String)
-        func order(view: String, checked: Bool = true) -> [String: Any] {
+        func order(checked: Bool) -> [String: Any] {
             var extra: [String: Any] = ["model": model, "aspectRatio": "16:9", "numImages": 1, "referenceMediaRefs": [rejected.id],
                 "prompt": prompt, "compileToken": token, "referenceShotID": shots[0]]
             if checked {
                 extra["retake"] = ["media": rejected.id, "cause": "wording", "finding": "The seal is broken.", "change": "Intact seal"]
             }
-            return request("letter", "prop", "Sealed letter", view: view, expected: "The sealed letter from the \(view).", extra: extra)
+            return request("letter", "prop", "Sealed letter", view: "front", expected: "The sealed letter from the front.", extra: extra)
         }
 
-        // Without the check, or for another view, the image is a reference like any other.
-        for refused in [order(view: "front", checked: false), order(view: "back")] {
-            for (tool, args) in [("generate_image", refused), ("prepare_generation_batch", batch([refused]))] {
-                let result = await executor.execute(name: tool, args: args)
-                #expect(result.isError && ToolHarness.textOf(result).contains(finding), "\(tool): \(ToolHarness.textOf(result))")
-                #expect(service.pendingSpendApproval == nil && editor.generationBatchCoordinator.pending == nil)
-            }
+        // Without the check, the image is a reference like any other.
+        let unchecked = order(checked: false), edit = order(checked: true)
+        for (tool, args) in [("generate_image", unchecked), ("prepare_generation_batch", batch([unchecked]))] {
+            let result = await executor.execute(name: tool, args: args)
+            #expect(result.isError && ToolHarness.textOf(result).contains(finding), "\(tool): \(ToolHarness.textOf(result))")
+            #expect(service.pendingSpendApproval == nil && editor.generationBatchCoordinator.pending == nil)
         }
-        let edit = order(view: "front")
         let single = await executor.execute(name: "generate_image", args: edit)
         #expect(single.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(single))")
         #expect(service.pendingSpendApproval != nil)
