@@ -6,6 +6,8 @@ struct TakeWorkspaceView: View {
     @Environment(EditorViewModel.self) private var editor
     @State private var takes: [Item] = []
     @State private var selectedID = ""
+    @State private var unavailableID = ""
+    @State private var attempt = 0
     @State private var snapshot: TakeReview.Snapshot?
     @State private var player: AVPlayer?
     @State private var failure: String?
@@ -16,6 +18,7 @@ struct TakeWorkspaceView: View {
     @State private var queue: TakeReviewQueue?
     @State private var queueGeneration: UUID?
     @State private var queueRevision = 0
+    @State private var viewportHeight: CGFloat = .infinity
 
     private var writesAvailable: Bool {
         guard canWrite, !loading, !editor.agentService.isStreaming, !editor.agentService.isComposerBlocked,
@@ -26,13 +29,27 @@ struct TakeWorkspaceView: View {
 
     private struct Item: Identifiable, Sendable {
         let take: PipelineRenderTakeV1
+        /// The film uses this take, and its render and review are still the selected ones.
         let selected: Bool
+        /// It was selected before its render or review changed.
+        let outdated: Bool
         let review: TakeReview?
+        let title: String
+        let shotNumber: Int?
         let shotLabel: String
         let shotName: String?
+        /// The range chosen for the film; nil for the whole take.
+        let range: ReviewedTakeRange.Range?
+        let rangeProblem: String?
+        let still: VideoStill.Request
         var id: String { take.id }
+        var mark: FilmTileView.Mark? {
+            if selected { return .chosen }
+            return review.map { $0.accepted ? .reviewed : .rejected }
+        }
         var status: String {
             if selected { return String(localized: "Selected") }
+            if outdated { return String(localized: "Selection no longer current") }
             guard let review else { return String(localized: "Needs review") }
             return review.accepted ? String(localized: "Reviewed") : String(localized: "Rejected")
         }
@@ -42,9 +59,9 @@ struct TakeWorkspaceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 if editor.usesProductionPlanningV2 { ProductionAssemblyView() }
-                if editor.usesProductionPlanningV2 { ProductionPerformanceAlignmentView(canWrite: writesAvailable) }
+                if editor.usesProductionPlanningV2 { ProductionPerformanceAlignmentView(canWrite: writesAvailable, maxTileHeight: maxTileHeight) }
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Video takes")
+                    Text("Takes")
                         .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
                     Spacer(minLength: AppTheme.Spacing.sm)
                     TakeReviewView(initialTakeID: selectedID, onOpen: { player?.pause() }).id(selectedID)
@@ -59,9 +76,12 @@ struct TakeWorkspaceView: View {
                     NativeVideoPlayer(player: player)
                         .scrollViewportFittedHeight(AppTheme.Layout.reviewPlayerMaxHeight)
                         .reviewAcceptanceProbe("take.workspace.player", text: snapshot.take.id)
-                    Text("\(takes.first(where: { $0.id == snapshot.take.id })?.shotLabel ?? snapshot.take.shotID) · \(snapshot.take.generationInput.model) · \(PackSurfaceFormat.position(snapshot.durationSeconds))")
+                    let shown = takes.first { $0.id == snapshot.take.id }
+                    Text([shown?.shotLabel ?? snapshot.take.shotID, shown?.title,
+                          ModelRegistry.displayName(for: snapshot.take.generationInput.model),
+                          PackSurfaceFormat.position(snapshot.durationSeconds)].compactMap { $0 }.joined(separator: " · "))
                         .foregroundStyle(AppTheme.Text.secondaryColor)
-                    if let name = takes.first(where: { $0.id == snapshot.take.id })?.shotName { Text(name).textSelection(.enabled) }
+                    if let name = shown?.shotName { Text(name).textSelection(.enabled) }
                     TakeRangeReviewView(snapshot: snapshot, wholeTakePlayer: player, canWrite: writesAvailable)
                         .id(snapshot.take.id)
                     if snapshot.take.phase == "final", loadedHome == editor.workingRoot,
@@ -90,41 +110,48 @@ struct TakeWorkspaceView: View {
                     CockpitStateView.empty(icon: "film", title: "No video takes yet",
                         message: "Completed renders appear here for review and selection.")
                 }
-                ForEach(takes) { item in
-                    Button { selectedID = item.id } label: {
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(item.shotLabel).fontWeight(AppTheme.FontWeight.semibold)
-                                Spacer(minLength: AppTheme.Spacing.sm)
-                                Text(item.status)
-                            }
-                            Text("\(item.take.phase == "preview" ? "Draft" : "Production") · \(item.take.generationInput.model)")
-                                .foregroundStyle(AppTheme.Text.secondaryColor)
-                            if let name = item.shotName { Text(name).lineLimit(2) }
-                            Text(item.take.recordedAt).foregroundStyle(AppTheme.Text.tertiaryColor)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(AppTheme.Spacing.md)
-                        .background(selectedID == item.id ? AppTheme.Accent.primary.opacity(AppTheme.Opacity.faint) : AppTheme.Background.raisedColor)
-                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-                        .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                            .strokeBorder(selectedID == item.id ? AppTheme.Accent.primary : AppTheme.Border.subtleColor,
-                                lineWidth: AppTheme.BorderWidth.thin))
+                ForEach(groups) { group in
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+                        FilmTileHeading(title: group.title)
+                        FilmTileGrid { ForEach(group.items) { item in tile(item, group: group.title) } }
                     }
-                    .buttonStyle(.plain)
-                    .reviewAcceptanceProbe("take.workspace.select.\(item.id)", text: item.status)
-                    .disabled(loading)
-                    .accessibilityLabel("\(item.shotLabel), \(item.status), \(item.take.generationInput.model), \(item.take.recordedAt)")
                 }
             }
             .padding(AppTheme.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .interfaceFont(size: AppTheme.Typography.ui)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
         .reviewAcceptanceProbe("take.workspace")
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
-        .task(id: "\(editor.workingRoot?.path ?? ""):\(selectedID)") { await select() }
+        .task(id: "\(editor.workingRoot?.path ?? ""):\(selectedID):\(attempt)") { await select() }
         .onDisappear { player?.pause() }
+    }
+
+    private var maxTileHeight: CGFloat { max(AppTheme.Spacing.none, viewportHeight - 2 * AppTheme.Spacing.lg) }
+
+    private var groups: [TakeTilePresentation.Group<Item>] {
+        let planned = editor.usesProductionPlanningV2
+        return TakeTilePresentation.shotGroups(takes, recording: { .init($0.take) }, shotNumber: \.shotNumber,
+            unplannedTitle: { planned ? String(localized: "Previous plan shot") : $0 })
+    }
+
+    private func tile(_ item: Item, group: String) -> some View {
+        VideoStillTile(title: item.title, still: item.still,
+            length: item.range.map { .seconds($0.durationSeconds) } ?? .wholeVideo, mark: item.mark,
+            selected: selectedID == item.id && unavailableID != item.id,
+            details: [item.status, ModelRegistry.displayName(for: item.take.generationInput.model),
+                      TakeTilePresentation.date(item.take.recordedAt)],
+            context: group, problem: item.rangeProblem, maxHeight: maxTileHeight,
+            probe: "take.workspace.still.\(item.id)", action: { open(item.id) })
+            .reviewAcceptanceProbe("take.workspace.select.\(item.id)", text: item.status)
+            .disabled(loading)
+    }
+
+    /// Another click on a take that could not be opened tries again.
+    private func open(_ id: String) {
+        if unavailableID == id { attempt += 1 }
+        selectedID = id
     }
 
     private func load() async {
@@ -151,17 +178,35 @@ struct TakeWorkspaceView: View {
             let values = try await Task.detached(priority: .userInitiated) {
                 let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
                 let projection = productionV2 ? try ProductionPlanningLineageV2.projection(dataRoot: root) : nil
-                let items = try ["preview", "final"].flatMap { phase in
+                let shots = projection.map { $0.shots.map(\.id) } ?? (try? loadShotlist(dataRoot: root))?.shots.map(\.id) ?? []
+                let items = try ["preview", "final"].flatMap { phase -> [Item] in
                     let index = try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: phase)
-                    return try index.takeIDs.map { id in
-                        let take = try PipelineRenderTakeStore.take(id: id, dataRoot: root)
-                        let number = projection?.shots.firstIndex { $0.id == take.shotID }
-                        return Item(take: take, selected: index.selected[take.shotID] == id,
-                            review: try TakeReview.load(take: take, dataRoot: root),
+                    let takes = try index.takeIDs.map { try PipelineRenderTakeStore.take(id: $0, dataRoot: root) }
+                    let titles = TakeTilePresentation.titles(takes.map { .init($0) })
+                    let selectedTakes = index.selected
+                    let manifest = phase == "final" && !productionV2 ? try? loadRenderManifest(dataRoot: root, phase: phase) : nil
+                    return try takes.map { take -> Item in
+                        let number = shots.firstIndex(of: take.shotID)
+                        let indexed = phase == "final" && selectedTakes[take.shotID] == take.id
+                        let review = try TakeReview.load(take: take, dataRoot: root)
+                        let accepted = review?.accepted == true
+                        let selected = indexed && (productionV2
+                            ? (try? PipelineProductionRenderWriter.requireSelected(shotID: take.shotID, dataRoot: root)) != nil
+                            : TakeTilePresentation.isInFilm(output: take.output.path, accepted: accepted, entry: manifest?.entries[take.shotID]))
+                        var range: ReviewedTakeRange.Range?, rangeProblem: String?
+                        if selected {
+                            do { range = try TakeTilePresentation.selectedRange(of: take, dataRoot: root) }
+                            catch { rangeProblem = String(localized: "The range selected for the film cannot be read. Review the take again and select its range.") }
+                        }
+                        return Item(take: take, selected: selected, outdated: indexed && !selected && (productionV2 || accepted),
+                            review: review,
+                            title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 },
                             shotLabel: number.map { "Shot \($0 + 1)" } ?? (productionV2 ? "Previous plan shot" : take.shotID),
-                            shotName: number.flatMap { projection?.shots[$0].primaryAction })
+                            shotName: number.flatMap { projection?.shots[$0].primaryAction },
+                            range: range, rangeProblem: rangeProblem,
+                            still: TakeTilePresentation.still(of: take.output, range: range, home: home))
                     }
-                }.sorted { $0.take.recordedAt > $1.take.recordedAt }
+                }
                 return items
             }.value
             guard !Task.isCancelled, token == loadGeneration, editor.workingRoot == home,
@@ -183,7 +228,7 @@ struct TakeWorkspaceView: View {
     }
 
     private func select() async {
-        player?.pause(); player = nil; snapshot = nil
+        player?.pause(); player = nil; snapshot = nil; unavailableID = ""
         let id = selectedID
         guard !id.isEmpty, let home = editor.workingRoot else { return }
         do {
@@ -192,7 +237,7 @@ struct TakeWorkspaceView: View {
             snapshot = value; player = AVPlayer(url: value.mediaURL); failure = nil
         } catch {
             guard !Task.isCancelled, selectedID == id, editor.workingRoot == home else { return }
-            failure = error.localizedDescription
+            unavailableID = id; failure = error.localizedDescription
         }
     }
 }
