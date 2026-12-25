@@ -140,7 +140,7 @@ enum PluginGate {
             return .malformedMetadata("invalid project schema \"\(info.projectSchema)\"")
         }
         guard info.migratesFrom.allSatisfy({
-            // The current Music Video pack still declares this source.
+            // Published Music Video packs declare this source; they are refused for their engine contract, not as damaged.
             (isValidProjectSchema($0, packID: info.id) || $0 == "\(info.id)/legacy") && $0 != info.projectSchema
         }), Set(info.migratesFrom).count == info.migratesFrom.count else {
             return .malformedMetadata("invalid project migration declaration")

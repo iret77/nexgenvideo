@@ -664,12 +664,11 @@ class CIWorkflowTests(unittest.TestCase):
                     self.assertEqual(len(selected), len(expected))
                     for case in selected:
                         self.assertEqual(case["scale"], scales[case["id"]])
-                        self.assertEqual(case["baseline_version"], "0.5.8")
-                        self.assertEqual(case["baseline_profile"], "stable-compatible")
                         self.assertGreaterEqual(case["native_minutes"] * 60, settings_limit + 60)
                         # The slowest finished restore (runtime plus bpy corresponding source) took 1200 s on macrunner.
                         self.assertGreaterEqual(case["restore_minutes"] * 60, 2 * 1200)
-                        self.assertGreater(case["timeout_minutes"], case["restore_minutes"] + case["native_minutes"])
+                        self.assertGreater(case["timeout_minutes"],
+                                           case["restore_minutes"] + case["native_minutes"] + case["restart_minutes"])
             for scope in ("settings", "settings200", "unknown", ""):
                 output.write_text("")
                 result = subprocess.run([sys.executable, "-c", code], capture_output=True,
@@ -677,6 +676,34 @@ class CIWorkflowTests(unittest.TestCase):
                 with self.subTest(invalid=scope):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(output.read_text(), "")
+
+    def test_ci_app_producers_transfer_the_settings_baseline_they_built(self):
+        for name in ("ci.yml", "workspace-ui-acceptance.yml"):
+            with self.subTest(workflow=name):
+                text = (WORKFLOWS / name).read_text()
+                build = text.index("python3 scripts/settings_baseline_pack.py --config debug\n")
+                transfer = text.index('tar -czf "$RUNNER_TEMP/workspace-transfer/workspace-ui.tar.gz"')
+                self.assertLess(build, transfer)
+                self.assertIn("plugins/acceptance-baseline/musicvideo.ngvpack\n", text[transfer:transfer + 250])
+        acceptance = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()
+        self.assertIn('--built-baseline "$RUNNER_TEMP/settings-runtime/plugins/acceptance-baseline/musicvideo.ngvpack"', acceptance)
+        self.assertIn('bash scripts/relaunch_selftest.sh "$RUNNER_TEMP/settings-runtime/NexGenVideo.app" "$NGV_BASELINE_BUNDLE"', acceptance)
+
+    def test_the_restart_check_runs_without_an_accepted_published_pack(self):
+        for name in ("ci.yml", "release.yml"):
+            with self.subTest(workflow=name):
+                lines = (WORKFLOWS / name).read_text().splitlines()
+                start = next(i for i, line in enumerate(lines) if "bash scripts/relaunch_selftest.sh" in line)
+                call = "\n".join(line.strip() for line in lines[start:start + 4])
+                with tempfile.TemporaryDirectory() as directory:
+                    script = Path(directory) / "scripts/relaunch_selftest.sh"
+                    script.parent.mkdir()
+                    script.write_text('echo "$2"\n')
+                    for previous, expected in (("", ".build/plugins/acceptance-baseline/musicvideo.ngvpack"), ("/published", "/published")):
+                        environment = {**os.environ, "PREVIOUS_PACK": previous, "INSTALL_APP": "app", "PACK_BUNDLE": "pack"}
+                        result = subprocess.run(["bash", "-euc", call], cwd=directory, env=environment,
+                                                capture_output=True, text=True, check=True, timeout=10)
+                        self.assertEqual(result.stdout.strip(), expected)
 
     def test_settings_preflight_requires_all_identity_fields_and_exact_execution(self):
         text = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()

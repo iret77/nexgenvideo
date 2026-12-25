@@ -507,9 +507,9 @@ def local_catalog(raw, expected_catalog, expected_pack, *, mounted):
     value = json.loads(raw)
     require(value.get('schema') == 'plugins/v2' and isinstance(value.get('plugins'), list), 'Unsupported actual stable catalog')
     versions = [row.get('version') for row in value['plugins'] if row.get('id') == 'musicvideo']
-    require('0.5.8' in versions and all(isinstance(version, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)
-            and tuple(map(int, version.split('.'))) < (0, 6, 0) for version in versions),
-            'This local-newer-than-catalog case requires the reviewed pre0.6 catalog')
+    require(versions and all(isinstance(version, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)
+            and tuple(map(int, version.split('.'))) < (0, 7, 4) for version in versions),
+            'This case requires a catalog whose Musicvideo packs are all older than the local 0.7.4')
     return value
 
 
