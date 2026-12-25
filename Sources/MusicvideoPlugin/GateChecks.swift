@@ -378,42 +378,6 @@ enum MusicvideoGateChecks {
         return proof
     }
 
-    private static func requireGeneratedProjectFiles(
-        _ paths: [String],
-        scope: String,
-        phase: String,
-        dataRoot: URL
-    ) throws {
-        let proof = try assetProof(
-            scope: scope,
-            phase: phase,
-            dataRoot: dataRoot
-        )
-        let invalid = paths.filter { path in
-            guard let entry = proof.entries[path],
-                  entry.path == path,
-                  !entry.providerPrompt.trimmingCharacters(
-                    in: .whitespacesAndNewlines
-                  ).isEmpty,
-                  !entry.generationModel.trimmingCharacters(
-                    in: .whitespacesAndNewlines
-                  ).isEmpty,
-                  !entry.sourceMediaId.trimmingCharacters(
-                    in: .whitespacesAndNewlines
-                  ).isEmpty,
-                  let url = existingProjectFile(path, dataRoot: dataRoot)
-            else { return true }
-            return sha256(url) != entry.sha256
-        }
-        guard invalid.isEmpty else {
-            throw GateBlocked(
-                "Can't approve \"\(phase)\": \(invalid.count) generated \(scope) "
-                    + "asset(s) lack current host-recorded prompt/model provenance "
-                    + "(e.g. \(invalid.prefix(3).joined(separator: ", ")))."
-            )
-        }
-    }
-
     private static func requireBibleProjectFiles(
         _ requirements: [BibleViewProvenanceRequirementV1],
         phase: String,
@@ -753,10 +717,6 @@ enum MusicvideoGateChecks {
 
     static func requireMeasuredAnalysis(dataRoot: URL) throws {
         try requireAnalysis(dataRoot: dataRoot, requiresInterpretation: false, allowsUnresolvedMeasurement: true)
-    }
-
-    static func requireInterpretableAnalysis(dataRoot: URL) throws {
-        try requireAnalysis(dataRoot: dataRoot, requiresInterpretation: false)
     }
 
     static func requireAnalysisCandidate(dataRoot: URL, data: Data) throws {

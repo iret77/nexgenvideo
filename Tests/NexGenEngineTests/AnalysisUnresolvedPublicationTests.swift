@@ -26,9 +26,11 @@ struct AnalysisUnresolvedPublicationTests {
     }
 
     @Test func genuineConsolidatorUnresolvedResultCanPublishButCannotBeInterpretedOrApproved() throws {
-        let (root, _, _) = try fixture()
+        let (root, _, data) = try fixture()
         try MusicvideoGateChecks.requireMeasuredAnalysis(dataRoot: root)
-        #expect(throws: (any Error).self) { try MusicvideoGateChecks.requireInterpretableAnalysis(dataRoot: root) }
+        #expect(throws: (any Error).self) {
+            try MusicvideoGateChecks.requireAnalysisCandidate(dataRoot: root, data: data)
+        }
         #expect(throws: (any Error).self) { try MusicvideoGateChecks.requireRealAnalysis(dataRoot: root) }
     }
 

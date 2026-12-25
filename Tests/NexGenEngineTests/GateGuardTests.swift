@@ -360,7 +360,7 @@ struct GateGuardTests {
             alignmentReport: alignment
         )
 
-        try MusicvideoGateChecks.requireInterpretableAnalysis(dataRoot: root)
+        try MusicvideoGateChecks.requireMeasuredAnalysis(dataRoot: root)
         try MusicvideoGateChecks.requireRealAnalysis(dataRoot: root)
     }
 
@@ -826,7 +826,7 @@ struct GateGuardTests {
             try MusicvideoGateChecks.requireRealAnalysis(dataRoot: root)
         }
         #expect(throws: GateBlocked.self) {
-            try MusicvideoGateChecks.requireInterpretableAnalysis(dataRoot: root)
+            try MusicvideoGateChecks.requireMeasuredAnalysis(dataRoot: root)
         }
 
         tampered = object
@@ -837,7 +837,7 @@ struct GateGuardTests {
         #expect(throws: GateBlocked.self) {
             try MusicvideoGateChecks.requireRealAnalysis(dataRoot: root)
         }
-        try MusicvideoGateChecks.requireInterpretableAnalysis(dataRoot: root)
+        try MusicvideoGateChecks.requireMeasuredAnalysis(dataRoot: root)
         let before = try Data(contentsOf: url)
         #expect(throws: GateBlocked.self) {
             try MusicvideoGateChecks.requireAnalysisCandidate(dataRoot: root, data: before)
@@ -1206,12 +1206,14 @@ struct GateGuardTests {
         PackCatalog.register(MusicvideoPack())
         let registry = PackCatalog.registry(activePack: "musicvideo")
         // The per-phase acceptance harness: every content phase has a deterministic requirement.
-        for phase in ["project_init", "analysis", "brief", "production_design", "treatment",
-                      "storyboard", "bible", "shotlist", "sanity", "frames", "render"] {
+        let contentPhases = ["analysis", "brief", "production_design", "treatment", "script",
+                             "storyboard", "shot_planning", "bible", "shotlist", "sanity", "frames",
+                             "render_review", "render"]
+        for phase in ["project_init"] + contentPhases {
             #expect(registry.gateRequirements[phase] != nil, "\(phase) must have a gate requirement")
         }
         #expect(registry.gateRequirements["cover"] == nil)
-        for phase in MusicvideoProductionLineageV2.phases {
+        for phase in contentPhases {
             #expect(
                 registry.phaseLineageProviders[phase] != nil,
                 "\(phase) must have a lineage provider"

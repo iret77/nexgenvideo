@@ -126,11 +126,11 @@ struct AnalysisRunnerPlumbingTests {
     @Test("system rhythm timestamps are finite, ordered, unique, and in range")
     func normalizesSystemRhythmTimes() {
         let values = [4.0, .nan, .infinity, -.infinity, -1.0, 2.0004, 2.0003, 12.1, 0.0]
-        #expect(MusicvideoAnalysisRunner.normalizedSystemTimes(values, durationS: 12) == [0, 2, 4])
-        #expect(MusicvideoAnalysisRunner.normalizedSystemTimes([1.001, 1.002], durationS: 12) == [1.001, 1.002])
-        #expect(MusicvideoAnalysisRunner.normalizedSystemTimes(values, durationS: .nan).isEmpty)
-        #expect(MusicvideoAnalysisRunner.normalizedSystemTimes(values, durationS: .infinity).isEmpty)
-        #expect(MusicvideoAnalysisRunner.normalizedSystemTimes(values, durationS: -1).isEmpty)
+        #expect(SystemMusicUnderstandingContract.normalizedTimes(values, durationS: 12) == [0, 2, 4])
+        #expect(SystemMusicUnderstandingContract.normalizedTimes([1.001, 1.002], durationS: 12) == [1.001, 1.002])
+        #expect(SystemMusicUnderstandingContract.normalizedTimes(values, durationS: .nan).isEmpty)
+        #expect(SystemMusicUnderstandingContract.normalizedTimes(values, durationS: .infinity).isEmpty)
+        #expect(SystemMusicUnderstandingContract.normalizedTimes(values, durationS: -1).isEmpty)
     }
 
     @Test("system hierarchy survives an independently inconsistent rhythm report")
@@ -174,7 +174,8 @@ struct AnalysisRunnerPlumbingTests {
             sections: [AudioSection(index: 0, start: 0.0, end: 12.0, cluster: 0, source: "consolidated")],
             energyCurve: [EnergyPoint(t: 0, rms: 0.1)], tempoCurve: [TempoPoint(t: 0, bpm: 120)]
         )
-        let analysis = try MusicvideoAnalysisRunner.toCanonical(raw, project: "P", songPath: "audio/song.mp3")
+        let analysis = try MusicvideoAnalysisRunner.toCanonicalDetailed(
+            raw, project: "P", songPath: "audio/song.mp3").analysis
         #expect(analysis.schema == analysisSchemaVersion)
         #expect(analysis.project == "P")
         #expect(analysis.songPath == "audio/song.mp3")
@@ -321,9 +322,9 @@ struct AnalysisRunnerPlumbingTests {
             downbeatSource: "librosa-heuristic",
             sections: [AudioSection(index: 0, start: 0, end: 12, cluster: 0, source: "consolidated")],
             energyCurve: [], tempoCurve: [])
-        let a = try MusicvideoAnalysisRunner.toCanonical(
+        let a = try MusicvideoAnalysisRunner.toCanonicalDetailed(
             raw, project: "P", songPath: "audio/s.mp3", stems: rel,
-            pipelineStages: ["load_audio", "rhythm", "structure", "features", "separation"])
+            pipelineStages: ["load_audio", "rhythm", "structure", "features", "separation"]).analysis
         #expect(a.stems?.vocals == "analysis/stems/vocals.wav")
         #expect(a.pipelineStages.contains("separation"))
     }
