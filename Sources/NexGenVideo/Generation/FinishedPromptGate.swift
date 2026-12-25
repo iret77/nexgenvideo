@@ -47,9 +47,10 @@ enum FinishedPromptGate {
         if isStoryboardSketch { return .plan(step: "Storyboard") }
         if binding.frameRole != nil { return .plan(step: "Shot List") }
         if modality == .video, binding.shotId != "none" { return .plan(step: "Shot Planning or Shot List") }
-        return .agent(text: recipe.map {
-            ([$0.intent, $0.setting, $0.lighting, $0.style] + ($0.steering ?? []).compactMap(\.camera)).filter { !$0.isEmpty }.joined(separator: "\n")
-        })
+        guard let recipe else { return .agent(text: nil) }
+        var texts = [recipe.intent, recipe.setting, recipe.lighting, recipe.style]
+        texts += (recipe.steering ?? []).compactMap(\.camera)
+        return .agent(text: texts.filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 
     static func review(_ prompt: String, modality: PromptComposer.Modality, modelID: String, source: Source) -> Review {
