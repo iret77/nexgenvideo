@@ -11,7 +11,6 @@ struct TakeWorkspaceView: View {
     @State private var failure: String?
     @State private var loading = false
     @State private var canWrite = false
-    @State private var showsHistory = false
     @State private var loadedHome: URL?
     @State private var loadGeneration = UUID()
     @State private var queue: TakeReviewQueue?
@@ -42,13 +41,6 @@ struct TakeWorkspaceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                Picker("Take history", selection: $showsHistory) {
-                    Text("Current production").tag(false)
-                    Text("Previous workflows").tag(true)
-                }.pickerStyle(.segmented)
-                if showsHistory {
-                    HistoricalTakeView()
-                } else {
                 if editor.usesProductionPlanningV2 { ProductionAssemblyView() }
                 if editor.usesProductionPlanningV2 { ProductionPerformanceAlignmentView(canWrite: writesAvailable) }
                 HStack(alignment: .firstTextBaseline) {
@@ -124,7 +116,6 @@ struct TakeWorkspaceView: View {
                     .disabled(loading)
                     .accessibilityLabel("\(item.shotLabel), \(item.status), \(item.take.generationInput.model), \(item.take.recordedAt)")
                 }
-                }
             }
             .padding(AppTheme.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -134,7 +125,6 @@ struct TakeWorkspaceView: View {
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
         .task(id: "\(editor.workingRoot?.path ?? ""):\(selectedID)") { await select() }
         .onDisappear { player?.pause() }
-        .onChange(of: showsHistory) { _, _ in player?.pause() }
     }
 
     private func load() async {

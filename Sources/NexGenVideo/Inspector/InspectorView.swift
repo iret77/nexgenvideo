@@ -24,8 +24,6 @@ struct InspectorView: View {
     @State private var entityEditName = ""
     @State private var entityEditPrompt = ""
     @State private var transformExpanded = true
-    @State private var shotSourceModeMutationID: String?
-    @State private var shotSourceModeAvailableID: String?
     @State var lutMutationID: UUID?
     @State var lutLoadError: String?
     @State var collapsedAdjustSections: Set<String> = ["Curves", "Color Wheels", "Hue Curves", "LUTs", "Effects"]
@@ -239,7 +237,7 @@ struct InspectorView: View {
                     if shot.durationS > 0 {
                         plainMetadataRow(label: "Duration", value: String(format: "%.1fs", shot.durationS))
                     }
-                    shotSourceModeRow(shot)
+                    plainMetadataRow(label: "Source", value: shot.sourceModeTag.label)
                 }
                 if !shot.summaryText.isEmpty {
                     metadataSection(title: "Description") {
@@ -266,82 +264,6 @@ struct InspectorView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .reviewAcceptanceProbe("inspector.shot." + shot.id, text: shot.id)
-    }
-
-    private func shotSourceModeRow(_ shot: ShotSummary) -> some View {
-        let current = shot.sourceModeTag
-        return HStack(spacing: AppTheme.Spacing.sm) {
-            Text("Source")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-                .fixedSize()
-            Spacer()
-            Menu {
-                ForEach(SourceModeTag.allCases) { option in
-                    let supported = option == .imported
-                        && current != .imported
-                        && shotSourceModeMutationID == nil
-                        && shotSourceModeAvailableID == shot.id
-                    Button {
-                        shotSourceModeMutationID = shot.id
-                        Task {
-                            _ = await editor.setShotSourceMode(
-                                shotId: shot.id,
-                                to: option.engineMode
-                            )
-                            shotSourceModeMutationID = nil
-                        }
-                    } label: {
-                        Label(option.label, systemImage: option.symbol)
-                    }
-                    .disabled(!supported)
-                    .help(supported
-                        ? "Switch to Imported and rebuild this shot's execution plan."
-                        : sourceModeHelp(option: option, current: current))
-                }
-            } label: {
-                HStack(spacing: AppTheme.Spacing.xxs) {
-                    Image(systemName: current.symbol)
-                        .interfaceFont(
-                            size: AppTheme.Typography.metadata,
-                            weight: AppTheme.FontWeight.medium
-                        )
-                    Text(current.label)
-                        .interfaceFont(
-                            size: AppTheme.Typography.ui,
-                            weight: AppTheme.FontWeight.medium
-                        )
-                }
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .fixedSize()
-            }
-            .menuStyle(.borderlessButton)
-            .tint(AppTheme.Text.secondaryColor)
-            .fixedSize()
-        }
-        .interfaceControlHeight()
-        .task(id: "\(shot.id)|\(shot.sourceMode)|\(editor.pipelinePhaseRunCoordinator.hasRunningJobs)") {
-            shotSourceModeAvailableID = nil
-            if await editor.canSetShotSourceMode(
-                shotId: shot.id,
-                to: .imported
-            ), !Task.isCancelled {
-                shotSourceModeAvailableID = shot.id
-            }
-        }
-    }
-
-    private func sourceModeHelp(
-        option: SourceModeTag,
-        current: SourceModeTag
-    ) -> String {
-        if option == current {
-            return "This is the current source."
-        }
-        if option == .imported {
-            return "Ask the assistant to resolve this shot's execution dependencies."
-        }
-        return "Ask the assistant to re-plan this source change."
     }
 
     /// Shot↔entity provenance: which shots use this entity (click → inspect the shot).

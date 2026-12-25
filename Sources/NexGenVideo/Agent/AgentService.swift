@@ -641,44 +641,6 @@ final class AgentService {
     private(set) var dialogSubmissionError: String?
     private(set) var submittingDialogID: String?
 
-    func previousWorkflowMaterialScope(for dialog: AgentDialog) -> PreviousWorkflowMaterialScope? {
-        guard let editor, editor.usesProductionPlanningV2, pendingDialog?.id == dialog.id,
-              dialog.purpose == .workflowIntake,
-              let rawRole = dialog.fileIntake?.attachAs, let role = PreviousWorkflowMaterialRole(rawValue: rawRole),
-              let projectID = editor.projectId, let root = editor.workingRoot,
-              let key = editor.openWorkingCopyKey, let generation = editor.openWorkingCopyGeneration else { return nil }
-        return .init(projectID: projectID, workingRoot: root, workingCopyKey: key,
-            workingCopyGeneration: generation, dialogID: dialog.id, role: role)
-    }
-
-    func previousWorkflowMaterials(scope: PreviousWorkflowMaterialScope) async throws -> PreviousWorkflowMaterialCatalog {
-        guard let dialog = pendingDialog, previousWorkflowMaterialScope(for: dialog) == scope else {
-            throw PipelinePreviousWorkflowMaterial.changed()
-        }
-        let catalog = try await Task.detached(priority: .userInitiated) {
-            try PipelinePreviousWorkflowMaterial.load(scope: scope)
-        }.value
-        try Task.checkCancellation()
-        guard previousWorkflowMaterialScope(for: dialog) == scope else { throw PipelinePreviousWorkflowMaterial.changed() }
-        return catalog
-    }
-
-    private func resolvePreviousWorkflowInput(_ dialog: AgentDialog, result: AgentDialogResult) throws -> AgentDialogResult {
-        let scope = previousWorkflowMaterialScope(for: dialog)
-        let hasText = !result.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if scope?.role == .script,
-           [!result.fileURLs.isEmpty, result.previousWorkflowSelection != nil, hasText].filter({ $0 }).count > 1 {
-            throw ToolError("Choose one story source: a file, previous workflow material, or pasted text.")
-        }
-        guard let selection = result.previousWorkflowSelection else { return result }
-        guard let scope, result.fileURLs.isEmpty else { throw PipelinePreviousWorkflowMaterial.changed() }
-        let material = try PipelinePreviousWorkflowMaterial.resolve(selection, scope: scope)
-        var resolved = result
-        resolved.previousWorkflowSelection = material.selection
-        resolved.fileURLs = try PipelinePreviousWorkflowMaterial.verifiedURLs(material.selection)
-        return resolved
-    }
-
     @MainActor
     struct IdentityIntakeContext {
         private let editor: EditorViewModel
@@ -746,16 +708,15 @@ final class AgentService {
     /// existing path); `.generationIntent` composes the result into an intent line and hands it to the
     /// generation handler (the music-shaping dialog is this purpose — its bespoke path collapses into
     /// this one). Kept on `AgentService` so no surface re-implements dialog submission.
-    func submitDialog(_ dialog: AgentDialog, result submittedResult: AgentDialogResult) {
+    func submitDialog(_ dialog: AgentDialog, result: AgentDialogResult) {
         if dialog.purpose == .generationIntent {
-            submitGenerationIntent(dialog, result: submittedResult)
+            submitGenerationIntent(dialog, result: result)
             return
         }
         guard submittingDialogID == nil, pendingDialog?.id == dialog.id else { return }
-        let result: AgentDialogResult
-        do { result = try resolvePreviousWorkflowInput(dialog, result: submittedResult) }
-        catch {
-            dialogSubmissionError = error.localizedDescription
+        if dialog.purpose == .workflowIntake, dialog.fileIntake?.attachAs == "script", !result.fileURLs.isEmpty,
+           !result.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            dialogSubmissionError = "Choose one story source: a file or pasted text."
             return
         }
         if let question = dialog.generatedImageQuestion, let editor {
@@ -941,7 +902,7 @@ final class AgentService {
               dialog.purpose == .workflowIntake,
               dialog.fileIntake?.required != true,
               dialog.fileIntake?.completionLabel != nil else { return }
-        guard dialog.permitsCompletion(hasFiles: !dialogDraft.fileURLs.isEmpty || dialogDraft.previousWorkflowSelection != nil,
+        guard dialog.permitsCompletion(hasFiles: !dialogDraft.fileURLs.isEmpty,
                                        direction: dialogDraft.direction, isSubmitting: false) else {
             dialogSubmissionError = "Attach or clear the current item before continuing."
             return
@@ -952,28 +913,7 @@ final class AgentService {
 
     /// Write a copied text-sidecar intake into its deterministic project location.
     private func attachTextSidecar(_ kind: String, dialog: AgentDialog, result: AgentDialogResult) {
-        var snapshotDirectory: URL?
-        defer { if let snapshotDirectory { try? FileManager.default.removeItem(at: snapshotDirectory) } }
-        let sourceURL: URL?
-        do {
-            if let selection = result.previousWorkflowSelection {
-                guard selection.role == .script, let file = selection.expectedFiles.first,
-                      selection.expectedFiles.count == 1,
-                      previousWorkflowMaterialScope(for: dialog) == selection.scope else { throw PipelinePreviousWorkflowMaterial.changed() }
-                let bytes = try PipelinePreviousWorkflowMaterial.verifiedBytes(file, scope: selection.scope)
-                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                    attributes: [.posixPermissions: 0o700])
-                snapshotDirectory = directory
-                let snapshot = directory.appendingPathComponent((file.relativePath as NSString).lastPathComponent)
-                try bytes.write(to: snapshot, options: .atomic)
-                guard try FileDigest.sha256(of: snapshot) == file.sha256 else { throw PipelinePreviousWorkflowMaterial.changed() }
-                sourceURL = snapshot
-            } else { sourceURL = result.fileURLs.first }
-        } catch {
-            sendDialogFailure(dialog, result: result, notice: error.localizedDescription)
-            return
-        }
+        let sourceURL = result.fileURLs.first
         // Resolve the pipeline DATA ROOT the same way the workflow tools do (workingRoot may be the
         // package home; the sidecar dirs live under <home>/pipeline). No project ⇒ don't drop the answer.
         guard let editor, let workingRoot = editor.workingRoot,
@@ -1045,8 +985,7 @@ final class AgentService {
         sendDialogResponse(
             dialog,
             result: result,
-            presentedAttachmentNames: result.previousWorkflowSelection.map { [$0.displayName] }
-                ?? result.fileURLs.map { userFacingFilename(for: $0) }
+            presentedAttachmentNames: result.fileURLs.map { userFacingFilename(for: $0) }
         )
     }
 
@@ -1113,17 +1052,12 @@ final class AgentService {
                 }.value
                 do {
                     try Task.checkCancellation()
-                    guard context.matches(self) else { throw PipelinePreviousWorkflowMaterial.changed() }
+                    guard context.matches(self) else { throw Self.identityIntakeChanged() }
                     if dialog.purpose == .workflowIntake {
                         try editor.pipelineAgentHarness.validateWorkflowIntake(
                             dialogID: dialog.id, editor: editor, materialAlreadyApplied: true
                         )
-                        guard self.intakeRoleConflict(kind, urls: urls) == nil else { throw PipelinePreviousWorkflowMaterial.changed() }
-                    }
-                    if let selection = result.previousWorkflowSelection {
-                        guard self.previousWorkflowMaterialScope(for: dialog) == selection.scope else { throw PipelinePreviousWorkflowMaterial.changed() }
-                        _ = try PipelinePreviousWorkflowMaterial.resolve(selection, scope: selection.scope)
-                        try Self.verifyPreviousWorkflowCopy(selection, receipt: receipt, directory: dir)
+                        guard self.intakeRoleConflict(kind, urls: urls) == nil else { throw Self.identityIntakeChanged() }
                     }
                 } catch {
                     try receipt.removeCreatedFiles()
@@ -1388,18 +1322,8 @@ final class AgentService {
         }
     }
 
-    nonisolated static func verifyPreviousWorkflowCopy(_ selection: PreviousWorkflowMaterialSelection,
-                                                      receipt: CopyReceipt, directory: URL) throws {
-        _ = try PipelinePreviousWorkflowMaterial.verifiedURLs(selection)
-        let home = selection.scope.workingRoot.standardizedFileURL
-        let destination = directory.standardizedFileURL
-        guard destination.path.hasPrefix(home.appendingPathComponent("pipeline").path + "/"),
-              receipt.names.count == selection.expectedFiles.count else { throw PipelinePreviousWorkflowMaterial.changed() }
-        let relativeDirectory = String(destination.path.dropFirst(home.path.count + 1))
-        for (name, file) in zip(receipt.names, selection.expectedFiles) {
-            let url = try ProjectLocalFile.requireHash(file.sha256, at: relativeDirectory + "/" + name, dataRoot: home)
-            guard url.standardizedFileURL == directory.appendingPathComponent(name).standardizedFileURL else { throw PipelinePreviousWorkflowMaterial.changed() }
-        }
+    private nonisolated static func identityIntakeChanged() -> ToolError {
+        ToolError("The project or this request changed while the reference images were added. Add them again.")
     }
 
     nonisolated static func copyFilesWithReceipt(

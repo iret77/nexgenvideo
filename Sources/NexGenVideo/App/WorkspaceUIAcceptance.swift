@@ -4675,8 +4675,8 @@ extension WorkspaceUIAcceptance {
 
     private static func inspectorFields(in view: NSView) -> [(label: String, value: String)] {
         if let probe = view as? AppRelaunchClickProbeView, !probe.isHiddenOrHasHiddenAncestor,
-           let identifier = probe.identifier?.rawValue, identifier.hasPrefix(StoryboardShotInspector.fieldProbePrefix) {
-            return [(String(identifier.dropFirst(StoryboardShotInspector.fieldProbePrefix.count)), probe.acceptanceText ?? "")]
+           let identifier = probe.identifier?.rawValue, identifier.hasPrefix(StoryboardPlanningInspector.fieldProbePrefix) {
+            return [(String(identifier.dropFirst(StoryboardPlanningInspector.fieldProbePrefix.count)), probe.acceptanceText ?? "")]
         }
         return view.subviews.flatMap(inspectorFields)
     }
