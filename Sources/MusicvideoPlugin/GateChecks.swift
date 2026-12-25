@@ -1,6 +1,11 @@
 import Foundation
 import NexGenEngine
 
+private extension Error {
+    /// The error's own sentence; a plain Swift error keeps its case and values, which name the wrong field.
+    var agentMessage: String { (self as? any LocalizedError)?.errorDescription ?? "\(self)" }
+}
+
 /// Deterministic hard-gate preconditions for the musicvideo pack. These run (non-LLM) before a gate
 /// can be approved, so the agent can never advance a phase whose real artifact is missing — the port
 /// of the predecessor's analysis→render `require()` chain.
@@ -185,7 +190,7 @@ enum MusicvideoGateChecks {
             )
         } catch {
             throw GateBlocked(
-                "Can't approve \"\(phase)\": project.yaml is missing or invalid (\(error))."
+                "Can't approve \"\(phase)\": project.yaml is missing or invalid (\(error.agentMessage))."
             )
         }
     }
@@ -1432,7 +1437,7 @@ enum MusicvideoGateChecks {
         do {
             brief = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
         } catch {
-            throw GateBlocked("Can't approve \"brief\": no valid brief.yaml yet (\(error)). Write the brief "
+            throw GateBlocked("Can't approve \"brief\": no valid brief.yaml yet (\(error.agentMessage)). Write the brief "
                 + "with its required fields before approving.")
         }
         guard !brief.targetPlatform.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
