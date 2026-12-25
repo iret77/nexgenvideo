@@ -246,6 +246,62 @@ struct GeneratedImageGate {
         guard refusals.isEmpty else { throw blocked(refusals, as: target) }
     }
 
+    /// An image an order sends to the provider as a reference.
+    struct OrderReference: Sendable {
+        let name: String
+        let url: URL
+        let sha256: String
+    }
+    /// How a request sends its reference images; a mask or an upscale source is no reference.
+    static let orderRoles: Set<String> = ["start_frame", "end_frame", "image_reference"]
+
+    /// Refuses an order whose references include an image generated here without a current matching look for any target.
+    /// Only Production Design and Bible record looks at such images; later phases refuse the ones recorded as a mismatch.
+    static func requireOrder(_ references: [OrderReference], workflow: HostWorkflowKey, dataRoot: URL) throws {
+        guard !references.isEmpty else { return }
+        let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: PhaseContractRuntime.order(workflow: workflow)).nextPhase
+        let gate = try Self(dataRoot: dataRoot)
+        let refusals = try references.compactMap { try gate.refusal($0, needsLook: ImageVerdictV1.Kind.precedesQuestion(in: phase)) }
+        guard refusals.isEmpty else {
+            throw GateBlocked("A generated image is sent as a reference only with a current matching visual check: "
+                + refusals.joined(separator: "; ")
+                + ". Look at each unchecked image with inspect_media and record all results in one record_image_verdict call. "
+                + "For a mismatching image use another reference; if the user wants exactly this one, they send it themselves from the Generation panel.")
+        }
+    }
+
+    /// Checks the free references of an agent's prepared request right before it is sent. Planned references passed the approval of
+    /// their Bible, sketch or frame; what the user picks in the Generation panel is their own choice.
+    @MainActor
+    static func requireOrder(_ generation: GenerationController.PreparedGeneration, package: GenerationPackageV1,
+                             workflow: HostWorkflowKey, dataRoot: URL) async throws {
+        let payload = package.payload, input = package.payload.generationInput
+        guard generation.request.origin == .agentTool || generation.batchItem != nil, let sources = generation.references?.sources,
+              payload.binding.shotId == "none", input.storyboardCompileReceipt == nil, input.frameReferencePlan == nil,
+              payload.routing == nil else { return }
+        guard sources.count == payload.references.count else { throw GateBlocked("The references of this request changed. Prepare it again.") }
+        let references = sources.indices.filter { orderRoles.contains(payload.referenceRoles[$0]) }.map { index in
+            OrderReference(name: payload.references[index].displayName ?? payload.references[index].assetID, url: sources[index].url,
+                sha256: payload.references[index].sourceSHA256)
+        }
+        try await Task.detached(priority: .userInitiated) {
+            try requireOrder(references, workflow: workflow, dataRoot: dataRoot)
+        }.value
+    }
+
+    private func refusal(_ reference: OrderReference, needsLook: Bool) throws -> String? {
+        let sha256 = reference.sha256
+        guard let mediaID = mediaIDs[sha256] else { return nil }
+        let own = review.document.verdicts.filter { $0.sha256 == sha256 }
+        let targets = Dictionary(grouping: own) { $0.subject.kind.rawValue + ":" + $0.subject.entityID }
+        guard try !targets.values.contains(where: { try review.finding($0) == nil }),
+              try needsLook || review.deciding(own) != nil, let finding = try review.finding(own),
+              try !isUserSupplied(reference.url, sha256: sha256),
+              try !ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot).entries.values.contains(where: { $0.sha256 == sha256 }),
+              !PipelineStoryboardSketchAssignments.userChose(sha256: sha256, dataRoot: dataRoot) else { return nil }
+        return reference.name + " (media \(mediaID))" + finding
+    }
+
     private func refusals(_ uses: [Use]) throws -> [String] {
         var files: [String: (url: URL, sha256: String)] = [:]
         var refusals: [String] = []

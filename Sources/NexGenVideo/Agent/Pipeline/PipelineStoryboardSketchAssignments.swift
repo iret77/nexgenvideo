@@ -154,6 +154,14 @@ enum PipelineStoryboardSketchAssignments {
             : "The user chose the image of this Storyboard moment. Keep it, or ask the user to replace it in the Storyboard.")
     }
 
+    /// Whether the user chose these exact bytes as the image of a Storyboard moment.
+    static func userChose(sha256: String, dataRoot: URL) -> Bool {
+        guard let board = try? PlanningWriterIO.sketchedStoryboard(dataRoot: dataRoot) else { return false }
+        return board.timing.shots.flatMap(\.moments).compactMap(\.asset).contains { asset in
+            asset.image.sha256 == sha256 && board.sketchProofs[asset.proof.path].map(isChosenByUser) == true
+        }
+    }
+
     private static func isChosenByUser(_ proof: StoryboardSketchProofV1) -> Bool {
         if case .generated = proof.source { return false }
         return true

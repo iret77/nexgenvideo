@@ -392,6 +392,11 @@ final class ToolExecutor {
             telemetry: "Agent tool started",
             data: ["tool": tool.rawValue, "projectId": editor.projectId ?? "unknown"]
         )
+        if enforceHardGates, tool.usesCurrentPipelinePhase,
+           let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            await editor.pipelineAgentHarness.prepareApprovedBible(tool: tool, dataRoot: root,
+                declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        }
         do {
             if let reason = ColorReferenceComparisonStore.refusal(tool: tool, editor: editor, origin: origin, turn: hostTurnReference) {
                 throw ToolError(reason)

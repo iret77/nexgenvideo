@@ -195,8 +195,11 @@ final class PipelineAgentHarness {
     private var treatmentCreationPath: TreatmentCreationPath?
     private var storyboardCreationPath: StoryboardCreationPath?
     private var storyboardInputReceived = false
+    private(set) var bibleCheck: ApprovedBibleCheck?
+    private let bibleDigests = FileDigestReadinessCache(capacity: 4096)
 
     func reset() {
+        bibleCheck = nil
         offered = nil
         intakeResolution = nil
         treatmentCreationPath = nil
@@ -521,22 +524,48 @@ final class PipelineAgentHarness {
             return nil
         }
         try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot)
-        try guardPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow)
-        if phase == "shotlist", ProductionWorkflowV2.sketchPassTools.contains(tool.rawValue) {
-            // Sketches rely on the Bible exactly as it was approved, not only on a valid one.
-            let registry = PackCatalog.registry(activePack: workflow.packID)
-            try refusing(as: .reviewChangedSource) {
-                try PipelineGateEvidenceValidator.requireCurrent(phase: "bible", dataRoot: dataRoot,
-                    requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: "bible", registry: registry), workflow: workflow)
-            }
-        }
+        try guardPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow,
+            bibleAsApproved: Self.needsApprovedBible(tool, phase: phase))
         guard contract.allowsSupporting(tool, phase: phase) else {
             throw ToolError("\(tool.rawValue) is unavailable in the current production phase.")
         }
         return phase
     }
 
-    private func guardPhaseWork(tool: ToolName?, phase: String, dataRoot: URL, workflow: HostWorkflowKey) throws {
+    private static func needsApprovedBible(_ tool: ToolName, phase: String) -> Bool {
+        phase == "shotlist" && ProductionWorkflowV2.sketchPassTools.contains(tool.rawValue)
+    }
+
+    /// Runs the full Bible check away from the main actor before a sketch step asks for it. The guards then only confirm that
+    /// nothing changed since; a failed check is reported by them.
+    func prepareApprovedBible(
+        tool: ToolName,
+        dataRoot: URL,
+        declaredBinding: ProjectPackBinding?,
+        declaredProductionContract: HostProductionContractBinding?
+    ) async {
+        guard let workflow = try? PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+                expectedProductionContract: declaredProductionContract),
+              let contract = try? PhaseContractRuntime.contract(workflow: workflow),
+              let phase = try? ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: contract.order).nextPhase,
+              Self.needsApprovedBible(tool, phase: phase) else { return }
+        let scope = ApprovedBibleCheck.Scope(dataRoot: dataRoot, workflow: workflow, asApproved: true)
+        let previous = bibleCheck, digests = bibleDigests
+        let check = await Task.detached(priority: .userInitiated) { () -> ApprovedBibleCheck? in
+            if let previous, previous.holds(for: scope) { return previous }
+            return try? ApprovedBibleCheck.run(scope, digests: digests)
+        }.value
+        if let check { bibleCheck = check }
+    }
+
+    private func requireBible(_ scope: ApprovedBibleCheck.Scope) throws {
+        if let bibleCheck, bibleCheck.holds(for: scope) { return }
+        bibleCheck = nil
+        bibleCheck = try ApprovedBibleCheck.run(scope, digests: bibleDigests)
+    }
+
+    private func guardPhaseWork(tool: ToolName?, phase: String, dataRoot: URL, workflow: HostWorkflowKey,
+                                bibleAsApproved: Bool = false) throws {
         let prepared = try PipelinePhaseAccess.prepare(workflow: workflow)
         try refusing(as: .agentCorrection) {
             try PipelinePhaseAccess.requireCurrentPhaseAndIntake(phase, dataRoot: dataRoot, prepared: prepared)
@@ -550,9 +579,13 @@ final class PipelineAgentHarness {
             try GateGuard.requirePriorApproved(gates, order: contract.order, phase: phase)
             if let index = contract.order.firstIndex(of: phase), index > 0 {
                 let prior = contract.order[index - 1]
-                let registry = PackCatalog.registry(activePack: workflow.packID)
-                try GateGuard.checkApprovable(phase: prior, dataRoot: dataRoot,
-                    requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: prior, registry: registry))
+                if prior == "bible" {
+                    try requireBible(.init(dataRoot: dataRoot, workflow: workflow, asApproved: bibleAsApproved))
+                } else {
+                    let registry = PackCatalog.registry(activePack: workflow.packID)
+                    try GateGuard.checkApprovable(phase: prior, dataRoot: dataRoot,
+                        requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: prior, registry: registry))
+                }
             }
         }
     }

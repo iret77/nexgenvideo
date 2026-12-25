@@ -87,12 +87,12 @@ struct ProductionFrameSpendTests {
         }
 
         // A free image compiles its references and always asks, although the phase is approved.
-        func free(compiling references: [String]) async throws -> [String: Any] {
+        func free(compiling references: [String], sending sent: String? = nil) async throws -> [String: Any] {
             let value = try await object("compile_prompt", ["intent": "A plain color test card", "shotId": "none",
                 "model": Self.imageModel, "referenceMediaRefs": references], in: context)
             return ["prompt": try #require(value["compiledPrompt"]), "compileToken": try #require(value["compileToken"]),
                 "shotId": "none", "model": Self.imageModel, "expected": "A plain color test card.",
-                "referenceMediaRefs": [reference.id], "aspectRatio": "16:9", "numImages": 1]
+                "referenceMediaRefs": [sent ?? reference.id], "aspectRatio": "16:9", "numImages": 1]
         }
         let unbound = await batch(try await free(compiling: []), purpose: "Test card", in: context)
         #expect(unbound.isError)
@@ -167,5 +167,22 @@ struct ProductionFrameSpendTests {
         #expect(upscaled.receipt.upscaleSource == source.candidate)
         #expect(upscaled.usage.plan == original.usage.plan)
         #expect(upscaled.usage.outputSHA256 == FileDigest.sha256(of: upscaledBytes))
+
+        // A generated reference rejected after its order was prepared is not sent, although the user approved the order.
+        let sent = submissions
+        let order = await batch(try await free(compiling: [frameID], sending: frameID), purpose: "Test card", in: context)
+        #expect(!order.isError, "\(ToolHarness.textOf(order))")
+        let coordinator = editor.generationBatchCoordinator, orderID = try #require(coordinator.pending?.id)
+        var verdicts = try ImageVerdictDocument.load(dataRoot: root)
+        try verdicts.record(ImageVerdictFixture.verdict(media: frameID, sha256: FileDigest.sha256(of: frameBytes),
+            subject: .init(kind: .look, entityID: "Dusk", name: "Dusk"), mismatch: "The light is wrong."))
+        try verdicts.save(dataRoot: root)
+        #expect(await coordinator.approve(editor: editor, expectedBatchID: orderID, approval: .acceptUnknownPrices))
+        let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(60))
+        while coordinator.pausedBatches[orderID] == nil, coordinator.activeBatchID != nil, clock.now < deadline {
+            try await clock.sleep(for: .milliseconds(50))
+        }
+        #expect(coordinator.pausedBatches[orderID]?.detail.contains("does not match: The light is wrong.") == true)
+        #expect(submissions == sent)
     }
 }
