@@ -19,7 +19,6 @@ enum PluginInstaller {
         case download(String)
         case checksumMismatch(expected: String, actual: String)
         case unpack(String)
-        case uninstallMissing(id: String, version: String)
         case uninstallMismatch(id: String, version: String)
         case idMismatch(expected: String, found: String)
         case versionMismatch(expected: String, found: String)
@@ -35,8 +34,6 @@ enum PluginInstaller {
             case .checksumMismatch:
                 return "The download didn't match its checksum and was discarded."
             case .unpack(let detail): return "Couldn't unpack the pack — \(detail)."
-            case .uninstallMissing(let id, let version):
-                return "The installed \(id) \(version) pack could not be found."
             case .uninstallMismatch(let id, let version):
                 return "The selected pack does not match \(id) \(version) and was not removed."
             case .idMismatch(let expected, let found):

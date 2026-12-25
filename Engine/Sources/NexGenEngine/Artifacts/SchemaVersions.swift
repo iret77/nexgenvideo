@@ -8,8 +8,7 @@ import Yams
 /// whatever state they were saved. If a skill encounters a project schema
 /// version it doesn't know, silent data corruption is possible (new
 /// mandatory fields missing, old fields misinterpreted). Three cases:
-/// - project version <= skill version: skill knows the schema, can read
-///   (migration possible if lower).
+/// - project version <= skill version: skill knows the schema, can read.
 /// - project version == skill version: fine.
 /// - project version > skill version: HARD STOP — skill must be updated.
 public enum SchemaVersions {
@@ -19,7 +18,7 @@ public enum SchemaVersions {
     }
 
     /// Per schema: `current` is what the skill writes today; `supported` is
-    /// what it can read (via migration / tolerant reader). `current` is
+    /// what it can read (tolerant reader). `current` is
     /// always included in `supported`.
     public static let matrix: [String: Info] = [
         "bible": Info(current: "bible/v5", supported: ["bible/v4", "bible/v5"]),
@@ -80,7 +79,7 @@ public enum SchemaVersions {
             return (
                 .behind,
                 "Projekt auf '\(projectVersion)', Engine aktuell '\(current)'. "
-                    + "Wird beim Öffnen automatisch migriert (`SchemaMigrator`)."
+                    + "Die Engine kann diese Version lesen."
             )
         }
         let p = parseVersion(projectVersion)
@@ -119,7 +118,7 @@ public enum SchemaVersions {
     /// The shotlist path is resolved per project: unlike storyboard/treatment it has NO
     /// `current.yaml` mirror (see `saveShotlist`), it lives as `shotlist/vN.yaml` and the highest N
     /// wins on load. A fixed `shotlist/current.yaml` here meant the check never found a shotlist and
-    /// reported `.missing` forever — so a shotlist could never be seen as behind, let alone migrated.
+    /// reported `.missing` forever.
     /// Note the filename's N is a DOCUMENT revision, unrelated to the `schema:` field inside it.
     static func artifacts(dataRoot: URL) -> [(path: String, schemaKey: String)] {
         let shotlistPath = latestShotlistVersion(dataRoot: dataRoot).map(PipelineLayout.shotlistVersionFile)

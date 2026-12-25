@@ -47,7 +47,6 @@ enum ProjectWorkingCopy {
            fm.fileExists(atPath: existing.appendingPathComponent(dirtyMarker).path) {
             guard let packageURL else { throw PersistError.recoveredFormatMismatch }
             try requireCompatibleRecovery(existing, packageURL: packageURL, key: key)
-            migrateSchemas(in: home(key))
             return OpenResult(
                 home: home(key),
                 recoveredUnsaved: true,
@@ -55,7 +54,6 @@ enum ProjectWorkingCopy {
             )
         }
         let materialized = try materialize(key: key, packageURL: packageURL)
-        migrateSchemas(in: materialized)
         return OpenResult(
             home: materialized,
             recoveredUnsaved: false,
@@ -104,20 +102,6 @@ enum ProjectWorkingCopy {
             try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: dataRoot, workflow: .core(.current))
             return try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot) != nil
         } catch { return false }
-    }
-
-    private static func migrateSchemas(in home: URL) {
-        let dataRoot = home.appendingPathComponent(pipelineDir)
-        guard FileManager.default.fileExists(
-            atPath: dataRoot.appendingPathComponent(DataRootResolver.projectMarker).path) else { return }
-        do {
-            for result in try SchemaMigrator.migrateProject(dataRoot: dataRoot) {
-                Log.project.notice(
-                    "migrated \(result.artifact): \(result.from) -> \(result.to) (backup: \(result.backup?.lastPathComponent ?? "-"))")
-            }
-        } catch {
-            Log.project.error("schema migration skipped: \(String(describing: error))")
-        }
     }
 
     @discardableResult
@@ -208,7 +192,6 @@ enum ProjectWorkingCopy {
             }
             try validatePackage(packageURL, fm: fm)
             try fm.copyItem(at: packageURL, to: staging)
-            try normalizePipelineLayout(in: staging, fm: fm)
             try Data().write(
                 to: staging.appendingPathComponent(completeSentinel),
                 options: .atomic
@@ -616,7 +599,6 @@ enum ProjectWorkingCopy {
         do {
             try fm.copyItem(at: source, to: staging)
             try sanitizePackageStaging(staging, fm: fm)
-            try normalizePipelineLayout(in: staging, fm: fm)
             if mintNewIdentity {
                 let oldKey = ProjectIdentity.existingKey(for: staging)
                 try ProjectIdentity.regenerate(at: staging)
@@ -815,21 +797,6 @@ enum ProjectWorkingCopy {
                     )
                 )
             }
-        }
-    }
-
-    private static func normalizePipelineLayout(in root: URL, fm: FileManager) throws {
-        let legacy = root.appendingPathComponent(
-            DataRootResolver.legacyPipelineDirname,
-            isDirectory: true
-        )
-        let current = root.appendingPathComponent(pipelineDir, isDirectory: true)
-        guard legacy.standardizedFileURL != current.standardizedFileURL,
-              fm.fileExists(atPath: legacy.path) else { return }
-        if fm.fileExists(atPath: current.path) {
-            try fm.removeItem(at: legacy)
-        } else {
-            try fm.moveItem(at: legacy, to: current)
         }
     }
 
