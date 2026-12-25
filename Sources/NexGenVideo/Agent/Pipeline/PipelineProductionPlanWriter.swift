@@ -397,13 +397,19 @@ enum PipelineProductionPlanWriter {
         guard let requirement = input.execution.generationRequirement,
               let selected = selectedCandidate(input, in: candidates) else { return input.execution.generationRequirement }
         let brief = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
+        do { return try orderingBriefFormat(requirement, from: selected.candidate, brief: brief) }
+        catch let error as GateBlocked { throw GateBlocked("Shot \(input.execution.id): \(error.message)") }
+    }
+
+    nonisolated static func orderingBriefFormat(_ requirement: GenerationRequirementV1, from candidate: ProductionRouteCandidateV1,
+                                                brief: Brief) throws -> GenerationRequirementV1 {
         let format: String
         do { format = try Aspect.resolveBriefAspect(aspectRatio: brief.aspectRatio.rawValue, aspectRatioOther: brief.aspectRatioOther) }
         catch let error as Aspect.Unresolvable { throw GateBlocked(error.message) }
-        let route = ProductionRouteDisciplineV1(capabilityProfile: selected.candidate.capabilities.effective)
+        let route = ProductionRouteDisciplineV1(capabilityProfile: candidate.capabilities.effective)
         switch Aspect.order(requirement.aspectRatio, brief: format, offered: route.aspectRatios ?? []) {
         case .ratio(let ratio): return requirement.ordering(aspectRatio: ratio)
-        case .refused(let reason): throw GateBlocked("Shot \(input.execution.id): \(reason)")
+        case .refused(let reason): throw GateBlocked(reason)
         }
     }
 

@@ -367,6 +367,7 @@ enum GenerationController {
             facts: generation.renderSlateFacts,
             canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
             authorship: generation.request.origin == .agentTool ? .agent : .director)
+        payload.imageRequestSHA256 = try generation.storyRequest.map { FileDigest.sha256(of: try PlanningWriterIO.json($0)) }
         return try GenerationPackageV1(payload: payload)
     }
 
