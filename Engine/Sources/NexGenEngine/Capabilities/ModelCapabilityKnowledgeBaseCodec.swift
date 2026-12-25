@@ -1,20 +1,5 @@
 import Foundation
 
-public enum ModelCapabilityKnowledgeBaseCodec {
-    public static func decode(_ data: Data) throws -> ModelCapabilityKnowledgeBaseV1 {
-        let knowledgeBase = try JSONDecoder().decode(ModelCapabilityKnowledgeBaseV1.self, from: data)
-        try ModelCapabilityResolver.validate(knowledgeBase)
-        return knowledgeBase
-    }
-
-    public static func encode(_ knowledgeBase: ModelCapabilityKnowledgeBaseV1) throws -> Data {
-        try ModelCapabilityResolver.validate(knowledgeBase)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(knowledgeBase)
-    }
-}
-
 public enum CapabilityProfileResolutionV1: String, Codable, Sendable, Equatable {
     case exact
     case inherited

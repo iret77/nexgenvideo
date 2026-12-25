@@ -288,7 +288,7 @@ struct ProductionPlanConsumerV1Tests {
     @Test func immutableContextAndGraphPathsDoNotBroadenLegacyValidators() throws {
         let plan = projection()
         #expect(throws: ExecutionPlanValidationError.invalidCreativeContextReference) {
-            try ExecutionPlanValidator.validate(plan.executionPlan)
+            try ExecutionPlanValidator.validate(plan.executionPlan, creativeContextPath: PipelineLayout.creativeContextFile)
         }
         try ExecutionPlanValidator.validate(plan.executionPlan,
             creativeContextPath: ShotPlanningPromotionV1.creativeContextPath(revision: 1))

@@ -231,16 +231,6 @@ extension RenderManifest: Codable {
     }
 }
 
-/// Port of `render/manifest.py::next_unrendered`. First shot ID (in the given
-/// order) whose entry is missing or not `.rendered`.
-public func nextUnrendered(orderedShotIds: [String], manifest: RenderManifest) -> String? {
-    for shotId in orderedShotIds {
-        let entry = manifest.entries[shotId]
-        if entry == nil || entry?.status != .rendered { return shotId }
-    }
-    return nil
-}
-
 /// Port of `render/manifest.py::record`. Upserts the entry for `shotId`;
 /// `updatedAt` defaults to `now()` when nil. Python's `_now()` here uses the
 /// same `timespec="seconds"` + `+00:00`-suffix shape as Gates.swift's
@@ -304,10 +294,4 @@ public func loadRenderManifest(dataRoot: URL, phase: String) throws -> RenderMan
         )
     }
     return try JSONArtifactStore(dataRoot: dataRoot).load(RenderManifest.self, at: relativePath)
-}
-
-/// Port of `render/manifest.py::save`.
-public func saveRenderManifest(_ manifest: RenderManifest, dataRoot: URL) throws {
-    let relativePath = PipelineLayout.renderManifestFile(phase: manifest.phase)
-    try JSONArtifactStore(dataRoot: dataRoot).save(manifest, to: relativePath)
 }

@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Pixel-level crop execution for `CropPlanner`/`PanPairPlanner`, using
+/// Pixel-level crop execution for `CropPlanner`, using
 /// CGImage/ImageIO instead of the Python engine's Pillow. Geometry planning
 /// stays pure (no image I/O); this is only the raster step.
 public enum FrameRasterizerError: Swift.Error, Sendable, Equatable {
@@ -31,32 +31,6 @@ public enum FrameRasterizer {
             at: dest.deletingLastPathComponent(), withIntermediateDirectories: true
         )
         try cropAndSavePNG(image, box: plan.box, to: dest)
-        return plan
-    }
-
-    /// Loads `masterPath`, plans a pan pair via `planPanPair`, and writes both
-    /// crops as PNGs. Port of `pan_pair.py::generate_pan_pair`.
-    @discardableResult
-    public static func generatePanPair(
-        masterPath: URL, startDest: URL, endDest: URL, targetAspect: String, direction: PanDirection,
-        travelPct: Double = 80.0
-    ) throws -> PanPairPlan {
-        guard FileManager.default.fileExists(atPath: masterPath.path) else {
-            throw FrameRasterizerError.masterNotFound(masterPath.path)
-        }
-        let image = try loadImage(at: masterPath)
-        let plan = try planPanPair(
-            masterSize: (image.width, image.height), targetAspect: targetAspect, direction: direction,
-            travelPct: travelPct
-        )
-        try FileManager.default.createDirectory(
-            at: startDest.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        try FileManager.default.createDirectory(
-            at: endDest.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        try cropAndSavePNG(image, box: plan.startBox, to: startDest)
-        try cropAndSavePNG(image, box: plan.endBox, to: endDest)
         return plan
     }
 

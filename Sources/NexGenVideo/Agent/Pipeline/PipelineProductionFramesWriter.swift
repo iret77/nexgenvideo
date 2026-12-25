@@ -102,15 +102,42 @@ enum PipelineProductionFramesWriter {
         let old = snapshot?.framesManifest ?? FramesManifest(project: projection.header.projectID, generated: currentTimestamp())
         guard old.project == projection.header.projectID else { throw changed() }
         let frames = try old.reconciled(with: projection, generated: old.generated)
-        let eligible = Set(projection.shots.filter { !projection.requiredFrameRoles(for: $0.id).isEmpty }.map(\.id))
-        var ledger = snapshot?.manifest ?? RenderManifest(project: projection.header.projectID, phase: "frames")
-        ledger.entries = ledger.entries.filter { eligible.contains($0.key) }
+        let ledger = try reconciled(snapshot?.manifest ?? RenderManifest(project: projection.header.projectID, phase: "frames"),
+            from: old, to: frames, dataRoot: root)
         if snapshot?.publication != nil && frames == old && ledger == snapshot?.manifest { return }
         _ = try PipelineRenderRecordWriter.publish(manifest: ledger, proof: nil, routingProof: nil,
             framesManifest: frames, replacingShotID: nil, preparedLastFrame: nil, reconciledLastFrames: [:],
             expectedPublicationTransactionID: snapshot?.publication?.transactionID, dataRoot: root,
             declaredPack: access.declaration.packName, declaredBinding: access.declaration.binding,
             declaredProductionContract: access.declaration.productionContract)
+    }
+
+    /// The render entries of the images that remain: a shot without images has none, and one that lost an image names one it kept.
+    nonisolated private static func reconciled(_ ledger: RenderManifest, from old: FramesManifest, to frames: FramesManifest,
+                                               dataRoot: URL) throws -> RenderManifest {
+        var result = ledger
+        for (shotID, entry) in ledger.entries {
+            guard let kept = frames.shot(shotID), let first = kept.frames.first else {
+                result.entries[shotID] = nil
+                continue
+            }
+            guard kept.frames != old.shot(shotID)?.frames else { continue }
+            let output = kept.frames.first { $0.path == entry.output } ?? first
+            result.entries[shotID] = try renderEntry(shotID: shotID, output: output.path, frames: kept.frames, dataRoot: dataRoot)
+        }
+        return result
+    }
+
+    nonisolated private static func renderEntry(shotID: String, output: String, frames: [FrameEntry],
+                                                recording: FrameReferenceUsageV1? = nil, dataRoot: URL) throws -> RenderEntry {
+        let references = try frames.flatMap { frame -> [String] in
+            let recorded = recording.flatMap { $0.role == frame.role ? $0 : nil }
+            let bound = try recorded ?? FrameReferenceUsageStoreV1.load(shotID: shotID, role: frame.role, dataRoot: dataRoot)
+            guard bound.outputPath == frame.path else { throw changed() }
+            return bound.plan.bindings.map(\.path)
+        }
+        return RenderEntry(shotId: shotID, phase: "frames", status: .rendered, output: output, costEur: 0,
+            updatedAt: currentTimestamp(), referencePaths: Array(Set(references)).sorted())
     }
 
     static func requireGeneration(compiled: (text: String, token: String, binding: PromptBinding)?,
@@ -264,18 +291,11 @@ enum PipelineProductionFramesWriter {
             declaredProductionContract: access.declaration.productionContract)
         guard let old = snapshot.framesManifest else { throw changed() }
         let roles = projection.requiredFrameRoles(for: shotID)
-        let frames = try old.reconciled(with: projection, generated: old.generated)
-            .upserting(shotId: shotID, keyframeStrategy: ProductionPlanFramesV1.strategy(roles), frame: frame)
-        let references = try (frames.shot(shotID)?.frames ?? []).flatMap { current -> [String] in
-            let bound: FrameReferenceUsageV1
-            if current.role == role { bound = usage }
-            else { bound = try FrameReferenceUsageStoreV1.load(shotID: shotID, role: current.role, dataRoot: root) }
-            guard bound.outputPath == current.path else { throw changed() }
-            return bound.plan.bindings.map(\.path)
-        }
-        var ledger = snapshot.manifest
-        ledger.entries[shotID] = RenderEntry(shotId: shotID, phase: "frames", status: .rendered,
-            output: frame.path, costEur: 0, updatedAt: currentTimestamp(), referencePaths: Array(Set(references)).sorted())
+        let kept = try old.reconciled(with: projection, generated: old.generated)
+        let frames = kept.upserting(shotId: shotID, keyframeStrategy: ProductionPlanFramesV1.strategy(roles), frame: frame)
+        var ledger = try reconciled(snapshot.manifest, from: old, to: kept, dataRoot: root)
+        ledger.entries[shotID] = try renderEntry(shotID: shotID, output: frame.path, frames: frames.shot(shotID)?.frames ?? [],
+            recording: usage, dataRoot: root)
         let artifacts = [receiptPath(shotID: shotID, role: role): try PlanningWriterIO.json(receipt),
             FrameReferenceUsageStoreV1.path(shotID: shotID, role: role): try FrameReferenceUsageStoreV1.encode(usage)]
         _ = try PipelineRenderRecordWriter.publish(manifest: ledger, proof: nil, routingProof: nil,

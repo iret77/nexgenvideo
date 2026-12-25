@@ -105,7 +105,6 @@ enum ToolName: String, CaseIterable, Sendable {
     case getRenderReviewInputs = "get_render_review_inputs"
     case writeBible = "write_bible"
     case writeShotlist = "write_shotlist"
-    case writePhaseExtension = "write_phase_extension"
 
     /// Filesystem writers that must dirty the live project before execution.
     var isDurableWrite: Bool {
@@ -118,7 +117,7 @@ enum ToolName: String, CaseIterable, Sendable {
              .writeAnalysisInterpretation,
              .writeProductionDesign, .writeTreatment, .writeBible,
              .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft,
-             .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
+             .writeShotlist, .cropToAspect, .assembleTimeline, .runSanity,
              .recordStoryVariants, .recordPromptTechnique, .recordImageVerdict:
             return true
         case .nextRenderShot:
@@ -145,9 +144,6 @@ enum ToolName: String, CaseIterable, Sendable {
         case .writeShotPlanningDraft:     return "shot_planning"
         case .writeBible:                 return "bible"
         case .writeShotlist:              return "shotlist"
-        case .writePhaseExtension:
-            let phase = (args["phase"] as? String)?.trimmingCharacters(in: .whitespaces)
-            return phase?.isEmpty == false ? phase : nil
         case .runSanity:                  return "sanity"
         case .extractScene3dPovs:         return "bible"
         case .saveFrameAudit:             return "frames"
@@ -174,7 +170,7 @@ enum ToolName: String, CaseIterable, Sendable {
         switch self {
         case .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
              .writeTreatment, .writeBible, .writeShotlist,
-             .writePhaseExtension, .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft:
+             .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft:
             true
         default:
             false
@@ -195,7 +191,7 @@ enum ToolName: String, CaseIterable, Sendable {
                 || !registry.deterministicSteps(forPhase: phase).isEmpty
         case .recordRender, .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment,
-             .writeBible, .writeShotlist, .writePhaseExtension, .writeScript, .writeStoryboardBundle,
+             .writeBible, .writeShotlist, .writeScript, .writeStoryboardBundle,
              .writeShotPlanningDraft, .runSanity, .saveFrameAudit:
             return true
         default:
@@ -251,7 +247,7 @@ enum ToolDefinitions {
             "change": ["type": "string", "minLength": 1, "maxLength": GenerationRetake.maximumChangeLength, "description": "One short line in the interface language that tells the user everything that changes in this run. Leave out for chance."],
             "observationReceipt": ["type": "string", "description": "Video only, when the user has not reviewed that take: the receipt inspect_media returned for it."],
         ], required: ["media", "cause", "finding"])
-        schema["description"] = "Required from the second run on for the same storyboard moment, shot frame, reference sheet or shot video, also in a batch. First look at the newest result and record it: record_image_verdict for sketches and references, save_frame_audit for frames, inspect_media for videos. If the cause is in approved Storyboard, Shot Planning or Shot List text, do not generate; tell the user and offer the step back. Omit for a first run, after a run without a result, and for free library media."
+        schema["description"] = "Required from the second run on for the same storyboard moment, shot frame, reference sheet or shot video, also in a batch. First look at the newest result and record it: record_image_verdict for sketches and references, save_frame_audit for frames, inspect_media for videos. If the cause is in approved Storyboard, Shot Planning or Shot List text, do not generate; tell the user and offer the step back. Omit only while this target has no usable result at all, and for free library media. After a failed run, check the newest earlier result that exists."
         return schema
     }
 
@@ -463,7 +459,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .recordStoryVariants,
-            description: "Treatment only, before the first Treatment exists and after the user chose agent_proposal: record 2–3 materially different story variants as the phase's candidate set. The host shows them side by side as cards in the Treatment workspace and keeps them across resume. Each variant: id (lowercase letters, digits, underscores), title (short card and option label), logline (one sentence), approach (story/performance/abstract approach and look), song_use (how it uses the measured song sections and the lyrics, by section label), key_images (1–4 concrete images). Write in the interface language. Then ask with show_dialog workflowDecision=treatment_variant: one single-select treatment_variant section with Other enabled whose options are exactly these ids and titles, in order, followed by one text section with required false for the user's direction. Recording again replaces the set. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
+            description: "Treatment only, before the first Treatment exists and after the user chose agent_proposal: record 2–3 materially different story variants as the phase's candidate set. The host shows them side by side as cards in the Treatment workspace and keeps them across resume. Each variant: id (lowercase letters, digits, underscores), title (short card and option label), logline (one sentence), approach (story/performance/abstract approach and look), song_use (Music Video only, required there: how it uses the measured song sections and the lyrics, by section label; leave it out in every other production), key_images (1–4 concrete images). Write in the interface language. Then ask with show_dialog workflowDecision=treatment_variant: one single-select treatment_variant section with Other enabled whose options are exactly these ids and titles, in order, followed by one text section with required false for the user's direction. Recording again replaces the set. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
             inputSchema: objectSchema(
                 properties: [
                     "variants": [
@@ -482,7 +478,7 @@ enum ToolDefinitions {
                                     "items": ["type": "string", "minLength": 1, "maxLength": TreatmentVariants.maxKeyImageLength],
                                 ],
                             ],
-                            required: ["id", "title", "logline", "approach", "song_use", "key_images"]
+                            required: ["id", "title", "logline", "approach", "key_images"]
                         ),
                     ],
                 ],
@@ -491,11 +487,11 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .compilePrompt,
-            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, one camera movement, structured camera/blocking, continuity, and project truth. For Frames, intent is the concrete static t=0 subject; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes, readingTasks }. readingTasks are open checks: read the prompt against each one before generating; when one does not hold, correct the prompt and compile it again. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. The token also binds lyrics, style instructions and the references of a request without a shot: pass them here with the same field names as in the generate call, and compile again when one changes. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
+            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, one camera movement, structured camera/blocking, continuity, and project truth. For Frames, start and end alike, intent is the unchanged visual_prompt and frameRole the role from next_render_shot; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes, readingTasks }. readingTasks are open checks: read the prompt against each one before generating; when one does not hold, correct the prompt and compile it again. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. The token also binds lyrics, style instructions and the references of a request without a shot: pass them here with the same field names as in the generate call, and compile again when one changes. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
             inputSchema: objectSchema(
                 properties: [
-                    "intent": ["type": "string", "description": "English free intent for shotId=\"none\"; a concrete static t=0 subject for Frames. Planned video action/camera wording is ignored and replaced by the current structured production plan."],
-                    "frameRole": ["type": "string", "enum": ["start", "end"], "description": "For production Frames images, pass the exact role returned by next_render_shot with its canonical visual_prompt. Required when start and end have the same intent; unavailable for free images or video."],
+                    "intent": ["type": "string", "description": "English free intent for shotId=\"none\"; for Frames the unchanged visual_prompt from next_render_shot. Planned video action/camera wording is ignored and replaced by the current structured production plan."],
+                    "frameRole": ["type": "string", "enum": ["start", "end"], "description": "For production Frames images, always pass the role returned by next_render_shot together with its unchanged visual_prompt. Unavailable for free images or video."],
                     "setting": ["type": "string", "description": "Optional English environment context for shotId=\"none\"; ignored for a planned shot."],
                     "lighting": ["type": "string", "description": "Optional English lighting context for shotId=\"none\"; ignored for a planned shot."],
                     "style": ["type": "string", "description": "Optional English visual-style context for shotId=\"none\"; ignored for a planned shot."],
@@ -1602,22 +1598,6 @@ enum ToolDefinitions {
             name: .writeShotlist,
             description: "Write the next validated Shot List and its execution plan as one transaction. Supply `origin` and `proposal` with `expectedDraftFingerprint`, `expectedAssetGraphFingerprint`, and `shots`; Music Video also requires `proposal.musicvideoPlan`. Each proposal shot uses `execution`, `sourceInTicks`, and `referenceDemands`, with `coreInputs` where required by the approved draft. The host derives source input ranges from the approved draft or its resolved source obligation: omit `sourceInputRange` for imported and unsourced shots; for AI-enhanced shots omit it or echo the exact projected range. A missing approved source range must be resolved in the draft before promotion, not supplied through this proposal. Its generation requirements belong in `execution.generation_requirement`. With continuity rows, the start_state and end_state entity_state_ids of a generated shot name exactly the Bible elements and states its row shows at that boundary, blocking places every character and ensemble it shows, and a prop that blocking places has its holder named at each boundary. The host validates the proposal against the current approved draft and assets, derives project metadata, hashes and provenance, and publishes only a complete valid plan. It also sets the length to order for a generated video when you give none, adds the extra footage the Brief asks for, reports it in `ordered_lengths`, and returns a given length that leaves that footage out although the model allows it. Generated and AI-enhanced shots carry generation requirements; imported shots keep directorial execution semantics without generation requirements. Read get_project_state.execution_input_contract and list_models.production_routes before authoring execution: bind required references, core inputs and generation_requirement.mode_ids to one activated route within its input limits. Every generated or AI-enhanced video shot sets `coreInputs` and names that route: `selectedModelID` is its model and `selectedOffering` its offering, both copied unchanged. Every optional demand must also use an offered slot and mode. Entity kinds (location, character, prop) are not semantic_job_id values. Resolve validation errors from these host contracts; never guess internal identifiers or ask the user to supply them.",
             inputSchema: ProductionPlanToolContract.write
-        ),
-        AgentTool(
-            name: .writePhaseExtension,
-            description: "Write the current format pack's schema-validated extension artifact. The phase contract chooses the project-local destination and JSON Schema; callers provide only the declared phase and payload. Unknown fields, invalid values, undeclared phases, and non-generic writers fail before any bytes change.",
-            inputSchema: objectSchema(
-                properties: [
-                    "phase": ["type": "string", "description": "Exact current phase id from list_phases."],
-                    "payload": [
-                        "type": "object",
-                        "additionalProperties": true,
-                        "description": "Artifact object validated against the pack-declared closed schema.",
-                    ],
-                    "project_dir": projectDirProperty,
-                ],
-                required: ["phase", "payload"]
-            )
         ),
         AgentTool(
             name: .approveGate,

@@ -73,13 +73,3 @@ public func loadPipelineAssetProof(
         at: relative
     )
 }
-
-public func savePipelineAssetProof(
-    _ proof: PipelineAssetProof,
-    dataRoot: URL
-) throws {
-    try JSONArtifactStore(dataRoot: dataRoot).save(
-        proof,
-        to: PipelineLayout.assetProofFile(scope: proof.scope)
-    )
-}

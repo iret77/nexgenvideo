@@ -22,7 +22,7 @@ struct TreatmentVariantsTests {
     }
 
     @Test func everyCardNeedsItsReadableContent() throws {
-        let parsed = try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("prisoner", "Prisoner")]])
+        let parsed = try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("prisoner", "Prisoner")]], hasSong: true)
         #expect(parsed.variants.map(\.id) == ["gifts", "prisoner"])
         #expect(parsed.variants[0].logline == "Gifts in one sentence.")
         #expect(parsed.variants[0].keyImages == ["A lit doorway", "Rain on glass"])
@@ -30,34 +30,43 @@ struct TreatmentVariantsTests {
         var missingLogline = variant("gifts", "Gifts")
         missingLogline.removeValue(forKey: "logline")
         #expect(throws: ToolError.self) {
-            try TreatmentVariants.parse(["variants": [missingLogline, variant("prisoner", "Prisoner")]])
+            try TreatmentVariants.parse(["variants": [missingLogline, variant("prisoner", "Prisoner")]], hasSong: true)
         }
         var blankApproach = variant("gifts", "Gifts")
         blankApproach["approach"] = "  "
         #expect(throws: ToolError.self) {
-            try TreatmentVariants.parse(["variants": [blankApproach, variant("prisoner", "Prisoner")]])
+            try TreatmentVariants.parse(["variants": [blankApproach, variant("prisoner", "Prisoner")]], hasSong: true)
         }
-        #expect(throws: ToolError.self) { try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts")]]) }
+        #expect(throws: ToolError.self) { try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts")]], hasSong: true) }
         #expect(throws: ToolError.self) {
-            try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("gifts", "Other")]])
+            try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("gifts", "Other")]], hasSong: true)
         }
         #expect(throws: ToolError.self) {
-            try TreatmentVariants.parse(["variants": [variant("Gifts A", "Gifts"), variant("prisoner", "Prisoner")]])
+            try TreatmentVariants.parse(["variants": [variant("Gifts A", "Gifts"), variant("prisoner", "Prisoner")]], hasSong: true)
         }
+    }
+
+    @Test func onlyAMusicVideoStatesItsSongUse() throws {
+        let withSong = [variant("gifts", "Gifts"), variant("prisoner", "Prisoner")]
+        let withoutSong = withSong.map { $0.filter { $0.key != "song_use" } }
+        #expect(try TreatmentVariants.parse(["variants": withSong], hasSong: true).variants.allSatisfy { $0.songUse != nil })
+        #expect(try TreatmentVariants.parse(["variants": withoutSong], hasSong: false).variants.allSatisfy { $0.songUse == nil })
+        #expect(throws: ToolError.self) { try TreatmentVariants.parse(["variants": withoutSong], hasSong: true) }
+        #expect(throws: ToolError.self) { try TreatmentVariants.parse(["variants": withSong], hasSong: false) }
     }
 
     @Test func recordedVariantsSurviveReload() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Treatment variants \(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         #expect(try TreatmentVariants.load(dataRoot: root) == nil)
-        let parsed = try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("prisoner", "Prisoner")]])
+        let parsed = try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("prisoner", "Prisoner")]], hasSong: true)
         try parsed.save(dataRoot: root)
         #expect(try TreatmentVariants.load(dataRoot: root) == parsed)
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("treatment/variants.json").path))
     }
 
     @Test func variantChoiceIsBoundToTheVisibleCards() throws {
-        let recorded = try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("prisoner", "Prisoner")]])
+        let recorded = try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("prisoner", "Prisoner")]], hasSong: true)
         try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")]))
         let direction: [String: Any] = ["id": "direction", "label": "What should change?", "type": "text", "required": false]
         try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")], then: [direction]))
@@ -81,7 +90,7 @@ struct TreatmentVariantsTests {
         let properties = try #require(tool.inputSchema["properties"] as? [String: Any])
         let variants = try #require(properties["variants"] as? [String: Any])
         let item = try #require(variants["items"] as? [String: Any])
-        #expect(Set(item["required"] as? [String] ?? []) == ["id", "title", "logline", "approach", "song_use", "key_images"])
+        #expect(Set(item["required"] as? [String] ?? []) == ["id", "title", "logline", "approach", "key_images"])
         #expect(item["additionalProperties"] as? Bool == false)
         #expect(variants["maxItems"] as? Int == TreatmentVariants.maxVariants)
     }
