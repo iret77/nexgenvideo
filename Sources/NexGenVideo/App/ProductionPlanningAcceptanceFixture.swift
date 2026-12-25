@@ -370,6 +370,7 @@ enum ProductionPlanningAcceptanceFixture {
             }
             try await run("write_shot_planning_draft", args: ["origin": "agentRevision", "shots": try object(intents)], in: context)
         }
+        try await keepUnnamedSubjects(in: context)
         try await approve("shot_planning", in: context)
         try await writeBible(in: context)
         if withPerformer {
