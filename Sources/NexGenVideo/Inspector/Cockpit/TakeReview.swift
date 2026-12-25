@@ -77,23 +77,13 @@ struct TakeReview: Codable, Sendable, Equatable {
             guard try FileDigest.sha256(of: url) == take.output.sha256 else { throw ToolError("The take's media bytes changed. Restore its original output before review.") }
             let duration = try await AVURLAsset(url: url).load(.duration)
             guard duration.isNumeric, duration.value > 0, duration.timescale > 0 else { throw ToolError("The take has no finite playable duration.") }
-            let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: home)
-            let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-                expectedProductionContract: declaration.productionContract)
-            let number: Int?
-            let name: String?
-            let library: URL
-            if workflow?.isProductionV2 == true {
-                let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-                let index = projection.shots.firstIndex { $0.id == take.shotID }
-                number = index.map { $0 + 1 }
-                name = index.map { projection.shots[$0].primaryAction }
-                let completed = try GenerationOutputReceipt.load(assetID: take.generationEventID, home: home)
-                guard completed.output.sha256 == take.output.sha256 else { throw ToolError("The take's media bytes changed. Restore its original output before review.") }
-                library = try ProjectLocalFile.resolve(completed.output.path, dataRoot: home)
-            } else { number = nil; name = nil; library = url }
+            let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+            let index = projection.shots.firstIndex { $0.id == take.shotID }
+            let completed = try GenerationOutputReceipt.load(assetID: take.generationEventID, home: home)
+            guard completed.output.sha256 == take.output.sha256 else { throw ToolError("The take's media bytes changed. Restore its original output before review.") }
             return Snapshot(home: home, take: take, mediaURL: url, durationValue: duration.value, durationTimescale: duration.timescale,
-                referenceImages: references, shotNumber: number, shotName: name, libraryURL: library)
+                referenceImages: references, shotNumber: index.map { $0 + 1 }, shotName: index.map { projection.shots[$0].primaryAction },
+                libraryURL: try ProjectLocalFile.resolve(completed.output.path, dataRoot: home))
         }.value
     }
 
@@ -125,23 +115,6 @@ struct TakeReview: Codable, Sendable, Equatable {
             throw ToolError("The current take review has no matching immutable record.")
         }
         return review
-    }
-
-    static func requireSelected(dataRoot: URL, phase: String) throws {
-        let manifest = try loadRenderManifest(dataRoot: dataRoot, phase: phase)
-        let index = try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: manifest.project, phase: phase)
-        let recordedShots = try Set(index.takeIDs.map { try PipelineRenderTakeStore.take(id: $0, dataRoot: dataRoot).shotID })
-        let home = FrameInventory.projectHome(of: dataRoot)
-        for (shotID, entry) in manifest.entries where recordedShots.contains(shotID) && entry.status == .rendered {
-            guard let id = index.selected[shotID] else { throw GateBlocked("Select a recorded take for \(shotID) before approving Render.") }
-            let take = try PipelineRenderTakeStore.take(id: id, dataRoot: dataRoot)
-            try PipelineRenderTakeStore.requirePackage(input: take.generationInput, dataRoot: dataRoot)
-            guard take.output.path == entry.output,
-                  try FileDigest.sha256(of: ProjectLocalFile.resolve(take.output.path, dataRoot: home)) == take.output.sha256,
-                  let review = try load(take: take, dataRoot: dataRoot), review.accepted else {
-                throw GateBlocked("Review the selected take for \(shotID). Unreviewed, changed or rejected media cannot pass Render approval.")
-            }
-        }
     }
 
     @MainActor

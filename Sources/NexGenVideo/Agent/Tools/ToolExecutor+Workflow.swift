@@ -262,7 +262,7 @@ extension ToolExecutor {
 
     func estimateCostTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        return try jsonResult(NativeCockpitReader.costDictionary(dataRoot: root, activePack: activePluginFor(dataRoot: root)))
+        return try jsonResult(NativeCockpitReader.costDictionary(dataRoot: root, workflow: resolvedWorkflow(dataRoot: root, editor: editor)))
     }
 
     // MARK: - Director patterns (#185) — the agent-callable path to the pack's pattern library.
@@ -3852,8 +3852,7 @@ extension ToolExecutor {
                 }
                 if action == .adopt {
                     let finished = try await PipelineDeliveryStore.adoptCurrentTimeline(
-                        editor: editor,
-                        requireSequenceReview: false
+                        editor: editor
                     )
                     return try jsonResult([
                         "status": "adopted_for_finish",

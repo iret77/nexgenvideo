@@ -13,15 +13,6 @@ enum NativeCockpitReader {
         let blocker: String?
     }
 
-    /// True for the kinds served natively — which, after M7, is every cockpit read kind. Retained as
-    /// the CockpitDataService entry gate; there is no non-native path.
-    static func servesNatively(_ kind: String) -> Bool {
-        [
-            "state", "phases", "contract", "router", "brief", "treatment",
-            "bible", "shotlist", "sanity", "frames", "ledger", "cost",
-        ].contains(kind)
-    }
-
     /// The project's data root (`<projectDir>/pipeline` in the v2 layout, or the flat dir), or nil
     /// when `projectDir` is not a project yet — mirrors `read.py`'s `data_root_of` precheck.
     static func dataRoot(of projectDir: URL) -> URL? {
@@ -36,15 +27,9 @@ enum NativeCockpitReader {
 
     // MARK: - Projectless kinds
 
-    /// `read.py` "phases": the active pack contract's ordered pipeline as a JSON string array.
-    static func phasesJSON(activePack: String? = nil, workflow: HostWorkflowKey? = nil) throws -> Data {
-        try serialize(try workflow.map { try PhaseContractRuntime.order(workflow: $0) }
-            ?? mergedPhaseOrder(activePack: activePack))
-    }
-
-    /// The pipeline order for a project's active pack.
-    static func mergedPhaseOrder(activePack: String?) throws -> [String] {
-        try PhaseContractRuntime.order(activePack: activePack)
+    /// The project's pipeline order; the Core order while no production workflow is declared.
+    private static func phaseOrder(workflow: HostWorkflowKey?) throws -> [String] {
+        try workflow.map { try PhaseContractRuntime.order(workflow: $0) } ?? ProductionWorkflowV2.corePhases
     }
 
     /// `read.py` "contract": `{surfaces:[...], phases:{phase:{surface, task_class}}}`.
@@ -52,10 +37,10 @@ enum NativeCockpitReader {
     static func contractJSON(activePack: String? = nil, workflow: HostWorkflowKey? = nil) throws -> Data {
         let registry = PackCatalog.registry(activePack: activePack)
         var contract = UIContract.fullContract(packEntries: registry.uiContracts)
-        if let workflow, workflow.isProductionV2 {
-            contract["script"] = .init(surface: "prose", taskClass: "interpretation")
-            contract["shot_planning"] = .init(surface: "review", taskClass: "planning")
-            contract["render_review"] = .init(surface: "review", taskClass: "review")
+        contract["script"] = .init(surface: "prose", taskClass: "interpretation")
+        contract["shot_planning"] = .init(surface: "review", taskClass: "planning")
+        contract["render_review"] = .init(surface: "review", taskClass: "review")
+        if let workflow {
             let order = try PhaseContractRuntime.order(workflow: workflow)
             guard order.allSatisfy({ contract[$0] != nil }) else {
                 throw NativeError.load("The production workflow has an unavailable review surface.")
@@ -66,76 +51,10 @@ enum NativeCockpitReader {
         for (phase, entry) in contract {
             phases[phase] = ["surface": entry.surface, "task_class": entry.taskClass]
         }
-        let surface = registry.declarativeCockpitSurface
-            ?? registry.cockpitSurfaces.first.flatMap(legacyCockpitSurface)
-        let cockpitSurfaces = surface.map { [cockpitSurfaceDictionary($0)] } ?? []
+        let cockpitSurfaces = registry.declarativeCockpitSurface.map { [cockpitSurfaceDictionary($0)] } ?? []
         return try serialize([
             "surfaces": UIContract.surfaces, "phases": phases, "cockpit_surfaces": cockpitSurfaces,
         ])
-    }
-
-    private static func legacyCockpitSurface(
-        _ surface: CockpitSurface
-    ) -> DeclarativeCockpitSurface? {
-        guard surface.kind == "beatAnalysis" else { return nil }
-        return analysisCockpitSurface(
-            id: surface.id,
-            title: surface.title,
-            symbol: surface.symbol,
-            phase: surface.phase
-        )
-    }
-
-    private static func analysisCockpitSurface(
-        id: String,
-        title: String,
-        symbol: String,
-        phase: String
-    ) -> DeclarativeCockpitSurface {
-        DeclarativeCockpitSurface(
-            id: id,
-            title: title,
-            symbol: symbol,
-            phase: phase,
-            dataFile: "analysis/{songStem}.json",
-            layout: [
-                .statRow(items: [
-                    CockpitValueBinding(label: "Track", field: "song_path", format: .fileName),
-                    CockpitValueBinding(label: "Duration", field: "duration_s", format: .duration),
-                    CockpitValueBinding(
-                        label: "Tempo",
-                        field: "bpm",
-                        format: .bpm,
-                        factorField: "tempo_multiplier"
-                    ),
-                    CockpitValueBinding(
-                        label: "Key",
-                        field: "key",
-                        format: .text,
-                        visibility: .whenPresent
-                    ),
-                    CockpitValueBinding(
-                        label: "Sections",
-                        field: "sections",
-                        format: .count,
-                        visibility: .whenCanonicalSections
-                    ),
-                ]),
-                .beatTimeline(
-                    title: "Beat grid",
-                    durationField: "duration_s",
-                    beatsField: "beats",
-                    downbeatsField: "downbeats",
-                    sectionsField: "sections",
-                    sectionsVisibility: .whenCanonicalSections
-                ),
-                .sectionList(
-                    title: "Song structure",
-                    sectionsField: "sections",
-                    visibility: .whenCanonicalSections
-                ),
-            ]
-        )
     }
 
     private static func cockpitSurfaceDictionary(
@@ -225,11 +144,9 @@ enum NativeCockpitReader {
     // MARK: - Project kinds
 
     /// `read.py` "state": `mcp_server.project_state()` → `ProjectState.model_dump()` (snake_case, no
-    /// aliasing). Phase order comes from the active pack contract.
+    /// aliasing). Phase order comes from the project's workflow.
     static func stateJSON(dataRoot: URL, activePack: String? = nil, workflow: HostWorkflowKey? = nil) throws -> Data {
-        let order = try workflow.map { try PhaseContractRuntime.order(workflow: $0) }
-            ?? mergedPhaseOrder(activePack: activePack)
-        let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: order)
+        let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: phaseOrder(workflow: workflow))
         let spend = try projectSpendSnapshot(dataRoot: dataRoot)
         // One path memo per read pass keeps the lineage walk linear; files are still hashed per snapshot.
         let approvalEvidence = ProductionPlanningLineageV2.$pathMemo.withValue(ProductionPlanningLineagePathMemo()) {
@@ -348,18 +265,14 @@ enum NativeCockpitReader {
                 continue
             }
             do {
-                if let workflow, workflow.isProductionV2 {
-                    try GateGuard.checkApprovable(phase: phase.phase, dataRoot: dataRoot,
-                        requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: phase.phase, registry: registry))
-                    if try PhaseContractRuntime.contract(workflow: workflow).phase(phase.phase)?.nativeLineageRequiresRecord == true {
-                        guard let provider = try PhaseContractRuntime.lineageProvider(workflow: workflow, phase: phase.phase, registry: registry) else {
-                            throw GateBlocked("This approval has no current production evidence.")
-                        }
-                        try PipelineLineageStore.requireCurrent(phase: phase.phase, snapshot: provider(dataRoot), dataRoot: dataRoot)
+                guard let workflow else { throw GateBlocked("This project has no production workflow.") }
+                try GateGuard.checkApprovable(phase: phase.phase, dataRoot: dataRoot,
+                    requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: phase.phase, registry: registry))
+                if try PhaseContractRuntime.contract(workflow: workflow).phase(phase.phase)?.nativeLineageRequiresRecord == true {
+                    guard let provider = try PhaseContractRuntime.lineageProvider(workflow: workflow, phase: phase.phase, registry: registry) else {
+                        throw GateBlocked("This approval has no current production evidence.")
                     }
-                } else {
-                    try PipelineGateEvidenceValidator.requireCurrent(phase: phase.phase, dataRoot: dataRoot,
-                        requirement: PhaseContractRuntime.gateRequirement(activePack: activePack, phase: phase.phase, registry: registry))
+                    try PipelineLineageStore.requireCurrent(phase: phase.phase, snapshot: provider(dataRoot), dataRoot: dataRoot)
                 }
                 result[phase.phase] = PhaseApprovalEvidence(
                     current: true,
@@ -457,51 +370,42 @@ enum NativeCockpitReader {
         return try serialize(object)
     }
 
-    /// `read.py` "shotlist": the latest shotlist `model_dump(by_alias=True, mode="json")`, or literal
-    /// `null` when none exists yet.
-    static func shotlistJSON(dataRoot: URL, workflow: HostWorkflowKey? = nil) throws -> Data {
-        if workflow?.isProductionV2 == true {
-            guard let plan = try ProductionPlanPresentation.projectionIfPresent(dataRoot: dataRoot) else { return Data("null".utf8) }
-            let promotion = try PipelineShotPlanningPromotionStore.requireCurrent(projection: plan, dataRoot: dataRoot)
-            let graph = try PipelineShotPlanningPromotionStore.plannedGraph(promotion: promotion, dataRoot: dataRoot)
-            guard let bible = try loadBible(dataRoot: dataRoot) else { throw NativeError.load("References is missing.") }
-            let shots: [[String: Any]] = try plan.shots.map { shot in
-                var entityIDs = shot.blocking.map(\.entityID)
-                var assetIDs = shot.blocking.compactMap(\.anchorAssetID)
-                if let source = shot.sourceAssetID { assetIDs.append(source) }
-                if shot.generationRequirement != nil {
-                    let demands = try PipelineShotPlanningPromotionStore.plannedDemands(for: shot.id, promotion: promotion, dataRoot: dataRoot)
-                    assetIDs += demands.demands.map(\.assetID)
-                }
-                entityIDs += graph.assets.filter { assetIDs.contains($0.id) }.compactMap(\.entityID)
-                var seen = Set<String>()
-                let entities: [[String: String]] = entityIDs.compactMap { id in
-                    guard seen.insert(id).inserted, let entity = bible.lookupId(id) else { return nil }
-                    let kind: String
-                    switch entity {
-                    case .character: kind = "character"
-                    case .ensemble: kind = "ensemble"
-                    case .prop: kind = "prop"
-                    case .location: kind = "location"
-                    }
-                    return ["kind": kind, "id": id]
-                }
-                var result: [String: Any] = ["id": shot.id, "source_mode": shot.sourceMode.rawValue,
-                    "description": shot.primaryAction, "production_plan": true,
-                    "duration_s": plan.timing(for: shot.id).map { plan.timebase.seconds(for: $0.durationTicks) } ?? 0]
-                result["entity_refs"] = entities
-                if let framing = shot.camera.framingID { result["framing"] = framing }
-                return result
+    /// The production plan as a shot list, or literal `null` when none exists yet.
+    static func shotlistJSON(dataRoot: URL) throws -> Data {
+        guard let plan = try ProductionPlanPresentation.projectionIfPresent(dataRoot: dataRoot) else { return Data("null".utf8) }
+        let promotion = try PipelineShotPlanningPromotionStore.requireCurrent(projection: plan, dataRoot: dataRoot)
+        let graph = try PipelineShotPlanningPromotionStore.plannedGraph(promotion: promotion, dataRoot: dataRoot)
+        guard let bible = try loadBible(dataRoot: dataRoot) else { throw NativeError.load("References is missing.") }
+        let shots: [[String: Any]] = try plan.shots.map { shot in
+            var entityIDs = shot.blocking.map(\.entityID)
+            var assetIDs = shot.blocking.compactMap(\.anchorAssetID)
+            if let source = shot.sourceAssetID { assetIDs.append(source) }
+            if shot.generationRequirement != nil {
+                let demands = try PipelineShotPlanningPromotionStore.plannedDemands(for: shot.id, promotion: promotion, dataRoot: dataRoot)
+                assetIDs += demands.demands.map(\.assetID)
             }
-            return try serialize(["schema": plan.schema, "project": plan.header.projectID,
-                "mode": plan.mode.rawValue, "generated": "", "shots": shots])
+            entityIDs += graph.assets.filter { assetIDs.contains($0.id) }.compactMap(\.entityID)
+            var seen = Set<String>()
+            let entities: [[String: String]] = entityIDs.compactMap { id in
+                guard seen.insert(id).inserted, let entity = bible.lookupId(id) else { return nil }
+                let kind: String
+                switch entity {
+                case .character: kind = "character"
+                case .ensemble: kind = "ensemble"
+                case .prop: kind = "prop"
+                case .location: kind = "location"
+                }
+                return ["kind": kind, "id": id]
+            }
+            var result: [String: Any] = ["id": shot.id, "source_mode": shot.sourceMode.rawValue,
+                "description": shot.primaryAction, "production_plan": true,
+                "duration_s": plan.timing(for: shot.id).map { plan.timebase.seconds(for: $0.durationTicks) } ?? 0]
+            result["entity_refs"] = entities
+            if let framing = shot.camera.framingID { result["framing"] = framing }
+            return result
         }
-        guard let shotlist = try loadShotlist(dataRoot: dataRoot) else {
-            return Data("null".utf8)
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(shotlist)
+        return try serialize(["schema": plan.schema, "project": plan.header.projectID,
+            "mode": plan.mode.rawValue, "generated": "", "shots": shots])
     }
 
     /// `read.py` "ledger": `ledger.schema.load(...).model_dump(by_alias=True, mode="json")` —
@@ -513,39 +417,27 @@ enum NativeCockpitReader {
         return try encoder.encode(ledger)
     }
 
-    /// `read.py` "frames": `frames.inventory.inventory(...)` → `{project, shots:[{shot_id, frames:
-    /// [{name, path}], audit}]}`. The audit passthrough is a YAML mapping (or null).
-    static func framesJSON(dataRoot: URL, workflow: HostWorkflowKey? = nil) throws -> Data {
-        if workflow?.isProductionV2 == true {
-            guard let plan = try ProductionPlanPresentation.projectionIfPresent(dataRoot: dataRoot) else {
-                return try serialize(["project": "", "shots": []])
-            }
-            let manifest: FramesManifest?
-            if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(PipelineLayout.framesManifestFile).path) {
-                manifest = try loadFramesManifest(dataRoot: dataRoot)
-                guard manifest?.project == plan.header.projectID else { throw GateBlocked("The Frames inventory belongs to another project.") }
-            } else { manifest = nil }
-            let current = try manifest?.reconciled(with: plan)
-            let shots: [[String: Any]] = try plan.shots.compactMap { shot in
-                let roles = plan.requiredFrameRoles(for: shot.id)
-                guard !roles.isEmpty else { return nil }
-                let frames: [[String: Any]] = try (current?.shot(shot.id)?.frames ?? []).map { frame in
-                    _ = try ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot)
-                    return ["name": frame.role == "start" ? "Start frame" : "End frame", "path": frame.path]
-                }
-                return ["shot_id": shot.id, "frames": frames, "audit": NSNull()]
-            }
-            return try serialize(["project": plan.header.projectID, "shots": shots])
+    /// The frames the production plan needs: `{project, shots:[{shot_id, frames:[{name, path}], audit}]}`.
+    static func framesJSON(dataRoot: URL) throws -> Data {
+        guard let plan = try ProductionPlanPresentation.projectionIfPresent(dataRoot: dataRoot) else {
+            return try serialize(["project": "", "shots": []])
         }
-        let inventory = try FrameInventory.inventory(projectDir: dataRoot)
-        let shots: [[String: Any]] = inventory.shots.map { shot in
-            [
-                "shot_id": shot.shotId,
-                "frames": shot.frames.map { ["name": $0.name, "path": $0.path] },
-                "audit": shot.audit.map { yamlToJSONObject($0) } ?? NSNull(),
-            ]
+        let manifest: FramesManifest?
+        if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(PipelineLayout.framesManifestFile).path) {
+            manifest = try loadFramesManifest(dataRoot: dataRoot)
+            guard manifest?.project == plan.header.projectID else { throw GateBlocked("The Frames inventory belongs to another project.") }
+        } else { manifest = nil }
+        let current = try manifest?.reconciled(with: plan)
+        let shots: [[String: Any]] = try plan.shots.compactMap { shot in
+            let roles = plan.requiredFrameRoles(for: shot.id)
+            guard !roles.isEmpty else { return nil }
+            let frames: [[String: Any]] = try (current?.shot(shot.id)?.frames ?? []).map { frame in
+                _ = try ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot)
+                return ["name": frame.role == "start" ? "Start frame" : "End frame", "path": frame.path]
+            }
+            return ["shot_id": shot.id, "frames": frames, "audit": NSNull()]
         }
-        return try serialize(["project": inventory.project, "shots": shots])
+        return try serialize(["project": plan.header.projectID, "shots": shots])
     }
 
     /// The production plan check: `{project, shot_ids, findings:[{level, code, shot_id, related_shot_ids, message}]}`,
@@ -571,21 +463,12 @@ enum NativeCockpitReader {
         return ["project": report.project, "shot_ids": plan.shots.map(\.id), "findings": findings]
     }
 
-    /// The verified project spend and remaining budget picture, not a forward per-shot estimate.
-    static func costJSON(dataRoot: URL, activePack: String? = nil) throws -> Data {
-        return try serialize(costDictionary(dataRoot: dataRoot, activePack: activePack))
-    }
-
-    /// The `estimate_cost` return dict — shared by the cost read kind and the `estimate_cost` tool.
-    /// `next_phase` walks the merged phase order (core + pack), so a musicvideo project's open
-    /// `analysis` gate is honored rather than hidden.
-    static func costDictionary(dataRoot: URL, activePack: String? = nil) throws -> [String: Any] {
+    /// The `estimate_cost` result: the verified spend picture, not a forward per-shot estimate.
+    static func costDictionary(dataRoot: URL, workflow: HostWorkflowKey?) throws -> [String: Any] {
+        let order = try phaseOrder(workflow: workflow)
         let snapshot: ProjectStateBuilder.ProjectState
         do {
-            snapshot = try ProjectStateBuilder.buildSnapshot(
-                dataRoot: dataRoot,
-                order: try mergedPhaseOrder(activePack: activePack)
-            )
+            snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: order)
         } catch {
             throw NativeError.notInitialized
         }
@@ -678,21 +561,6 @@ enum NativeCockpitReader {
     static func loadLedger(dataRoot: URL) -> Ledger {
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         return (try? store.load(Ledger.self, at: PipelineLayout.ledgerFile)) ?? Ledger()
-    }
-
-    /// A YAMLValue passthrough (the frame-audit mapping) as a Foundation JSON object graph.
-    static func yamlToJSONObject(_ value: YAMLValue) -> Any {
-        switch value {
-        case .null: return NSNull()
-        case .bool(let b): return b
-        case .number(let d): return d
-        case .string(let s): return s
-        case .sequence(let arr): return arr.map { yamlToJSONObject($0) }
-        case .mapping(let map):
-            var out: [String: Any] = [:]
-            for (k, v) in map { out[k] = yamlToJSONObject(v) }
-            return out
-        }
     }
 
     // MARK: - Serialization
