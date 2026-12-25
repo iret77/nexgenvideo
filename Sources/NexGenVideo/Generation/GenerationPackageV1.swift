@@ -73,6 +73,8 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
         let pricingFailure: GenerationPricingFailure?
         /// The Render Slate of an executed prompt (skill rule 11).
         var renderSlate: RenderSlateV1? = nil
+        /// What a single image must show; another view or expectation is another request. A batch keeps it with its item.
+        var imageRequestSHA256: String? = nil
     }
     let schema: String
     let id: String
@@ -185,7 +187,8 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
             routeReceipt: payload.routeReceipt,
             estimate: estimate,
             pricingFailure: failure,
-            renderSlate: payload.renderSlate
+            renderSlate: payload.renderSlate,
+            imageRequestSHA256: payload.imageRequestSHA256
         ))
     }
 
