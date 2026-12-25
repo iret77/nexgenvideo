@@ -204,7 +204,11 @@ private struct ProductionPerformanceAlignmentSheet: View {
                 }
                 let item = AVPlayerItem(url: value.previewURL)
                 item.forwardPlaybackEndTime = value.binding.duration.cmTime
-                snapshot = value; player = AVPlayer(playerItem: item)
+                // The preview keeps the take's own pictures, so its first one is rarely a key frame. A player shown without a
+                // position then opens at the next key frame, up to a second into the phrase.
+                let prepared = AVPlayer(playerItem: item)
+                prepared.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+                snapshot = value; player = prepared
             } catch { if presented && !Task.isCancelled { failure = error.localizedDescription } }
         }
     }

@@ -266,6 +266,8 @@ private struct ProductionVideoInspectionView: View {
             guard prepared.status == .readyToPlay, item.status == .readyToPlay else {
                 throw item.error ?? prepared.error ?? ToolError("The source video could not be opened.")
             }
+            // A range rarely starts on a key frame; shown without a position the player can open at the next one instead.
+            if sourceRange != nil { _ = await prepared.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) }
             guard !Task.isCancelled, generation == token else { return }
             player = prepared
         } catch {
