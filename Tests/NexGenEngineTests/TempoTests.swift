@@ -34,12 +34,12 @@ struct TempoTests {
         #expect(band.bpmMin <= 75.0 && 75.0 < band.bpmMax)
     }
 
-    @Test("classify in phrase mode relaxes the band")
-    func classifyPhraseModeRelaxesBand() {
+    @Test("classify in section mode relaxes the band")
+    func classifySectionModeRelaxesBand() {
         let base = classifyTempo(128.0)
-        let phrase = classifyTempo(128.0, mode: "phrase")
-        #expect(phrase.hardCap > base.hardCap)
-        #expect(phrase.label.hasSuffix("_phrase"))
+        let section = classifyTempo(128.0, mode: "section")
+        #expect(section.hardCap > base.hardCap)
+        #expect(section.label.hasSuffix("_section"))
     }
 
     @Test("asl_violation smoke")

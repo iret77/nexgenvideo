@@ -609,14 +609,17 @@ def validate_report(root, fixture_root, manifest, selected, canonicalizer=founda
         'section_boundary_times_s': [r['start'] for r in analysis['sections'][1:]]}.items()), 'ANALYSIS')
     numeric_expectations(analysis, expected)
     diagnostics = analysis.get('stage_diagnostics', [])
-    expected_stages = {'native_dsp': 'succeeded', 'music_understanding': 'unavailable', 'stem_separation': 'succeeded',
-        'neural_beat_grid': 'succeeded', 'chord_recognition': 'succeeded'}
+    system = [d.get('status') for d in diagnostics if d.get('stage') == 'music_understanding'] == ['succeeded']
+    expected_stages = {'native_dsp': 'succeeded', 'music_understanding': 'succeeded' if system else 'unavailable',
+        'stem_separation': 'succeeded', 'neural_beat_grid': 'not_applicable' if system else 'succeeded',
+        'chord_recognition': 'succeeded'}
     lyrics = [local(fixture_root, f['path']) for f in dataset['files'] if f['kind'] == 'lyrics']
     check(len(lyrics) <= 1, 'FIXTURE')
     if lyrics:expected_stages.update(lyrics_input='succeeded', lyrics_alignment='succeeded')
     for stage, status in expected_stages.items():
         check([d.get('status') for d in diagnostics if d.get('stage') == stage] == [status], 'ANALYSIS')
-    check(analysis.get('downbeat_source') == 'beat-transformer', 'ANALYSIS')
+    check((analysis.get('downbeat_source'), resolution.get('method')) == (('music-understanding', 'music_understanding_hierarchy')
+        if system else ('beat-transformer', 'per_boundary_evidence')), 'ANALYSIS')
     project_evidence(root, analysis, song, lyrics[0] if lyrics else None, canonicalizer)
     return report
 

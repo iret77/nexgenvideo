@@ -100,15 +100,15 @@ struct GenerationBatchTests {
         )
     }
 
-    private func fixture(stop: Double? = nil) async throws -> (URL, EditorViewModel, GenerationBatch) {
+    private func fixture(budget: Double? = nil) async throws -> (URL, EditorViewModel, GenerationBatch) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ngv-batch-\(UUID().uuidString).ngv")
         try Fixtures.prepareProjectPackage(at: root)
-        if let stop {
+        if let budget {
             let dataRoot = root.appendingPathComponent("pipeline")
             try FileManager.default.createDirectory(at: dataRoot, withIntermediateDirectories: true)
             try Data("project: demo\nmode: beat\n".utf8).write(to: dataRoot.appendingPathComponent(PipelineLayout.projectFile))
             let brief = try Brief(project: "demo", generated: "2026-10-10", mission: .demo,
-                targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", budgetStopEur: stop,
+                targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", budgetEur: budget,
                 conceptType: .abstract, visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)
             try YAMLArtifactStore(dataRoot: dataRoot).save(brief, to: PipelineLayout.briefFile)
         }
@@ -171,7 +171,7 @@ struct GenerationBatchTests {
     }
 
     @Test func busyPhasePreservesApprovedQueuedItemsAndDoesNotAdvanceTheBatchQueue() async throws {
-        let (root, editor, batch) = try await fixture(stop: 100)
+        let (root, editor, batch) = try await fixture(budget: 100)
         defer { cleanup(root) }
         let home = try #require(editor.workingRoot)
         let dataRoot = try #require(DataRootResolver.dataRoot(of: home))
@@ -201,7 +201,7 @@ struct GenerationBatchTests {
     }
 
     @Test func cancelingAPausedBatchCompletesItsActualAgentSuspension() async throws {
-        let (root, editor, batch) = try await fixture(stop: 100)
+        let (root, editor, batch) = try await fixture(budget: 100)
         defer { cleanup(root) }
         let service = editor.agentService
         service.newChat()
@@ -242,7 +242,7 @@ struct GenerationBatchTests {
     }
 
     @Test func aPreSubmissionRefusalPreservesTheApprovedQueuedJournal() async throws {
-        let (root, editor, batch) = try await fixture(stop: 100)
+        let (root, editor, batch) = try await fixture(budget: 100)
         defer { cleanup(root) }
         let home = try #require(editor.workingRoot)
         let coordinator = editor.generationBatchCoordinator
@@ -281,7 +281,7 @@ struct GenerationBatchTests {
     }
 
     @Test func terminalCancellationResumesOtherApprovedWorkOnlyAfterTheHostLeaseEnds() async throws {
-        let (root, editor, batch) = try await fixture(stop: 100)
+        let (root, editor, batch) = try await fixture(budget: 100)
         defer { cleanup(root) }
         let home = try #require(editor.workingRoot)
         let dataRoot = try #require(DataRootResolver.dataRoot(of: home))
@@ -470,7 +470,7 @@ struct GenerationBatchTests {
     }
 
     @Test func closeCancelsTheOwnedContinuationWithoutWaitingForAForeignPhase() async throws {
-        let (root, editor, batch) = try await fixture(stop: 100)
+        let (root, editor, batch) = try await fixture(budget: 100)
         defer { cleanup(root) }
         let coordinator = editor.generationBatchCoordinator
         let home = try #require(editor.workingRoot)
@@ -556,7 +556,7 @@ struct GenerationBatchTests {
     }
 
     @Test func explicitContinuationRechecksCancellationAndHostAuthority() async throws {
-        let (root, editor, batch) = try await fixture(stop: 100)
+        let (root, editor, batch) = try await fixture(budget: 100)
         defer { cleanup(root) }
         let home = try #require(editor.workingRoot)
         let coordinator = editor.generationBatchCoordinator
@@ -1194,8 +1194,8 @@ struct GenerationBatchTests {
         try JSONDecoder().decode(GenerationBatchJournal.self, from: legacyData).validate(batch: original)
     }
 
-    @Test func unknownCostReservationsNeverLockLaterWorkEvenAboveAStoredStop() async throws {
-        let (root, editor, original) = try await fixture(stop: 0.6)
+    @Test func unknownCostReservationsNeverLockLaterWorkEvenAboveTheBudget() async throws {
+        let (root, editor, original) = try await fixture(budget: 0.6)
         defer { cleanup(root) }
         let batch = try await unpricedBatch(original, editor: editor)
         _ = try await GenerationBatchStore.approve(batch, editor: editor, approval: .acceptUnknownPrices)
@@ -1236,9 +1236,6 @@ struct GenerationBatchTests {
             target: known.package.payload.target, editor: editor, approvedPackage: known.package,
             quoteLoader: { _, _ in GenerationPackageFixture.money() })
         #expect(editor.generationLog.spendEvents.count == 5)
-        let dataRoot = try #require(editor.workingRoot).appendingPathComponent("pipeline")
-        let brief = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
-        #expect(brief.budgetStopEur == 0.6)
         await #expect(throws: CancellationError.self) {
             try await GenerationBudgetGuard.authorize(input: item.package.pricingInput(),
                 target: item.package.payload.target, editor: editor, approvedPackage: item.package,
@@ -1946,7 +1943,7 @@ struct GenerationBatchTests {
     }
 
     @Test func phaseApprovedBatchesGetTheSameManifestAndAuthorityAsManualApproval() async throws {
-        let (root, editor, original) = try await fixture(stop: 1)
+        let (root, editor, original) = try await fixture(budget: 1)
         defer { cleanup(root) }
         editor.generationBatchCoordinator.startsApprovedBatches = false
         let workingRoot = try #require(editor.workingRoot)
@@ -2009,7 +2006,7 @@ struct GenerationBatchTests {
     }
 
     @Test func anEndedPhaseApprovalNeverGrantsBatchAuthority() async throws {
-        let (root, editor, original) = try await fixture(stop: 1)
+        let (root, editor, original) = try await fixture(budget: 1)
         defer { cleanup(root) }
         editor.generationBatchCoordinator.startsApprovedBatches = false
         let workingRoot = try #require(editor.workingRoot)
@@ -2244,7 +2241,7 @@ struct GenerationBatchTests {
     }
 
     @Test func aChangedPendingBatchDoesNotInventAnApprovedPhaseRun() async throws {
-        let (root, editor, original) = try await fixture(stop: 1)
+        let (root, editor, original) = try await fixture(budget: 1)
         defer { cleanup(root) }
         let home = try #require(editor.workingRoot)
         let dataRoot = try #require(DataRootResolver.dataRoot(of: home))

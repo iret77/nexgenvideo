@@ -266,7 +266,7 @@ final class ToolExecutor {
         dataRoot: URL,
         editor: EditorViewModel
     ) throws -> UUID? {
-        guard tool != .runPhase, tool != .getRenderReviewInputs, tool != .writeRenderReview, tool.isDurableWrite else { return nil }
+        guard tool != .runPhase, tool != .getRenderReviewInputs, tool.isDurableWrite else { return nil }
         return try reservePipelineMutation(
             label: phase ?? tool.rawValue,
             dataRoot: dataRoot,
@@ -1112,8 +1112,6 @@ final class ToolExecutor {
         case .prepareProductionAssets: return try await prepareProductionAssetsTool(editor, args)
         case .getRenderReviewInputs:
             return try await renderReviewInputsTool(editor, args, origin: origin, toolUseID: toolUseID)
-        case .writeRenderReview:
-            return try await writeRenderReviewTool(editor, args, origin: origin, toolUseID: toolUseID)
         case .writeBible:           return try await writeBibleTool(editor, args)
         case .writeShotlist:        return try await writeShotlistTool(editor, args)
         case .writePhaseExtension:  return try writePhaseExtensionTool(editor, args)

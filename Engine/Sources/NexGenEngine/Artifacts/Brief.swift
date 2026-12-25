@@ -54,34 +54,18 @@ public enum LyricsIntegration: String, Codable, Sendable, CaseIterable {
     case other
 }
 
-/// Question 3 — video generation model preference. Port of `brief/schema.py::ModelPreference`.
-public enum ModelPreference: String, Codable, Sendable, CaseIterable {
-    case gen3aTurbo = "gen3a_turbo"
-    case gen45 = "gen4.5"
-    case seedance2
-    case veo3
-    case veo31Fast = "veo3.1_fast"
-    case perShot = "per_shot"
-    case other
-}
-
 /// Image model for Phase F (stills) and K5 (bible images). Namespaced
 /// `<provider>:<internal_model>` so different access paths to the same
 /// model stay distinguishable. Port of `brief/schema.py::FrameImageModel`.
 public enum FrameImageModel: String, Codable, Sendable, CaseIterable {
     case googleGemini3Pro = "google:gemini-3-pro-image-preview"
     case googleGemini31Flash = "google:gemini-3.1-flash-image-preview"
-    case googleImagen4Ultra = "google:imagen-4.0-ultra-generate-001"
-    case openaiGptImage2 = "openai:gpt-image-2"
-    case openaiGptImage1 = "openai:gpt-image-1"
     case runwayGemini3Pro = "runway:gemini_image3_pro"
     case runwayGemini31Flash = "runway:gemini_image3.1_flash"
     case runwayGemini25Flash = "runway:gemini_2.5_flash"
     case runwayGen4Image = "runway:gen4_image"
     case runwayGen4ImageTurbo = "runway:gen4_image_turbo"
     case falNanoBanana = "fal:fal-ai/nano-banana"
-    case falImagen4Ultra = "fal:fal-ai/imagen4/preview/ultra"
-    case falGptImage1 = "fal:fal-ai/gpt-image-1"
     case falFluxPro11 = "fal:fal-ai/flux-pro/v1.1"
     case other
     // ABI: separately compiled packs switch over this enum, so new cases are only ever appended.
@@ -99,13 +83,6 @@ public enum FrameImageModel: String, Codable, Sendable, CaseIterable {
             return 0
         }
     }
-}
-
-/// Who performs stem separation. Port of `brief/schema.py::StemsProvider`.
-public enum StemsProvider: String, Codable, Sendable, CaseIterable {
-    case none
-    case demucs
-    case lalal
 }
 
 /// Visual medium / rendering register. Required, no default — an existing
@@ -126,12 +103,6 @@ public enum VisualMedium: String, Codable, Sendable, CaseIterable {
 public enum VideoResolution: String, Codable, Sendable, CaseIterable {
     case res720p = "720p"
     case res1080p = "1080p"
-}
-
-/// Preview render-pass strategy. Port of `brief/schema.py::PreviewMode`.
-public enum PreviewMode: String, Codable, Sendable, CaseIterable {
-    case skip
-    case smallest
 }
 
 /// The project-wide cut-handles override (#213). Handles are rendered CONTENT — overlap material for a
@@ -174,26 +145,15 @@ public struct Brief: Codable, Sendable, Equatable {
     // Question 2 — format
     public var aspectRatio: AspectRatio
     public var aspectRatioOther: String?
-    public var lengthMode: String
 
     // Question 3 — technique
     public var projectMode: String
-    public var modelPreference: ModelPreference
-    public var modelPreferenceOther: String?
     public var frameImageModel: FrameImageModel
     public var frameImageModelOther: String?
     public var bibleImageModel: FrameImageModel?
-    public var compositeImageModel: FrameImageModel?
-    /// The project's PLANNING budget — what the user expects to spend. Shown as €spent/€budget.
+    /// The project's planning budget, shown as €spent/€budget; it never blocks work.
     /// Python: `Annotated[float, Field(gt=0)] = 50.0`, enforced in `validate()`.
     public var budgetEur: Double
-    /// OPTIONAL hard spending limit. `nil` (the default) means **no hard stop** — costs are shown,
-    /// nothing is blocked. Set it and the render is refused once the project total would exceed it.
-    ///
-    /// Deliberately NOT `budgetEur`: that one defaults to 50 and every project carries it, so
-    /// gating on it would impose a limit nobody chose. A stop only exists when the user names an
-    /// amount — absent = absent, which is also why old projects can't inherit a surprise stop.
-    public var budgetStopEur: Double?
 
     // Question 4 — concept type
     public var conceptType: ConceptType
@@ -218,26 +178,14 @@ public struct Brief: Codable, Sendable, Equatable {
     public var lyricsIntegration: LyricsIntegration
     public var lyricsIntegrationOther: String?
 
-    // Question 8 — chord analysis
-    public var enableChordAnalysis: Bool
-
-    // Question 9 — stem-separation provider
-    public var stemsProvider: StemsProvider
-
     // Question 10 — final resolution
     public var finalResolution: VideoResolution
-
-    // Question 11 — preview pass
-    public var previewMode: PreviewMode
 
     // Question 12 — cut-handles mode
     public var cutHandlesMode: CutHandlesMode
 
     // Question 13 — director pattern (optional)
     public var directorPattern: String?
-
-    // Genre-cross escape
-    public var allowGenreCrossPatterns: Bool
 
     // Stylistic constraint
     public var allowTextOverlays: Bool
@@ -255,16 +203,11 @@ public struct Brief: Codable, Sendable, Equatable {
         case targetAudience = "target_audience"
         case aspectRatio = "aspect_ratio"
         case aspectRatioOther = "aspect_ratio_other"
-        case lengthMode = "length_mode"
         case projectMode = "project_mode"
-        case modelPreference = "model_preference"
-        case modelPreferenceOther = "model_preference_other"
         case frameImageModel = "frame_image_model"
         case frameImageModelOther = "frame_image_model_other"
         case bibleImageModel = "bible_image_model"
-        case compositeImageModel = "composite_image_model"
         case budgetEur = "budget_eur"
-        case budgetStopEur = "budget_stop_eur"
         case conceptType = "concept_type"
         case conceptTypeOther = "concept_type_other"
         case visualMedium = "visual_medium"
@@ -278,13 +221,9 @@ public struct Brief: Codable, Sendable, Equatable {
         case figureCountHint = "figure_count_hint"
         case lyricsIntegration = "lyrics_integration"
         case lyricsIntegrationOther = "lyrics_integration_other"
-        case enableChordAnalysis = "enable_chord_analysis"
-        case stemsProvider = "stems_provider"
         case finalResolution = "final_resolution"
-        case previewMode = "preview_mode"
         case cutHandlesMode = "cut_handles_mode"
         case directorPattern = "director_pattern"
-        case allowGenreCrossPatterns = "allow_genre_cross_patterns"
         case allowTextOverlays = "allow_text_overlays"
         case notes
     }
@@ -300,16 +239,11 @@ public struct Brief: Codable, Sendable, Equatable {
         targetAudience: String? = nil,
         aspectRatio: AspectRatio,
         aspectRatioOther: String? = nil,
-        lengthMode: String = "full_song",
         projectMode: String,
-        modelPreference: ModelPreference = .seedance2,
-        modelPreferenceOther: String? = nil,
         frameImageModel: FrameImageModel = .googleGemini3Pro,
         frameImageModelOther: String? = nil,
         bibleImageModel: FrameImageModel? = nil,
-        compositeImageModel: FrameImageModel? = nil,
         budgetEur: Double = 50.0,
-        budgetStopEur: Double? = nil,
         conceptType: ConceptType,
         conceptTypeOther: String? = nil,
         visualMedium: VisualMedium,
@@ -323,13 +257,9 @@ public struct Brief: Codable, Sendable, Equatable {
         figureCountHint: String? = nil,
         lyricsIntegration: LyricsIntegration,
         lyricsIntegrationOther: String? = nil,
-        enableChordAnalysis: Bool = false,
-        stemsProvider: StemsProvider = .demucs,
         finalResolution: VideoResolution = .res1080p,
-        previewMode: PreviewMode = .skip,
         cutHandlesMode: CutHandlesMode = .withOverlap,
         directorPattern: String? = nil,
-        allowGenreCrossPatterns: Bool = false,
         allowTextOverlays: Bool = false,
         notes: String? = nil
     ) throws {
@@ -343,16 +273,11 @@ public struct Brief: Codable, Sendable, Equatable {
         self.targetAudience = targetAudience
         self.aspectRatio = aspectRatio
         self.aspectRatioOther = aspectRatioOther
-        self.lengthMode = lengthMode
         self.projectMode = projectMode
-        self.modelPreference = modelPreference
-        self.modelPreferenceOther = modelPreferenceOther
         self.frameImageModel = frameImageModel
         self.frameImageModelOther = frameImageModelOther
         self.bibleImageModel = bibleImageModel
-        self.compositeImageModel = compositeImageModel
         self.budgetEur = budgetEur
-        self.budgetStopEur = budgetStopEur
         self.conceptType = conceptType
         self.conceptTypeOther = conceptTypeOther
         self.visualMedium = visualMedium
@@ -366,13 +291,9 @@ public struct Brief: Codable, Sendable, Equatable {
         self.figureCountHint = figureCountHint
         self.lyricsIntegration = lyricsIntegration
         self.lyricsIntegrationOther = lyricsIntegrationOther
-        self.enableChordAnalysis = enableChordAnalysis
-        self.stemsProvider = stemsProvider
         self.finalResolution = finalResolution
-        self.previewMode = previewMode
         self.cutHandlesMode = cutHandlesMode
         self.directorPattern = directorPattern
-        self.allowGenreCrossPatterns = allowGenreCrossPatterns
         self.allowTextOverlays = allowTextOverlays
         self.notes = notes
         try validate()
@@ -392,18 +313,13 @@ public struct Brief: Codable, Sendable, Equatable {
 
         aspectRatio = try container.decode(AspectRatio.self, forKey: .aspectRatio)
         aspectRatioOther = try container.decodeIfPresent(String.self, forKey: .aspectRatioOther)
-        lengthMode = try container.decodeIfPresent(String.self, forKey: .lengthMode) ?? "full_song"
 
         projectMode = try container.decode(String.self, forKey: .projectMode)
-        modelPreference = try container.decodeIfPresent(ModelPreference.self, forKey: .modelPreference) ?? .seedance2
-        modelPreferenceOther = try container.decodeIfPresent(String.self, forKey: .modelPreferenceOther)
         frameImageModel =
             try container.decodeIfPresent(FrameImageModel.self, forKey: .frameImageModel) ?? .googleGemini3Pro
         frameImageModelOther = try container.decodeIfPresent(String.self, forKey: .frameImageModelOther)
         bibleImageModel = try container.decodeIfPresent(FrameImageModel.self, forKey: .bibleImageModel)
-        compositeImageModel = try container.decodeIfPresent(FrameImageModel.self, forKey: .compositeImageModel)
         budgetEur = try container.decodeIfPresent(Double.self, forKey: .budgetEur) ?? 50.0
-        budgetStopEur = try container.decodeIfPresent(Double.self, forKey: .budgetStopEur)
 
         conceptType = try container.decode(ConceptType.self, forKey: .conceptType)
         conceptTypeOther = try container.decodeIfPresent(String.self, forKey: .conceptTypeOther)
@@ -423,14 +339,9 @@ public struct Brief: Codable, Sendable, Equatable {
         lyricsIntegration = try container.decode(LyricsIntegration.self, forKey: .lyricsIntegration)
         lyricsIntegrationOther = try container.decodeIfPresent(String.self, forKey: .lyricsIntegrationOther)
 
-        enableChordAnalysis = try container.decodeIfPresent(Bool.self, forKey: .enableChordAnalysis) ?? false
-        stemsProvider = try container.decodeIfPresent(StemsProvider.self, forKey: .stemsProvider) ?? .demucs
         finalResolution = try container.decodeIfPresent(VideoResolution.self, forKey: .finalResolution) ?? .res1080p
-        previewMode = try container.decodeIfPresent(PreviewMode.self, forKey: .previewMode) ?? .skip
         cutHandlesMode = try container.decodeIfPresent(CutHandlesMode.self, forKey: .cutHandlesMode) ?? .withOverlap
         directorPattern = try container.decodeIfPresent(String.self, forKey: .directorPattern)
-        allowGenreCrossPatterns =
-            try container.decodeIfPresent(Bool.self, forKey: .allowGenreCrossPatterns) ?? false
         allowTextOverlays = try container.decodeIfPresent(Bool.self, forKey: .allowTextOverlays) ?? false
         notes = try container.decodeIfPresent(String.self, forKey: .notes)
 
@@ -439,7 +350,6 @@ public struct Brief: Codable, Sendable, Equatable {
 
     public enum ValidationError: Swift.Error, Sendable, Equatable {
         case budgetNotPositive(Double)
-        case budgetStopNotPositive(Double)
         case visualMediumNotesRequired(VisualMedium)
     }
 
@@ -459,11 +369,6 @@ public struct Brief: Codable, Sendable, Equatable {
 
     public func validate() throws {
         guard budgetEur > 0 else { throw ValidationError.budgetNotPositive(budgetEur) }
-        // A stop of 0 or less would block every render — that is never what someone means; they mean
-        // "no stop", which is expressed by leaving it out.
-        if let budgetStopEur {
-            guard budgetStopEur > 0 else { throw ValidationError.budgetStopNotPositive(budgetStopEur) }
-        }
         if Self.visualMediumsNeedingNotes.contains(visualMedium) {
             guard let visualMediumNotes, !visualMediumNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else {

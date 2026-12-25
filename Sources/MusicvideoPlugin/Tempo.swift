@@ -54,10 +54,10 @@ public let tempoBands: [TempoBand] = [
 /// - Parameters:
 ///   - bpm: Perceived tempo (typically `Song.perceivedBpm`, not the raw
 ///     `bpm` value).
-///   - mode: Optional shotlist mode (`beat` | `phrase` | `section` |
-///     `multicam`). For `phrase` and `section` the ASL/hard-cap are relaxed
-///     (1 shot per lyric phrase resp. section is deliberately longer than a
-///     beat shot). For `beat`/`multicam` the standard band stays active.
+///   - mode: Optional shotlist mode (`beat` | `section` | `multicam`). For
+///     `section` the ASL/hard-cap are relaxed (1 shot per section is
+///     deliberately longer than a beat shot). For `beat`/`multicam` the
+///     standard band stays active.
 ///
 /// Sentinel logic: at exactly 120 BPM `uptempo_dance` is chosen (>= bpmMin),
 /// at 119.99 `midtempo_pop`. Port of `tempo.py::classify`.
@@ -67,12 +67,12 @@ public func classifyTempo(_ bpm: Double, mode: String? = nil) -> TempoBand {
         base = band
         break
     }
-    if mode == "phrase" || mode == "section" {
-        // Mode-aware relaxation: 1 shot per phrase/section is by construction
+    if mode == "section" {
+        // Mode-aware relaxation: 1 shot per section is by construction
         // longer than a beat shot. We scale ASL + cap.
-        let scale = mode == "phrase" ? 2.5 : 4.0
+        let scale = 4.0
         return TempoBand(
-            label: "\(base.label)_\(mode!)",
+            label: "\(base.label)_section",
             bpmMin: base.bpmMin, bpmMax: base.bpmMax,
             aslMin: base.aslMin * scale, aslTarget: base.aslTarget * scale, aslMax: base.aslMax * scale,
             hardCap: base.hardCap * scale

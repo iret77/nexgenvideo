@@ -125,12 +125,9 @@ enum ProductionPlanningAcceptanceFixture {
                     resolutions: nil, aspectRatios: ["16:9"], qualities: nil, supportsImageReference: false, maxImages: 1
                 )), offers: [ProviderOffer(provider: .fal, providerRef: modelID)])
             ModelCatalog.shared.load(entries: ModelCatalog.launchEntries + [image])
-            briefArguments["model_preference"] = "other"
-            briefArguments["model_preference_other"] = "Seedance 2.5"
             briefArguments["frame_image_model"] = "other"
             briefArguments["frame_image_model_other"] = modelID
             briefArguments["bible_image_model"] = "other"
-            briefArguments["composite_image_model"] = "other"
             briefArguments["notes"] = "## Delivery notes\n\n- Keep the warm ending.\n- Preserve the original lyrics."
         }
         try await run("write_brief", args: briefArguments, in: context)

@@ -52,11 +52,6 @@ extension ToolExecutor {
             + "The host reviews every page and synthesizes its findings in separate bounded contexts; do not inspect images or submit a replacement review in this conversation.")
     }
 
-    func writeRenderReviewTool(_ editor: EditorViewModel, _ args: [String: Any],
-                               origin: ToolCallOrigin, toolUseID: String?) async throws -> ToolResult {
-        throw ToolError("New model reviews are recorded only by the host-owned page review and synthesis. Use get_render_review_inputs to prepare the workspace decision.")
-    }
-
     func compileStoryboardSketchTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         guard editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root else { throw ToolError("Open the Storyboard project first.") }

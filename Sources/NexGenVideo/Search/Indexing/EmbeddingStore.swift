@@ -155,8 +155,6 @@ struct EmbeddingStore {
         try data.write(to: diskURL(key), options: .atomic)
     }
 
-    static func clearAll() { try? FileManager.default.removeItem(at: directory) }
-
     static func clearAllChecked(at root: URL = EmbeddingStore.directory) throws {
         do { try FileManager.default.removeItem(at: root) }
         catch let error as CocoaError where error.code == .fileNoSuchFile { }

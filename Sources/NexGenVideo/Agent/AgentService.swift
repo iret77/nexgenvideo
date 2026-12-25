@@ -3773,7 +3773,7 @@ final class AgentService {
         if let runtimeAdapter { return runtimeAdapter.descriptor }
         let toolNames: Set<String> = toolExecutor == nil
             ? []
-            : Set(ToolDefinitions.all.filter { $0.name != .writeRenderReview }.map { $0.name.rawValue })
+            : Set(ToolDefinitions.all.map { $0.name.rawValue })
         let pluginDirectories = backend == .claudeCode ? configuredPluginDirectories() : []
         let externalMCPServers = backend == .claudeCode
             ? ClaudeCodeRuntime.externalMcpServers()
@@ -4305,6 +4305,7 @@ final class AgentService {
             catch { throw ToolError("The project's production knowledge pin is unreadable. Reopen the project before continuing.") }
             let timeline = editor.timeline
             let resolver = editor.mediaResolver.snapshot()
+            let videoModel = editor.projectModelPreferences.shotVideoModelID
             let prepared: PipelineProductionRuntimeContext.Prepared?
             if editor.declaredProductionContract != nil
                 || editor.declaredPluginBinding?.projectSchema == HostWorkflowKey.musicvideoV2Schema {
@@ -4314,7 +4315,7 @@ final class AgentService {
                 catch { throw ToolError("The production project context is unavailable. Reopen the project before continuing.") }
                 let preparation = Task.detached(priority: .userInitiated) {
                     try PipelineProductionRuntimeContext.prepare(dataRoot: dataRoot,
-                        declaration: context.declaration, timeline: timeline, resolver: resolver)
+                        declaration: context.declaration, videoModel: videoModel, timeline: timeline, resolver: resolver)
                 }
                 prepared = try await withTaskCancellationHandler {
                     try await preparation.value
@@ -4331,6 +4332,7 @@ final class AgentService {
                 declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract,
+                videoModel: videoModel,
                 timeline: timeline,
                 resolver: resolver,
                 preparedProduction: prepared

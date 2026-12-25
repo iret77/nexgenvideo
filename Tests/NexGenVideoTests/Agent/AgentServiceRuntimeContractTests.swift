@@ -496,9 +496,8 @@ struct AgentServiceRuntimeContractTests {
 
     @Test("runtime descriptor keeps host capabilities before startup and after rotation")
     func runtimeDescriptorIsStableWithoutAnActiveAdapter() async throws {
-        let toolNames = Set(ToolDefinitions.all.filter { $0.name != .writeRenderReview }.map { $0.name.rawValue })
+        let toolNames = Set(ToolDefinitions.all.map { $0.name.rawValue })
         let context = AgentRuntimeHostContext.hostOwned(tools: ToolDefinitions.all)
-        #expect(!context.toolSchemas.contains { $0.name == "write_render_review" })
 
         for backend in AgentBackend.allCases {
             let extensions = configuredProviderExtensions(for: backend)

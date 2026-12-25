@@ -2,6 +2,8 @@
 
 Use extract_scene3d_povs and write_bible to fulfill the approved draft obligations with actual identity, appearance and reference evidence. compile_prompt, generate_image, prepare_generation_batch and import_media remain subject to native spend consent. Never rewrite the approved draft or mislabel geometric Clay evidence as identity or generated-image provenance.
 
+When a location needs several matching views, a `marble/` image model turns one reference image of it into a 360° panorama; extract_scene3d_povs then cuts the views from that panorama.
+
 Stage generated or confirmed images with copy_project_file, then bind exactly the path it returns in `to` in write_bible; it can differ from the path you requested. When copy_project_file or write_bible refuses, tell the user its stated reason and the alternative it names; never retry a refused target with the same inputs.
 
 Every character, ensemble, location, recurring prop and state that Shot Planning requires needs its own Bible entity with an approved sheet or reference image. Give the entity the ID or name that the Shot Planning obligation uses. The host blocks approval and names each entry without an anchor. Until this approval, no Storyboard sketch, frame or video can be generated.

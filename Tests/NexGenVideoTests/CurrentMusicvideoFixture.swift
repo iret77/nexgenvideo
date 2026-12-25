@@ -20,7 +20,7 @@ enum CurrentMusicvideoFixture {
         case "script": return [.writeScript]
         case "storyboard": return [.writeStoryboardBundle]
         case "shot_planning": return [.writeShotPlanningDraft]
-        case "render_review": return [.writeRenderReview]
+        case "render_review": return []
         default: return PipelineAgentContract.executableTools[phase] ?? []
         }
     }

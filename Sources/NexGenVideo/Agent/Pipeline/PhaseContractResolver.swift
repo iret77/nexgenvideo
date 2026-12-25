@@ -256,7 +256,7 @@ struct PhaseContractHostRegistry: Sendable {
             "host.script_writer": .init(expectedPhase: "script", requiredTools: [.writeScript]),
             "host.storyboard_bundle_writer": .init(expectedPhase: "storyboard", requiredTools: [.writeStoryboardBundle]),
             "host.shot_planning_writer": .init(expectedPhase: "shot_planning", requiredTools: [.writeShotPlanningDraft]),
-            "host.render_review_writer": .init(expectedPhase: "render_review", requiredTools: [.writeRenderReview]),
+            "host.render_review_writer": .init(expectedPhase: "render_review", requiredTools: []),
             "host.bible_writer": .init(
                 expectedPhase: "bible",
                 requiredTools: [.writeBible]

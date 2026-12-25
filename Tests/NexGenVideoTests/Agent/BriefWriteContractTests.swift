@@ -20,19 +20,18 @@ struct BriefWriteContractTests {
         try Brief(
             schema: briefSchemaVersion, project: "p", generated: "g", generator: "gen",
             mission: .singleRelease, missionOther: "x", targetPlatform: "YouTube", targetAudience: "fans",
-            aspectRatio: .landscape16x9, aspectRatioOther: "x", lengthMode: "full_song",
-            projectMode: "section", modelPreference: .seedance2, modelPreferenceOther: "x",
+            aspectRatio: .landscape16x9, aspectRatioOther: "x",
+            projectMode: "section",
             frameImageModel: .googleGemini3Pro, frameImageModelOther: "x",
-            bibleImageModel: .falNanoBanana, compositeImageModel: .runwayGen4Image,
-            budgetEur: 50, budgetStopEur: 100,
+            bibleImageModel: .falNanoBanana, budgetEur: 50,
             conceptType: .narrative, conceptTypeOther: "x",
             visualMedium: .liveActionStylized, visualMediumOther: "x", visualMediumNotes: "gritty grade",
             tone: [.dark, .poetic], toneOther: "x", styleReferences: ["ref"],
             figures: .artistOnly, figuresOther: "x", figureCountHint: "1",
             lyricsIntegration: .literal, lyricsIntegrationOther: "x",
-            enableChordAnalysis: true, stemsProvider: .demucs, finalResolution: .res720p,
-            previewMode: .smallest, cutHandlesMode: .backToBack, directorPattern: "pat",
-            allowGenreCrossPatterns: true, allowTextOverlays: true, notes: "n")
+            finalResolution: .res720p,
+            cutHandlesMode: .backToBack, directorPattern: "pat",
+            allowTextOverlays: true, notes: "n")
     }
 
     @Test("drift guard: encoded Brief wire keys minus server-owned equal the contract's agent-facing keys")
@@ -51,22 +50,16 @@ struct BriefWriteContractTests {
         let expected: [String: [String]] = [
             "mission": Mission.allCases.map(\.rawValue),
             "aspect_ratio": AspectRatio.allCases.map(\.rawValue),
-            "model_preference": ModelPreference.allCases.map(\.rawValue),
             "frame_image_model": FrameImageModel.allCases.map(\.rawValue),
             "bible_image_model": FrameImageModel.allCases.map(\.rawValue),
-            "composite_image_model": FrameImageModel.allCases.map(\.rawValue),
             "concept_type": ConceptType.allCases.map(\.rawValue),
             "visual_medium": VisualMedium.allCases.map(\.rawValue),
             "figures": FigurePresence.allCases.map(\.rawValue),
             "lyrics_integration": LyricsIntegration.allCases.map(\.rawValue),
-            "stems_provider": StemsProvider.allCases.map(\.rawValue),
             "final_resolution": VideoResolution.allCases.map(\.rawValue),
-            "preview_mode": PreviewMode.allCases.map(\.rawValue),
             "cut_handles_mode": CutHandlesMode.allCases.map(\.rawValue),
             "tone": ToneTag.allCases.map(\.rawValue),
-            // Derived independently here: every real Mode EXCEPT the two the brief may not carry.
-            // A new Mode case appears automatically on both sides — that is intended.
-            "project_mode": Mode.allCases.map(\.rawValue).filter { $0 != "phrase" && $0 != "generic" },
+            "project_mode": ["beat", "section", "multicam"],
         ]
         // Every enum/enum-array field in the contract must be covered here, and match exactly.
         for field in BriefWriteContract.fields {
@@ -322,7 +315,6 @@ struct BriefWriteContractTests {
         var args = validArgs(dataRoot: dataRoot)
         args["frame_image_model"] = FrameImageModel.falGptImage25FlareEdit.rawValue
         args["bible_image_model"] = FrameImageModel.falGptImage25SunburstEdit.rawValue
-        args["composite_image_model"] = FrameImageModel.falGptImage25Flare.rawValue
 
         _ = try await h.runOK("write_brief", args: args)
         let brief = try YAMLArtifactStore(dataRoot: dataRoot).load(
@@ -331,8 +323,6 @@ struct BriefWriteContractTests {
         )
         #expect(brief.frameImageModel == .falGptImage25FlareEdit)
         #expect(brief.bibleImageModel == .falGptImage25SunburstEdit)
-        #expect(brief.compositeImageModel == .falGptImage25Flare)
-
     }
 
     @Test("an image model named in write_brief is the user's choice for Storyboard sketches, also Gemini 3 Pro")
@@ -391,14 +381,12 @@ struct BriefWriteContractTests {
         #expect(ToolHarness.textOf(raw).contains("visual_medium_notes"))
     }
 
-    @Test("a deferred cut mode is rejected — project_mode is constrained, not free text")
-    func deferredProjectModeRejected() async throws {
+    @Test("the engine's generic mode is no cut mode — project_mode is constrained, not free text")
+    func unknownProjectModeRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
         defer { try? FileManager.default.removeItem(at: cleanup) }
-        // `phrase` lacks an artifact and gate contract; the pack docs tell the agent to fall back from
-        // it. Before it was constrained, this wrote a brief no phase could execute.
         var args = validArgs(dataRoot: dataRoot)
-        args["project_mode"] = "phrase"
+        args["project_mode"] = "generic"
 
         let raw = await h.runRaw("write_brief", args: args)
         #expect(raw.isError)
@@ -424,7 +412,7 @@ struct BriefWriteContractTests {
     @Test("new image models are refused for packs built before engine contract 10")
     func newImageModelsRequireTheirEngineContract() {
         let flare = FrameImageModel.falGptImage25Flare.rawValue
-        for key in ["frame_image_model", "bible_image_model", "composite_image_model"] {
+        for key in ["frame_image_model", "bible_image_model"] {
             #expect(ToolExecutor.briefModelContractViolation(key: key, value: flare, packContract: 9) != nil)
             #expect(ToolExecutor.briefModelContractViolation(key: key, value: flare, packContract: 10) == nil)
         }

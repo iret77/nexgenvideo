@@ -150,12 +150,6 @@ enum AppTheme {
         endPoint: .bottom
     )
 
-    // MARK: - Glass
-
-    enum Glass {
-        static let primaryTint = Accent.primary.opacity(0.05)
-    }
-
     // MARK: - Status
 
     enum Status {

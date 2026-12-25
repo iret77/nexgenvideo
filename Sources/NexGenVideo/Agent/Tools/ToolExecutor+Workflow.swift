@@ -402,7 +402,7 @@ extension ToolExecutor {
         value: Any,
         packContract: Int
     ) -> String? {
-        guard ["frame_image_model", "bible_image_model", "composite_image_model"].contains(key),
+        guard ["frame_image_model", "bible_image_model"].contains(key),
               let raw = value as? String,
               let model = FrameImageModel(rawValue: raw),
               model.minimumEngineContract > packContract else { return nil }
@@ -483,7 +483,6 @@ extension ToolExecutor {
         var extra: [String] = []
         if b.budgetEur != 50.0 { extra.append("budget_eur=\(b.budgetEur)") }
         if b.finalResolution != .res1080p { extra.append("final_resolution=\(b.finalResolution.rawValue)") }
-        if b.previewMode != .skip { extra.append("preview_mode=\(b.previewMode.rawValue)") }
         if b.cutHandlesMode != .withOverlap { extra.append("cut_handles_mode=\(b.cutHandlesMode.rawValue)") }
         if !b.tone.isEmpty { extra.append("tone=[\(b.tone.map(\.rawValue).joined(separator: ", "))]") }
         if let pattern = b.directorPattern { extra.append("director_pattern=\(pattern)") }
@@ -597,7 +596,7 @@ extension ToolExecutor {
         let name = try args.requireString("name")
         let modeRaw = args.string("mode") ?? "beat"
         guard let mode = Mode(rawValue: modeRaw) else {
-            throw ToolError("Unknown mode '\(modeRaw)'. Expected beat/phrase/section/multicam.")
+            throw ToolError("Unknown mode '\(modeRaw)'. Expected beat/section/multicam.")
         }
         let budget = args.double("budget_eur") ?? 50.0
         let declaration = try mutationPackDeclaration(
@@ -3339,10 +3338,10 @@ extension ToolExecutor {
             body["restyle"] = [
                 "style": style,
                 "instruction": RestylePrompt.instruction(style: style),
-                "note": "Each POV is a style-NEUTRAL clay view cut from one panorama — that shared origin "
+                "note": "Each POV is cut from one panorama — that shared origin "
                     + "is what keeps the room's geometry identical across angles. Restyle each one with "
                     + "this instruction as the intent (it already carries the preservation rule), passing "
-                    + "the clay POV as the reference image, then record the result as "
+                    + "the POV as the reference image, then record the result as "
                     + "Location.sheets[<pov name>]. Never regenerate a view from scratch: that throws the "
                     + "geometry away and the walls stop agreeing.",
             ]
@@ -5554,8 +5553,8 @@ private func briefDecodeViolation(_ error: DecodingError, args: [String: Any]) -
 /// Enforce the contract's enum options in the EXECUTOR, not just in the advertised schema. The JSON
 /// schema's `enum` only tells the model what to send — nothing rejects a bad value on arrival. For most
 /// fields the `Brief` decoder catches it anyway (they decode into Swift enums), but `project_mode` and
-/// any future contract enum over a plain `String` property would sail straight through: `phrase` (which
-/// no phase can execute) and outright typos were persisted. Gate every enum field here so enforcement
+/// any future contract enum over a plain `String` property would sail straight through, so typos
+/// were persisted. Gate every enum field here so enforcement
 /// never depends on what the underlying stored type happens to be.
 private func briefEnumViolation(_ field: BriefWriteContract.Field, value: Any) -> String? {
     guard let options = field.enumOptions else { return nil }
@@ -5581,8 +5580,6 @@ private func briefValidationViolation(_ error: Brief.ValidationError) -> String 
     switch error {
     case .budgetNotPositive(let value):
         return "field `budget_eur`: must be greater than 0 (got \(value))."
-    case .budgetStopNotPositive(let value):
-        return "field `budget_stop_eur`: must be greater than 0 when set (got \(value)); the field is ignored; omit it."
     case .visualMediumNotesRequired(let medium):
         return "field `visual_medium_notes` is required when `visual_medium` is `\(medium.rawValue)` (a stylized medium — give a concrete style note)."
     }

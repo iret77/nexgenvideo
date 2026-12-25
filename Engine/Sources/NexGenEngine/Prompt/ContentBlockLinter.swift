@@ -260,9 +260,4 @@ public enum ContentBlockLinter {
         ))
         return out
     }
-
-    /// Port of `has_blocking_risk`.
-    public static func hasBlockingRisk(_ findings: [BlockRiskFinding]) -> Bool {
-        findings.contains { $0.severity == .error }
-    }
 }

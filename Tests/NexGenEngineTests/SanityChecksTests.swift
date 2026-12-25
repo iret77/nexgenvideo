@@ -91,19 +91,13 @@ struct SanityChecksTests {
 
     // MARK: - coverage: mode guard (only BEAT/SECTION)
 
-    @Test("coverage is a no-op outside beat/section modes", arguments: [Mode.multicam, Mode.phrase])
-    func coverageSkipsNonTimelineModes(_ mode: Mode) throws {
-        // Deliberately gappy/overlapping shots that would trip findings under
-        // beat/section, but must be silently skipped under multicam/phrase.
-        let shots: [Shot]
-        if mode == .multicam {
-            shots = [
-                try Self.shot(idx: 1, start: 0.0, end: 8.0, section: nil, cameraId: "cam01"),
-            ]
-        } else {
-            shots = [try Self.shot(idx: 1, start: 0.0, end: 2.0, section: nil)]
-        }
-        let shotlist = try Self.shotlist(shots, mode: mode, durationS: 8.0)
+    @Test("coverage is a no-op in multicam mode")
+    func coverageSkipsMulticam() throws {
+        let shots = [
+            try Self.shot(idx: 1, start: 0.0, end: 8.0, section: nil, cameraId: "cam01"),
+            try Self.shot(idx: 2, start: 0.0, end: 8.0, section: nil, cameraId: "cam02"),
+        ]
+        let shotlist = try Self.shotlist(shots, mode: .multicam, durationS: 8.0)
         let findings = try coverageCheck(AuditContext(shotlist: shotlist))
         #expect(findings.isEmpty)
     }
