@@ -78,7 +78,9 @@ struct PromptEconomyTests {
     }
 
     @Test("a steered camera states one movement: a planned detail that names a second one is refused", arguments: [
-        (.pan, "slow, toward the pier", true),
+        (.pan, "slowly toward the singer holding a handheld microphone", true),
+        (.pan, "pan right, then the camera rises above the crowd", false),
+        (.pan, "pan left, then pan right", false),
         (.pan, "slow, then the camera tilts up", false),
         (.crane, "the camera rises vertically over the roofs", true),
         (.static, "then the camera drifts", false),
