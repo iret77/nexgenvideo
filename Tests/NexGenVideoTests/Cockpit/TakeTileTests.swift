@@ -62,6 +62,16 @@ struct TakeTilePresentationTests {
         }
     }
 
+    @Test func equalTimesKeepTheLaterRecordedTakeFirst() {
+        func item(_ id: String) -> PipelineHistoricalTakeStore.Item {
+            .init(historyID: "plan", take: take(id: id, shot: "x", at: "2026-03-01T12:00:00Z"), previouslySelected: false,
+                media: .init(id: id, role: "historical.video-take", path: "renders/\(id).mp4", sha256: id),
+                shotLabel: "x", shotName: nil, title: id, shotNumber: 1, hasPlan: true)
+        }
+        let groups = PipelineHistoricalTakeStore.groups([item("first"), item("second"), item("third")])
+        #expect(groups.map { $0.items.map(\.take.id) } == [["third", "second", "first"]])
+    }
+
     private func take(id: String, shot: String, at time: String) -> PipelineRenderTakeV1 {
         .init(schema: "render-take/v1", id: id, project: "Fixture", phase: "final", shotID: shot, plannedGenerationID: "g",
             promptRevisionID: "p", generationEventID: "e", generationInput: .init(prompt: "", model: "fixture-model", duration: 4, aspectRatio: "16:9"),

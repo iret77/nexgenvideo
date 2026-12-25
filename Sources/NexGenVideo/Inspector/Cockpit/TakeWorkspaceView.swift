@@ -6,6 +6,8 @@ struct TakeWorkspaceView: View {
     @Environment(EditorViewModel.self) private var editor
     @State private var takes: [Item] = []
     @State private var selectedID = ""
+    @State private var unavailableID = ""
+    @State private var attempt = 0
     @State private var snapshot: TakeReview.Snapshot?
     @State private var player: AVPlayer?
     @State private var failure: String?
@@ -28,7 +30,10 @@ struct TakeWorkspaceView: View {
 
     private struct Item: Identifiable, Sendable {
         let take: PipelineRenderTakeV1
+        /// The film uses this take, and its render and review are still the selected ones.
         let selected: Bool
+        /// It was selected before its render or review changed.
+        let outdated: Bool
         let review: TakeReview?
         let title: String
         let shotNumber: Int?
@@ -45,6 +50,7 @@ struct TakeWorkspaceView: View {
         }
         var status: String {
             if selected { return String(localized: "Selected") }
+            if outdated { return String(localized: "Selection no longer current") }
             guard let review else { return String(localized: "Needs review") }
             return review.accepted ? String(localized: "Reviewed") : String(localized: "Rejected")
         }
@@ -127,7 +133,7 @@ struct TakeWorkspaceView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
         .reviewAcceptanceProbe("take.workspace")
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
-        .task(id: "\(editor.workingRoot?.path ?? ""):\(selectedID)") { await select() }
+        .task(id: "\(editor.workingRoot?.path ?? ""):\(selectedID):\(attempt)") { await select() }
         .onDisappear { player?.pause() }
         .onChange(of: showsHistory) { _, _ in player?.pause() }
     }
@@ -143,13 +149,19 @@ struct TakeWorkspaceView: View {
     private func tile(_ item: Item, group: String) -> some View {
         VideoStillTile(title: item.title, still: item.still,
             length: item.range.map { .seconds($0.durationSeconds) } ?? .wholeVideo, mark: item.mark,
-            selected: selectedID == item.id,
+            selected: selectedID == item.id && unavailableID != item.id,
             details: [item.status, ModelRegistry.displayName(for: item.take.generationInput.model),
                       TakeTilePresentation.date(item.take.recordedAt)],
             context: group, problem: item.rangeProblem, maxHeight: maxTileHeight,
-            probe: "take.workspace.still.\(item.id)", action: { selectedID = item.id })
+            probe: "take.workspace.still.\(item.id)", action: { open(item.id) })
             .reviewAcceptanceProbe("take.workspace.select.\(item.id)", text: item.status)
             .disabled(loading)
+    }
+
+    /// Another click on a take that could not be opened tries again.
+    private func open(_ id: String) {
+        if unavailableID == id { attempt += 1 }
+        selectedID = id
     }
 
     private func load() async {
@@ -176,20 +188,23 @@ struct TakeWorkspaceView: View {
             let values = try await Task.detached(priority: .userInitiated) {
                 let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
                 let projection = productionV2 ? try ProductionPlanningLineageV2.projection(dataRoot: root) : nil
+                let shots = projection.map { $0.shots.map(\.id) } ?? (try? loadShotlist(dataRoot: root))?.shots.map(\.id) ?? []
                 let items = try ["preview", "final"].flatMap { phase -> [Item] in
                     let index = try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: phase)
                     let takes = try index.takeIDs.map { try PipelineRenderTakeStore.take(id: $0, dataRoot: root) }
                     let titles = TakeTilePresentation.titles(takes.map { .init($0) })
                     let selectedTakes = index.selected
                     return try takes.map { take -> Item in
-                        let number = projection?.shots.firstIndex { $0.id == take.shotID }
-                        let selected = selectedTakes[take.shotID] == take.id
+                        let number = shots.firstIndex(of: take.shotID)
+                        let indexed = phase == "final" && selectedTakes[take.shotID] == take.id
+                        let selected = indexed && (!productionV2
+                            || (try? PipelineProductionRenderWriter.requireSelected(shotID: take.shotID, dataRoot: root)) != nil)
                         var range: ReviewedTakeRange.Range?, rangeProblem: String?
                         if selected {
                             do { range = try TakeTilePresentation.selectedRange(of: take, dataRoot: root) }
                             catch { rangeProblem = String(localized: "The range selected for the film cannot be read. Review the take again and select its range.") }
                         }
-                        return Item(take: take, selected: selected,
+                        return Item(take: take, selected: selected, outdated: indexed && !selected,
                             review: try TakeReview.load(take: take, dataRoot: root),
                             title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 },
                             shotLabel: number.map { "Shot \($0 + 1)" } ?? (productionV2 ? "Previous plan shot" : take.shotID),
@@ -219,7 +234,7 @@ struct TakeWorkspaceView: View {
     }
 
     private func select() async {
-        player?.pause(); player = nil; snapshot = nil
+        player?.pause(); player = nil; snapshot = nil; unavailableID = ""
         let id = selectedID
         guard !id.isEmpty, let home = editor.workingRoot else { return }
         do {
@@ -228,7 +243,7 @@ struct TakeWorkspaceView: View {
             snapshot = value; player = AVPlayer(url: value.mediaURL); failure = nil
         } catch {
             guard !Task.isCancelled, selectedID == id, editor.workingRoot == home else { return }
-            failure = error.localizedDescription
+            unavailableID = id; failure = error.localizedDescription
         }
     }
 }
