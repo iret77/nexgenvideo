@@ -110,7 +110,7 @@ extension ToolExecutor {
             entry["tool"] as? String == ToolName.generateImage.rawValue ? entry["request"] as? [String: Any] ?? [:] : nil
         }
         var storyRequests: [StoryImageRequestV1?]
-        switch try checkStoryRequests(imageRequests, editor: editor, origin: origin) {
+        switch try await checkStoryRequests(imageRequests, editor: editor, origin: origin) {
         case .ready(let records): storyRequests = records
         case .asked(let result): return result
         }

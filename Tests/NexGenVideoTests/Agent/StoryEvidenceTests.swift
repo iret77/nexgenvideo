@@ -52,6 +52,28 @@ private let paintedPictures: [(String, String, Bool)] = [
     ("The fox running at the sea", foxPainting, true),
     ("The fox sitting at the sea", "The painting shows the fox running along the sea.", true),
 ]
+
+/// A picture the user approved, and one with the same words that they never saw.
+private let oppositePictures: [(String, String)] = [
+    ("A fox seen from behind", "A fox from the front"),
+    ("A fox behind a tree", "A fox in front of a tree"),
+    ("A fox from behind and a cat from the front", "A fox from the front and a cat from behind"),
+    ("A moon, no ship", "A moon and a ship"),
+]
+
+/// A picture, the approved text that says something ahead of the subject, and whether the user has to decide.
+private let describedAhead: [(String, String, Bool)] = [
+    ("A sitting fox", "The painting shows a running fox.", true),
+    ("Ein sitzender Fuchs", "Das Gemälde zeigt einen rennenden Fuchs.", true),
+    ("A sitting fox", "A small running red fox crosses the picture.", true),
+    ("A sitting fox", "Cleo is sitting at the easel. The painting shows a running fox.", true),
+    ("A standing fox", "The painting shows a seated fox.", true),
+    ("A fox from the front", "Show the painting from the front. The painting shows the rear view of a fox.", true),
+    ("A running fox", "The painting shows a running fox.", false),
+    ("A sitting fox", "The painting shows a seated fox.", false),
+    ("A sitting fox", "Cleo is running past the fox painting.", false),
+    ("A sitting fox", "Cleo, riding a horse, passes the fox.", false),
+]
 private let foxPainting = "Show the finished painting from the front. The painting shows the fox from behind, looking at the sea."
 
 @MainActor
@@ -213,6 +235,38 @@ struct StoryEvidenceTests {
         #expect(try outcome(plan, args).questions.map(\.topic) == (isAsked ? [.picture] : []))
     }
 
+    @Test(arguments: describedAhead) func whatIsSaidAheadOfTheSubjectCounts(depicts: String, requirement: String, isAsked: Bool) throws {
+        try onlyNewPictureContentIsDecided(depicts: depicts, requirement: requirement, isAsked: isAsked)
+    }
+
+    private func easelPicture(_ depicts: String) -> [String: Any] {
+        request("easel", "prop", "Easel", view: "front", expected: "An easel from the front, on it: \(depicts).", extra: ["depicts": depicts])
+    }
+
+    /// The question about a picture on the easel, and the check after the user approved it, for a story that may have changed since.
+    private func approving(_ depicts: String, story: String = "The easel stands ready.") throws
+        -> (question: StoryDecisionPlan.Question, check: StoryImageRequestCheck) {
+        let plan = [obligation("easel", .prop, "Easel", "Show easel")]
+        let open = check(plan, story: "The easel stands ready.")
+        let question = try #require(try outcome(open, easelPicture(depicts)).questions.first)
+        let decisions = try StoryDecisionPlan(context: open.context, phase: "bible", questions: [question]).decisions(from: ["story-0": ["keep"]])
+        return (question, check(plan, story: story, decisions: decisions))
+    }
+
+    @Test(arguments: oppositePictures) func anApprovedPictureCoversNoOther(approved: String, other: String) throws {
+        let answered = try approving(approved)
+        #expect(try passes(answered.check, easelPicture(approved)))
+        #expect(try outcome(answered.check, easelPicture(other)).questions.count == 1)
+        #expect(try !answered.question.isSame(as: approving(other).question))
+    }
+
+    @Test func anApprovedPictureIsNotAskedAboutAgainWithoutItsView() throws {
+        #expect(try passes(approving("A fox seen from behind").check, easelPicture("One fox")))
+        #expect(try passes(approving("One fox").check, easelPicture("A fox seen from behind")))
+        #expect(try outcome(approving("One fox", story: "The easel shows a fox seen from behind.").check,
+            easelPicture("A fox from the front")).questions.count == 1)
+    }
+
     @Test func aQuoteCountsOnlyWordForWord() throws {
         let plan = check([obligation("easel", .prop, "Easel")], story: "Die Malerin stellt die Staffelei ans Fenster.")
         #expect(plan.context.open.map(\.subject) == ["Easel"])
@@ -280,7 +334,7 @@ struct StoryEvidenceTests {
         let selections = Dictionary(uniqueKeysWithValues: zip(plan.initialSelections.keys.sorted(), plan.questions).map { section, question in
             (section, Set([kept.contains(question.subject) ? "keep" : "leaveOut"]))
         })
-        let text = try context.executor.applyStoryDecision(plan, selections: selections, editor: context.editor)
+        let text = try await context.executor.applyStoryDecision(plan, selections: selections, editor: context.editor)
         context.editor.agentService.abandonDialog()
         await context.editor.refreshEngineState()
         return text
@@ -339,7 +393,7 @@ struct StoryEvidenceTests {
         let context = try await planned(agentService: agentService)
         var ready = false
         defer { if !ready { context.document.close() } }
-        try Fixture.keepUnnamedSubjects(in: context)
+        try await Fixture.keepUnnamedSubjects(in: context)
         try await Fixture.approve("shot_planning", in: context)
         ready = true
         return context
@@ -357,7 +411,7 @@ struct StoryEvidenceTests {
                 }
             }
             image["look"] = "Night street light"
-            guard case .ready(let records) = try executor.checkStoryRequests([image], editor: context.editor, origin: .direct) else {
+            guard case .ready(let records) = try await executor.checkStoryRequests([image], editor: context.editor, origin: .direct) else {
                 Issue.record("A named look was not accepted."); return
             }
             #expect(records == [StoryImageRequestV1(expected: "A wet street under lamps.", look: "Night street light")])
@@ -399,7 +453,7 @@ struct StoryEvidenceTests {
 
         // One answer; the question does not come back and the approved work is untouched.
         _ = try await decide(#require(plan), keeping: ["Easel"], in: context)
-        guard case .ready(let records) = try executor.checkStoryRequests([easel], editor: editor, origin: .direct) else {
+        guard case .ready(let records) = try await executor.checkStoryRequests([easel], editor: editor, origin: .direct) else {
             Issue.record("The decided name was asked about again."); return
         }
         #expect(records.first??.obligationID == "easel")
@@ -413,11 +467,11 @@ struct StoryEvidenceTests {
         let editor = context.editor, executor = makeExecutor(editor)
         let story = try StoryContext.load(dataRoot: context.dataRoot), shot = story.draft.shots[1].shotID
 
-        func isAsked(_ depicts: String) throws -> Bool {
+        func isAsked(_ depicts: String) async throws -> Bool {
             var easel = request("easel", "prop", "Easel", view: "front", expected: "An easel from the front, on it: \(depicts).", extra: ["depicts": depicts])
             easel["referenceShotID"] = shot
             defer { service.abandonDialog() }
-            guard case .asked = try executor.checkStoryRequests([easel], editor: editor, origin: .direct) else { return false }
+            guard case .asked = try await executor.checkStoryRequests([easel], editor: editor, origin: .direct) else { return false }
             return true
         }
         func present(obligationID: String = "easel") async -> ToolResult {
@@ -431,6 +485,7 @@ struct StoryEvidenceTests {
             #expect(shown.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(shown))")
             service.submitDialog(try #require(service.pendingDialog), result: .init(selectedLabels: [:], toggles: [:], direction: "",
                 customValues: written.map { ["picture": $0] } ?? [:], selectedOptionIDs: chosen.isEmpty ? [:] : ["picture": chosen]))
+            try await savedInTheBackground(service)
             #expect(service.dialogSubmissionError == nil)
             #expect(service.pendingDialog == nil)
         }
@@ -439,19 +494,57 @@ struct StoryEvidenceTests {
         // A question the user has not answered decides nothing.
         _ = await present()
         service.abandonDialog()
-        #expect(try isAsked("A red moon over the sea"))
+        #expect(try await isAsked("A red moon over the sea"))
 
         try await answer(written: "A red moon over the sea, but no ship")
-        #expect(try !isAsked("A red moon over the sea, without any text"))
-        #expect(try isAsked("A ship on the sea"))
+        #expect(try await !isAsked("A red moon over the sea, without any text"))
+        #expect(try await isAsked("A ship on the sea"))
 
         // The next answer about the same picture replaces the first one.
         try await answer(chosen: ["fox"])
-        #expect(try !isAsked("One fox seen from behind, its face not visible"))
-        #expect(try isAsked("One fox seen from the front"))
-        #expect(try isAsked("A red moon over the sea"))
+        #expect(try await !isAsked("One fox seen from behind, its face not visible"))
+        #expect(try await isAsked("One fox seen from the front"))
+        #expect(try await isAsked("A red moon over the sea"))
         let decisions = try StoryEvidenceStore.load(projectID: story.projectID, dataRoot: context.dataRoot)?.decisions ?? []
         #expect(decisions.filter { $0.topic == .picture }.map(\.value) == ["A fox seen from behind"])
+    }
+
+    /// The app stays usable while the story is read and the answer is saved.
+    private func savedInTheBackground(_ service: AgentService) async throws {
+        #expect(service.submittingDialogID != nil)
+        let deadline = ContinuousClock.now + .seconds(30)
+        while service.submittingDialogID != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(service.submittingDialogID == nil)
+    }
+
+    @Test func theAnswerToTheHostsQuestionIsSavedInTheBackground() async throws {
+        let service = AgentService(refreshBackendStatusOnInit: false, runtimeReadinessOverride: { .upstream("No agent in this test.") })
+        let context = try await approved(agentService: service)
+        defer { context.document.close() }
+        let editor = context.editor, executor = makeExecutor(editor)
+        var easel = easelPicture("A fox seen from behind")
+        easel["referenceShotID"] = try StoryContext.load(dataRoot: context.dataRoot).draft.shots[1].shotID
+        _ = try await executor.checkStoryRequests([easel], editor: editor, origin: .direct)
+        service.submitDialog(try #require(service.pendingDialog), result: .init(selectedLabels: [:], toggles: [:], direction: "",
+            selectedOptionIDs: ["story-0": ["keep"]]))
+        try await savedInTheBackground(service)
+        #expect(service.dialogSubmissionError == nil)
+        #expect(service.pendingDialog == nil)
+        guard case .ready = try await executor.checkStoryRequests([easel], editor: editor, origin: .direct) else {
+            Issue.record("The answer was not saved."); return
+        }
+    }
+
+    @Test func anAnswerIsNotSavedForAPlanThatChangedMeanwhile() async throws {
+        let context = try await planned()
+        defer { context.document.close() }
+        let earlier = try StoryContext.load(dataRoot: context.dataRoot)
+        try await writeDraft(removing: ["Gramophone"], origin: "agentRevision", in: context)
+        let access = try PipelinePlanningWriteAccess(dataRoot: context.dataRoot,
+            declaration: context.executor.mutationPackDeclaration(context.editor, dataRoot: context.dataRoot), phase: "shot_planning")
+        let saved = try StoryEvidenceStore.load(projectID: earlier.projectID, dataRoot: context.dataRoot)
+        #expect(throws: StoryPlanChanged.self) { try StoryEvidenceStore.record(earlier, access: access) }
+        #expect(try StoryEvidenceStore.load(projectID: earlier.projectID, dataRoot: context.dataRoot) == saved)
     }
 
     @Test func aBatchKeepsItsExpectedLineBesideItAndAnOutdatedRequestIsNotSent() async throws {
