@@ -1,21 +1,6 @@
 import Foundation
 import NexGenEngine
 
-/// What a generated image was requested to show, with the approved obligation it serves.
-struct ImageVerdictRequest: Equatable, Sendable {
-    struct Origin: Codable, Equatable, Sendable {
-        let packageID: String
-        let batchID: String?
-        let itemID: String?
-    }
-    let expected: String
-    let referenceShotID: String?
-    let obligationID: String?
-
-    /// The stored request of an image; nil for an image made before requests were stored.
-    static func stored(_ origin: Origin, dataRoot: URL) throws -> Self? { nil }
-}
-
 /// The recorded look at one exact generated still for its target; frames have their own audit.
 struct ImageVerdictV1: Codable, Equatable, Sendable {
     enum Outcome: String, Codable, Sendable, CaseIterable {
@@ -45,12 +30,24 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
         let name: String
         var view: String? = nil
     }
+    /// The paid request that made the image.
+    struct Origin: Codable, Equatable, Sendable {
+        let packageID: String
+        let batchID: String?
+        let itemID: String?
+
+        /// What the agent requested; nil for an image the user generated.
+        func request(dataRoot: URL) throws -> StoryImageRequestV1? {
+            let batch = batchID.flatMap { batchID in itemID.map { GenerationBatchAuthorization(batchID: batchID, itemID: $0) } }
+            return try StoryEvidenceStore.imageRequest(packageID: packageID, batch: batch, dataRoot: dataRoot)
+        }
+    }
     static let maximumMismatchLength = 48
 
     let mediaID: String
     let sha256: String
     let subject: Subject
-    let origin: ImageVerdictRequest.Origin?
+    let origin: Origin?
     let expected: String
     let referenceShotID: String?
     let obligationID: String?
@@ -145,10 +142,6 @@ struct ImageVerdictReview {
         return .init(document: document, draft: draft, moments: moments, dataRoot: dataRoot)
     }
 
-    static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {
-        FileDigest.sha256(of: try PlanningWriterIO.json(obligation))
-    }
-
     /// The approved obligations an image of this entity can serve.
     func obligations(for subject: ImageVerdictV1.Subject) -> [(shotID: String, obligation: ShotPlanningDraftV1.Obligation)] {
         guard let draft else { return [] }
@@ -166,7 +159,7 @@ struct ImageVerdictReview {
 
     /// Whether the verdict still compares the image with what is approved and requested now, for the entity's name in the Bible.
     func isCurrent(_ verdict: ImageVerdictV1, name: String? = nil) throws -> Bool {
-        if let origin = verdict.origin, let request = try ImageVerdictRequest.stored(origin, dataRoot: dataRoot),
+        if let request = try verdict.origin?.request(dataRoot: dataRoot),
            request.expected != verdict.expected
             || (request.obligationID != nil && request.obligationID != verdict.obligationID)
             || (request.referenceShotID != nil && request.referenceShotID != verdict.referenceShotID) { return false }
@@ -176,7 +169,7 @@ struct ImageVerdictReview {
             return verdict.subject.kind == .look || serving.isEmpty
         }
         guard let obligation = serving.first(where: { $0.shotID == shotID && $0.obligation.id == id })?.obligation else { return false }
-        return try Self.digest(obligation) == verdict.approvedSHA256
+        return try StoryImageRequestCheck.digest(obligation) == verdict.approvedSHA256
     }
 
     /// The verdict that decides about one image: a fault of the picture itself, then a match, then a mismatching view.

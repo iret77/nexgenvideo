@@ -42,21 +42,25 @@ enum ImageVerdictFixture {
         return result
     }
 
-    /// For projects whose images never entered a media library.
+    /// For images that never entered a media library, or stand in for an entity they were not requested for.
     static func saveMatches(path: String, subjects: [ImageVerdictV1.Subject], dataRoot: URL) throws {
         var document = try ImageVerdictDocument.load(dataRoot: dataRoot)
         let hash = try FileDigest.sha256(of: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
-        for subject in subjects { try document.record(verdict(sha256: hash, subject: subject)) }
+        let review = try ImageVerdictReview.load(dataRoot: dataRoot)
+        for subject in subjects {
+            try document.record(verdict(sha256: hash, subject: subject, serving: review.obligations(for: subject).first))
+        }
         try document.save(dataRoot: dataRoot)
     }
 
     static func verdict(sha256: String, subject: ImageVerdictV1.Subject, serving: (shotID: String, obligation: ShotPlanningDraftV1.Obligation)? = nil,
-                        moment: (shotID: String, intentSHA256: String)? = nil, mismatch: String? = nil) throws -> ImageVerdictV1 {
-        let approved = try moment?.intentSHA256 ?? serving.map { try ImageVerdictReview.digest($0.obligation) }
-        return .init(mediaID: "fixture-media", sha256: sha256, subject: subject, origin: nil, expected: "A plain shape.",
+                        moment: (shotID: String, intentSHA256: String)? = nil, origin: ImageVerdictV1.Origin? = nil,
+                        mismatch: String? = nil) throws -> ImageVerdictV1 {
+        let approved = try moment?.intentSHA256 ?? serving.map { try StoryImageRequestCheck.digest($0.obligation) }
+        return .init(mediaID: "fixture-media", sha256: sha256, subject: subject, origin: origin, expected: "A plain shape.",
             referenceShotID: moment?.shotID ?? serving?.shotID, obligationID: serving?.obligation.id,
             approvedSHA256: approved,
-            checks: checks(mismatch: mismatch != nil), observation: "One plain shape on a pale plane.", mismatch: mismatch,
+            checks: checks(mismatch: mismatch != nil, state: serving?.obligation.kind == .stateVariant), observation: "One plain shape on a pale plane.", mismatch: mismatch,
             receiptID: "fixture-receipt", transmittedSHA256: sha256, recordedAt: currentTimestamp())
     }
 

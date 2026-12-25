@@ -129,6 +129,18 @@ struct ImageVerdictGateTests {
         }
     }
 
+    @Test func aChangedRequestNeedsANewLook() throws {
+        try project { root in
+            let bound = try bible(sheets: ["front": sheet])
+            let origin = ImageVerdictV1.Origin(packageID: "package", batchID: "batch", itemID: "item")
+            try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front, origin: origin), root)
+            try StoryEvidenceStore.save(StoryImageRequestV1(expected: "A plain shape."), id: "item", dataRoot: root)
+            try check(bound, root)
+            try StoryEvidenceStore.save(StoryImageRequestV1(expected: "A round shape."), id: "item", dataRoot: root)
+            #expect(refusal(bound, root)?.contains("was checked against an earlier request or obligation") == true)
+        }
+    }
+
     @Test func aVerdictWithoutObligationEndsWhenOneNamesTheEntity() throws {
         try project { root in
             try plan([], root)

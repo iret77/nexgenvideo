@@ -21,6 +21,14 @@ struct GenerationSheetSubject: Codable, Equatable, Sendable {
     }
 }
 
+extension GenerationSheetSubject {
+    /// The subject a References request names; a look has none.
+    init?(_ request: StoryImageRequestV1) {
+        guard let kind = request.kind.flatMap(Kind.init(rawValue:)), let name = request.name, let view = request.view else { return nil }
+        self.init(kind: kind, name: name, view: view)
+    }
+}
+
 struct GeneratedImageQuestion: Codable, Equatable, Sendable {
     /// What the recorded look found; nil for an image without a verdict that is not a requested sheet.
     enum Verdict: Codable, Equatable, Sendable {
