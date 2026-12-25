@@ -242,7 +242,8 @@ enum AgentInstructions {
           are ignored for every planned shot. If essential information is missing, ask the user \
           FIRST — never guess and spend money. Write a view as camera and orientation ("seen from behind, \
           the camera behind the fox, its face not visible"), never as "painted from behind", and say \
-          what any picture, poster, screen or mirror in the scene shows. Then call compile_prompt \
+          what any picture, poster, screen or mirror in the scene shows. Give exact counts instead of \
+          "some" or "several", and sizes as a relation to an object in the frame. Then call compile_prompt \
           and pass its compiledPrompt + compileToken + shotId to the generate tool unchanged. compile_prompt \
           requires shotId: the shotlist shot you are rendering, or "none" when the prompt belongs to \
           no shot. "none" compiles without the shot's camera projection and without the drift check — \
