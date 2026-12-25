@@ -1,13 +1,10 @@
 import json
-import io
 import os
 import subprocess
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
-from unittest.mock import patch
-import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -137,9 +134,8 @@ class NotarizeTests(unittest.TestCase):
         self.assertEqual(counts, {"submit": 1})
         self.assertEqual(self.journals[0]["submissionID"], SUBMISSION_ID)
 
-    def test_prepare_submit_wait_preserves_the_actual_retained_journal_guard(self):
+    def test_prepare_submit_wait_submits_once_and_keeps_the_journal(self):
         import notary_submission
-        import retained_packaging
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             artifact = root / "NexGenVideo.dmg"; artifact.write_bytes(b"signed DMG input")
@@ -157,25 +153,18 @@ class NotarizeTests(unittest.TestCase):
             fake.chmod(0o755)
             env = dict(os.environ, NOTARYTOOL_BIN=str(fake), NOTARY_KEY_FILE="unused.p8", NOTARY_KEY_ID="key",
                 NOTARY_ISSUER="issuer", NOTARY_STATE_DIR=str(state), NOTARY_INTENT_ROOT=str(root / "intent"),
-                RETAINED_PACKAGING_ROOT=str(root / "retained"), GITHUB_SHA=source,
+                GITHUB_SHA=source,
                 GITHUB_REPOSITORY="iret77/nexgenvideo", GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1",
                 NOTARY_PREPARE_ONLY="false", NOTARY_SUBMIT_ONLY="false",
                 NOTARY_RETRY_DELAY_SECONDS="0")
-            def retained_source(path, checkpoint):
-                original = io.BytesIO()
-                with zipfile.ZipFile(original, 'w') as archive:
-                    for item in state.glob('*.json'): archive.write(item, item.name)
-                retained_packaging.state_records(original.getvalue(), source, source, 123)
-                return source
-            with patch.object(retained_packaging, "notary_product_source", side_effect=retained_source):
-                notary_submission.execute(artifact, dict(env, NOTARY_PREPARE_ONLY="true"))
-                self.assertFalse(calls.exists())
-                intent = json.loads((root / "intent/intent.json").read_text())
-                self.assertEqual(intent["sha256"], notary_submission.payload_sha(artifact))
-                self.assertEqual(len(list(state.glob('*.json'))), 2)
-                notary_submission.execute(artifact, dict(env, NOTARY_SUBMIT_ONLY="true"))
-                notary_submission.execute(artifact, env)
-                self.assertEqual(calls.read_text().splitlines(), ["submit", "info"])
+            notary_submission.execute(artifact, dict(env, NOTARY_PREPARE_ONLY="true"))
+            self.assertFalse(calls.exists())
+            intent = json.loads((root / "intent/intent.json").read_text())
+            self.assertEqual(intent["sha256"], notary_submission.payload_sha(artifact))
+            self.assertEqual(len(list(state.glob('*.json'))), 2)
+            notary_submission.execute(artifact, dict(env, NOTARY_SUBMIT_ONLY="true"))
+            notary_submission.execute(artifact, env)
+            self.assertEqual(calls.read_text().splitlines(), ["submit", "info"])
 
     def test_rejects_non_accepted_status(self):
         for identity, status in ((SUBMISSION_ID, 'Invalid'), ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'Accepted')):

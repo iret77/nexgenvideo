@@ -47,7 +47,6 @@ class SwiftPMDependencyCacheTests(unittest.TestCase):
             {
                 "ci.yml",
                 "pr-checks.yml",
-                "diagnostic-acceptance.yml",
                 "native-acceptance-probes.yml",
                 "release.yml",
                 "private-example-analysis.yml",

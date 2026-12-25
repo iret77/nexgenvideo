@@ -10,7 +10,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import run_macos_tests as driver
 
@@ -134,32 +134,22 @@ raise SystemExit(7)
             waitid.assert_not_called()
             spawn.assert_not_called()
 
-    def test_process_capture_preserves_output_exit_and_finishes_before_reaping(self):
+    def test_process_capture_preserves_output_and_exit_and_reaps_the_child(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "console.log"
-            observation = {"diagnosticProfile": "zombies", "hostUUID": "test", "hostSHA256": "test"}
-            capture = Mock()
-            def finish():
-                os.kill(observation["pid"], 0)
-                return {"status": "unavailable"}
-            capture.finish.side_effect = finish
-            with patch.object(driver, "ZombieCapture", return_value=capture) as constructor, \
-                    contextlib.redirect_stdout(io.StringIO()):
+            observation = {}
+            with contextlib.redirect_stdout(io.StringIO()):
                 code, pid = driver.run_process([sys.executable, "-c", "print('original output'); raise SystemExit(7)"],
                                                log, dict(os.environ, GITHUB_SHA="a" * 40), observation)
             self.assertEqual(code, 7)
             self.assertEqual(log.read_text(), "original output\n")
-            self.assertEqual(constructor.call_args.args[0], pid)
-            capture.start.assert_called_once()
-            capture.finish.assert_called_once()
+            self.assertEqual(observation["pid"], pid)
             with self.assertRaises(ChildProcessError):
                 os.waitpid(pid, os.WNOHANG)
-            self.assertEqual(observation["diagnostic"]["status"], "unavailable")
 
     def invoke(self, root, *, filter="", scope="all", exits=None, empty=(), console=None,
-               receipt_change=None, query_error=None, capture_error=None, watchdog_error=None, preflight_error=None,
-               app_diagnostic=None, diagnostic_status="verified", product_source_sha=None, checkout_source=None,
-               retained=False, output_capture=None, retained_engine=None, function_counts=None, serialize_app=False,
+               receipt_change=None, query_error=None, capture_error=None, watchdog_error=None,
+               output_capture=None, serialize_app=False,
                configuration=None, internal_plan=None):
         binary_root = root / "built products"
         binary_root.mkdir(exist_ok=True)
@@ -174,13 +164,10 @@ raise SystemExit(7)
         compiler.touch()
         platform = root / "selected macOS.platform"
         platform.mkdir(exist_ok=True)
-        args = argparse.Namespace(cache_path="dependency cache", configuration=configuration or ("debug" if retained else "release"),
-                                  scratch_path=None if retained else "release scratch", swiftc_flag=[] if retained else ["-enable-testing"],
+        args = argparse.Namespace(cache_path="dependency cache", configuration=configuration or "release",
+                                  scratch_path="release scratch", swiftc_flag=["-enable-testing"],
                                   evidence=root / "evidence", filter=filter, scope=scope,
-                                  app_diagnostic=app_diagnostic,
-                                  retained_release_engine=retained_engine, serialize_app_tests=serialize_app,
-                                  bin_root=binary_root if retained else None,
-                                  product_source_sha=product_source_sha or ("c" * 40 if app_diagnostic else None))
+                                  serialize_app_tests=serialize_app)
         calls = []
         queries = []
 
@@ -188,8 +175,6 @@ raise SystemExit(7)
             queries.append(command)
             if query_error is not None:
                 raise query_error
-            if command[0] == "git":
-                return subprocess.CompletedProcess(command, 0, (checkout_source or "c" * 40) + "\n", "")
             selected = binary_root if command[0] == "swift" else compiler if "--find" in command else platform
             return subprocess.CompletedProcess(command, 0, str(selected) + "\n", "")
 
@@ -200,8 +185,6 @@ raise SystemExit(7)
                 observation.update(pid=123, launchLatest=100, exitObserved=101)
                 if output_capture is not None:
                     observation["outputCapture"] = output_capture
-                if observation.get("diagnosticProfile"):
-                    observation["diagnostic"] = {"status": diagnostic_status}
             default = XCTEST.replace("All tests", "Selected tests") if filter else XCTEST
             output = (console or {}).get(name, default if name == "xctest" else SWIFT)
             if name in empty:
@@ -212,7 +195,7 @@ raise SystemExit(7)
                 log.write_text(output)
             if name != "xctest":
                 module = "NexGenEngineTests" if name == "engine-swift-testing" else "NexGenVideoTests"
-                records = events(module, empty=name in empty, count=(function_counts or {}).get(name, 1))
+                records = events(module, empty=name in empty, count=1)
                 write_events(log.parent / "events.jsonl", records)
                 if name == "app-swift-testing":
                     receipt = {"schema": 1, "pid": 123, "parentPID": os.getpid(),
@@ -229,13 +212,9 @@ raise SystemExit(7)
             args.internal_selection = root / "internal-test-plan.json"
             args.internal_selection.write_text(json.dumps(internal_plan))
             actions_environment.update(GITHUB_JOB="release-tests", GITHUB_RUN_ID="123")
-        if retained_engine:
-            actions_environment.update(GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_REPOSITORY="iret77/nexgenvideo")
         with patch.dict(os.environ, actions_environment, clear=True), \
                 patch.object(driver.subprocess, "run", side_effect=query), \
                 patch.object(driver, "run_process", side_effect=process), \
-                patch.object(driver, "probe_child_stdio", side_effect=preflight_error,
-                             return_value={"status": "passed"}) as preflight, \
                 patch.object(driver, "watchdog_report_directory", return_value=root / "watchdog-source"), \
                 patch.object(driver, "capture_watchdog_reports", side_effect=watchdog_error,
                              return_value={"status": "captured"}) as watchdog, \
@@ -245,7 +224,6 @@ raise SystemExit(7)
             code = driver.run(args)
         self.post_mortem_calls = capture.call_args_list
         self.watchdog_calls = watchdog.call_args_list
-        self.preflight_calls = preflight.call_args_list
         return code, json.loads((args.evidence / "suite.json").read_text()), calls, queries
 
     def test_selected_release_tests_launch_only_the_reviewed_app_filter(self):
@@ -267,156 +245,6 @@ raise SystemExit(7)
             self.assertEqual(result['combinedFrameworks']['completedRuns'], {'xctest': 0, 'swiftTesting': 1})
             with self.assertRaises(ValueError):
                 selection.verify_selected(result, dict(sourceSHA='b' * 40, runID=123))
-
-    def test_release_engine_proof_failure_never_falls_back_to_native_execution(self):
-        with tempfile.TemporaryDirectory() as directory, \
-                patch("release_engine_resume.verify", side_effect=ValueError("Original Engine proof changed")):
-            code, receipt, calls, queries = self.invoke(Path(directory), retained_engine=Path("retained"))
-            self.assertEqual(code, 1)
-            self.assertFalse(receipt["completed"])
-            self.assertEqual(receipt["phases"], [])
-            self.assertEqual(calls, [])
-            self.assertEqual(queries, [])
-            self.assertIn("Original Engine proof changed", receipt["error"])
-
-        import release_engine_resume as resume
-        import test_release_engine_resume as fixtures
-        factory = fixtures.ReleaseEngineResumeTests()
-        retained = factory.receipt()
-        engine_console = SWIFT.replace("1 test in", "896 tests in")
-        def install(_, evidence):
-            folder = evidence / "engine-swift-testing"
-            folder.mkdir()
-            (folder / "console.log").write_text(engine_console)
-            phase = dict(retained["proof"]["phase"], log=str(folder / "console.log"),
-                         reusedFrom={"runID": resume.RUN, "sourceSHA": resume.SOURCE, "jobID": resume.JOB,
-                                     "artifactID": resume.ARTIFACT, "artifactSHA256": resume.DIGEST})
-            return phase, retained
-        xctest_console = XCTEST.replace("Test Case '-[Example testExample]' started.\n",
-            "".join(f"Test Case '-[Example test{index}]' started.\n" for index in range(48)))
-        with tempfile.TemporaryDirectory() as directory, factory.phase_pin(retained), \
-                patch.object(resume, "verify", return_value=retained), \
-                patch.object(resume, "install", side_effect=install):
-            root = Path(directory)
-            code, receipt, calls, _ = self.invoke(root, retained_engine=Path("retained"),
-                function_counts={"app-swift-testing": 3676},
-                output_capture={"originalExitCode": 0, "eof": True},
-                console={"xctest": xctest_console, "app-swift-testing": SWIFT.replace("1 test in", "3676 tests in")})
-            self.assertEqual(code, 0, receipt)
-            self.assertTrue(receipt["completed"])
-            self.assertEqual([call[0] for call in calls], ["xctest", "app-swift-testing"])
-            self.assertEqual((receipt["testExecutions"], receipt["freshTestExecutions"], receipt["reusedTestExecutions"]),
-                             (4620, 3724, 896))
-            self.assertEqual(receipt["retainedBackends"], [retained])
-            self.assertEqual(receipt["phases"][1]["reusedFrom"]["sourceSHA"], resume.SOURCE)
-            self.assertNotEqual(receipt["sourceSHA"], resume.SOURCE)
-            combined = (root / "evidence/combined.log").read_text()
-            self.assertIn(engine_console, combined)
-            self.assertIn("3676 tests in", combined)
-
-        for scope, selected in (("app-swift-testing", ""), ("all", "NativeSegmentInteractionTests")):
-            with self.subTest(scope=scope, selected=selected), tempfile.TemporaryDirectory() as directory:
-                with self.assertRaises(driver.VerificationError):
-                    self.invoke(Path(directory), scope=scope, filter=selected, retained_engine=Path("retained"))
-
-    def test_zombies_only_apply_to_the_complete_failed_app_backend(self):
-        with tempfile.TemporaryDirectory() as directory:
-            code, receipt, calls, _ = self.invoke(Path(directory), scope="app-swift-testing", app_diagnostic="zombies")
-            self.assertEqual(code, 0, receipt)
-            self.assertEqual(len(calls), 1)
-            self.assertEqual(calls[0][0], "app-swift-testing")
-            self.assertEqual(calls[0][2]["NSZombieEnabled"], "YES")
-            self.assertNotIn("MTL_DEBUG_LAYER", calls[0][2])
-            self.assertNotIn("MallocStackLogging", calls[0][2])
-            self.assertEqual(receipt["phases"][0]["diagnostic"]["status"], "verified")
-            self.assertEqual(receipt["sourceSHA"], "a" * 40)
-            self.assertEqual(receipt["harnessSourceSHA"], "a" * 40)
-            self.assertEqual(receipt["productSourceSHA"], "c" * 40)
-            self.assertEqual(calls[0][2]["GITHUB_SHA"], "a" * 40)
-        for scope, filter in (("all", ""), ("app-swift-testing", "GlowKernelTests")):
-            with self.subTest(scope=scope, filter=filter), tempfile.TemporaryDirectory() as directory:
-                with self.assertRaises(driver.VerificationError):
-                    self.invoke(Path(directory), scope=scope, filter=filter, app_diagnostic="zombies")
-
-    def test_product_source_mismatch_fails_before_any_native_process(self):
-        with tempfile.TemporaryDirectory() as directory:
-            code, receipt, calls, _ = self.invoke(Path(directory), scope="app-swift-testing", app_diagnostic="zombies",
-                                                 product_source_sha="d" * 40)
-            self.assertEqual(code, 1)
-            self.assertFalse(receipt["completed"])
-            self.assertEqual(calls, [])
-        with tempfile.TemporaryDirectory() as directory, self.assertRaises(driver.VerificationError):
-            self.invoke(Path(directory), product_source_sha="c" * 40)
-
-    def test_retained_glow_profile_never_invokes_swiftpm_or_enables_zombies(self):
-        with tempfile.TemporaryDirectory() as directory:
-            code, receipt, calls, queries = self.invoke(Path(directory), scope="app-swift-testing",
-                filter="GlowKernelTests", app_diagnostic="glow-reproduction", retained=True)
-            self.assertEqual(code, 0, receipt)
-            self.assertFalse(any(command[0] == "swift" for command in queries))
-            self.assertEqual(receipt["binPathSource"], "explicit-retained-products; no SwiftPM invocation")
-            self.assertEqual(receipt["productSourceSHA"], "c" * 40)
-            self.assertEqual(len(calls), 1)
-            self.assertEqual(calls[0][2]["DYLD_PRINT_LIBRARIES"], "1")
-            self.assertNotIn("NSZombieEnabled", calls[0][2])
-            self.assertNotIn("childStdioPreflight", receipt)
-            self.assertEqual(self.preflight_calls, [])
-            self.assertNotIn("DYLD_PRINT_TO_FILE", calls[0][2])
-        for profile, filter, retained in (("glow-reproduction", "", True),
-                                         ("glow-reproduction", "OtherTests", True),
-                                         ("glow-reproduction", "GlowKernelTests", False),
-                                         ("zombies", "", True), (None, "GlowKernelTests", True)):
-            with self.subTest(profile=profile, filter=filter, retained=retained), tempfile.TemporaryDirectory() as directory:
-                with self.assertRaises(driver.VerificationError):
-                    self.invoke(Path(directory), scope="app-swift-testing", filter=filter,
-                                app_diagnostic=profile, retained=retained)
-
-    def test_retained_full_app_runs_one_complete_backend_without_swiftpm(self):
-        with tempfile.TemporaryDirectory() as directory:
-            code, receipt, calls, queries = self.invoke(Path(directory), scope="app-swift-testing",
-                app_diagnostic="app-reproduction", retained=True)
-            self.assertEqual(code, 0, receipt)
-            self.assertEqual(receipt["filter"], "")
-            self.assertTrue(receipt["combinedFrameworks"]["passed"])
-            self.assertFalse(any(command[0] == "swift" for command in queries))
-            self.assertEqual(len(calls), 1)
-            self.assertNotIn("--filter", calls[0][1])
-            self.assertEqual(calls[0][2]["DYLD_PRINT_LIBRARIES"], "1")
-            self.assertEqual(calls[0][2]["DYLD_PRINT_TO_FILE"],
-                             str((Path(directory) / "evidence/app-swift-testing/dyld-images.log").resolve()))
-            self.assertNotIn("NSZombieEnabled", calls[0][2])
-            self.assertEqual(receipt["childStdioPreflight"], {"status": "passed"})
-            self.assertEqual(len(self.preflight_calls), 1)
-        for scope, filter, retained in (("all", "", True), ("app-swift-testing", "GlowKernelTests", True),
-                                       ("app-swift-testing", "", False)):
-            with self.subTest(scope=scope, filter=filter, retained=retained), tempfile.TemporaryDirectory() as directory, \
-                    self.assertRaises(driver.VerificationError):
-                self.invoke(Path(directory), scope=scope, filter=filter, app_diagnostic="app-reproduction", retained=retained)
-
-    def test_child_stdio_failure_stops_before_any_app_host_launch(self):
-        with tempfile.TemporaryDirectory() as directory:
-            code, receipt, calls, _ = self.invoke(Path(directory), scope="app-swift-testing",
-                app_diagnostic="app-reproduction", retained=True, preflight_error=ValueError("child stderr contaminated"))
-            self.assertEqual(code, 78)
-            self.assertFalse(receipt["completed"])
-            self.assertEqual(calls, [])
-            self.assertEqual(receipt["phases"], [])
-
-    def test_unknown_activation_fails_but_never_replaces_an_original_signal(self):
-        for original, expected in ((0, 1), (-11, 139)):
-            with self.subTest(original=original), tempfile.TemporaryDirectory() as directory:
-                code, receipt, _, _ = self.invoke(Path(directory), scope="app-swift-testing", app_diagnostic="zombies",
-                    diagnostic_status="unavailable", exits={"app-swift-testing": original})
-                self.assertEqual(code, expected)
-                self.assertFalse(receipt["completed"])
-                self.assertEqual(receipt["phases"][0]["exitCode"], original)
-
-    def test_normal_test_execution_does_not_enable_diagnostics(self):
-        with tempfile.TemporaryDirectory() as directory:
-            code, _, calls, _ = self.invoke(Path(directory))
-            self.assertEqual(code, 0)
-            for _, _, environment in calls:
-                self.assertNotIn("NSZombieEnabled", environment)
 
     def test_exact_release_products_run_once_and_preserve_framework_boundaries(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -451,7 +279,7 @@ raise SystemExit(7)
 
     def test_app_serialization_rejects_partial_debug_and_diagnostic_contexts(self):
         for changes in ({'scope': 'app-swift-testing'}, {'filter': 'NativeButtonInteractionTests'},
-                        {'retained': True}, {'app_diagnostic': 'zombies'}):
+                        {'configuration': 'debug'}):
             with self.subTest(changes=changes), tempfile.TemporaryDirectory() as directory:
                 with self.assertRaises(driver.VerificationError):
                     self.invoke(Path(directory), serialize_app=True, **changes)
