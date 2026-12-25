@@ -260,7 +260,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
     @MainActor
     static func requireForGeneration(input: GenerationInput, type: ClipType, frameRole: String? = nil, story: StoryImageRequestV1? = nil,
                                      packageID: String? = nil, batch: GenerationBatchAuthorization? = nil, editor: EditorViewModel) async throws -> String? {
-        guard let history = GenerationRunHistory(editor: editor, excluding: batch?.batchID) else { return nil }
+        guard let history = await GenerationRunHistory.load(editor: editor, excluding: batch?.batchID) else { return nil }
         let prepared = story ?? GenerationBatchPreparation.current?.story
         return try await Task.detached(priority: .utility) {
             let decision = try requireDecision(input: input, root: history.dataRoot)

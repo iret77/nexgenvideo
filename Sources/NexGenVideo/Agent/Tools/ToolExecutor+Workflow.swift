@@ -99,7 +99,7 @@ extension ToolExecutor {
         image: URL
     ) throws -> FrameAudit? {
         do {
-            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: role, sha256: FileDigest.sha256(of: image))
+            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: role, image: image, sha256: FileDigest.sha256(of: image))
         } catch {
             throw ToolError(
                 "Couldn't read the frame audit for \(shotId)-\(role). "
@@ -1754,9 +1754,9 @@ extension ToolExecutor {
         }
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         // auto_rerender_attempt is machine-owned: the repeats started for this frame, whether or not each was audited.
-        let history = GenerationRunHistory(editor: editor)
+        let history = await GenerationRunHistory.load(editor: editor)
         let attempt = await Task.detached(priority: .utility) {
-            history?.startedRepeats(of: .frame(shotID: shotId, role: role), sha256: sha) ?? 0
+            history?.startedRepeats(ofFrame: role, shotID: shotId, sha256: sha) ?? 0
         }.value
         guard try resolveDataRoot(args, editor: editor) == root else { throw ToolError("The project changed while its frame was read. Audit the open project's frame.") }
 
@@ -1837,7 +1837,7 @@ extension ToolExecutor {
             throw ToolError("Frame audit rejected: \(frameAuditViolation(e)). Fix and re-call.")
         }
         do {
-            let paths = [root.appendingPathComponent(FrameAuditFile.audit.path(shotId: shotId, role: role, sha256: sha))]
+            let paths = try [root.appendingPathComponent(FrameAuditFile.audit.path(of: audit, dataRoot: root))]
                 + [".json", ".image"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
             try ArtifactTransaction.perform(paths: paths, dataRoot: root) {
                 _ = try FrameObservationStoreV1.persist(observation.receipt, transmittedImage: observation.bytes, dataRoot: root)

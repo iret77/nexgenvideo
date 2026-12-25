@@ -148,7 +148,8 @@ extension EditorViewModel {
             providerRequestResumable: providerRequestResumable,
             money: money,
             note: note,
-            providerCost: providerCost
+            providerCost: providerCost,
+            generationPackageID: authorization.generationPackage?.id
         )
         generationLog.spendEvents.append(event)
         generationLog.stampVersion()

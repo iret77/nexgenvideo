@@ -681,9 +681,7 @@ final class GenerationService {
             if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
                 throw GenerationBackendError.transport("The provider answered the download with HTTP \(status).")
             }
-            guard editor.mediaAssets.contains(where: { $0.id == asset.id }) else {
-                return false
-            }
+            guard isAwaited(asset, editor: editor, mutationScope: mutationScope) else { return false }
             try mutationScope?.requireCurrent(editor: editor)
             var destination = asset.url
             let realExt = remoteURL.pathExtension.lowercased()
@@ -697,9 +695,7 @@ final class GenerationService {
             let download = try await Task.detached(priority: .userInitiated) {
                 try await Self.inspectDownload(tempURL, type: type, destination: target)
             }.value
-            guard editor.mediaAssets.contains(where: { $0.id == asset.id }) else {
-                return false
-            }
+            guard isAwaited(asset, editor: editor, mutationScope: mutationScope) else { return false }
             try mutationScope?.requireCurrent(editor: editor)
             if download.occupied != download.sha256 {
                 if batchItem != nil, FileManager.default.fileExists(atPath: destination.path) {
@@ -2126,6 +2122,14 @@ final class GenerationService {
         return nil
     }
 
+    /// Whether the library still waits for this result. One whose placeholder was removed meanwhile arrived all the same: the
+    /// project's log keeps it, so the next request for the same picture is no first run.
+    private func isAwaited(_ placeholder: MediaAsset, editor: EditorViewModel, mutationScope: GenerationProjectMutationScope?) -> Bool {
+        if editor.mediaAssets.contains(where: { $0.id == placeholder.id }) { return true }
+        if let mutationScope, (try? mutationScope.requireCurrent(editor: editor)) != nil { editor.appendGenerationLog(for: placeholder) }
+        return false
+    }
+
     /// Finalize providers that answer with BYTES instead of a hosted URL: write each image to its
     /// placeholder's destination and run the same steps `downloadAndFinalize` performs after its move.
     /// A placeholder with no image left over (the provider returned fewer than asked) fails alone.
@@ -2140,11 +2144,11 @@ final class GenerationService {
     ) async {
         var finalized: [MediaAsset] = []
         for (i, placeholder) in placeholders.enumerated() {
-            guard editor.mediaAssets.contains(where: { $0.id == placeholder.id }) else { continue }
             guard i < images.count else {
                 placeholder.generationStatus = .failed("No image for placeholder")
                 continue
             }
+            guard isAwaited(placeholder, editor: editor, mutationScope: mutationScope) else { continue }
             // Name the file after what the bytes ARE, not what we asked for — same correction
             // `downloadAndFinalize` makes from the remote URL's extension.
             if let realExt = Self.imageExtension(sniffing: images[i]),
@@ -2198,11 +2202,11 @@ final class GenerationService {
         var finalized: [MediaAsset] = []
         for (index, placeholder) in placeholders.enumerated() {
             if completedAssetIDs.contains(placeholder.id) { continue }
-            guard editor.mediaAssets.contains(where: { $0.id == placeholder.id }) else { continue }
             guard outputMedia.indices.contains(index) else {
                 placeholder.generationStatus = .failed("No media for placeholder")
                 continue
             }
+            guard isAwaited(placeholder, editor: editor, mutationScope: mutationScope) else { continue }
             switch outputMedia[index] {
             case .remoteURL(let value):
                 guard let remoteURL = URL(string: value) else {
@@ -2629,11 +2633,11 @@ final class GenerationService {
         var finalized: [MediaAsset] = []
         for (i, placeholder) in placeholders.enumerated() {
             if completedAssetIDs.contains(placeholder.id) { continue }
-            guard editor.mediaAssets.contains(where: { $0.id == placeholder.id }) else { continue }
             guard i < urlStrings.count, let remote = URL(string: urlStrings[i]) else {
                 placeholder.generationStatus = .failed("No URL for placeholder")
                 continue
             }
+            guard isAwaited(placeholder, editor: editor, mutationScope: mutationScope) else { continue }
             if await downloadAndFinalize(
                 asset: placeholder,
                 remoteURL: remote,

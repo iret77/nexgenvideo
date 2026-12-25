@@ -170,8 +170,8 @@ struct ImageVerdictGateTests {
             let digest = try FileDigest.sha256(of: url), path = "frames/s001-start.png"
             try FileManager.default.createDirectory(at: root.appendingPathComponent("frames"), withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: url, to: root.appendingPathComponent(path))
-            func audit(_ status: AuditStatus) throws -> FrameAudit {
-                try FrameAudit(shotId: "s001", renderPath: path, renderSha256: digest, generated: "2026-12-25", auditor: "test",
+            func audit(_ status: AuditStatus, of file: String? = nil) throws -> FrameAudit {
+                try FrameAudit(shotId: "s001", renderPath: file ?? path, renderSha256: digest, generated: "2026-12-25", auditor: "test",
                     checks: ["identity": AuditCheck(status: status, observed: "One plain shape.")], overall: status)
             }
             #expect(try orderRefusal([frame], root)?.contains("has no recorded visual check") == true)
@@ -182,6 +182,9 @@ struct ImageVerdictGateTests {
             #expect(try orderRefusal([frame], root)?.contains("(media frame) has a blocking finding in its frame audit") == true)
             try FrameAuditAcceptanceStoreV1.accept(audit: blocking, expectedSnapshot: FrameAuditAcceptanceStoreV1.snapshot(audit: blocking, dataRoot: root),
                 reason: "Kept on purpose.", dataRoot: root)
+            #expect(try orderRefusal([frame], root) == nil)
+            // The same picture checked in its media file takes nothing from the accepted frame.
+            try saveFrameAudit(audit(.blocking, of: frame), dataRoot: root)
             #expect(try orderRefusal([frame], root) == nil)
         }
     }

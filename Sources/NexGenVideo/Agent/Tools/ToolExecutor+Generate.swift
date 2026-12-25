@@ -2716,7 +2716,7 @@ extension ToolExecutor {
             _ = try Self.requiredBriefImageModel(binding, requestedModelID: modelId, catalog: modelCatalog.image)
         }
         let obligation = args.string("referenceShotID").flatMap { shot in args.string("obligationID").map { shot + ":" + $0 } }
-        let history = modality == .image && shotId == "none" ? GenerationRunHistory(editor: editor) : nil
+        let history = await modality == .image && shotId == "none" ? GenerationRunHistory.load(editor: editor) : nil
         let sent = try await addingDesignReferences(to: args, dataRoot: productionDesign?.dataRoot)
         let requestInputs = try await compileRequestInputs(sent, editor: editor,
             edit: history.map { .compiled(obligation: obligation, history: $0) })

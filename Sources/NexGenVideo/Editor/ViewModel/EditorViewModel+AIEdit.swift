@@ -74,7 +74,7 @@ extension EditorViewModel {
     /// Repeating a result of a shot or of References is work for the agent, which checks that result first.
     /// False for free library media, which runs again directly.
     func startProductionRerun(asset: MediaAsset, clipId: String? = nil) async throws -> Bool {
-        guard let history = GenerationRunHistory(editor: self), let target = history.target(ofAsset: asset.id) else { return false }
+        guard let history = await GenerationRunHistory.load(editor: self), let target = history.target(ofAsset: asset.id) else { return false }
         if let reason = agentService.newWorkBlockReason { throw ToolError(reason) }
         agentPanelVisible = true
         // Numbering the shot reads the whole plan and hashes its sources, and the project can change meanwhile.
@@ -84,8 +84,8 @@ extension EditorViewModel {
             revision = engineStateRevision
             selections = await Task.detached(priority: .userInitiated) { target.selections(dataRoot: history.dataRoot) }.value
             guard workingRoot == history.home else { return true }
-            guard GenerationRunHistory(editor: self)?.target(ofAsset: asset.id) == target else {
-                throw ToolError("This result changed while the request was prepared. Choose it again.")
+            guard mediaAssets.contains(where: { $0.id == asset.id }) else {
+                throw ToolError("This result was removed while the request was prepared. Choose another one.")
             }
             if let reason = agentService.newWorkBlockReason { throw ToolError(reason) }
         } while revision != engineStateRevision

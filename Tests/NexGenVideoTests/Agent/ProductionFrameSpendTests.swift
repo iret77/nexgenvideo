@@ -193,7 +193,7 @@ struct ProductionFrameSpendTests {
         let ofRejected = try await verdict(upscaledID)
         #expect(ofRejected.isError && ToolHarness.textOf(ofRejected).contains("does not match: The haze is missing."))
         try unjudged.save(dataRoot: root)
-        try saveFrameAudit(FrameAudit(shotId: shotID, role: role, renderPath: "unused.png", renderSha256: FileDigest.sha256(of: frameBytes),
+        try saveFrameAudit(FrameAudit(shotId: shotID, role: role, renderPath: original.receipt.frame.path, renderSha256: FileDigest.sha256(of: frameBytes),
             generated: currentTimestamp(), auditor: "test", overall: .clean), dataRoot: root)
         try await ImageVerdictFixture.recordMatches([(upscaledID, .init(kind: .image, entityID: upscaledID, name: upscaledID))], in: context)
         _ = try await free(compiling: [frameID, upscaledID])

@@ -292,7 +292,7 @@ struct GeneratedImageGate {
                 sha256: payload.references[index].sourceSHA256)
         }
         let single = generation.storyRequest, item = generation.batchItem
-        let history = input.retake == nil ? nil : GenerationRunHistory(editor: editor, excluding: item?.batchID)
+        let history = await input.retake == nil ? nil : GenerationRunHistory.load(editor: editor, excluding: item?.batchID)
         try await Task.detached(priority: .userInitiated) {
             var edit: GenerationEdit?
             if payload.modality == "image", let retake = input.retake, let history {
@@ -325,9 +325,12 @@ struct GeneratedImageGate {
         guard try !targets.values.contains(where: { try review.finding($0) == nil }) else { return nil }
         let isRejected = try review.deciding(own) != nil
         let audits = isRejected ? [] : try Self.frameAudits(sha256: sha256, dataRoot: dataRoot)
-        let blocking = audits.filter { $0.hasBlocking && (try? FrameAuditAcceptanceStoreV1.requireResolved(audit: $0, dataRoot: dataRoot)) == nil }
-        guard audits.isEmpty || !blocking.isEmpty,
-              let finding = try blocking.isEmpty ? review.finding(own) : " has a blocking finding in its frame audit",
+        // The same picture can be audited in two files of one frame; what clears it in one of them holds for the picture.
+        let isBlocked = Dictionary(grouping: audits) { $0.shotId + ":" + $0.role }.values.contains { looks in
+            looks.allSatisfy { $0.hasBlocking && (try? FrameAuditAcceptanceStoreV1.requireResolved(audit: $0, dataRoot: dataRoot)) == nil }
+        }
+        guard audits.isEmpty || isBlocked,
+              let finding = try isBlocked ? " has a blocking finding in its frame audit" : review.finding(own),
               !(isRejected && edit?.corrects(mediaID: mediaID, sha256: sha256) == true),
               try !isUserSupplied(reference.url, sha256: sha256),
               try !ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot).entries.values.contains(where: { $0.sha256 == sha256 }),
@@ -335,13 +338,14 @@ struct GeneratedImageGate {
         return reference.name + " (media \(mediaID))" + finding
     }
 
-    /// The look save_frame_audit recorded at these bytes, for whatever frame.
+    /// The looks save_frame_audit recorded at these bytes, for whatever frame and file.
     static func frameAudits(sha256: String, dataRoot: URL) throws -> [FrameAudit] {
         let folder = dataRoot.appendingPathComponent(PipelineLayout.framesDir, isDirectory: true)
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(atPath: folder.path)
-            .filter { $0.hasSuffix("-\(sha256).\(FrameAuditFile.audit.rawValue)") }
-            .map { try YAMLCoding.decode(FrameAudit.self, from: folder.appendingPathComponent($0)) }
+            .filter { $0.hasSuffix("." + FrameAuditFile.audit.rawValue) }
+            .compactMap { try? YAMLCoding.decode(FrameAudit.self, from: folder.appendingPathComponent($0)) }
+            .filter { $0.renderSha256 == sha256 }
     }
 
     private func refusals(_ uses: [Use]) throws -> [String] {

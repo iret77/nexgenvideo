@@ -21,8 +21,7 @@ public enum FrameAuditAcceptanceStoreV1 {
         _ = try ProductionStyleStoreV1.load(dataRoot: dataRoot)
         let styleURL = dataRoot.appendingPathComponent(ResolvedProductionStyleV1.relativePath)
         let style = FileManager.default.fileExists(atPath: styleURL.path) ? try FileDigest.sha256(of: styleURL) : "none"
-        let safePath = try ProjectLocalFile.resolve(FrameAuditFile.audit.path(shotId: audit.shotId, role: audit.role,
-            sha256: audit.renderSha256), dataRoot: dataRoot)
+        let safePath = try ProjectLocalFile.resolve(FrameAuditFile.audit.path(of: audit, dataRoot: dataRoot), dataRoot: dataRoot)
         let current = try YAMLCoding.decode(FrameAudit.self, from: safePath)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -61,7 +60,7 @@ public enum FrameAuditAcceptanceStoreV1 {
     public static func location(audit: FrameAudit, dataRoot: URL) throws -> URL {
         guard !audit.shotId.isEmpty, audit.shotId.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }),
               ["start", "end"].contains(audit.role), audit.renderSha256.allSatisfy(\.isHexDigit) else { throw GateBlocked("Invalid frame review identity.") }
-        let relative = FrameAuditFile.acceptance.path(shotId: audit.shotId, role: audit.role, sha256: audit.renderSha256)
+        let relative = try FrameAuditFile.acceptance.path(of: audit, dataRoot: dataRoot)
         let url = dataRoot.appendingPathComponent(relative)
         guard url.resolvingSymlinksInPath() == dataRoot.resolvingSymlinksInPath().appendingPathComponent(relative) else {
             throw GateBlocked("Frame acceptance cannot be stored through a symbolic link.")
