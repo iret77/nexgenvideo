@@ -31,7 +31,6 @@ struct ProductionReferenceRoleTests {
     }
 
     @Test func eachReferenceKeepsItsRoleAndAStoppedRouteNamesItsCause() async throws {
-        if ModelCatalog.shared.video.isEmpty { ModelCatalog.shared.load(entries: ModelCatalog.launchEntries) }
         let project = try await makeProject()
         let context = project.context
         defer { context.document.close() }

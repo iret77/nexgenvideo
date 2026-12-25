@@ -484,7 +484,7 @@ extension ToolExecutor {
             )
             let arguments = productionRouting.map { Self.plannedOutputArguments(args, requirement: $0.selection.requirement) } ?? args
             let requestedModelID = arguments.string("model").map {
-                ModelCatalog.shared.internalId(forLogical: $0)
+                modelCatalog.internalId(forLogical: $0)
             }
             if let productionRouting,
                let requestedModelID,
@@ -497,12 +497,12 @@ extension ToolExecutor {
             guard let modelId = productionRouting?.selection.modelID
                 ?? generationModelID(
                     requested: requestedModelID, task: videoRequestTask(compiled: arguments), editor: editor, origin: origin,
-                    available: VideoModelConfig.allModels.map(\.id), fallback: VideoModelConfig.allModels.first?.id
+                    available: modelCatalog.video.map(\.id), fallback: modelCatalog.video.first?.id
                 ) else {
                 throw ToolError("Model catalog not loaded yet. Try again in a moment.")
             }
-            guard let model = VideoModelConfig.allModels.first(where: { $0.id == modelId }) else {
-                throw ToolError("Unknown model '\(modelId)'. Available: \(VideoModelConfig.allModels.map(\.id).joined(separator: ", "))")
+            guard let model = modelCatalog.video.first(where: { $0.id == modelId }) else {
+                throw ToolError("Unknown model '\(modelId)'. Available: \(modelCatalog.video.map(\.id).joined(separator: ", "))")
             }
             let initialTarget = productionRouting?.selection.target
                 ?? GenerationService.dispatchTarget(
@@ -1258,7 +1258,7 @@ extension ToolExecutor {
             prompt: prompt,
             modality: .video,
             modelId: model.id,
-            editor: editor
+            editor: editor, modelCatalog: modelCatalog
         )
 
         var imageRefs: [MediaAsset] = []
@@ -1514,7 +1514,7 @@ extension ToolExecutor {
             prompt: prompt,
             modality: .video,
             modelId: model.id,
-            editor: editor
+            editor: editor, modelCatalog: modelCatalog
         )
 
         var frameSlots: [MediaAsset] = []
