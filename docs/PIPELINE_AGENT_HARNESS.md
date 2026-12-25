@@ -103,15 +103,16 @@ for the writers and approvals of both phases; it recognizes a generated image by
 staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. Frames
 keep `save_frame_audit`.
 
-From the second run on for the same storyboard moment, shot frame, reference obligation and view, or shot
-video, a request carries `retake`: the newest result, the finding, one cause (wording, reference, model or
-chance) and, except for chance, one line that names what changes. `TakeRepairPlan.requireForGeneration`
-checks it before the approval, before submission and before dispatch, for single and batch requests alike.
-The look it rests on is the image verdict, the frame audit, or for a video the user's take review or the
-`inspect_media` receipt. A sketch is judged against the moment it was compiled for. A run without a result
-and the variants of one order are no repeats.
+From the second run on for the same storyboard moment, shot frame, Production Design look, reference
+obligation and view, or shot video, a request carries `retake`: the newest result, the finding, one cause
+(wording, reference, model or chance) and, except for chance, one line that names what changes. A look is
+its name: every image request in Production Design states it in `look`, and a number or a word such as "new"
+makes no other look. `TakeRepairPlan.requireForGeneration` checks `retake` before the approval, before
+submission and before dispatch, for single and batch requests alike. It rests on the image verdict, the
+frame audit, or for a video the user's take review or the `inspect_media` receipt. A sketch is judged
+against the moment it was compiled for. A run without a result and the variants of one order are no repeats.
 
-Under a phase approval or an automatic amount, at most two repeats of a frame or a reference with an open
+Under a phase approval or an automatic amount, at most two repeats of a frame, a look or a reference with an open
 finding start on their own, counted by the runs actually started. After that the user decides on the card of
 the next run, as for a frame or reference that passed its check, a frame the user chose or whose deviation
 the user accepted, and every repeat of a Storyboard sketch. "Rerun" on such a result starts an agent task;
