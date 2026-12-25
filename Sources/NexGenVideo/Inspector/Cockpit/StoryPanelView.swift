@@ -818,11 +818,11 @@ enum TreatmentVariantCardLayout {
         if !variant.approach.isEmpty {
             fields.append(.approach(variant.approach, lineLimit: PromptTextBlock.lineLimit(expanded: expanded)))
         }
-        if expanded, !variant.songUse.isEmpty { fields.append(.songUse(variant.songUse)) }
+        if expanded, let songUse = variant.songUse { fields.append(.songUse(songUse)) }
         return fields
     }
 
     static func hasMore(_ variant: TreatmentVariants.Variant) -> Bool {
-        !variant.approach.isEmpty || !variant.songUse.isEmpty
+        !variant.approach.isEmpty || variant.songUse != nil
     }
 }

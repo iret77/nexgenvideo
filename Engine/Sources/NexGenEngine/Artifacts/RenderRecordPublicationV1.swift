@@ -68,6 +68,8 @@ public struct RenderRecordPublicationV1: Codable, Sendable, Equatable {
     public let renderRoutingProof: RenderPublishedArtifactV1?
     public let framesManifest: RenderPublishedArtifactV1?
     public let lastFrames: [String: RenderLastFrameProofV1]
+    /// The shots recorded as animated stills, as the plan had them when each was recorded. A later plan can change a shot's delivery.
+    public let stillShotIDs: [String]
     public let committedAt: String
 
     private enum CodingKeys: String, CodingKey {
@@ -80,6 +82,7 @@ public struct RenderRecordPublicationV1: Codable, Sendable, Equatable {
         case renderRoutingProof = "render_routing_proof"
         case framesManifest = "frames_manifest"
         case lastFrames = "last_frames"
+        case stillShotIDs = "still_shot_ids"
         case committedAt = "committed_at"
     }
 
@@ -92,6 +95,7 @@ public struct RenderRecordPublicationV1: Codable, Sendable, Equatable {
         renderRoutingProof: RenderPublishedArtifactV1?,
         framesManifest: RenderPublishedArtifactV1?,
         lastFrames: [String: RenderLastFrameProofV1],
+        stillShotIDs: [String],
         committedAt: String
     ) {
         schema = Self.schemaVersion
@@ -103,6 +107,7 @@ public struct RenderRecordPublicationV1: Codable, Sendable, Equatable {
         self.renderRoutingProof = renderRoutingProof
         self.framesManifest = framesManifest
         self.lastFrames = lastFrames
+        self.stillShotIDs = stillShotIDs
         self.committedAt = committedAt
     }
 

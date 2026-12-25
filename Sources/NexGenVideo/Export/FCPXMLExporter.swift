@@ -30,6 +30,10 @@ struct FCPXMLExportReport: Codable, Sendable, Equatable {
     let outputByteCount: Int64
     let mediaByteCount: Int64
     let stagedProjectMediaCount: Int
+
+    var summary: String {
+        "FCPXML \(version.rawValue) · \(ByteCountFormatter.string(fromByteCount: outputByteCount, countStyle: .file))"
+    }
 }
 
 enum FCPXMLExporter {

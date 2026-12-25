@@ -7,15 +7,16 @@ import Foundation
 extension ToolExecutor {
     private static let idPrefixFloor = 8
 
-    private static let scalarIdKeys: Set<String> = [
+    static let scalarIdKeys: Set<String> = [
         "clipId", "sourceClipId", "referenceClipId", "targetClipId",
-        "mediaRef", "startFrameMediaRef", "endFrameMediaRef",
+        "mediaRef", "media_ref", "assetId", "reference", "startFrameMediaRef", "endFrameMediaRef",
         "sourceVideoMediaRef", "videoSourceMediaRef", "subtitleMediaRef", "maskMediaRef",
         "folderId", "parentFolderId",
-        "markerId",
+        "markerId", "trackId",
         "media", "output",
+        "clipID", "referenceID",
     ]
-    private static let arrayIdKeys: Set<String> = [
+    static let arrayIdKeys: Set<String> = [
         "clipIds", "targetClipIds", "assetIds", "folderIds",
         "referenceMediaRefs", "referenceImageMediaRefs",
         "referenceVideoMediaRefs", "referenceAudioMediaRefs",

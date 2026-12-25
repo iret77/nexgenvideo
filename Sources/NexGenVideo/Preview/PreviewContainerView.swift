@@ -552,7 +552,7 @@ struct PreviewContainerView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 if let asset = activeMediaAsset, asset.pendingDownloadURL != nil {
                     Button("Retry Download", systemImage: "arrow.clockwise") {
-                        editor.generationService.retryDownload(asset: asset, editor: editor)
+                        editor.generationService.retryDownloads([asset], editor: editor)
                     }
                     .buttonStyle(.capsule(.secondary, size: .regular))
                 }
