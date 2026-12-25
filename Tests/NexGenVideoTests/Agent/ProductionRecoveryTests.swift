@@ -49,100 +49,12 @@ struct ProductionRecoveryTests {
             == ProductionReferenceDemandSemanticsV1.selectableModalities.keys.sorted())
     }
 
-    @Test("Render resolves the retired anchor slot to the offered reference-image slot")
-    func retiredAnchorSlotResolvesForRender() throws {
+    @Test("The retired anchor slot is routed as the reference-image slot")
+    func retiredAnchorSlotResolvesForRender() {
         #expect(ProductionInputSlotAliasV1.isRetired("reference.image.anchor"))
         #expect(!ProductionInputSlotAliasV1.isRetired(CoreReferenceInputSlotIDV1.referenceImage))
         #expect(ProductionInputSlotAliasV1.routedSlotID("reference.image.anchor")
             == CoreReferenceInputSlotIDV1.referenceImage)
-        let route = videoRoute("anchored", inputKinds: ["image"], slots: [
-            slot(CoreReferenceInputSlotIDV1.referenceImage, .image, order: 2),
-        ])
-        let requirement = ProductionRequirementV1(
-            modalityID: "video",
-            modeIDs: [Self.mode],
-            visibleEntityCount: 0
-        )
-        func demand(_ slotID: String) -> ReferenceDemandV1 {
-            ReferenceDemandV1(
-                id: "street", assetID: "asset-street", modality: .image,
-                semanticJobID: CoreReferenceSemanticJobIDV1.referenceAnchor,
-                isRequired: true, priority: 0,
-                inputSlotID: slotID, modeID: Self.mode
-            )
-        }
-        let legacy = ProductionRequirementResolverV1.slotAndModeEvaluations(
-            requirement: requirement,
-            demands: [demand("reference.image.anchor")],
-            candidates: [route]
-        )
-        #expect(legacy.map(\.deficits) == [[]])
-        let unknown = ProductionRequirementResolverV1.slotAndModeEvaluations(
-            requirement: requirement,
-            demands: [demand("fixture.input.anchor")],
-            candidates: [route]
-        )
-        #expect(unknown.first?.deficits.map(\.code) == [.inputSlotUnsupported])
-    }
-
-    private static let mode = "reference-to-video"
-
-    private func slot(
-        _ id: String,
-        _ modality: AssetPhysicalModalityV1,
-        order: Int
-    ) -> ProductionInputSlotCapabilityV1 {
-        ProductionInputSlotCapabilityV1(
-            id: id, modality: modality, modeIDs: [Self.mode], requestOrder: order,
-            countsTowardModalityBudget: true, countsTowardTotalBudget: true,
-            countsTowardCombinedDuration: modality != .image
-        )
-    }
-
-    private func videoRoute(
-        _ offeringID: String,
-        inputKinds: [String],
-        slots: [ProductionInputSlotCapabilityV1]
-    ) -> ProductionRouteCandidateV1 {
-        let origin = ResolvedCapabilityOriginV1(kind: .exact, profileID: "fixture-\(offeringID)")
-        func value<Value>(_ value: Value) -> ResolvedCapabilityValueV1<Value>
-        where Value: Codable & Sendable & Equatable {
-            ResolvedCapabilityValueV1(value: value, semantics: .hardAPILimit, origin: origin, evidence: [])
-        }
-        let profile = ResolvedCapabilityProfileV1(
-            requestedIdentity: nil,
-            resolvedIdentity: nil,
-            defensiveProfileID: nil,
-            researchNeeded: false,
-            fields: ResolvedCapabilityFieldsV1(
-                integers: [
-                    CapabilityFieldIDV1.referenceImages: value(3),
-                    CapabilityFieldIDV1.referenceVideos: value(3),
-                    CapabilityFieldIDV1.referenceAudios: value(3),
-                    CapabilityFieldIDV1.totalReferences: value(9),
-                ],
-                strings: [
-                    CapabilityFieldIDV1.modes: value([Self.mode]),
-                    CapabilityFieldIDV1.inputKinds: value(inputKinds),
-                ]
-            )
-        )
-        return ProductionRouteCandidateV1(
-            capabilities: ResolvedOfferingCapabilityProfileV1(
-                offering: CapabilityOfferingIdentityV1(
-                    providerID: "fixture",
-                    offeringID: offeringID,
-                    endpointID: "\(offeringID)-endpoint",
-                    catalogModelID: "fixture/\(offeringID)",
-                    modality: .video
-                ),
-                intrinsic: profile,
-                effective: profile
-            ),
-            providerActivated: true,
-            liveAvailable: true,
-            inputSlots: slots
-        )
     }
 
     @Test("Writer and route failures name the field, the rule and the resolution")
@@ -152,8 +64,6 @@ struct ProductionRecoveryTests {
         #expect(coreReference.contains(CoreReferenceInputSlotIDV1.referenceImage))
         let dropped = ReferencePlanValidationErrorV2.requiredDemandDropped("street").localizedDescription
         #expect(dropped.contains("list_models.production_routes"))
-        let mismatch = ConditioningStrategyValidationErrorV1.strategyMismatch("shot-002").localizedDescription
-        #expect(mismatch.contains(CoreReferenceSemanticJobIDV1.referenceAnchor))
     }
 
     @Test("Discovered anchor slot is the slot real reference-image routes offer")

@@ -4,10 +4,8 @@ import Foundation
 /// Static single-frame crop from a Bible master. Port of
 /// `engine/nexgen_engine/frames/crop_from_master.py`.
 ///
-/// Sister of `PanPairPlanner`: there the crop box travels from the master's
-/// start to its end for pan/tilt. Here it stays static — for establishing
-/// shots with unchanging framing that the Bible master already shows in full
-/// wide geometry.
+/// The crop box stays static: for establishing shots with unchanging framing
+/// that the Bible master already shows in full wide geometry.
 public enum CropAnchor: String, Sendable {
     case center
     case left

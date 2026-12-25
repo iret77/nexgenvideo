@@ -25,10 +25,10 @@ struct ImageVerdictGateTests {
 
     /// The provenance copy_project_file writes for a generated image.
     private func stage(_ paths: [String], _ root: URL) throws {
-        try savePipelineAssetProof(.init(project: "fixture", scope: "bible", entries: Dictionary(uniqueKeysWithValues: try paths.map { path in
+        try JSONArtifactStore(dataRoot: root).save(PipelineAssetProof(project: "fixture", scope: "bible", entries: Dictionary(uniqueKeysWithValues: try paths.map { path in
             (path, PipelineAssetProofEntry(path: path, sha256: try hash(path, root), providerPrompt: "Compiled prompt.",
                 generationModel: "image-model", sourceMediaId: "media-" + path))
-        })), dataRoot: root)
+        })), to: PipelineLayout.assetProofFile(scope: "bible"))
     }
 
     private func hash(_ path: String, _ root: URL) throws -> String { try FileDigest.sha256(of: root.appendingPathComponent(path)) }

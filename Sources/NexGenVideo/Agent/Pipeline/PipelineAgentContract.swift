@@ -326,20 +326,6 @@ enum PipelineAgentContract {
         return failures
     }
 
-    static func allowsCurrentPhaseTool(
-        _ tool: ToolName,
-        phase: String
-    ) -> Bool {
-        currentPhaseCapabilities[phase]?.contains(tool) == true
-    }
-
-    static func allowsExecutableTool(
-        _ tool: ToolName,
-        phase: String
-    ) -> Bool {
-        executableTools[phase]?.contains(tool) == true
-    }
-
     static func allowsPostPipelineUtilityTool(_ tool: ToolName) -> Bool {
         postPipelineUtilityCapabilities.contains(tool)
     }

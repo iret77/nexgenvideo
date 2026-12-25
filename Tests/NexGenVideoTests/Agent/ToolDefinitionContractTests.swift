@@ -474,11 +474,7 @@ struct ToolDefinitionContractTests {
         if schema["type"] as? String == "object" {
             if let additional = schema["additionalProperties"] as? Bool {
                 if additional {
-                    if dynamicMaps[path] == "json" {
-                        seenDynamicMaps.insert(path)
-                    } else {
-                        failures.append("\(path): additionalProperties must not be true")
-                    }
+                    failures.append("\(path): additionalProperties must not be true")
                 }
             } else if let additional = schema["additionalProperties"] as? [String: Any] {
                 guard let expectedType = dynamicMaps[path] else {

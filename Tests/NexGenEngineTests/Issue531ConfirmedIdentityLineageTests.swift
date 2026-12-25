@@ -86,18 +86,6 @@ struct Issue531ConfirmedIdentityLineageTests {
         try Data(fixture.sourceBytes.utf8).write(to: target)
     }
 
-    private func approveThroughTreatment(root: URL) throws {
-        let store = YAMLArtifactStore(dataRoot: root)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in [
-            "project_init", "analysis", "brief", "production_design",
-            "treatment",
-        ] {
-            GatesOperations.approve(&gates, phase: phase)
-        }
-        try store.save(gates, to: PipelineLayout.gatesFile)
-    }
-
     @Test("adopting Bible images leaves the intake record unchanged")
     func adoptionKeepsIntakeRecord() throws {
         let fixture = try fixture()

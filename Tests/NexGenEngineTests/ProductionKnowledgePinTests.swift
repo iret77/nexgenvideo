@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-@testable import FixtureFictionPlugin
 @testable import MusicvideoPlugin
 @testable import NexGenEngine
 
@@ -103,12 +102,6 @@ struct ProductionKnowledgePinTests {
         musicvideo.load(MusicvideoPack())
         try ProductionKnowledgeConsumerRegistryV1(
             registrations: musicvideo.engine.productionKnowledgeConsumers
-        ).validateResources(in: catalog)
-
-        let fixture = PackRegistry()
-        fixture.load(FixtureFictionPack())
-        try ProductionKnowledgeConsumerRegistryV1(
-            registrations: fixture.engine.productionKnowledgeConsumers
         ).validateResources(in: catalog)
     }
 

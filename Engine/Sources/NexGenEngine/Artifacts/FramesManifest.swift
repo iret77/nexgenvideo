@@ -196,8 +196,3 @@ public struct FrameEntry: Codable, Sendable, Equatable {
 public func loadFramesManifest(dataRoot: URL) throws -> FramesManifest {
     try JSONArtifactStore(dataRoot: dataRoot).load(FramesManifest.self, at: PipelineLayout.framesManifestFile)
 }
-
-/// Persist `frames/manifest.json` to the data root (sorted keys, atomic).
-public func saveFramesManifest(_ manifest: FramesManifest, dataRoot: URL) throws {
-    try JSONArtifactStore(dataRoot: dataRoot).save(manifest, to: PipelineLayout.framesManifestFile)
-}
