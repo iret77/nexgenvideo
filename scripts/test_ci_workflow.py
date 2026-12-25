@@ -331,7 +331,7 @@ class CIWorkflowTests(unittest.TestCase):
         import export_recovery_acceptance as export
         import generation_recovery_acceptance as generation
         import workspace_native_ci as native
-        from workspace_native_case import BATCH_LIMIT_SECONDS, timeout_for
+        from workspace_native_case import BATCH_LIMIT_SECONDS, SECTION_TIMEOUT_SECONDS, timeout_for
         from workspace_ui_acceptance import ALL_CASES
         workspace = (WORKFLOWS / "workspace-ui-acceptance.yml").read_text()
         def job(name, following):
@@ -355,10 +355,11 @@ class CIWorkflowTests(unittest.TestCase):
                 with self.subTest(plan=args, lane=lane["lane"]):
                     inner = 0
                     for row in lane["entries"]:
+                        # A section runs in its own process with the section limit; every other entry with its case's.
+                        limit = SECTION_TIMEOUT_SECONDS + teardown if row.get("section") else limits[row["case"]]
                         # The lane's own per-entry guard never cuts an entry before its inner limit and teardown.
-                        self.assertGreaterEqual(native.inner_limit(row["case"]), limits[row["case"]])
-                        self.assertLessEqual(native.inner_limit(row["case"]), limits[row["case"]])
-                        inner += limits[row["case"]] + (install * 60 if row["case"] in {"filmreview", "performance"} else 0)
+                        self.assertEqual(native.inner_limit(row["case"], row.get("section")), limit)
+                        inner += limit + (install * 60 if row["case"] in {"filmreview", "performance"} else 0)
                     self.assertGreaterEqual(lane["timeoutMinutes"], restore + setup + math.ceil(inner / 60) + 2)
                     self.assertEqual(native.lane_matrix(plan)["include"][plan["lanes"].index(lane)]["timeout"], lane["timeoutMinutes"])
         runtime = job("runtime", "acceptance")

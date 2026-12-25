@@ -10,7 +10,7 @@ struct ProductionExportBindingTests {
         let resolver = MediaResolver(manifest: { .init() }, projectURL: { nil }, productionDeclaration: { declaration })
         let snapshot = resolver.snapshot()
         let frozen = resolver.snapshot(overriding: ["clip": URL(fileURLWithPath: "/frozen/clip.mov")])
-        declaration = .init(packName: nil, binding: nil)
+        declaration = .init(packName: nil, binding: nil, productionContract: nil)
         #expect(resolver.trustedProductionDeclaration?.productionContract == nil)
         #expect(snapshot.trustedProductionDeclaration?.productionContract == .current)
         #expect(frozen.trustedProductionDeclaration?.productionContract == .current)

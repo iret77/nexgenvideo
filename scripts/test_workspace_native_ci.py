@@ -490,34 +490,36 @@ class NativeQualificationTests(unittest.TestCase):
                     self.assertEqual(row['dialog'], any(item['case'] in ci.DIALOG_CASES for item in lane['entries']))
                     self.assertEqual(row['bible'], any(item['case'] in ci.BIBLE_CASES for item in lane['entries']))
                 self.assertEqual(plan['lanes'], ci.assign_lanes(json.loads(json.dumps(plan))))
-        plan = ci.native_plan('all', 'filmreview,mediabrowser')
+        plan = ci.native_plan('all', 'hoststates,mediabrowser')
         first, second = plan['lanes']
-        self.assertEqual([row['id'] for row in first['entries']][:1], ['filmreview-150'])
-        self.assertEqual([row['id'] for row in second['entries']][:1], ['filmreview-100'])
-        self.assertEqual(sum(row['case'] == 'filmreview' for row in first['entries'] + second['entries']), 2)
+        self.assertEqual([row['id'] for row in first['entries']][:1], ['hoststates-150'])
+        self.assertEqual([row['id'] for row in second['entries']][:1], ['hoststates-100'])
+        self.assertEqual(sum(row['case'] == 'hoststates' for row in first['entries'] + second['entries']), 2)
         self.assertEqual(ci.native_plan('all', 'mediabrowser', '1')['lanes'][0]['entries'],
                          [{'id': 'mediabrowser-100', 'case': 'mediabrowser', 'scale': 1.0}])
-        self.assertEqual(ci.inner_limit('filmreview'), 2400 + ci.TEARDOWN_SECONDS)
+        self.assertEqual(ci.inner_limit('hoststates'), 1800 + ci.TEARDOWN_SECONDS)
         import re
         driver = (ci.ROOT / 'scripts/workspace_native_case.py').read_text()
         scenarios = re.search(r"scenario = case if case in \{([^}]*)\}", driver).group(1)
         self.assertEqual(set(re.findall(r"'(\w+)'", scenarios)), set(ci.DIALOG_CASES))
-        self.assertEqual(ci.entry_ceiling('filmreview'), ci.inner_limit('filmreview') + ci.ENTRY_GRACE_SECONDS + ci.MODEL_LIMIT_SECONDS)
+        self.assertEqual(ci.entry_ceiling('performance', 'film'),
+                         ci.inner_limit('performance', 'film') + ci.ENTRY_GRACE_SECONDS + ci.MODEL_LIMIT_SECONDS)
+        self.assertEqual(ci.entry_ceiling('hoststates'), ci.inner_limit('hoststates') + ci.ENTRY_GRACE_SECONDS)
 
     def worst_case(self):
         cases = sorted(case for case in ci.MEASURED_SECONDS if case != 'generationbatch')
         return ci.selection('all', ','.join(cases))['matrix']['include']
 
     def test_a_selection_within_the_budget_stays_one_run(self):
-        entries = ci.selection('all', 'filmreview-150,hoststates-150,performanceroles-150')['matrix']['include']
+        entries = ci.selection('all', 'frames-150,hoststates-150,performanceroles-150')['matrix']['include']
         runs = ci.split_runs(entries)
         self.assertEqual(len(runs), 1)
-        self.assertEqual(sorted(runs[0]['entries']), ['filmreview-150', 'hoststates-150', 'performanceroles-150'])
+        self.assertEqual(sorted(runs[0]['entries']), ['frames-150', 'hoststates-150', 'performanceroles-150'])
         self.assertEqual(runs[0]['expectedSeconds'], ci.run_seconds(entries))
         self.assertLessEqual(runs[0]['expectedSeconds'], ci.RUN_BUDGET_SECONDS)
-        # Chain, lane overhead and the longest lane: filmreview-150 alone against hoststates-150 and performanceroles-150.
+        # Chain, lane overhead and the longest lane: hoststates-150 alone against frames-150 and performanceroles-150.
         self.assertEqual(runs[0]['expectedSeconds'], ci.CHAIN_SECONDS + ci.LANE_OVERHEAD_SECONDS
-                         + 866 + 349 + 2 * ci.ENTRY_OVERHEAD_SECONDS)
+                         + 866 + ci.ENTRY_OVERHEAD_SECONDS)
 
     def test_the_layout_worst_case_splits_into_runs_within_the_budget_with_150_first(self):
         entries = self.worst_case()
@@ -541,8 +543,8 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertTrue(all(run['expectedSeconds'] <= ci.RUN_BUDGET_SECONDS for run in ci.split_runs(logic, True)))
 
     def test_an_entry_over_the_budget_on_its_own_fails_the_split(self):
-        entries = ci.selection('all', 'filmreview-150,hoststates-150')['matrix']['include']
-        with patch.dict(ci.ENTRY_SECONDS, {'filmreview-150': ci.RUN_BUDGET_SECONDS}), self.assertRaises(ValueError):
+        entries = ci.selection('all', 'frames-150,hoststates-150')['matrix']['include']
+        with patch.dict(ci.ENTRY_SECONDS, {'hoststates-150': ci.RUN_BUDGET_SECONDS}), self.assertRaises(ValueError):
             ci.split_runs(entries)
 
     def test_artifact_identity_rejects_other_source_repository_and_workflow(self):
@@ -1353,7 +1355,11 @@ class NativeLaneRunnerTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.runner = self.root / 'runner'; self.runner.mkdir()
         self.plan_file = self.root / 'plan.json'
-        self.plan = ci.native_plan('all', 'medialibrary,performance,generationbatch')
+        # The model cases run only as sections; a whole long Bible case stands in for one here.
+        self.models = patch.object(ci, 'MODEL_CASES', frozenset({'performanceroles'}))
+        self.models.start()
+        self.addCleanup(self.models.stop)
+        self.plan = ci.native_plan('all', 'medialibrary,performanceroles,generationbatch')
         self.plan_file.write_text(json.dumps(self.plan))
         self.identity = {'sourceSHA': 'a' * 40, 'archiveSHA256': 'b' * 64, 'validatorSHA256': 'c' * 64,
                          'planSHA256': ci.sha(self.plan_file)}
@@ -1400,17 +1406,17 @@ class NativeLaneRunnerTests(unittest.TestCase):
         return code, run, leftovers, models, killpg
 
     def test_lane_runs_every_entry_isolated_and_archives_each_after_failures(self):
-        self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performance-100', 'generationbatch', 'medialibrary-150'])
-        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performance-150', 'medialibrary-100', 'medialibrary-125'])
+        self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performanceroles-150', 'medialibrary-100', 'medialibrary-125'])
+        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performanceroles-100', 'generationbatch', 'medialibrary-150'])
         launched = []
-        code, run, leftovers, models, killpg = self.run_lane(1, launched, {'performance-100': 1, 'medialibrary-150': 'hang'})
+        code, run, leftovers, models, killpg = self.run_lane(2, launched, {'performanceroles-100': 1, 'medialibrary-150': 'hang'})
         self.assertEqual(code, 1)
         publication = self.runner / 'native-lane-publication'
         record = json.loads((publication / 'lane-result.json').read_text())
-        self.assertEqual((record['lane'], record['runID'], record['attempt']), (1, 77, 2))
-        self.assertEqual([row['id'] for row in record['entries']], [row['id'] for row in self.lane(1)['entries']])
+        self.assertEqual((record['lane'], record['runID'], record['attempt']), (2, 77, 2))
+        self.assertEqual([row['id'] for row in record['entries']], [row['id'] for row in self.lane(2)['entries']])
         self.assertEqual({row['id']: row['exitCode'] for row in record['entries']},
-                         {'performance-100': 1, 'generationbatch': 0, 'medialibrary-150': 124})
+                         {'performanceroles-100': 1, 'generationbatch': 0, 'medialibrary-150': 124})
         import signal
         killpg.assert_called_once_with(4002, signal.SIGTERM)
         homes = [item['env']['HOME'] for item in launched]
@@ -1429,8 +1435,8 @@ class NativeLaneRunnerTests(unittest.TestCase):
         commands = {row['id']: item['command'] for item, row in zip(launched, record['entries'])}
         self.assertEqual(commands['generationbatch'][1:], [str(ci.ROOT / 'scripts/workspace_native_case.py'),
                          str(self.executable), str(launched[1]['evidence'])])
-        self.assertEqual(commands['performance-100'][0], str(self.root / 'bible/bin/python'))
-        self.assertEqual(commands['performance-100'][4:], ['--case', 'performance', '--scale', '1.0'])
+        self.assertEqual(commands['performanceroles-100'][0], str(self.root / 'bible/bin/python'))
+        self.assertEqual(commands['performanceroles-100'][4:], ['--case', 'performanceroles', '--scale', '1.0'])
         self.assertEqual(commands['medialibrary-150'][0], sys.executable)
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'])
@@ -1444,7 +1450,7 @@ class NativeLaneRunnerTests(unittest.TestCase):
             self.assertIn('| ' + row['id'] + ' |', summary)
 
     def test_lane_refuses_entries_or_plan_other_than_the_frozen_identity(self):
-        for listed in ('medialibrary-150', 'medialibrary-125,performance-150,medialibrary-150', ''):
+        for listed in ('medialibrary-150', 'medialibrary-125,performanceroles-150,medialibrary-150', ''):
             with self.subTest(listed=listed), self.assertRaisesRegex(ValueError, 'frozen plan'):
                 self.run_lane(2, [], {}, listed=listed)
         with self.assertRaisesRegex(ValueError, 'identity changed'):

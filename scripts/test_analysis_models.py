@@ -156,7 +156,8 @@ class AnalysisModelWorkflowTests(unittest.TestCase):
         self.assertEqual(files('.runAnalysisOnNextNativeTurn()') | files('    runAnalysisOnNextNativeTurn()'),
                          {'Sources/NexGenVideo/App/MusicvideoHostFlowAcceptance.swift',
                           'Sources/NexGenVideo/App/AnalysisRemeasurementOwnerAcceptance.swift'})
-        cases = set(re.findall(r'case "(\w+)": await captureProductionOwner\(kind: \.musicvideo\b',
+        # Every Music Video owner section analyses its song: the startup natively, the others while preparing.
+        cases = set(re.findall(r'case "(\w+)": await captureProductionSection\(variant: \.(?:mixed|performance)\b',
                                (ROOT / 'Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift').read_text()))
         self.assertEqual(cases, {'filmreview', 'performance'})
         import workspace_native_ci as native

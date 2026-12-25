@@ -108,19 +108,21 @@ def judge(row, record, folder, identity, origin, attempt, work):
     from workspace_native_case import validate_processes
     from workspace_native_evidence import validate_case
     from workspace_ui_acceptance import parse_events
-    case, scale = row['case'], row['scale']
+    case, scale, section = row['case'], row['scale'], row.get('section')
     require(record is not None, 'the origin lane recorded no result for this entry')
     require(type(record.get('exitCode')) is int and record['exitCode'] >= 0 and record['exitCode'] != 124,
             'the origin driver was stopped or crashed')
     require(record.get('manifestSHA256') == sha(folder / 'evidence-manifest.json'), 'the evidence differs from its lane record')
     target = work / ('extracted-' + row['id'])
     manifest = unpack_evidence(folder, target)
-    require(manifest.get('case') == case and manifest.get('scale') == scale and manifest.get('identity') == identity
+    require(manifest.get('case') == case and manifest.get('scale') == scale and manifest.get('section') == section
+            and manifest.get('identity') == identity
             and manifest.get('runID') == origin and manifest.get('attempt') == attempt,
             'the evidence belongs to another case, runtime or origin attempt')
     result = json.loads((target / 'case-result.json').read_text())
     require(result.get('schema') == 'nexgenvideo/native-case/1' and result.get('identity') == identity
-            and result.get('case') == case and result.get('scale') == scale, 'the case result belongs to another entry')
+            and result.get('case') == case and result.get('scale') == scale and result.get('section') == section,
+            'the case result belongs to another entry')
     # Only the evidence is judged again: the app process itself must have finished cleanly.
     require(type(result.get('exitCode')) is int and result['exitCode'] == 0, 'the app process did not exit 0')
     require('error' not in result, 'the origin driver failed: ' + str(result.get('error')))
@@ -134,6 +136,9 @@ def judge(row, record, folder, identity, origin, attempt, work):
         return log.read_text().splitlines().count('SELFTEST_GENERATION_BATCH_REVIEW_OK') == 1
     rows = parse_events((target / f'scale-{round(scale * 100)}.log').read_text())
     require(rows and result.get('events') == rows, 'the recorded events differ from the retained log')
+    if section is not None:
+        from production_section_evidence import validate_section
+        return validate_processes(case, rows, scale) and validate_section(case, section, rows, target, scale)[0]
     return validate_processes(case, rows, scale) and validate_case(case, rows, target, scale)[0]
 
 

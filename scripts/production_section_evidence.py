@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import workspace_ui_acceptance as checks
+from workspace_ui_sections import SECTIONS, VARIANTS
 
 # Per section: the native controls it must press, the verified states it must record and the phases it approves natively.
 CORE_SECTIONS = {
@@ -31,28 +32,45 @@ CORE_SECTIONS = {
 }
 
 
-def _gates(rows, phases):
-    if not isinstance(rows, list) or [row.get("phase") for row in rows] != list(phases):
-        return False
-    order = checks.CORE_V2_PHASES
-    for row in rows:
-        index = order.index(row["phase"])
-        next_phase = order[index + 1] if index + 1 < len(order) else "complete"
-        if (row.get("nextPhase") != next_phase or row.get("approvedPersisted") is not True or row.get("handoffHidden") is not True
-            or row.get("approvalState") != "approved" or not checks.sha256_string(row.get("artifactSHA256"))
-            or not checks.sha256_string(row.get("lineageSHA256"))
-            or not all(checks.sha256_string(row.get(key)) for key in ("gatesBeforeSHA256", "gatesAfterSHA256"))
-            or row["gatesBeforeSHA256"] == row["gatesAfterSHA256"]):
-            return False
-    return True
+def _with(section, controls=(), states=()):
+    base_controls, base_states, phases = CORE_SECTIONS[section]
+    return set(base_controls) | set(controls), set(base_states) | set(states), phases
 
 
-def _clicked_gates(interactions, gates):
-    """The section's gate list is exactly its recorded approvals, each after its own approve click."""
+# The Music Video inserts its effect audio, compiles its visual arc, keeps its song once and makes a cover.
+MUSICVIDEO_SECTIONS = {
+    **CORE_SECTIONS,
+    "audio": ({"editor.workspace.media", "editor.workspace.postproduction", "preview.transport.backward.end.fill"},
+              {"native additional Music Video audio"}, ()),
+    "take": _with("take", states={"actual Music Video visual arc compiled"}),
+    "film": _with("film", states={"native Music Video audio preserved by assembly", "original Music Video song occurs once"}),
+    "cover": ({"export.cover.start", "agent.dialog.confirm"}, {"native optional cover completed"}, ()),
+}
+# The performance uploads its timing phrase with the take and aligns it natively.
+PERFORMANCE_SECTIONS = {
+    **MUSICVIDEO_SECTIONS,
+    "take": _with("take", states={"actual Music Video visual arc compiled", "real performance timing audio uploaded"}),
+    "alignment": ({"performance.alignment.play", "performance.alignment.observe", "performance.alignment.confirm",
+                   "performance.alignment.close"}, {"native multi-shot performance alignment"}, ()),
+}
+SPECS = {"core": CORE_SECTIONS, "mixed": MUSICVIDEO_SECTIONS, "performance": PERFORMANCE_SECTIONS}
+
+
+def _gates(rows, phases, workflow):
+    return checks.valid_v2_gate_rows(rows, workflow, phases)
+
+
+def _clicked_gates(interactions, gates, workflow="core"):
+    """The section's gate list is exactly its recorded approvals, each after its own approve click. A Music Video approval
+    clicks through its native gate driver, whose row itself carries the control, readiness and three screenshots."""
     records = [(index, item.get("evidence")) for index, item in enumerate(interactions)
                if item.get("kind") == "verified-state" and str(item.get("label", "")).startswith("native approval ")]
+    if [evidence for _, evidence in records] != gates:
+        return False
+    if workflow == "musicvideo":
+        return True
     clicks = [index for index, item in enumerate(interactions) if item.get("kind") == "pointer" and item.get("id") == "agent.gate.approve"]
-    if [evidence for _, evidence in records] != gates or len(clicks) < len(records):
+    if len(clicks) < len(records):
         return False
     previous = -1
     for index, _ in records:
@@ -187,87 +205,241 @@ def _film(states, interactions, directory, delivery):
             and len(review.get("findings", [])) == len(delivery["reviewedBoundaries"]) + 1)
 
 
+def _aligned(shots):
+    """The two shots of the performance phrase, each reopened with its own alignment receipt."""
+    return (isinstance(shots, list) and len(shots) == 2 and len(set(shots)) == 2
+            and all(isinstance(shot, str) and shot for shot in shots))
+
+
+def _musicvideo_startup(directory, row, scale, native, interactions):
+    """The native new Music Video with its intake, analysis re-measurement, patterns and the approvals up to Script."""
+    from musicvideo_intake_evidence import validate as validate_intake
+    from native_new_musicvideo_evidence import validate as validate_new_musicvideo
+    from pattern_recommendations_evidence import validate as validate_patterns
+    from playback_reanalysis_evidence import validate as validate_playback_reanalysis
+    gates = row.get("nativeGateApprovals")
+    phases = ("project_init", "analysis", "brief", "production_design", "treatment")
+    if not _gates(gates, phases, "musicvideo") or row.get("patternEvidenceDirectory") != "patterns":
+        return None
+    # The startup flow records its own first approvals; the section driver records Production Design and Treatment.
+    driven = [gate for gate in gates if gate["phase"] in ("production_design", "treatment")]
+    if not _clicked_gates(interactions, driven, "musicvideo") or not _progress(native, directory):
+        return None
+    images = ["startup/" + image for image in validate_new_musicvideo(directory / "startup", row.get("startup", {}), scale)]
+    images += ["startup/" + image for image in validate_intake(directory / "startup", row.get("startup", {}))]
+    analysis = [dict(gate) for gate in gates if gate.get("phase") == "analysis"]
+    local = []
+    for image in analysis[0].get("screenshots", []):
+        name = image.removeprefix("startup/") if isinstance(image, str) and image.startswith("startup/") else ""
+        if not name or Path(name).name != name or "\\" in name:
+            return None
+        local.append(name)
+    if len(local) != 3:
+        return None
+    analysis[0]["screenshots"] = local
+    images += ["startup/" + image for image in validate_playback_reanalysis(directory / "startup", analysis, scale)]
+    validate_patterns(directory / "patterns")
+    return images
+
+
+def _audio_route(interactions, media_id):
+    """Import, Mark In, Mark Out, Insert and the typed level, in this order, on the imported effect."""
+    route = []
+    for item in interactions:
+        if item.get("kind") == "pointer" and item.get("id") in ("editor.workspace.media", "media.action.Import",
+                "preview.transport.backward.end.fill", "media.asset." + media_id, "source.in." + media_id,
+                "source.out." + media_id, "source.insert." + media_id, "editor.workspace.postproduction"):
+            route.append(item["id"])
+        elif item.get("kind") == "file-panel" and item.get("path") == "native-effect.wav" and item.get("selectedURLVerified") is True:
+            route.append("file-panel")
+        elif item.get("kind") == "text" and item.get("field", {}).get("id") == "editing.audio.volume":
+            route.append("volume " + str(item["field"].get("actual")))
+    expected = ["editor.workspace.media", "media.action.Import", "file-panel", "preview.transport.backward.end.fill",
+                "media.asset." + media_id, "source.in." + media_id, "source.out." + media_id, "source.insert." + media_id,
+                "editor.workspace.postproduction", "volume -6.0"]
+    position = 0
+    for step in route:
+        if position < len(expected) and step == expected[position]:
+            position += 1
+    return position == len(expected)
+
+
+def _audio(states, row, interactions=()):
+    """The effect audio inserted natively with its marked range and typed level, as the section reports it."""
+    audio, inserted = states["native additional Music Video audio"], row.get("additionalAudio", {})
+    return (checks.sha256_string(audio.get("sourceSHA256")) and audio["sourceSHA256"] == inserted.get("sha256")
+            and all(audio.get(key) == inserted.get(field) and bool(inserted.get(field))
+                    for key, field in (("mediaID", "mediaID"), ("trackID", "trackID"), ("clipID", "clipID")))
+            and inserted.get("path") == "bible/refs/native-effect.wav"
+            and _ints(audio.get("firstFrame"), audio.get("endFrame"), audio.get("startFrame"), audio.get("fps"))
+            # Half a second to one and a half seconds of the effect at the film's frame rate.
+            and audio["fps"] > 0 and audio["firstFrame"] == audio["fps"] // 2 and audio["endFrame"] == audio["fps"] * 3 // 2
+            and audio["startFrame"] == 0
+            and isinstance(audio.get("volume"), float) and abs(audio["volume"] - 10 ** (-6 / 20)) < 1e-6)
+
+
+def _arc(states):
+    arc = states["actual Music Video visual arc compiled"]
+    return (arc.get("providerPromptMatched") is True and all(arc.get(key) for key in ("sectionID", "visualFunction", "changeExplanation"))
+            and checks.sha256_string(arc.get("compiledSHA256"))
+            and arc["compiledSHA256"] == states["inspected direction bound to submission"].get("promptSHA256"))
+
+
+def _upload(states):
+    upload = states["real performance timing audio uploaded"]
+    return (isinstance(upload.get("shotID"), str) and bool(upload["shotID"]) and upload.get("nativeBatchApproved") is True
+            and checks.sha256_string(upload.get("audioSHA256")) and type(upload.get("byteCount")) is int and upload["byteCount"] > 44
+            and bool(upload.get("modeID")) and upload["shotID"] == states["inspected direction bound to submission"].get("shotID"))
+
+
+def _musicvideo_audio(states, row):
+    """The song occurs once from film zero, beside exactly the prepared effect with its range and level."""
+    song, effect, prepared = (states["original Music Video song occurs once"], states["native Music Video audio preserved by assembly"],
+                              row.get("additionalAudio", {}))
+    return (bool(song.get("startupTrackID")) and song["startupTrackID"] == song.get("canonicalTrackID") and bool(song.get("clipID"))
+            and checks.sha256_string(song.get("sourceSHA256")) and song.get("startTicks") == 0 and song.get("sourceInTicks") == 0
+            and type(song.get("durationTicks")) is int and song["durationTicks"] > 0 and song.get("activeAudioClipCount") == 2
+            and bool(prepared.get("clipID")) and effect.get("clipID") == prepared["clipID"] and effect.get("trackID") == prepared.get("trackID")
+            and checks.sha256_string(effect.get("sourceSHA256")) and effect["sourceSHA256"] == prepared.get("sha256")
+            and effect.get("startFrame") == 0 and _ints(effect.get("trimStartFrame"), effect.get("durationFrames"))
+            and effect["trimStartFrame"] > 0 and effect["durationFrames"] == 2 * effect["trimStartFrame"]
+            and isinstance(effect.get("volume"), float) and abs(effect["volume"] - 10 ** (-6 / 20)) < 1e-6)
+
+
+def _musicvideo_film(states, native, directory, delivery):
+    from production_picture_finishing_evidence import validate as validate_picture_finishing
+    review = json.loads((directory / "owner-v2-film-review.json").read_text())
+    attempt = json.loads((directory / "owner-v2-delivery.json").read_text())
+    validate_picture_finishing(native, directory, delivery, review, attempt)
+    return delivery.get("decodedMedia", {}).get("verifiedAudioClips", 0) >= 2
+
+
+def _cover(native, directory, cover, states):
+    from production_cover_owner_evidence import validate as validate_cover
+    return (validate_cover(native, directory, cover)
+            and all(cover.get(key) is True for key in ("nativeCoverEntry", "nativeFormatSubjectModel", "nativeCoverSpendApproval",
+                    "actualCoverDownloadedAndPreviewed", "nativeKeepDecision", "typographyExplicitlyDeclined", "pipelineUnchanged"))
+            and checks.sha256_string(cover.get("sha256"))
+            and states["native optional cover completed"].get("assetID") == cover.get("assetID"))
+
+
 def validate_section(case, section, rows, output, scale):
-    """(valid, screenshots) of one Core film section run."""
+    """(valid, screenshots) of one section run of a migrated owner flow."""
     if case == "planning":
         from planning_section_evidence import validate
         return validate(section, rows, output, scale)
-    if case != "corefilmreview" or section not in CORE_SECTIONS or scale not in checks.SCALES:
+    if case not in SECTIONS or section not in SECTIONS[case] or scale not in checks.SCALES:
         return False, []
+    variant = VARIANTS[case]
+    workflow = "core" if variant == "core" else "musicvideo"
+    spec = SPECS[variant]
     candidates = [row for row in rows if row.get("event") == "production-v2-section"]
     complete = [row for row in rows if row.get("event") == "completed" and row.get("case") == case]
     if len(candidates) != 1 or len(complete) != 1 or complete[0].get("scale") != scale or any(row.get("event") == "failed" for row in rows):
         return False, []
     row = candidates[0]
-    name = f"scale-{round(scale * 100)}-owner-v2-core-{section}"
+    name = f"scale-{round(scale * 100)}-owner-v2-{variant}-{section}"
     directory = Path(output) / name
-    if (row.get("scale") != scale or row.get("section") != section or row.get("workflow") != "core"
-            or row.get("evidenceDirectory") != name or row.get("phases") != checks.CORE_V2_PHASES):
+    phases_expected = checks.CORE_V2_PHASES if workflow == "core" else checks.MUSICVIDEO_V2_PHASES
+    if (row.get("scale") != scale or row.get("section") != section or row.get("workflow") != workflow
+            or row.get("variant") != variant or row.get("evidenceDirectory") != name or row.get("phases") != phases_expected):
         return False, []
+    context_images = []
     try:
-        if section == "startup":
-            from core_startup_owner_evidence import validate as validate_core_startup
-            images = validate_core_startup(directory, row, scale)
-            if not _gates(row.get("nativeGateApprovals"), ("project_init", "brief", "production_design", "treatment")):
-                return False, []
-            return True, [str(Path(name) / image) for image in images]
         native = row.get("nativeEvidence", {})
         interactions = native.get("interactions", [])
+        if section == "startup" and workflow == "core":
+            from core_startup_owner_evidence import validate as validate_core_startup
+            images = validate_core_startup(directory, row, scale)
+            if not _gates(row.get("nativeGateApprovals"), ("project_init", "brief", "production_design", "treatment"), "core"):
+                return False, []
+            return True, [str(Path(name) / image) for image in images]
         if (row.get("viewport") != {"width": 960, "height": 640, "textScale": scale}
                 or not isinstance(interactions, list) or not all(isinstance(item, dict) for item in interactions)):
             return False, []
-        pointers = {item.get("id") for item in interactions if item.get("kind") == "pointer"}
-        lists = {}
-        for item in interactions:
-            if item.get("kind") == "verified-state":
-                lists.setdefault(item.get("label"), []).append(item.get("evidence", {}))
-        states = {label: values[0] for label, values in lists.items()}
-        controls, expected_states, phases = CORE_SECTIONS[section]
-        repeatable = {"native sketch assignment", "native source range", "native shot reference", "real HTTP generation approved natively"}
-        if (not set(controls) <= pointers or not set(expected_states) <= set(states)
-                or any(len(lists[label]) != 1 for label in expected_states if label not in repeatable)
-                or row.get("executionFixture") != "mixed_generated_imported"
-                or not _gates(row.get("nativeGateApprovals"), phases) or not _clicked_gates(interactions, row.get("nativeGateApprovals"))
-                or not _progress(native, directory)
-                or not _planning(section, states, lists, interactions)):
-            return False, []
-        context_images = []
-        if section == "storyboard":
-            from production_frames_owner_evidence import storyboard_review
-            valid = storyboard_review(interactions)
-        elif section == "shotplanning":
-            valid = True
-        elif section == "references":
-            from production_bible_entity_evidence import validate as validate_bible_entities
-            validate_bible_entities(native, directory)
-            valid = all((directory / file).is_file() for file in ("bible-typed-pre-save.yaml", "bible-typed-reopened.json"))
-        elif section == "shotlist":
-            from production_frames_owner_evidence import validate_auto_sketches
-            from production_technical_owner_evidence import validate as validate_technical
-            ordered = [item.get("id") for item in interactions if item.get("kind") == "pointer" and item.get("id") in ("animatic.play", "storyboard.view")]
-            valid = (validate_auto_sketches(native, directory, storyboard=False)
-                     and validate_technical(native, directory) and ordered == ["animatic.play", "storyboard.view"]
-                     and any(image.endswith("animatic-left-stopped.png") for image in native.get("screenshots", [])))
-        elif section == "prerender":
-            frames = states["reference-only Frames contract"]
-            valid = frames.get("generatedFrameClaim") is False and frames.get("requiredFrameRoles") == []
-        elif section == "take":
-            valid = _take(states, directory, native)
-        elif section == "film":
-            valid = _film(states, interactions, directory, row.get("delivery", {}))
+        if section == "startup":
+            context_images = _musicvideo_startup(directory, row, scale, native, interactions)
+            if context_images is None:
+                return False, []
         else:
-            from production_object_context_evidence import validate_owner as validate_object_context
-            canonical = row.get("canonicalSHA256", {})
-            entries = validate_object_context(directory / "object-context", row, expected_scale=scale)
-            context_images = [str(Path("object-context") / f"object-context-{int(entry['scale'] * 100)}" / image)
-                              for entry in entries for image in entry["screenshots"]]
-            valid = (bool(canonical) and all(checks.sha256_string(value) for value in canonical.values())
-                     and row.get("reopened", {}).get("canonicalSHA256") == canonical and row["reopened"].get("complete") is True
-                     and row["reopened"].get("approvedPhases") == checks.CORE_V2_PHASES
-                     and row["reopened"].get("selection") == row.get("selection") and bool(row.get("selection")))
-        if not valid:
-            return False, []
-    except (KeyError, TypeError, ValueError, OSError, AttributeError, ImportError):
+            pointers = {item.get("id") for item in interactions if item.get("kind") == "pointer"}
+            lists = {}
+            for item in interactions:
+                if item.get("kind") == "verified-state":
+                    lists.setdefault(item.get("label"), []).append(item.get("evidence", {}))
+            states = {label: values[0] for label, values in lists.items()}
+            controls, expected_states, phases = spec[section]
+            repeatable = {"native sketch assignment", "native source range", "native shot reference", "real HTTP generation approved natively"}
+            if (not set(controls) <= pointers or not set(expected_states) <= set(states)
+                    or any(len(lists[label]) != 1 for label in expected_states if label not in repeatable)
+                    or row.get("executionFixture") != "mixed_generated_imported"
+                    or not _gates(row.get("nativeGateApprovals"), phases, workflow)
+                    or not _clicked_gates(interactions, row.get("nativeGateApprovals"), workflow)
+                    or not _progress(native, directory)
+                    or not _planning(section, states, lists, interactions)):
+                return False, []
+            if section == "storyboard":
+                from production_frames_owner_evidence import storyboard_review
+                valid = storyboard_review(interactions)
+            elif section == "shotplanning":
+                valid = True
+            elif section == "audio":
+                valid = _audio(states, row) and _audio_route(interactions, row["additionalAudio"]["mediaID"])
+            elif section == "references":
+                from production_bible_entity_evidence import validate as validate_bible_entities
+                validate_bible_entities(native, directory)
+                valid = all((directory / file).is_file() for file in ("bible-typed-pre-save.yaml", "bible-typed-reopened.json"))
+            elif section == "shotlist":
+                from production_frames_owner_evidence import validate_auto_sketches
+                ordered = [item.get("id") for item in interactions if item.get("kind") == "pointer" and item.get("id") in ("animatic.play", "storyboard.view")]
+                valid = (validate_auto_sketches(native, directory, storyboard=False) and ordered == ["animatic.play", "storyboard.view"]
+                         and any(image.endswith("animatic-left-stopped.png") for image in native.get("screenshots", [])))
+                if workflow == "core":
+                    from production_technical_owner_evidence import validate as validate_technical
+                    valid = valid and validate_technical(native, directory)
+            elif section == "prerender":
+                frames = states["reference-only Frames contract"]
+                compiled = states["complete compiled direction inspected"]
+                valid = (frames.get("generatedFrameClaim") is False and frames.get("requiredFrameRoles") == []
+                         and checks.sha256_string(compiled.get("textSHA256")) and bool(compiled.get("id"))
+                         and isinstance(compiled.get("height"), (int, float)) and compiled["height"] > 0
+                         and compiled.get("coveredHeight", 0) >= compiled["height"] - 1
+                         and type(compiled.get("visiblePages")) is int and compiled["visiblePages"] >= 1)
+            elif section == "take":
+                take_id, range_id = row.get("takeID"), row.get("rangeID")
+                valid = (isinstance(take_id, str) and bool(take_id) and isinstance(range_id, str) and bool(range_id)
+                         and lists["real HTTP generation approved natively"][0].get("takeID") == take_id
+                         and states["native whole-take selection"].get("takeID") == take_id
+                         and states["native reviewed range selected and inserted"].get("takeID") == take_id
+                         and states["native reviewed range selected and inserted"].get("reviewID") == range_id
+                         and _take(states, directory, native) and (workflow == "core" or _arc(states))
+                         and (variant != "performance" or _upload(states)))
+            elif section == "alignment":
+                from production_performance_evidence import validate as validate_alignment
+                valid = validate_alignment(row, directory, checks.evidence_file, checks.sha256_string,
+                                           prepared_upload=row.get("preparedTimingAudio"))
+            elif section == "film":
+                valid = (_film(states, interactions, directory, row.get("delivery", {}))
+                         and (workflow == "core" or (_musicvideo_film(states, native, directory, row["delivery"])
+                                                     and _musicvideo_audio(states, row))))
+            elif section == "cover":
+                valid = _cover(native, directory, row.get("cover", {}), states)
+            else:
+                from production_object_context_evidence import validate_owner as validate_object_context
+                canonical = row.get("canonicalSHA256", {})
+                entries = validate_object_context(directory / "object-context", row, expected_scale=scale)
+                context_images = [str(Path("object-context") / f"object-context-{int(entry['scale'] * 100)}" / image)
+                                  for entry in entries for image in entry["screenshots"]]
+                reopened = row.get("reopened", {})
+                valid = (bool(canonical) and all(checks.sha256_string(value) for value in canonical.values())
+                         and reopened.get("canonicalSHA256") == canonical and reopened.get("complete") is True
+                         and reopened.get("approvedPhases") == phases_expected
+                         and reopened.get("selection") == row.get("selection") and isinstance(row.get("selection"), list)
+                         and len(row["selection"]) == 2 and all(isinstance(value, str) and value for value in row["selection"])
+                         and (_aligned(reopened.get("alignedShots")) if variant == "performance" else reopened.get("alignedShots") == []))
+            if not valid:
+                return False, []
+    except (KeyError, TypeError, ValueError, OSError, AttributeError, ImportError, IndexError):
         return False, []
     images = native.get("screenshots", []) + [image for gate in row["nativeGateApprovals"] for image in gate.get("screenshots", [])] + context_images
     if len(images) != len(set(images)) or (not images and section not in ("reopen",)):

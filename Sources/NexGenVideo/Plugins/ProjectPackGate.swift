@@ -10,7 +10,7 @@ enum ProjectPackGate {
     struct MutationDeclaration: Equatable, Sendable {
         let packName: String?
         let binding: ProjectPackBinding?
-        var productionContract: HostProductionContractBinding?
+        let productionContract: HostProductionContractBinding?
     }
     enum Requirement: Equatable {
         case satisfied

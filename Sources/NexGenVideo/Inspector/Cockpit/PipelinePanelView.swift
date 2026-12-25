@@ -292,15 +292,22 @@ struct PipelinePanelView: View {
         editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil
     }
 
-    private var hasLoadedPhases: Bool {
-        if case .loaded(let data) = state { return data?.phases.isEmpty == false }
-        return false
+    private var loadedData: ProjectStateData? {
+        if case .loaded(let data) = state { return data }
+        return nil
+    }
+
+    // Unapplied Brief edits are answered in place of the Brief's own approval.
+    private func briefEditsCommand(for phase: String?) -> String? {
+        guard phase == "brief", !hasHostDecision || (editor.agentService.pendingGateApproval?.phase == "brief"
+            && editor.agentService.pendingSpendApproval == nil && editor.generationBatchCoordinator.pending == nil) else { return nil }
+        return editor.pendingBriefEdits
     }
 
     @ViewBuilder
     private var content: some View {
-        if presentation == .dock && hasHostDecision && !hasLoadedPhases {
-            bootstrapDock
+        if presentation == .dock && hasHostDecision && briefEditsCommand(for: loadedData?.nextPhaseName) == nil {
+            decisionDock
         } else {
             switch state {
             case .idle, .loading:
@@ -347,11 +354,9 @@ struct PipelinePanelView: View {
 
     private var bootstrapDock: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            Text(editor.agentService.pendingDialog?.title ?? String(localized: "Production"))
+            Text("Production")
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-            if hasHostDecision {
-                AgentPanelView(presentation: .decision)
-            } else if editor.productionStarting {
+            if editor.productionStarting {
                 HStack(spacing: AppTheme.Spacing.sm) {
                     ProgressView().controlSize(.small)
                     Text("Setting up production…")
@@ -442,7 +447,7 @@ struct PipelinePanelView: View {
         let awaitsApproval = editor.agentService.pendingGateApproval != nil
             || (!hasDecision && !phaseWorkIsRunning && phase?.phase == data.nextPhaseName
                 && approvalPhase == phase?.phase && approvalReadiness.isReady)
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+        dockBand(awaitsApproval: awaitsApproval) {
             if let phase {
                 let isCurrent = phase.phase == data.nextPhaseName
                 let layout = dockLayout(for: phase.phase)
@@ -452,9 +457,7 @@ struct PipelinePanelView: View {
                 let changes = editor.decisionNoteDraft(phase: phase.phase, action: .changes)
                 let direction = editor.decisionNoteDraft(phase: phase.phase, action: .direction)
                 let draft = direction.isOpen ? direction : changes
-                if let command = phase.phase == "brief" ? editor.pendingBriefEdits : nil,
-                   !hasDecision || (editor.agentService.pendingGateApproval?.phase == "brief"
-                       && editor.agentService.pendingSpendApproval == nil && editor.generationBatchCoordinator.pending == nil) {
+                if let command = briefEditsCommand(for: phase.phase) {
                     BriefEditsDecision(command: command)
                 } else if draft.isOpen && !hostOwned && isCurrent {
                     DecisionNoteEditor(draft: draft, phaseLabel: editor.decisionPhaseLabel(phase.phase),
@@ -484,9 +487,7 @@ struct PipelinePanelView: View {
                 } else {
                     // The phase's state shows in the workflow and the header; the dock holds only what needs the user.
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                        if hasDecision {
-                            AgentPanelView(presentation: .decision)
-                        } else if let recovery = data.confirmedIdentityRecovery {
+                        if let recovery = data.confirmedIdentityRecovery {
                             ScrollView { confirmedIdentityRecoveryCard(recovery) }
                                 .frame(maxHeight: AppTheme.ComponentSize.agentDecisionMaxHeight)
                         } else if generating, let batchID = editor.generationBatchCoordinator.activeBatchID {
@@ -506,8 +507,7 @@ struct PipelinePanelView: View {
                 }
             }
             if phase == nil {
-                if hasDecision { AgentPanelView(presentation: .decision) }
-                else if let recovery = data.confirmedIdentityRecovery {
+                if let recovery = data.confirmedIdentityRecovery {
                     ScrollView { confirmedIdentityRecoveryCard(recovery) }
                         .frame(maxHeight: AppTheme.ComponentSize.agentDecisionMaxHeight)
                 } else {
@@ -516,12 +516,34 @@ struct PipelinePanelView: View {
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                 }
             }
+        }
+    }
+
+    // The open decision has one place in the dock, whether or not the phases are loaded yet: a load finishing behind it
+    // must not rebuild the card, move its actions or take its input focus while the user answers.
+    private var decisionDock: some View {
+        let phase = loadedData.flatMap { data in data.phases.first { $0.phase == data.nextPhaseName } }
+        return dockBand(awaitsApproval: editor.agentService.pendingGateApproval != nil) {
+            AgentPanelView(presentation: .decision)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    if let phase {
+                        acceptanceProbe("dock.status", text: editor.phasePresentation(of: phase, current: phase.phase).label)
+                    }
+                }
+        }
+    }
+
+    private func dockBand<Content: View>(awaitsApproval: Bool, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            content()
             if let gateError { gateErrorBanner(gateError) }
         }
         .padding(AppTheme.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            acceptanceProbe("dock.readiness", enabled: !sharedReadiness.isRefreshing && mutationReadiness.isReady && runningPhase == nil
+            acceptanceProbe("dock.readiness", enabled: loadedData != nil && !sharedReadiness.isRefreshing
+                && mutationReadiness.isReady && runningPhase == nil
                 && readinessRevision == editor.engineStateRevision, text: readinessRevision.map(String.init))
         }
         // An open question leads the step on the workspace surface; other decisions keep the raised dock band.

@@ -23,17 +23,32 @@ struct ProductionPlanningWorkflowTests {
         let recovery = await fixture.executor.execute(name: "recover_confirmed_identity_provenance", args: [:])
         let recoveryText = recovery.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n")
         #expect(!recoveryText.contains("do not match the production workflow trusted by this session"), "\(recoveryText)")
-        // init_project is for format-pack projects; a production is started in the app and stays byte for byte as it is.
+        // init_project is for format-pack projects, and a production records renders only for frames and final.
+        // Both are refused before the working copy is touched: a saved production stays byte for byte as it is
+        // and does not turn unsaved.
         func files() throws -> [String: String] {
             let paths = FileManager.default.enumerator(at: home, includingPropertiesForKeys: [.isRegularFileKey])?
                 .compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true } ?? []
             return try Dictionary(uniqueKeysWithValues: paths.map { ($0.path, try FileDigest.sha256(of: $0)) })
         }
+        let key = try #require(editor.openWorkingCopyKey)
+        ProjectWorkingCopy.markSaved(key: key)
+        let unsaved = home.appendingPathComponent(".ngv-dirty")
         let before = try files()
-        let scaffold = await fixture.executor.execute(name: "init_project", args: ["name": ProductionPlanningAcceptanceFixture.projectName])
-        let scaffoldText = scaffold.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n")
-        #expect(scaffold.isError && scaffoldText.contains("Production is started in the app with Start Production"), "\(scaffoldText)")
-        #expect(try files() == before)
+        #expect(!FileManager.default.fileExists(atPath: unsaved.path))
+        let refusals: [(name: String, args: [String: Any], reason: String)] = [
+            ("init_project", ["name": ProductionPlanningAcceptanceFixture.projectName],
+             "Production is started in the app with Start Production"),
+            ("record_render", ["phase": "preview", "shot_id": "shot-1", "output": "render/shot-1.mp4"],
+             "Production V2 records renders only for phase frames or final"),
+        ]
+        for refusal in refusals {
+            let result = await fixture.executor.execute(name: refusal.name, args: refusal.args)
+            let text = result.content.compactMap { if case .text(let value) = $0 { value } else { nil } }.joined(separator: "\n")
+            #expect(result.isError && text.contains(refusal.reason), "\(refusal.name): \(text)")
+            #expect(try files() == before, "\(refusal.name) changed the working copy")
+            #expect(!FileManager.default.fileExists(atPath: unsaved.path), "\(refusal.name) marked the saved production unsaved")
+        }
     }
 
     @Test func changedSketchBlocksStoryboardApprovalButRemainsRepairable() async throws {

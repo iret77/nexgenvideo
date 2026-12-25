@@ -106,6 +106,20 @@ class PerformanceEvidenceTests(unittest.TestCase):
                     next(item for item in row["nativeEvidence"]["interactions"] if item.get("label") == labels[scope])["evidence"][key] = False
                 self.assertFalse(self.valid(row))
 
+    def test_a_prepared_take_binds_the_receipts_to_its_uploaded_phrase(self):
+        """The alignment section's take is prepared without a click: its upload replaces the native record."""
+        row = fixture(self.directory)
+        interactions = row["nativeEvidence"]["interactions"]
+        upload = next(item for item in interactions if item.get("label") == "real performance timing audio uploaded")
+        interactions.remove(upload)
+        prepared = {key: value for key, value in upload["evidence"].items() if key != "nativeBatchApproved"}
+        self.assertTrue(validate(row, self.directory, evidence_file, sha256_string, prepared_upload=prepared))
+        self.assertFalse(self.valid(row))
+        for key, value in (("audioSHA256", "d" * 64), ("byteCount", 768043), ("shotID", "imported"), ("modeID", "")):
+            with self.subTest(key=key):
+                self.assertFalse(validate(row, self.directory, evidence_file, sha256_string,
+                                          prepared_upload={**prepared, key: value}))
+
     def test_declared_success_cannot_replace_playback_or_cancellation(self):
         for key, value in (("observedSeconds", 0), ("preparedCancelPreservedReceipt", False), ("receiptFile", "../outside.json")):
             row = fixture(self.directory)

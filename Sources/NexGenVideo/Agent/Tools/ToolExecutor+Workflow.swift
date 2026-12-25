@@ -541,9 +541,30 @@ extension ToolExecutor {
 
     // MARK: - Scaffold (WRITES)
 
-    func initProjectTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
-        // Default to the open project's working copy (⌘S syncs it into the package); an explicit
-        // home_dir still works for out-of-band scaffolding.
+    /// Tool calls a Production V2 project refuses outright. The dispatcher checks them before it marks the
+    /// working copy dirty, so a refused call leaves a clean project clean.
+    func productionV2Refusal(tool: ToolName, args: [String: Any], editor: EditorViewModel) throws -> String? {
+        switch tool {
+        case .initProject:
+            // A production is started in the app, which creates its pipeline in one transaction; scaffolding here would bypass it.
+            let declaration = try mutationPackDeclaration(editor, projectURL: initProjectHome(editor, args))
+            guard declaration.productionContract != nil else { return nil }
+            return "Production is started in the app with Start Production; init_project sets up only format-pack projects."
+        case .recordRender:
+            // Production V2 records only Frames and final Render; the older render record would write outside its contract.
+            let phase = try args.requireString("phase")
+            guard phase != "frames", phase != "final" else { return nil }
+            let root = try resolveDataRoot(args, editor: editor)
+            guard try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true else { return nil }
+            return "Production V2 records renders only for phase frames or final."
+        default:
+            return nil
+        }
+    }
+
+    /// Defaults to the open project's working copy (⌘S syncs it into the package); an explicit
+    /// home_dir still works for out-of-band scaffolding.
+    private func initProjectHome(_ editor: EditorViewModel, _ args: [String: Any]) throws -> URL {
         let home: URL
         if let hd = args.string("home_dir"), !hd.isEmpty {
             let explicit = URL(fileURLWithPath: hd)
@@ -568,6 +589,11 @@ extension ToolExecutor {
         } else {
             throw ToolError("No open project — pass home_dir to scaffold a project location.")
         }
+        return home
+    }
+
+    func initProjectTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
+        let home = try initProjectHome(editor, args)
         let name = try args.requireString("name")
         let modeRaw = args.string("mode") ?? "beat"
         guard let mode = Mode(rawValue: modeRaw) else {
@@ -578,10 +604,6 @@ extension ToolExecutor {
             editor,
             projectURL: home
         )
-        // A production is started in the app, which creates its pipeline in one transaction; scaffolding here would bypass it.
-        guard declaration.productionContract == nil else {
-            throw ToolError("Production is started in the app with Start Production; init_project sets up only format-pack projects.")
-        }
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: home,
@@ -2502,10 +2524,6 @@ extension ToolExecutor {
             let value = try await PipelineProductionRenderWriter.record(shotID: shotID, media: media, access: access, editor: editor)
             return try jsonResult(["phase": phase, "shot_id": shotID, "status": "rendered",
                 "output": value.output.path, "take_id": value.takeID, "selected": false])
-        }
-        // Production V2 records only Frames and final Render above; the older render record would write outside its contract.
-        if try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
-            throw ToolError("Production V2 records renders only for phase frames or final.")
         }
         let mutationSnapshot = try PipelineRenderRecordWriter.loadMutationSnapshot(
             dataRoot: root,
