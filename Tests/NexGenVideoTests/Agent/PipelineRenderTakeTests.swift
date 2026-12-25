@@ -66,6 +66,15 @@ struct PipelineRenderTakeTests {
         #expect(secondSelected.decisions.count == 2)
         try persist(prepare("event-2", secondInput, reviewedSelection: true))
         #expect(try PipelineRenderTakeStore.load(dataRoot: root, project: "demo", phase: "final") == secondSelected)
+        func afterPublishing(_ replacing: String?, stills: Set<String> = []) throws -> PipelineTakeIndexV1 {
+            let files = try PipelineRenderTakeStore.prepare(completed: nil, provenance: nil, shotProof: nil, manifest: manifest,
+                shotID: replacing, stillShotIDs: stills, dataRoot: root).files
+            return try JSONDecoder().decode(PipelineTakeIndexV1.self, from: #require(files.last).data)
+        }
+        #expect(try afterPublishing("s002") == secondSelected)
+        let becameStill = try afterPublishing("s001", stills: ["s001"])
+        #expect(becameStill.selected.isEmpty)
+        #expect(becameStill.takeIDs == secondSelected.takeIDs)
         var clearedManifest = manifest
         record(&clearedManifest, shotId: "s001", output: nil, costEur: 0, status: .pending, phase: "final")
         try persist(PipelineRenderTakeStore.prepare(completed: nil, provenance: nil, shotProof: nil,
