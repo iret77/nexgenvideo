@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 // MARK: - Canonical request
 
@@ -312,6 +313,9 @@ enum GenerationController {
             try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
         }
         if let error = generation.preflight?() { throw GenerationRequestError.optionsInvalid(error) }
+        if let story = generation.storyRequest, let root = generation.home.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            try StoryEvidenceStore.save(story, id: package.id, dataRoot: root)
+        }
         try generation.attachReview(package)
         return package
     }

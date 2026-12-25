@@ -1011,7 +1011,7 @@ extension ToolExecutor {
                 limitCents: autoApproveLimit
             )
             if underLimit, let package = selected.generationPackage,
-               await !GenerationRetake.needUserDecision([package], editor: editor) {
+               await !GenerationRetake.needUserDecision([(package, nil)], editor: editor) {
                 do {
                     return try await executeSelected(editor, selected)
                 } catch {
