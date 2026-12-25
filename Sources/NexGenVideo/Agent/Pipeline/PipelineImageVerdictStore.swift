@@ -56,7 +56,7 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     let obligationID: String?
     /// The approved text it was judged against: the obligation, or the moment of a sketch.
     let approvedSHA256: String?
-    let checks: [String: Outcome]
+    var checks: [String: Outcome]
     let observation: String
     /// One short line for the user; set exactly when a check found a mismatch.
     let mismatch: String?
@@ -67,7 +67,9 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     var answered: Bool? = nil
 
     var matches: Bool {
-        mismatch == nil && Set(checks.keys) == Set(Check.allCases.map(\.rawValue)) && !checks.values.contains(.mismatch)
+        mismatch == nil && Check.allCases.allSatisfy { check in
+            checks[check.rawValue] == .match || (checks[check.rawValue] == .notApplicable && !check.mustApply(to: subject.kind))
+        }
     }
     /// The picture itself is wrong for its entity, whatever view it is used as.
     var faultsImage: Bool { checks.contains { $0.value == .mismatch && $0.key != Check.view.rawValue } }
@@ -117,14 +119,15 @@ struct ImageVerdictDocument: Codable, Equatable, Sendable {
                 && $0.expected == verdict.expected && $0.approvedSHA256 == verdict.approvedSHA256
         }
         if let answered {
-            guard !verdict.matches else {
+            guard !verdict.matches, verdict.faultsImage || !answered.faultsImage else {
                 throw ToolError("The user already answered the image question about \(verdict.mediaID) with this mismatch shown: "
-                    + "\(answered.mismatch ?? ""). Do not turn it into a match; use another image for \(verdict.subject.name).")
+                    + "\(answered.mismatch ?? ""). That difference stands; use another image for \(verdict.subject.name).")
             }
             verdict.answered = true
         }
         verdicts.removeAll {
-            $0.judges(verdict.sha256, verdict.subject.kind, verdict.subject.entityID) && $0.subject.view == verdict.subject.view
+            $0.mediaID == verdict.mediaID && $0.judges(verdict.sha256, verdict.subject.kind, verdict.subject.entityID)
+                && $0.subject.view == verdict.subject.view
         }
         verdicts.append(verdict)
     }
@@ -328,7 +331,7 @@ final class BibleImageVerdictGate {
                                               dataRoot: URL) -> Set<ImageVerdictDocument.ApprovedAnchor> {
         guard let saved = try? loadBible(dataRoot: dataRoot), let anchors = try? anchors(saved, dataRoot: dataRoot, intactOnly: true) else { return [] }
         return Set(anchors.filter { anchor in
-            provenance.mediaIDs[anchor.sha256] != nil && !document.verdicts.contains { $0.judges(anchor.sha256, anchor.kind, anchor.entityID) }
+            provenance.isUnchanged(anchor) && !document.verdicts.contains { $0.judges(anchor.sha256, anchor.kind, anchor.entityID) }
         }.map(\.approved))
     }
 
@@ -336,8 +339,8 @@ final class BibleImageVerdictGate {
     private struct Provenance {
         /// Media IDs by image hash.
         let mediaIDs: [String: String]
-        /// Bible paths that copy_project_file filled with a generated image.
-        let stagedPaths: Set<String>
+        /// The image hash copy_project_file recorded for each path it filled with a generated image.
+        let staged: [String: String]
 
         init(document: ImageVerdictDocument, dataRoot: URL) throws {
             var mediaIDs = Dictionary(document.verdicts.map { ($0.sha256, $0.mediaID) }, uniquingKeysWith: { first, _ in first })
@@ -345,10 +348,14 @@ final class BibleImageVerdictGate {
             let design = try loadPipelineAssetProof(dataRoot: dataRoot, scope: "production_design").entries
             for entry in Array(design.values) + Array(staged.values) { mediaIDs[entry.sha256] = entry.sourceMediaId }
             self.mediaIDs = mediaIDs
-            stagedPaths = Set(staged.keys)
+            self.staged = design.merging(staged) { _, bible in bible }.mapValues(\.sha256)
         }
 
-        func covers(_ anchor: Anchor) -> Bool { mediaIDs[anchor.sha256] != nil || stagedPaths.contains(anchor.path) }
+        func covers(_ anchor: Anchor) -> Bool { mediaIDs[anchor.sha256] != nil || staged[anchor.path] != nil }
+
+        func isUnchanged(_ anchor: Anchor) -> Bool {
+            mediaIDs[anchor.sha256] != nil && (staged[anchor.path] ?? anchor.sha256) == anchor.sha256
+        }
     }
 
     /// The user brought these exact bytes in through one of the project's reference questions.
