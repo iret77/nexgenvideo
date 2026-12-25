@@ -218,8 +218,14 @@ final class EditorViewModel {
         }
     }
 
-    var selectedObjectRevisionTask: AgentTask? {
-        let context = AgentTaskSelectionContext.capture(editor: self)
+    var selectedObjectRevisionTask: AgentTask? { revisionTask(AgentTaskSelectionContext.capture(editor: self)) }
+
+    /// The displayed item and its source range, whatever else is selected in the workspace.
+    func revisionTask(for asset: MediaAsset) -> AgentTask? {
+        revisionTask(AgentTaskSelectionContext.capture(editor: self, displayed: asset))
+    }
+
+    private func revisionTask(_ context: AgentTaskSelectionContext) -> AgentTask? {
         guard let label = context.label, let target = context.target else { return nil }
         return AgentTask(title: "Revise: " + label, systemImage: "pencil",
             prompt: "Revise only this selected target: " + target + ". Apply the supplied correction through the existing project tools and respect phase gates.",
@@ -1634,6 +1640,9 @@ final class EditorViewModel {
     var mediaPanelCurrentFolderId: String?
     var mediaPanelPasteRequestTick: Int = 0
     var mediaPanelToast: MediaPanelToast?
+    var generationFailure: GenerationFailureReport?
+    /// The media asset whose inspector opens on Details, whatever tab was used last.
+    var requestedMediaDetailsID: String?
     var mediaImportProgress: MediaImportProgress?
     @ObservationIgnored var mediaImportTail: Task<MediaImportSummary, Never>?
     @ObservationIgnored var mediaImportCancellation: (() -> Void)?

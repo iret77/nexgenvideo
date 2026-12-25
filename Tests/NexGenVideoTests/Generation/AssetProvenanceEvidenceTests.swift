@@ -37,14 +37,19 @@ struct AssetProvenanceEvidenceTests {
         #expect(!AssetProvenanceEvidence.matches(package, input: input))
     }
     @Test func explicitFrameRolesDoNotDependOnTheCurrentModelCatalog() {
-        let image = MediaAsset(id: "frame", url: URL(fileURLWithPath: "/tmp/frame.png"), type: .image, name: "Frame")
+        func labels(_ input: GenerationInput) -> [String] {
+            let inputs = MediaInspectorInputs.resolve(input: input, package: nil,
+                library: ["frame": (URL(fileURLWithPath: "/tmp/frame.png"), .image)], subjects: [:])
+            guard case .recorded(let recorded) = inputs else { return [] }
+            return recorded.map(\.label)
+        }
         var input = GenerationInput(prompt: "", model: "retired-model", duration: 5, aspectRatio: "16:9")
-        input.startFrameAssetId = image.id
-        #expect(GenerationReferencesStrip.slots(for: input, in: [image]).map(\.0) == ["First Frame"])
-        input.imageURLAssetIds = [image.id]
-        #expect(GenerationReferencesStrip.slots(for: input, in: [image]).count == 1)
+        input.startFrameAssetId = "frame"
+        #expect(labels(input) == ["First frame"])
+        input.imageURLAssetIds = ["frame"]
+        #expect(labels(input) == ["First frame"])
         input.startFrameAssetId = nil
-        #expect(GenerationReferencesStrip.slots(for: input, in: [image]).map(\.0) == ["Reference"])
+        #expect(labels(input) == ["Reference 1"])
     }
 
 }

@@ -116,6 +116,8 @@ struct ProductionImageThumbnail: View {
     var probe: String? = nil
     var fitsColumn = false
     var showsLabel = true
+    /// Adds the viewer's Enlarge control inside the picture, with this probe.
+    var enlargeProbe: String? = nil
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionImagePresenter) private var present
     @FocusState private var focused: Bool
@@ -141,13 +143,29 @@ struct ProductionImageThumbnail: View {
         .accessibilityLabel("Show \(image.title) large")
         .help("Show \(image.title) large")
         .reviewAcceptanceProbe(probe ?? "production.image.open.\(image.id)", text: image.path)
+        .overlay(alignment: .topTrailing) {
+            if let enlargeProbe {
+                ImageViewerButton(control: .enlarge, action: open)
+                    .background(RoundedRectangle(cornerRadius: AppTheme.Radius.sm).fill(AppTheme.Background.raisedColor))
+                    .reviewAcceptanceProbe(enlargeProbe)
+                    .padding(AppTheme.Spacing.sm)
+            }
+        }
+    }
+
+    /// A media item, a project reference or a recorded input opens the shared viewer in every workspace.
+    private var opensViewer: Bool {
+        switch image.object {
+        case .mediaAsset?, .projectReference?, nil: true
+        default: editor.workspaceFocus == .production || editor.workspaceFocus == .media
+        }
     }
 
     private func open() {
         focused = true; editor.focusedImageThumbnail = focusIdentity
         let gallery = images.isEmpty ? [image] : images
         if let present { present(gallery, image.id, backLabel) }
-        else if editor.workspaceFocus == .production || editor.workspaceFocus == .media {
+        else if opensViewer {
             editor.showProductionImages(gallery, selectedID: image.id, backLabel: backLabel)
         } else {
             if case .entity(let entity)? = image.object {
@@ -408,6 +426,21 @@ struct MediaImageWorkspace: View {
         @Bindable var editor = editor
         MediaWorkspaceSidebar(workspace: .media)
             .modifier(ProductionImageViewerHost(presentation: $editor.productionImagePresentation))
+    }
+}
+
+/// The preview pane of the editing workspaces; Media and Production host the viewer in their own center.
+struct PreviewImageWorkspace: View {
+    @Environment(EditorViewModel.self) private var editor
+
+    var body: some View {
+        @Bindable var editor = editor
+        let hosts = [.edit, .postproduction, .export].contains(editor.workspaceFocus)
+        PreviewContainerView()
+            .modifier(ProductionImageViewerHost(presentation: hosts ? $editor.productionImagePresentation : .constant(nil)))
+            .onChange(of: editor.activePreviewTabId) { _, _ in if hosts { editor.productionImagePresentation = nil } }
+            .onChange(of: editor.selectedMediaAssetIds) { _, _ in if hosts { editor.productionImagePresentation = nil } }
+            .onChange(of: editor.selectedClipIds) { _, _ in if hosts { editor.productionImagePresentation = nil } }
     }
 }
 

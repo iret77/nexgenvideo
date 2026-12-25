@@ -329,7 +329,7 @@ final class GenerationService {
                 )
             } catch is CancellationError {
                 guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
-                let message = "Generation cancelled."
+                let message = MediaAsset.GenerationStatus.generationCanceledMessage
                 for placeholder in placeholders {
                     placeholder.generationStatus = .failed(message)
                 }
@@ -354,6 +354,9 @@ final class GenerationService {
                 onFailure?()
             }
             guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
+            if authorization.reportsFailures, authorization.batchItem == nil, !Task.isCancelled {
+                await editor.reportGenerationFailures(placeholders)
+            }
             do { try await authorization.batchItem?.settle(editor: editor) }
             catch { Log.generation.error("could not settle generation batch: \(error.localizedDescription)") }
         }
@@ -1526,10 +1529,10 @@ final class GenerationService {
         } catch is CancellationError {
             if requestId == nil {
                 failBeforeSubmission(
-                    placeholders, "Generation cancelled.",
+                    placeholders, MediaAsset.GenerationStatus.generationCanceledMessage,
                     authorization: authorization, editor: editor, onFailure: onFailure)
             } else {
-                failSubmittedJob(placeholders, "Generation cancelled.", after: CancellationError(), authorization: authorization, editor: editor, onFailure: onFailure)
+                failSubmittedJob(placeholders, MediaAsset.GenerationStatus.generationCanceledMessage, after: CancellationError(), authorization: authorization, editor: editor, onFailure: onFailure)
             }
         } catch {
             if let requestId {
@@ -1756,7 +1759,7 @@ final class GenerationService {
     ) -> MCPFailureHandling {
         let message: String
         if error is CancellationError {
-            message = "Generation cancelled."
+            message = MediaAsset.GenerationStatus.generationCanceledMessage
         } else if error is MCPGenerationArguments.MappingError {
             message = "NexGenVideo cannot map \(providerName) MCP tool '\(toolName)' for model '\(modelName)': \(error.localizedDescription) The generation request was not sent."
         } else if error is MCPMediaUpload.UploadError, !didDispatch {
@@ -1887,7 +1890,7 @@ final class GenerationService {
             )
             failSubmittedJob(placeholders, error.localizedDescription, after: error, authorization: authorization, editor: editor, onFailure: onFailure)
         } catch is CancellationError {
-            let message = "Generation cancelled."
+            let message = MediaAsset.GenerationStatus.generationCanceledMessage
             if taskId == nil {
                 failBeforeSubmission(
                     placeholders,
