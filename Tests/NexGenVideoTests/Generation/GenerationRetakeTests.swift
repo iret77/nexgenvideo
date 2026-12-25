@@ -542,6 +542,8 @@ struct GenerationRetakeTests {
         let runtime = SilentRuntime(), service = runtime.service()
         let (editor, home, _) = try open(project, service: service)
         defer { service.cancel(); editor.releaseWorkingCopy() }
+        // Opening a project opens a chat; without one, a turn ends as soon as it starts.
+        service.newChat()
         var free = input()
         free.promptShotId = nil
         var assets: [MediaAsset] = []
@@ -615,7 +617,8 @@ private final class SilentRuntime: AgentRuntimeAdapter {
     private(set) var state: AgentRuntimeState = .idle
 
     func service() -> AgentService {
-        AgentService(backend: .anthropicAPI, refreshBackendStatusOnInit: false, runtimeAdapterFactory: { _ in self }, runtimeReadinessOverride: { nil })
+        AgentService(backend: .anthropicAPI, refreshBackendStatusOnInit: false, runtimeAdapterFactory: { _ in self }, runtimeReadinessOverride: { nil },
+            runtimeHostContextOverride: { .hostOwned(tools: []) })
     }
     func start(_ request: AgentRuntimeSessionRequest) throws { state = .ready(sessionID: request.sessionID) }
     func resume(_ request: AgentRuntimeSessionRequest) throws { try start(request) }

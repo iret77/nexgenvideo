@@ -430,11 +430,13 @@ struct StoryEvidenceTests {
             try StoryEvidenceStore.save(.init(expected: "A wet street under lamps.", look: "Night street light"), id: "package-night", dataRoot: root)
             let rejected = MediaAsset(id: "night", url: url, type: .image, name: "Night", generationInput: made)
             editor.mediaAssets.append(rejected)
-            let log = editor.generationLog
+            let log = editor.generationLog, proof = root.appendingPathComponent(PipelineLayout.assetProofFile(scope: "production_design"))
             editor.recordFixtureRun(of: rejected)
+            // The proof belongs to the written design, so approving it needs the files write_production_design recorded.
             defer {
                 editor.mediaAssets.removeAll { $0.id == rejected.id }
                 editor.generationLog = log
+                try? FileManager.default.removeItem(at: proof)
             }
             try JSONArtifactStore(dataRoot: root).save(PipelineAssetProof(project: project, scope: "production_design", entries: [
                 staged: PipelineAssetProofEntry(path: staged, sha256: sha256, providerPrompt: "A wet street.", generationModel: model,
@@ -461,21 +463,24 @@ struct StoryEvidenceTests {
             // Without a named reference the draft's own one goes along, not every staged file.
             let unnamed = try compiled(await compile([:]))
             #expect(unnamed.references == ["pipeline-reference:production_design/refs/lighting.png"])
-            let named = await compile(["referenceProjectPaths": [staged, "production_design/refs/lighting.png"]])
-            #expect(named.isError && ToolHarness.textOf(named).contains("The light is wrong."), "\(ToolHarness.textOf(named))")
             let broken = "production_design/refs/broken.jpg"
             try Data([0]).write(to: root.appendingPathComponent(broken))
             let unreadable = await compile(["referenceProjectPaths": [broken]])
             #expect(unreadable.isError && ToolHarness.textOf(unreadable).contains(broken), "\(ToolHarness.textOf(unreadable))")
             try FileManager.default.removeItem(at: root.appendingPathComponent(broken))
 
-            // The rejected look itself is sent only by the repeat that corrects it, whatever that is called.
-            let edit = try compiled(await compile(["referenceMediaRefs": [rejected.id]]))
+            // The rejected look itself is sent only by the repeat that corrects it, whatever that is called. compile_prompt cannot know
+            // whether the request will be that repeat, so the request without the check is refused.
+            let media: [String: Any] = ["referenceMediaRefs": [rejected.id]]
+            let files: [String: Any] = ["referenceProjectPaths": [staged, "production_design/refs/lighting.png"]]
+            let edit = try compiled(await compile(media)), named = try compiled(await compile(files))
             #expect(edit.references == [rejected.id])
-            for isChecked in [false, true] {
-                var args: [String: Any] = ["prompt": edit.prompt, "compileToken": edit.token,
+            #expect(Set(named.references) == ["pipeline-reference:" + staged, "pipeline-reference:production_design/refs/lighting.png"])
+            for (order, sent, isChecked) in [(named, files, false), (edit, media, false), (edit, media, true)] {
+                var args: [String: Any] = ["prompt": order.prompt, "compileToken": order.token,
                     "shotId": "none", "model": model, "aspectRatio": "16:9", "numImages": 1, "expected": "A wet street under lamps.",
-                    "look": "Night street light, fourth try", "referenceMediaRefs": [rejected.id]]
+                    "look": "Night street light, fourth try"]
+                args.merge(sent) { $1 }
                 if isChecked {
                     args["retake"] = ["media": rejected.id, "cause": "wording", "finding": "The light is wrong.", "change": "Warmer light"]
                 }
