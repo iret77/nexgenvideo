@@ -86,8 +86,22 @@ struct BiblePanelView: View {
         }
     }
 
+    /// Shot references reads its own files, so a refresh keeps it with its unsaved choices, focus and scroll position.
+    private var showsShotReferences: Bool {
+        guard section == .references else { return false }
+        return switch state {
+        case .loaded(.some), .loading(keepsSectionPicker: true): true
+        case .idle, .loading, .loaded, .failed: false
+        }
+    }
+
     @ViewBuilder
     private var content: some View {
+        if showsShotReferences { ProductionObligationView() } else { stateContent }
+    }
+
+    @ViewBuilder
+    private var stateContent: some View {
         switch state {
         case .idle, .loading:
             centered { ProgressView().controlSize(.small) }
@@ -114,27 +128,22 @@ struct BiblePanelView: View {
         }
     }
 
-    @ViewBuilder
     private func loadedBody(_ bible: BibleData) -> some View {
-        if section == .references {
-            ProductionObligationView()
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                    pendingSheets
-                    switch section {
-                    case .characters: entityList(bible.characters, kind: .character)
-                    case .ensembles: entityList(bible.ensembles, kind: .ensemble)
-                    case .props: entityList(bible.props, kind: .prop)
-                    case .locations: entityList(bible.locations, kind: .location)
-                    case .look: lookContent(bible.look)
-                    case .references: EmptyView()
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
+                pendingSheets
+                switch section {
+                case .characters: entityList(bible.characters, kind: .character)
+                case .ensembles: entityList(bible.ensembles, kind: .ensemble)
+                case .props: entityList(bible.props, kind: .prop)
+                case .locations: entityList(bible.locations, kind: .location)
+                case .look: lookContent(bible.look)
+                case .references: EmptyView()
                 }
-                .padding(.horizontal, AppTheme.Spacing.lg)
-                .padding(.vertical, AppTheme.Spacing.md)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .padding(.horizontal, AppTheme.Spacing.lg)
+            .padding(.vertical, AppTheme.Spacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
