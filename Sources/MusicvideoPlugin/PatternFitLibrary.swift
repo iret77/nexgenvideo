@@ -6,9 +6,6 @@ import NexGenEngine
 public enum PatternFitError: Swift.Error, Sendable, Equatable {
     /// The frozen policy resource is missing or failed to decode.
     case policyUnavailable(String)
-    /// A pattern carries a `fit_profile` that is present but broken. That is a defect in the
-    /// pack, not a normal state — unlike an unauthored pattern, which is simply not a candidate.
-    case profileInvalid(id: String, issues: [String])
     /// Neither a Brief nor a prebuilt project profile was supplied.
     case noProjectInput
 }
@@ -206,7 +203,7 @@ public enum PatternFitLibrary {
         let policy = try loadPolicy()
         let (library, coverage) = try loadRecommendableLibrary()
 
-        var project: ProjectFitProfile
+        let project: ProjectFitProfile
         if let projectOverride {
             project = projectOverride
         } else if let brief {
@@ -215,10 +212,6 @@ public enum PatternFitLibrary {
                 excludedPatternIds: excludedPatternIds, affectProfile: affectProfile)
         } else {
             throw PatternFitError.noProjectInput
-        }
-        if var excluded = project.excludedPatternIds {
-            excluded.value = excluded.value.map(Patterns.replacingLegacyId)
-            project.excludedPatternIds = excluded
         }
 
         let projectSha = sha256Hex(try canonicalJSON(project))

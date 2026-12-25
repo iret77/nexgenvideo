@@ -8,11 +8,7 @@
   "benefit": "Reads your track and plans shots to the beat.",
   "version": "0.7.4",
   "projectSchema": "musicvideo/3.0.0",
-  "migratesFrom": [
-    "musicvideo/legacy",
-    "musicvideo/1.0.0",
-    "musicvideo/2.0.0"
-  ],
+  "migratesFrom": [],
   "minAppVersion": "0.8.0",
   "pipelineContractVersion": 1,
   "resourceRoot": "MusicvideoPack",

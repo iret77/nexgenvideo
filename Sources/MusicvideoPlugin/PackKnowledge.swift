@@ -130,11 +130,4 @@ public enum PackKnowledge {
         guard let url = packDir("badge.png"), FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
-
-    /// Base names of every bundled phase doc, sorted.
-    public static func phaseDocNames() -> [String] {
-        guard let dir = packDir("phases") else { return [] }
-        let entries = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        return entries.filter { $0.pathExtension == "md" }.map { $0.deletingPathExtension().lastPathComponent }.sorted()
-    }
 }

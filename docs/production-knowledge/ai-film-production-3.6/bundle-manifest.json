@@ -215,7 +215,7 @@
     },
     {
       "path": "migration-3.6.spec.md",
-      "sha256": "243592926528b2dfdc7d6ef8f4124d947c20b025fd75f83e0244522416279381"
+      "sha256": "55a4100f1d4f2cab1baf231e76e367397a76563ca6efe5fb7e31487ca2a46ecf"
     },
     {
       "path": "precedence.json",
@@ -247,7 +247,7 @@
     },
     {
       "path": "validate_corpus.py",
-      "sha256": "3a2f1fa117fe4c1cd30b41c689792ca6ec794cfe8ce0d55745d4979346b71dd9"
+      "sha256": "00c60646abb6e23d69d15254b85e8b6ffbebe21f53a96e570717a1e3370f5ba0"
     }
   ]
 }
