@@ -27,6 +27,10 @@ final class GenerationBatchRecovery {
               selected.isCurrentlyAvailable else {
             throw GenerationRequestError.gate("The selected generation route is no longer available.")
         }
+        if let pipelineScope {
+            await editor.pipelineAgentHarness.prepareApprovedBible(tool: pipelineScope.tool, dataRoot: pipelineScope.dataRoot,
+                declaredBinding: pipelineScope.declaredBinding, declaredProductionContract: pipelineScope.declaredProductionContract)
+        }
         let lease = try pipelineScope?.acquireMutation(
             editor: editor,
             label: "Prepare generation batch route"
@@ -790,6 +794,12 @@ final class GenerationBatchCoordinator {
                     }
                     switch state.state {
                     case .queued:
+                        if let lease {
+                            // Checked once for the whole batch; each request then confirms that nothing changed before it is sent.
+                            await editor.pipelineAgentHarness.prepareApprovedBible(tool: .generateImage, dataRoot: lease.root,
+                                declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+                            guard isCurrent() else { return }
+                        }
                         let generation = try await GenerationController.restoreApprovedBatchItem(authorization, editor: editor)
                         guard isCurrent() else { return }
                         let result = try await GenerationController.submitPrepared(generation, editor: editor, quoteLoader: quoteLoader).get()

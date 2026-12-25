@@ -103,6 +103,16 @@ for the writers and approvals of both phases; it recognizes a generated image by
 staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. Frames
 keep `save_frame_audit`.
 
+The same gate covers the free references of an agent's image or video order, single or batch: before the
+prompt is compiled or priced, and again right before the request is sent. In Production Design and Bible a
+generated reference needs a current match; later phases record no such looks and refuse only an image that was
+recorded as a mismatch. The references of planned sketches, frames and videos passed their own approval, and
+what the user sends from the Generation panel is the user's choice.
+
+The sketch pass relies on the approved Bible. `ApprovedBibleCheck` runs its full check once, away from the main
+actor, and holds until a file it read changes. Every later step of a batch, including the one right before a
+request is sent, only confirms by file stamps that nothing changed; after a change the full check runs again.
+
 From the second run on for the same storyboard moment, shot frame, reference obligation and view, or shot
 video, a request carries `retake`: the newest result, the finding, one cause (wording, reference, model or
 chance) and, except for chance, one line that names what changes. `TakeRepairPlan.requireForGeneration`

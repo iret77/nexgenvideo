@@ -1269,6 +1269,11 @@ struct WorkflowToolsTests {
         #expect(ToolHarness.textOf(unchecked).contains("(media street-media, character walker, view front) has no recorded visual check"))
         #expect((try? Data(contentsOf: bibleURL)) == bibleBefore)
 
+        let ordered = await h.runRaw("compile_prompt", args: ["intent": "The walker from behind.", "shotId": "none",
+            "model": try #require(ModelCatalog.launchEntries.first { $0.kind == .image }).id, "referenceMediaRefs": ["street-media"]])
+        #expect(ordered.isError)
+        #expect(ToolHarness.textOf(ordered).contains("(media street-media) has no recorded visual check"))
+
         let walker = ImageVerdictV1.Subject(kind: .character, entityID: "walker", name: "Walker", view: "front")
         try await ImageVerdictFixture.recordMatches([("street-media", walker)], in: context)
         let look = try await ProductionPlanningAcceptanceFixture.run("inspect_media", args: ["mediaRef": "street-media"], in: context)

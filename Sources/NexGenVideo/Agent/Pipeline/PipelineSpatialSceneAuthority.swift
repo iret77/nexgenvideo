@@ -171,6 +171,25 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
         static func capture(dataRoot: URL, additionalCanonicalPaths: [String] = []) throws -> Self {
             let root = dataRoot.standardizedFileURL
             let home = root.deletingLastPathComponent()
+            var stamps = try tree(root)
+            let canonical = [root, home] + ["ngv.json", ".ngv-open-generation", ".ngv-materialized"].map { home.appendingPathComponent($0) }
+                + [PipelineLayout.projectFile, PipelineLayout.briefFile, PipelineLayout.gatesFile,
+                   PipelineLayout.lineageFile, PipelineLayout.productionDesignFile, StorySourceV1.currentPath,
+                   ProductionSpatialInventoryV1.currentPath, "\(SpatialSceneStore.basePath)/index.v1.json"]
+                    .map { root.appendingPathComponent($0) }
+                + additionalCanonicalPaths.map { root.appendingPathComponent($0) }
+            for path in canonical { stamps[path] = try stamp(path, identityOnly: path == home) }
+            let result = Self(paths: stamps, canonicalPaths: canonical)
+            try result.requireUnchanged()
+            return result
+        }
+
+        /// Only the pipeline folder with everything in it, not the project files beside it.
+        static func capturePipeline(dataRoot: URL) throws -> Self {
+            Self(paths: try tree(dataRoot.standardizedFileURL), canonicalPaths: [])
+        }
+
+        private static func tree(_ root: URL) throws -> [URL: Stamp] {
             var stamps: [URL: Stamp] = [:]
             func visit(_ path: URL) throws {
                 try Task.checkCancellation()
@@ -184,16 +203,7 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
                 }
             }
             try visit(root)
-            let canonical = [root, home] + ["ngv.json", ".ngv-open-generation", ".ngv-materialized"].map { home.appendingPathComponent($0) }
-                + [PipelineLayout.projectFile, PipelineLayout.briefFile, PipelineLayout.gatesFile,
-                   PipelineLayout.lineageFile, PipelineLayout.productionDesignFile, StorySourceV1.currentPath,
-                   ProductionSpatialInventoryV1.currentPath, "\(SpatialSceneStore.basePath)/index.v1.json"]
-                    .map { root.appendingPathComponent($0) }
-                + additionalCanonicalPaths.map { root.appendingPathComponent($0) }
-            for path in canonical { stamps[path] = try stamp(path, identityOnly: path == home) }
-            let result = Self(paths: stamps, canonicalPaths: canonical)
-            try result.requireUnchanged()
-            return result
+            return stamps
         }
 
         /// With `excluding`, the paths at and below that directory are not compared; every other fenced path still is.
