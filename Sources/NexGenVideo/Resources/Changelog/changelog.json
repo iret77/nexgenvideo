@@ -19,7 +19,7 @@
             "Shot List model routes explicitly distinguish planning from generation pricing and direct price review to the prepared request.",
             "Bounded pre-render review runs show preparation, explicit authorization, cancellation and explicit resume without inserting generated requests as user messages.",
             "Plan/elevation blockout clips keep labels upright, show clearer camera markers and distinguish camera movement from viewing direction. Both views retain usable space in compact previews and preserve Blender’s axis directions.",
-            "The disk image includes Musicvideo 0.7.3 beside the app. File → Install Format Pack verifies local bundles and keeps installed versions immutable. New projects check the catalog without downgrading a newer usable installed pack.",
+            "The disk image includes Musicvideo 0.7.4 beside the app. File → Install Format Pack verifies local bundles and keeps installed versions immutable. New projects check the catalog without downgrading a newer usable installed pack.",
             "A pending question or file intake in the Production dock takes space from the artifact instead of scrolling inside a half-height dock at large text sizes.",
             "“Start production” is a prominent button. A running phase shows what the AI is doing now, the elapsed time and a Stop button instead of the idle empty state and an input. The result appears there for review when ready.",
             "Approval and review hints name where to respond: approvals in Production below the current phase, phase results in that phase’s review pane.",
@@ -38,7 +38,20 @@
             "AI activity shows the running task as the one framed card with sketch previews and specific progress. Earlier results collapse to one line and show a badge only when they still need you; the input stays at the bottom and remains available while a task runs.",
             "Shot times read as m:ss.hh wherever they are only shown. The Brief calls added footage Extra footage, and audio analysis banners state their effect in one sentence with details behind a disclosure.",
             "Prompts show three lines with Show all wherever they appear. Treatment variant cards lead with the logline and key images, with the approach collapsed.",
-            "A Production Design lighting anchor, generated or a confirmed character or location image, can be staged and approved in Music Video productions; it is kept in the production’s output folder."
+            "A Production Design lighting anchor, generated or a confirmed character or location image, can be staged and approved in Music Video productions; it is kept in the production’s output folder.",
+            "The Shot List shows one picture per shot, grouped by song section. Time, camera, source and model are in the inspector.",
+            "Takes appear as stills by shot, newest first, with a check on the take selected for the film.",
+            "Shot references are chosen by picture and named by view or file name.",
+            "Render Review shows each shot as one card with its inputs as pictures and its findings beside them.",
+            "A generation batch shows its requests as picture tiles and names what is missing in the film.",
+            "Every workspace has the same media inspector: picture, actions, inputs, then reason, prompt and technical details. A failure banner names the item.",
+            "Before Shot Planning is approved, NexGenVideo asks about planned subjects the story does not name: keep them or leave them out.",
+            "Image and video prompts are checked for contradictions and unclear wording before anything is priced.",
+            "A repeated image or video needs a look at the previous result, and its approval shows what changes.",
+            "Free images, videos and upscales in Frames and Render, and any change of the model you chose, always ask first.",
+            "Sanity checks pacing, repeated pictures, missing references and picture formats again, one line per rule with its shots.",
+            "With extra footage before and after every shot, each video is ordered long enough and keeps its planned length in the cut.",
+            "A production without a format pack starts directly and recovers after a crash before its first save."
           ]
         },
         {
@@ -72,7 +85,8 @@
             "3D work responds to system memory pressure and retains stopped workers and their resources until cleanup finishes.",
             "Canceling location preparation leaves Bible and Clay previews ready to retry. Completed location edits preserve their new state and Undo step.",
             "GPU effect libraries use the same macOS 26 deployment target as the app when built with newer SDKs.",
-            "Export settings align labels and controls with consistent widths and spacing."
+            "Export settings align labels and controls with consistent widths and spacing.",
+            "Extract Audio shows its progress with Cancel in the media sidebar."
           ]
         },
         {
@@ -94,9 +108,8 @@
           "heading": "Music Video",
           "items": [
             "Songs without supplied lyrics use local speech recognition. Recognized text and timing remain explicitly unreviewed; supplied lyrics retain priority.",
-            "Music Video 0.7.3 requires NexGenVideo 0.8.0. Existing projects retain their exact pinned pack; projects pinned to Music Video 0.7.0, 0.7.1 or 0.7.2 continue without an upgrade, and adopting the new production contract from older versions uses an explicit Recovery-copy upgrade.",
+            "Music Video 0.7.4 requires NexGenVideo 0.8.0. Projects with an older production format are refused at open and stay unchanged.",
             "Upgrading a project to a new format pack keeps an unsent agent draft and its staged task. A pending agent question, approval or running agent turn blocks the upgrade, and the notice names it.",
-            "After an upgrade, existing story and identity intake offers verified material from the previous workflow for explicit reuse, with readable previews and editable identity names.",
             "Choosing to develop a new story advances to optional character material. An interrupted new-story decision can be retried without replacing the confirmed story choice.",
             "Track, optional lyrics, setup and approved audio analysis precede optional existing story and identity material. Imported footage and generated shots share the production and editing workspaces.",
             "Audio Analysis plays the track with its own transport and scrubbing directly in the analysis lanes instead of a separate Play slider.",
@@ -106,9 +119,7 @@
             "The Bible records every character, location and prop with its states and who holds each prop. Storyboard and Shot Planning name the state each moment and shot needs, and Bible approval requires a sheet for every state in use.",
             "Sketch prompts name the cast with their Bible appearance, the location, the props, the approved look and the continuity state. References follow a fixed order of characters, location, earlier accepted sketches and props up to the model’s limit, and omitted ones are named. A moment that continues an earlier one waits for that sketch, and an ambiguous pronoun or place is reported instead of guessed.",
             "Sketches run on the image model chosen for the project or in the Brief; without a choice, the model choice opens first. Every row of a generation batch names its model and provider.",
-            "Updating a Music Video 0.6.0 project keeps its approvals through Script and continues at Storyboard; the former Storyboard, its sketches and later planning move to the project history.",
-            "A Music Video 0.6.0 project whose production has not started updates by switching only the format version; its song, media, chats and timeline stay as they are.",
-            "Shot List and frame checks compare who holds each prop and its state at every shot boundary, refuse unknown states and images of another element or state, and References approval names the missing anchors. Music Video 0.6.0 projects keep their checks.",
+            "Shot List and frame checks compare who holds each prop and its state at every shot boundary, refuse unknown states and images of another element or state, and References approval names the missing anchors.",
             "A damaged sketch assignment no longer closes the Board and Animatic. A sketch becomes outdated when its continuity state changes, moments with different story actions never share a sketch, and the compact batch card keeps model and provider visible before approval.",
             "The chat box sits in the AI activity panel like its cards, with even spacing around it and its text, placeholder and attach button on one edge.",
             "Production Design opens with its title, one look sentence, the song spine, the color script in song order with times and the references beside it; the full design stays behind a disclosure.",
@@ -124,7 +135,7 @@
           "heading": "Workflow",
           "items": [
             "Image generation preserves compiled prompts, exact request options, reference roles, masks and output provenance across approval, rerun and batch restore.",
-            "Music Video combines the new image routes, production knowledge and confirmed identity recovery. Ordinary sketches, Bible sheets and Frames use Flare; Sunburst remains available for precision work.",
+            "Music Video combines the new image routes and production knowledge. Ordinary sketches, Bible sheets and Frames use Flare; Sunburst remains available for precision work.",
             "Matching Media Library items appear before new-file controls in intake cards, with search shown only when multiple items need filtering.",
             "Confirmed character and location references cannot be reassigned as Production Design style.",
             "Image decisions show selectable thumbnails with descriptive labels and persistent Media Library filenames, and preserve the exact chosen asset for the Agent.",
@@ -137,7 +148,6 @@
           "heading": "Reliability",
           "items": [
             "Confirmed identity references keep creative intake lineage stable while retaining exact source and staged-target hash proofs.",
-            "Affected older projects show outdated approvals and offer an explicit audited provenance recovery without changing gate decisions.",
             "Generation batches show verified Runway Gemini Image costs and distinguish unsupported options, pricing outages and unavailable exchange rates.",
             "Failed pricing can be retried, or an affected request can be prepared again on an explicitly selected route, without submitting a generation.",
             "Every pricing or route change creates a new review binding, and the current price and project budget are checked again before dispatch.",
