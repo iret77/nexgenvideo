@@ -173,8 +173,8 @@ struct GenerationRetakeTests {
         let run = try project.run("first", minute: 1, input: input()), path = "frames/first.png"
         try FileManager.default.createDirectory(at: project.root.appendingPathComponent("frames"), withIntermediateDirectories: true)
         try Data("first".utf8).write(to: project.root.appendingPathComponent(path))
-        try saveFramesManifest(FramesManifest(project: "fixture", generated: "2026-12-25",
-            shots: [.init(shotId: "s001", keyframeStrategy: "start", frames: [.init(role: "start", path: path)])]), dataRoot: project.root)
+        try JSONArtifactStore(dataRoot: project.root).save(FramesManifest(project: "fixture", generated: "2026-12-25",
+            shots: [.init(shotId: "s001", keyframeStrategy: "start", frames: [.init(role: "start", path: path)])]), to: PipelineLayout.framesManifestFile)
         func audit(observed: String) throws -> FrameAudit {
             let audit = try FrameAudit(shotId: "s001", renderPath: path, renderSha256: project.sha("first"), generated: "2026-12-25T12:00:00+00:00",
                 auditor: "fixture", checks: ["framing": AuditCheck(status: .blocking, observed: observed)], overall: .blocking)
