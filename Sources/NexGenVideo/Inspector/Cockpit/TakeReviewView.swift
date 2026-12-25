@@ -28,6 +28,7 @@ struct TakeReviewView: View {
 
     private struct TakeChoice: Identifiable, Sendable {
         let take: PipelineRenderTakeV1
+        let title: String
         let shotLabel: String
         var id: String { take.id }
     }
@@ -58,9 +59,8 @@ struct TakeReviewView: View {
                 LabeledContent("Take") {
                     Picker("Take", selection: $selectedID) {
                         Text("Choose a take").tag("")
-                        ForEach(Array(takes.enumerated()), id: \.element.id) { index, choice in
-                            let phase = choice.take.phase == "preview" ? String(localized: "Draft") : String(localized: "Production")
-                            Text("\(choice.shotLabel) · \(phase) · Take \(index + 1) · \(choice.take.recordedAt)").tag(choice.id)
+                        ForEach(takes) { choice in
+                            Text("\(choice.shotLabel) · \(choice.title) · \(TakeTilePresentation.date(choice.take.recordedAt))").tag(choice.id)
                         }
                     }.labelsHidden()
                         .reviewAcceptanceProbe("take.picker", text: selectedID)
@@ -183,11 +183,14 @@ struct TakeReviewView: View {
             let values = try await Task.detached(priority: .userInitiated) {
                 let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
                 let projection = productionV2 ? try ProductionPlanningLineageV2.projection(dataRoot: root) : nil
-                let choices = try ["preview", "final"].flatMap { phase in
-                    try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: phase).takeIDs.map {
-                        let take = try PipelineRenderTakeStore.take(id: $0, dataRoot: root)
+                let choices = try ["preview", "final"].flatMap { phase -> [TakeChoice] in
+                    let takes = try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: phase).takeIDs.map {
+                        try PipelineRenderTakeStore.take(id: $0, dataRoot: root)
+                    }
+                    let titles = TakeTilePresentation.titles(takes.map { .init($0) })
+                    return takes.map { take -> TakeChoice in
                         let number = projection?.shots.firstIndex { $0.id == take.shotID }
-                        return TakeChoice(take: take, shotLabel: number.map { String(localized: "Shot \($0 + 1)") }
+                        return TakeChoice(take: take, title: titles[take.id] ?? take.id, shotLabel: number.map { String(localized: "Shot \($0 + 1)") }
                             ?? (productionV2 ? String(localized: "Previous plan shot") : take.shotID))
                     }
                 }

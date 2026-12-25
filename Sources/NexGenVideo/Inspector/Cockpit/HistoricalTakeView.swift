@@ -53,7 +53,8 @@ struct HistoricalTakeView: View {
 
     private func tile(_ item: PipelineHistoricalTakeStore.Item, group: String, home: URL) -> some View {
         VideoStillTile(title: "\(item.shotLabel) · \(item.title)",
-            still: .init(dataRoot: home, path: item.media.path, sha256: item.media.sha256),
+            still: TakeTilePresentation.still(of: .init(path: item.media.path, sha256: item.media.sha256), range: item.range, home: home),
+            length: item.range.map { .seconds($0.durationSeconds) } ?? .wholeVideo,
             selected: selectedID == item.id,
             details: [item.previouslySelected ? String(localized: "Selected in the previous workflow") : String(localized: "Previous workflow take"),
                       ModelRegistry.displayName(for: item.take.generationInput.model), TakeTilePresentation.date(item.take.recordedAt)],
