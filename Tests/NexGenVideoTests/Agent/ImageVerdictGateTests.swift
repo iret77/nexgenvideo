@@ -98,6 +98,27 @@ struct ImageVerdictGateTests {
         }
     }
 
+    @Test func aFaultOfThePictureStandsWhateverViewItIsUsedAs() throws {
+        try project { root in
+            let image = try hash(reference, root)
+            let back = ImageVerdictV1.Subject(kind: .character, entityID: "anna", name: "Anna", view: "back")
+            try record(ImageVerdictFixture.verdict(sha256: image, subject: back, mismatch: "The scar is on the right cheek."), root)
+            try record(ImageVerdictFixture.verdict(sha256: image, subject: front), root)
+            #expect(refusal(try bible(references: [reference]), root)?.contains("does not match: The scar is on the right cheek.") == true)
+        }
+    }
+
+    @Test func theNameInTheBibleDecidesWhichObligationApplies() throws {
+        try project { root in
+            try plan([.init(id: "look", kind: .characterIdentity, subject: "Anna", requirement: "A scar on her left cheek.", required: true)], root)
+            let renamed = ImageVerdictV1.Subject(kind: .character, entityID: "anna_1", name: "Person", view: "front")
+            try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: renamed), root)
+            let bound = try Bible(project: "fixture", generated: "2026-12-25", generator: "test", characters: [
+                try Character(id: "anna_1", name: "Anna", visualPrompt: "A woman in a grey coat.", sheets: ["front": sheet])])
+            #expect(refusal(bound, root)?.contains("was checked against an earlier request or obligation") == true)
+        }
+    }
+
     @Test func onlyAChangedOwnObligationNeedsANewLook() throws {
         try project { root in
             let bound = try bible(sheets: ["front": sheet])
@@ -148,6 +169,29 @@ struct ImageVerdictGateTests {
             try check(approved, root)
             #expect(refusal(try bible(sheets: ["front": sheet], references: [reference]), root)?.contains("media-" + reference) == true)
             #expect(refusal(try bible(sheets: ["back": sheet]), root) != nil)
+        }
+    }
+
+    @Test func aDamagedSheetDoesNotEndTheApprovalOfTheOthers() throws {
+        try project { root in
+            try YAMLArtifactStore(dataRoot: root).save(bible(sheets: ["front": sheet, "back": reference]), to: PipelineLayout.bibleFile)
+            try approveBible(true, root)
+            try FileManager.default.removeItem(at: root.appendingPathComponent(reference))
+            try BibleImageVerdictGate.keepApproved(dataRoot: root)
+            try approveBible(false, root)
+            try check(try bible(sheets: ["front": sheet]), root)
+        }
+    }
+
+    @Test func anImageReplacedBehindAnApprovalIsNotKept() throws {
+        try project { root in
+            let approved = try bible(references: [reference])
+            try YAMLArtifactStore(dataRoot: root).save(approved, to: PipelineLayout.bibleFile)
+            try approveBible(true, root)
+            try Data("other bytes".utf8).write(to: root.appendingPathComponent(reference))
+            try BibleImageVerdictGate.keepApproved(dataRoot: root)
+            try approveBible(false, root)
+            #expect(refusal(approved, root)?.contains("changed after it was staged") == true)
         }
     }
 
@@ -205,8 +249,8 @@ struct ImageVerdictGateTests {
             let image = try hash(sheet, root)
             try plan([scar], root)
             try record(ImageVerdictFixture.verdict(sha256: image, subject: front, serving: (shotID: "s001", obligation: scar), mismatch: "Wrong cheek."), root)
-            let output = GeneratedImageQuestion.Output(image: .init(id: "image", home: root, root: root, path: sheet, title: "Anna", group: "Anna",
-                sha256: image, object: .mediaAsset("image")), subject: nil, verdict: .mismatch(line: "Wrong cheek.", answered: false))
+            let output = GeneratedImageQuestion.Output(image: .init(id: "fixture-media", home: root, root: root, path: sheet, title: "Anna", group: "Anna",
+                sha256: image, object: .mediaAsset("fixture-media")), subject: nil, verdict: .mismatch(line: "Wrong cheek.", answered: false))
             try GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: [output]).recordAnswered(dataRoot: root)
             #expect(throws: ToolError.self) {
                 try record(ImageVerdictFixture.verdict(sha256: image, subject: front, serving: (shotID: "s001", obligation: scar)), root)

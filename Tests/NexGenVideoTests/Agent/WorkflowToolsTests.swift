@@ -2425,9 +2425,9 @@ struct WorkflowToolsTests {
         #expect(observed["expected"] as? String == "street-media")
         let several = try #require(try await h.runOK("record_image_verdict", args: ["verdicts": [
             ImageVerdictFixture.arguments(media: "street-media", receipt: receipt,
-                subject: .init(kind: .character, entityID: "walker", name: "Walker", view: "side"), mismatch: "The satchel hangs on the wrong side."),
+                subject: .init(kind: .character, entityID: "rider", name: "Rider", view: "side"), mismatch: "The satchel hangs on the wrong side."),
             ImageVerdictFixture.arguments(media: "street-media", receipt: "unknown",
-                subject: .init(kind: .character, entityID: "walker", name: "Walker", view: "back")),
+                subject: .init(kind: .character, entityID: "rider", name: "Rider", view: "back")),
         ]]) as? [String: Any])
         #expect((several["recorded"] as? [[String: Any]])?.map { $0["result"] as? String } == ["mismatch"])
         #expect((several["refused"] as? [Any])?.count == 1)

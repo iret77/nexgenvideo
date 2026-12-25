@@ -84,10 +84,12 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         if let root = DataRootResolver.dataRoot(of: home) {
             let review = try ImageVerdictReview.load(dataRoot: root)
             for index in outputs.indices {
-                let verdicts = try outputs[index].image.sha256.map(review.currentVerdicts) ?? []
-                if verdicts.contains(where: \.matches) { outputs[index].verdict = .match }
-                else if let verdict = verdicts.last, let line = verdict.mismatch {
-                    outputs[index].verdict = .mismatch(line: line, answered: verdict.answered == true)
+                let id = outputs[index].id, sha256 = outputs[index].image.sha256
+                // Two outputs can have the same bytes and serve different views; the media ID tells them apart.
+                let own = review.document.verdicts.filter { $0.mediaID == id && $0.sha256 == sha256 }
+                if let verdict = try review.deciding(own) {
+                    outputs[index].verdict = verdict.matches ? .match
+                        : .mismatch(line: verdict.mismatch ?? "The check is incomplete.", answered: verdict.answered == true)
                 } else if phase == "bible", outputs[index].subject != nil { outputs[index].verdict = .missing }
             }
         }
@@ -104,14 +106,12 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
 
     /// Remembers that the user decided with the mismatches shown, so a later look cannot turn them into matches.
     func recordAnswered(dataRoot: URL) throws {
-        let shown = Set(outputs.compactMap { output -> String? in
-            guard case .mismatch = output.verdict else { return nil }
-            return output.image.sha256
-        })
+        let shown = outputs.filter { if case .mismatch = $0.verdict { true } else { false } }
         guard !shown.isEmpty else { return }
         var document = try ImageVerdictDocument.load(dataRoot: dataRoot)
-        for index in document.verdicts.indices where shown.contains(document.verdicts[index].sha256) && !document.verdicts[index].matches {
-            document.verdicts[index].answered = true
+        for index in document.verdicts.indices where !document.verdicts[index].matches {
+            let verdict = document.verdicts[index]
+            if shown.contains(where: { $0.id == verdict.mediaID && $0.image.sha256 == verdict.sha256 }) { document.verdicts[index].answered = true }
         }
         try document.save(dataRoot: dataRoot)
     }
