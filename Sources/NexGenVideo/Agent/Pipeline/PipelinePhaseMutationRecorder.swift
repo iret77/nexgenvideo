@@ -51,7 +51,7 @@ enum PipelinePhaseMutationRecorder {
             gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
         } catch {
             throw ToolError(
-                "Couldn't read gates.yaml. Repair or restore the project before continuing: \(error)"
+                "Couldn't read gates.yaml. Repair or restore the project before continuing: \(error.agentMessage)"
             )
         }
         let affected = order[index...]
@@ -72,7 +72,7 @@ enum PipelinePhaseMutationRecorder {
                 try store.save(gates, to: PipelineLayout.gatesFile)
             } catch {
                 throw ToolError(
-                    "The artifact changed, but its gate chain could not be invalidated: \(error)"
+                    "The artifact changed, but its gate chain could not be invalidated: \(error.agentMessage)"
                 )
             }
         }
@@ -99,7 +99,7 @@ enum PipelinePhaseMutationRecorder {
         } catch {
             throw ToolError(
                 "The artifact changed, but its verified input lineage could not "
-                    + "be recorded: \(error)"
+                    + "be recorded: \(error.agentMessage)"
             )
         }
     }

@@ -32,6 +32,11 @@ struct ToolError: LocalizedError, Sendable {
     var errorDescription: String? { message }
 }
 
+extension Error {
+    /// The error's own sentence; a plain Swift error keeps its case and values, which name the wrong field.
+    var agentMessage: String { (self as? any LocalizedError)?.errorDescription ?? "\(self)" }
+}
+
 enum ToolIntegerArgument {
     static let maximumFrame = Int(Int32.max)
     static let frameBounds = 0...maximumFrame
