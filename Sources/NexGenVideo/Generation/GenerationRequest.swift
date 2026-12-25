@@ -767,6 +767,8 @@ enum GenerationController {
     ) -> String {
         let service = editor.generationService
         let projectURL = editor.workingRoot
+        var authorization = authorization
+        authorization.reportsFailures = reportsFailures(request)
 
         switch prepared {
         case .video(let submission, let parameters):
@@ -962,6 +964,12 @@ enum GenerationController {
         }
     }
 
+    /// Agent failures return through the tool result, and the other placements show theirs at the clip.
+    static func reportsFailures(_ request: GenerationRequest) -> Bool {
+        if case .mediaLibrary = request.placement { return request.origin != .agentTool }
+        return false
+    }
+
     static func failureHandler(
         _ request: GenerationRequest, editor: EditorViewModel,
         snapshot: GenerationClipReplacement.Snapshot? = nil,
@@ -974,14 +982,6 @@ enum GenerationController {
                     if let snapshot { snapshot.clearPending(editor: editor) }
                     else { editor.clearPendingReplacement(clipId: clipId) }
                 }
-                onFailure?()
-            }
-        case .mediaLibrary where request.origin != .agentTool:
-            // Uniform failure surface for library placements: the failed tile can sit below the
-            // fold, so name the failure where the user is looking. Agent failures return through
-            // the tool result instead.
-            return { [weak editor] in
-                editor?.mediaPanelToast = "Generation failed — open the item for details."
                 onFailure?()
             }
         default:
