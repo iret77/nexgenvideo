@@ -3370,8 +3370,25 @@ extension NativePointerInteractionTests {
 @Suite("Native disclosure discovery", .serialized)
 @MainActor
 struct NativeDisclosureInteractionTests {
+    @MainActor fileprivate final class Loading { var done = false }
+
+    /// The owner reads what it loads only inside the section, as Saved reviewed ranges does.
+    @MainActor private struct LoadedSection: View {
+        let loading: Loading
+        @State private var saved: [String] = []
+
+        var body: some View {
+            DisclosureSection("Saved ranges", probe: "disclosure.loaded") {
+                Text("Ranges").reviewAcceptanceProbe("disclosure.loaded.content")
+                ForEach(saved, id: \.self) { Text($0).reviewAcceptanceProbe("disclosure.loaded.\($0)") }
+            }
+            .task { saved = ["range"]; loading.done = true }
+        }
+    }
+
     @MainActor private struct Sections: View {
         @State var camera: Bool
+        var loading = Loading()
 
         var body: some View {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
@@ -3382,6 +3399,7 @@ struct NativeDisclosureInteractionTests {
                     Text("Rolls").reviewAcceptanceProbe("disclosure.limits.content")
                 }
                 .disabled(true)
+                LoadedSection(loading: loading)
             }
             .padding(AppTheme.Spacing.xl)
             .environment(\.pipelineAcceptanceProbes, true)
@@ -3415,7 +3433,8 @@ struct NativeDisclosureInteractionTests {
                              styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         sheet.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Sections(camera: false))
+        let loading = Loading()
+        window.contentView = NSHostingView(rootView: Sections(camera: false, loading: loading))
         sheet.contentView = NSHostingView(rootView: Sections(camera: false))
         defer {
             if sheet.sheetParent != nil { window.endSheet(sheet) }
@@ -3428,6 +3447,10 @@ struct NativeDisclosureInteractionTests {
         window.contentView?.layoutSubtreeIfNeeded()
         let driver = ProductionVisualSourcesDriver(window: window, output: folder, name: "disclosure")
         try await driver.wait("disclosure fixture active") { NSApp.isActive && window.isKeyWindow }
+        try await driver.wait("section data loaded") { loading.done }
+        try await ProductionNativeDisclosureAcceptance.toggle("disclosure.loaded", content: "disclosure.loaded.content",
+            expanded: true, driver: driver, in: window)
+        #expect(driver.state("disclosure.loaded.range", in: window) != nil, "The opened section misses what its owner had loaded.")
         try await toggleTwice(driver: driver, in: window)
         window.beginSheet(sheet, completionHandler: nil)
         sheet.contentView?.layoutSubtreeIfNeeded()
