@@ -82,6 +82,15 @@ enum StoryboardSketchContext {
         return result
     }
 
+    /// The Bible subjects the moment shows, whose locked decisions its prompt must state: each base entity, then its shown state.
+    static func ledgerSubjects(_ moment: Moment, families: ContinuityFamiliesV1) -> [LedgerDirectives.ShotRefs] {
+        func references(_ id: (String) -> String) -> LedgerDirectives.ShotRefs {
+            .init(id: nil, characterRefs: moment.cast.map { id($0.id) }, locationRef: moment.location.map { id($0.id) },
+                propRefs: moment.props.map { id($0.id) })
+        }
+        return [references(families.root(of:)), references { $0 }]
+    }
+
     static func words(_ text: String) -> [String] {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .lowercased()

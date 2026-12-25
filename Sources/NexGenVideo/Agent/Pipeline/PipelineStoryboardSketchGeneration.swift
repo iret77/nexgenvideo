@@ -41,6 +41,7 @@ enum PipelineStoryboardSketchGeneration {
         let references: [FrameReferenceBindingV1]
         let look: String
         let pronounCharacters: [String: String]
+        let families: ContinuityFamiliesV1
     }
 
     struct GenerationReceipt: Codable, Sendable, Equatable {
@@ -107,7 +108,8 @@ enum PipelineStoryboardSketchGeneration {
         let previous = try previousSketches(context, board: board)
         return MomentPlan(board: board, shot: shot, moment: moment, context: context,
             references: try StoryboardSketchReferences.wanted(context, previous: previous, dataRoot: dataRoot),
-            look: try projectLook(bible: bible, dataRoot: dataRoot), pronounCharacters: pronounCharacters)
+            look: try projectLook(bible: bible, dataRoot: dataRoot), pronounCharacters: pronounCharacters,
+            families: ContinuityFamiliesV1(variants: variants))
     }
 
     /// The accepted sketches this moment continues. An open one blocks the moment, so it can never be sent before them.
@@ -214,7 +216,8 @@ enum PipelineStoryboardSketchGeneration {
                         hasReferences: !references.bindings.isEmpty, detail: detail),
                     style: resolved.isEmpty ? StoryboardSketchContext.shortened(plan.look, detail: detail == .names ? .minimal : detail) : "",
                     medium: detail == .names ? "Storyboard sketch." : "Storyboard sketch, simply rendered in the project's own look.",
-                    shotId: "none", modelCatalog: catalog, referencePlan: references)
+                    shotId: "none", modelCatalog: catalog, referencePlan: references,
+                    subjects: StoryboardSketchContext.ledgerSubjects(plan.context, families: plan.families))
             } catch PromptComposer.ComposeError.tooLong(_, _, _) where detail != .names {
                 continue
             }

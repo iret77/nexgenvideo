@@ -25,6 +25,36 @@ struct PipelineProductionPlanWriterTests {
         #expect(fixture.editor.projectState?.nextPhaseName == "sanity")
     }
 
+    @Test func aBlockedNameOutsideTheBibleIsRefusedAndTheShownCharacterAccepted() async throws {
+        typealias Fixture = ProductionPlanningAcceptanceFixture
+        let fixture = try await Fixture.makePromotion(withPerformer: true)
+        defer { fixture.document.close() }
+        let root = fixture.dataRoot
+        let plan = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        #expect(plan.shots.first?.blocking.map(\.entityID) == [ProductionBibleEntityAcceptance.performerID])
+        let preparation = try PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: root)
+        func arguments(adding stranger: [ExecutionBlockingV1]) throws -> [String: Any] {
+            let shots = plan.shots.enumerated().map { index, shot in
+                PipelineProductionPlanWriter.ShotProposal(execution: ExecutionShotV1(id: shot.id, sourceMode: shot.sourceMode,
+                    startState: shot.startState, endState: shot.endState, primaryAction: shot.primaryAction, camera: shot.camera,
+                    blocking: shot.blocking + (index == 0 ? stranger : []), renderability: shot.renderability,
+                    acceptance: shot.acceptance, generationRequirement: shot.generationRequirement),
+                    nativeDurationTicks: nil, sourceInTicks: 0, sourceInputRange: nil, coreInputs: .init(), referenceDemands: [],
+                    selectedModelID: nil, selectedOffering: nil)
+            }
+            return ["origin": "agentRevision", "proposal": try Fixture.object(PipelineProductionPlanWriter.Proposal(
+                expectedDraftFingerprint: preparation.draft.sha256, expectedAssetGraphFingerprint: preparation.graph.sha256, shots: shots))]
+        }
+        let refused = await fixture.executor.execute(name: "write_shotlist",
+            args: try arguments(adding: [.init(entityID: "bystander", relation: "Behind the shape")]))
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("blocking places bystander, which is no element or state of the Bible"))
+        #expect(try ProductionPlanningLineageV2.projection(dataRoot: root).header.revision == plan.header.revision)
+
+        try await Fixture.run("write_shotlist", args: try arguments(adding: []), in: fixture)
+        #expect(try ProductionPlanningLineageV2.projection(dataRoot: root).header.revision == plan.header.revision + 1)
+    }
+
     @Test func promotedAssignmentsRemainReadOnlyUntilAnExplicitBibleRewind() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makePromotion(withLookObligation: true)
         defer { fixture.document.close() }

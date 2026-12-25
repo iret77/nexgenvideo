@@ -108,6 +108,7 @@ struct CostGuardTests {
         limitCents: Int?,
         legacyCredits: Int? = nil,
         preparationError: ToolError? = nil,
+        replacedModelChoice: SpendModelRequirement? = nil,
         quoteLoader: @escaping GenerationBudgetGuard.QuoteLoader
     ) async throws -> (
         estimate: GenerationMoney?, preparations: Int, dispatches: Int, cancels: Int, approval: SpendApproval?
@@ -131,6 +132,7 @@ struct CostGuardTests {
             currentModelName: option.modelName, actionLabel: "Generate image", selectionScope: .image,
             pipelineTool: .generateImage, origin: .direct, alternatives: { [] }, exactOptions: { [option] },
             recommendedTarget: option.target,
+            replacedModelChoice: replacedModelChoice,
             cancel: { _ in cancels += 1 },
             prepare: { current, _ in
                 preparations += 1
@@ -233,6 +235,21 @@ struct CostGuardTests {
             #expect(render.dispatches == (quoted.runs ? 1 : 0))
             #expect((render.approval == nil) == quoted.runs)
         }
+    }
+
+    @MainActor
+    @Test func aRequestThatReplacesTheUsersModelAsksBelowTheLimit() async throws {
+        let chosen = SpendModelRequirement(modelId: "chosen-model", modelName: "Chosen model", source: "this project",
+            unavailableReason: nil, isUserChoice: true)
+        let replaced = try await agentRender(provider: .fal, limitCents: 200, replacedModelChoice: chosen,
+            quoteLoader: quote(usd: 0.02, eur: 0.01))
+        #expect(replaced.dispatches == 0)
+        #expect(replaced.approval?.requiresConfirmation == true)
+        #expect(replaced.approval?.modelRequirement == chosen)
+
+        let kept = try await agentRender(provider: .fal, limitCents: 200, quoteLoader: quote(usd: 0.02, eur: 0.01))
+        #expect(kept.dispatches == 1)
+        #expect(kept.approval == nil)
     }
 
     @MainActor
