@@ -567,10 +567,14 @@ enum PromptCompiler {
         modelId: String,
         binding: PromptBinding = .free
     ) -> String {
-        let requestInputs = binding.requestInputs.map { inputs in
-            ([inputs.schema, inputs.lyricsSHA256 ?? "", inputs.styleInstructionsSHA256 ?? ""] + inputs.references.flatMap {
-                [$0.role, $0.id, $0.sha256, $0.startFrame.map(String.init) ?? "", $0.endFrame.map(String.init) ?? ""]
-            }).joined(separator: "\u{1F}")
+        var requestInputs = ""
+        if let inputs = binding.requestInputs {
+            var parts: [String] = [inputs.schema, inputs.lyricsSHA256 ?? "", inputs.styleInstructionsSHA256 ?? ""]
+            for reference in inputs.references {
+                let start = reference.startFrame.map { "\($0)" } ?? "", end = reference.endFrame.map { "\($0)" } ?? ""
+                parts += [reference.role, reference.id, reference.sha256, start, end]
+            }
+            requestInputs = "inputs=" + parts.joined(separator: "\u{1F}") + "|"
         }
         let material = "\(salt)|\(binding.projectKey)|\(binding.shotId)|"
             + "\(binding.shotFingerprint)|\(binding.routeArtifactSHA256)|"
@@ -580,8 +584,7 @@ enum PromptCompiler {
             + "\(binding.promptDialectID)|\(binding.promptDialectVersion)|"
             + "\(binding.frameReferencePlanSHA256)|\(binding.promptIRSHA256)|\(binding.frameRole ?? "none")|"
             + (binding.projectionSHA256.map { "projection=\($0)|" } ?? "")
-            + (requestInputs.map { "inputs=\($0)|" } ?? "")
-            + "\(modelId)|\(text)"
+            + "\(requestInputs)\(modelId)|\(text)"
         let digest = SHA256.hash(data: Data(material.utf8))
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }

@@ -119,12 +119,12 @@ enum ProductionSanityOwnerAcceptance {
     private static func proposal(in context: ProductionPlanningAcceptanceFixture.Context,
                                  missingAnchor: Bool) async throws -> PipelineProductionPlanWriter.Proposal {
         let root = context.dataRoot
-        let (plan, preparation, set) = try await Task.detached {
+        let (plan, preparation, approvedSet) = try await Task.detached {
             (try ProductionPlanningLineageV2.projection(dataRoot: root),
              try PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: root),
              try PipelineShotPlanningPromotionStore.availableAssets(dataRoot: root).first { $0.path == "production_design/refs/lighting.png" })
         }.value
-        guard let set else { throw GateBlocked("The approved set image is not prepared.") }
+        guard let set = approvedSet else { throw GateBlocked("The approved set image is not prepared.") }
         let shots = plan.shots.map { shot in
             let value = ExecutionShotV1(id: shot.id, sourceMode: shot.sourceMode, startState: shot.startState,
                 endState: shot.endState, primaryAction: shot.primaryAction, camera: shot.camera,
