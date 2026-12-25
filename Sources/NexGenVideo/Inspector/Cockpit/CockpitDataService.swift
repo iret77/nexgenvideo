@@ -166,7 +166,7 @@ enum CockpitDataService {
     }
 
     /// In-process native read for a kind NativeCockpitReader serves. Projectless kinds (contract,
-    /// router, phases) answer without a data root; state/brief/treatment resolve `<projectDir>/pipeline`
+    /// router) answer without a data root; state/brief/treatment resolve `<projectDir>/pipeline`
     /// first and report `.notInitialized` (the calm "no pipeline yet" state) when it isn't a project.
     private static func nativeRun(kind: String, projectDir: URL, declaration: ProjectPackGate.MutationDeclaration? = nil) -> Result<Data, CockpitError> {
         let activePack = ProjectPluginSettings.activePlugin(projectURL: projectDir)
@@ -187,8 +187,6 @@ enum CockpitDataService {
                 return .failure(.engine("Production workflow unavailable. Restore this project's format settings or required pack, then reopen it."))
             }
             switch kind {
-            case "phases":
-                return .success(try NativeCockpitReader.phasesJSON(activePack: activePack, workflow: workflow))
             case "contract":
                 return .success(try NativeCockpitReader.contractJSON(activePack: activePack, workflow: workflow))
             case "router":
@@ -202,11 +200,10 @@ enum CockpitDataService {
                 case "brief": return .success(try NativeCockpitReader.briefJSON(dataRoot: root))
                 case "treatment": return .success(try NativeCockpitReader.treatmentJSON(dataRoot: root))
                 case "bible": return .success(try NativeCockpitReader.bibleJSON(dataRoot: root))
-                case "shotlist": return .success(try NativeCockpitReader.shotlistJSON(dataRoot: root, workflow: workflow))
+                case "shotlist": return .success(try NativeCockpitReader.shotlistJSON(dataRoot: root))
                 case "sanity": return .success(try NativeCockpitReader.sanityJSON(dataRoot: root, workflow: workflow))
-                case "frames": return .success(try NativeCockpitReader.framesJSON(dataRoot: root, workflow: workflow))
+                case "frames": return .success(try NativeCockpitReader.framesJSON(dataRoot: root))
                 case "ledger": return .success(try NativeCockpitReader.ledgerJSON(dataRoot: root))
-                case "cost": return .success(try NativeCockpitReader.costJSON(dataRoot: root, activePack: activePack))
                 default: return .failure(.process("Unsupported native kind \(kind)."))
                 }
             }

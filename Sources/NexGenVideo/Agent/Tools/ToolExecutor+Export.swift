@@ -86,8 +86,7 @@ extension ToolExecutor {
             targetKind: format.isHDR ? .master : .derivative,
             timeline: editor.timeline,
             format: format,
-            resolution: resolution,
-            requireSequenceReview: false
+            resolution: resolution
         )
         let timeline = editor.timeline
         let job: ExportJob
@@ -101,10 +100,7 @@ extension ToolExecutor {
         ) {
             job = joined
         } else {
-            _ = try await PipelineDeliveryStore.adoptCurrentTimeline(
-                editor: editor,
-                requireSequenceReview: false
-            )
+            _ = try await PipelineDeliveryStore.adoptCurrentTimeline(editor: editor)
             job = try await ExportQueue.shared.enqueueDelivery(
                 editor: editor,
                 spec: spec,

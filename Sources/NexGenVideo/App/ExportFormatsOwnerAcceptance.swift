@@ -18,23 +18,8 @@ enum ExportFormatsOwnerAcceptance {
             let timeline = editor.timeline
             guard editor.declaredPluginBinding == nil, !editor.hasProductionPipeline, timeline.fps == 24,
                   timeline.width == 180, timeline.height == 320, timeline.totalFrames == 48 else { throw Support.failed("The plain portrait export fixture changed.") }
-            try await driver.reveal("export.require-sequence", in: window)
-            guard driver.state("export.require-sequence", in: window) == false else { throw Support.failed("Plain editing unexpectedly requires production review.") }
-            try await driver.click("export.require-sequence", in: window, enabled: false)
-            try await driver.wait("explicit review requirement selected") { driver.state("export.require-sequence", in: window) == true }
-            let rejectedURL = directory.appendingPathComponent("Review required.mp4")
-            let existingJobs = Set(ExportQueue.shared.jobs(ownerKey: editor.openWorkingCopyKey).map(\.id))
-            try await driver.click("export.start", in: window)
-            try await driver.saveFile(rejectedURL, in: window)
-            try await driver.wait("unreviewed generic export refused") { driver.text("export.error", in: window) != nil }
-            let rejectedExists = FileManager.default.fileExists(atPath: rejectedURL.path)
-            let jobsAfterRefusal = Set(ExportQueue.shared.jobs(ownerKey: editor.openWorkingCopyKey).map(\.id))
-            guard !rejectedExists, jobsAfterRefusal == existingJobs else { throw Support.failed("The required-review export published or enqueued an unreviewed film.") }
-            try await driver.reveal("export.error", in: window); try driver.capture("review-required-refusal", target: window)
-            try driver.record("explicit review requirement blocks publication", fields: ["error": driver.text("export.error", in: window) ?? "",
-                "outputExists": rejectedExists, "jobCount": jobsAfterRefusal.count])
-            try await driver.click("export.require-sequence", in: window, enabled: false)
-            try await driver.wait("plain editing review option disabled") { driver.state("export.require-sequence", in: window) == false }
+            try await driver.reveal("export.codec", in: window)
+            guard driver.state("export.require-sequence", in: window) == nil else { throw Support.failed("Plain editing unexpectedly requires production review.") }
 
             let variants: [(String, VideoCodec, ExportResolution, String, Int, Int)] = [
                 ("h264-720", .h264, .r720p, "master", 720, 1280),
