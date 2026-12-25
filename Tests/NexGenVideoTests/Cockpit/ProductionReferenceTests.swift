@@ -99,7 +99,7 @@ struct ProductionReferenceTests {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("bible"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let bible = try Bible(project: "fixture", generated: "2026-12-25", generator: "fixture", characters: [
-            Character(id: "singer", name: "Mara", visualPrompt: "A singer")])
+            Character(id: "singer", name: "Mara", visualPrompt: "A singer", sheets: ["front": "bible/front.png"])])
         try YAMLArtifactStore(dataRoot: root).save(bible, to: PipelineLayout.bibleFile)
         try JSONArtifactStore(dataRoot: root).save(BibleEntityStatesV1(project: "fixture", revision: 1, states: [
             .init(stateID: "singer", entityID: "singer", description: "Dry coat", condition: "dry"),
