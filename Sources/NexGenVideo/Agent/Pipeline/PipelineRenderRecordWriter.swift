@@ -267,13 +267,11 @@ enum PipelineRenderRecordWriter {
             prettyPrinted: true
         )
         var relativeData: [(String, Data, FailurePoint)] = []
-        if manifest.phase != "frames",
-           let replacingShotID,
-           !stillShotIDs.contains(replacingShotID) {
+        if manifest.phase != "frames" {
+            let replaced = replacingShotID.flatMap { shotProvenance[$0] }
             let take = try PipelineRenderTakeStore.prepare(completed: completedTake,
-                provenance: shotProvenance[replacingShotID]?.artifact,
-                shotProof: shotProvenance[replacingShotID]?.proof,
-                manifest: manifest, shotID: replacingShotID, dataRoot: dataRoot)
+                provenance: replaced?.artifact, shotProof: replaced?.proof,
+                manifest: manifest, shotID: replacingShotID, stillShotIDs: stillShotIDs, dataRoot: dataRoot)
             for item in take.files {
                 try requireSafeDataRootPath(item.path, dataRoot: dataRoot)
                 relativeData.append((item.path, item.data, .takeHistory))
