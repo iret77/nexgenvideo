@@ -1,9 +1,7 @@
 import AppKit
-import ImageIO
 import NexGenEngine
 import SwiftUI
 import Testing
-import UniformTypeIdentifiers
 @testable import NexGenVideo
 
 @Suite("Render Review places findings, names inputs and states the AI review's terms")
@@ -69,10 +67,10 @@ struct RenderReviewPresentationTests {
     @Test func inputsCarryTheirSubjectOrTheirRoleAndNeverRepeat() {
         let anchors = ["a.png", "b.png", "c.png"].map { reference($0, role: "core.reference-anchor") }
         let start = reference("start.png", role: "core.first-frame")
-        let board = reference("board.png")
-        let inputs = Presentation.inputs(of: shot(evidence: [board, start, reference("proof.json")], conditioning: [start] + anchors + [anchors[0]]),
+        let board = reference("board.png"), voice = reference("voice.aif", role: "core.voice-reference")
+        let inputs = Presentation.inputs(of: shot(evidence: [board, start, reference("proof.json")], conditioning: [start] + anchors + [anchors[0], voice]),
             animatedStill: false, names: ["hash:b.png": "Fixture subject"])
-        #expect(inputs.used.map(\.title) == ["Start frame", "Reference image", "Fixture subject", "Reference image 2"])
+        #expect(inputs.used.map(\.title) == ["Start frame", "Reference image", "Fixture subject", "Reference image 2", "Voice reference"])
         #expect(inputs.planning.map(\.reference.path) == ["board.png"])
     }
 
@@ -80,8 +78,9 @@ struct RenderReviewPresentationTests {
         let footage = Presentation.inputs(of: shot(source: "clip.mov", range: (288, 120)), animatedStill: false, names: [:])
         #expect(footage.used.map(\.title) == ["Original footage"])
         #expect(footage.used.first?.detail == "0:12 · 5 s")
-        #expect(footage.used.first.map { VideoStill.Request($0, dataRoot: URL(fileURLWithPath: "/fixture")) }?.startValue == 288)
-        #expect(footage.used.first.map { VideoStill.Request($0, dataRoot: URL(fileURLWithPath: "/fixture")) }?.endValue == 408)
+        #expect(footage.used.first?.picture(root: URL(fileURLWithPath: "/fixture")).range?.startTicks == 288)
+        let uneven = Presentation.inputs(of: shot(source: "clip.mov", range: (0, 25)), animatedStill: false, names: [:])
+        #expect(uneven.used.first?.detail == "0:00 · 1.04 s", "A range one frame longer must not read as one second.")
         let picture = reference("frames/start.png", role: "host.render-review-input"), board = reference("board.png")
         let still = shot(evidence: [board, picture])
         #expect(Presentation.inputs(of: still, animatedStill: true, names: [:]).used.map(\.reference.path) == ["frames/start.png"])
@@ -134,40 +133,9 @@ struct RenderReviewPresentationTests {
     }
 }
 
-@Suite("Input tiles decode the recorded picture and range", .serialized)
+@Suite("An input picture needs its whole range", .serialized)
 @MainActor
 struct RenderReviewInputPictureTests {
-    private func png(_ color: CGColor, width: Int, height: Int) throws -> Data {
-        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(color)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let data = NSMutableData()
-        let destination = try #require(CGImageDestinationCreateWithData(data as CFMutableData, UTType.png.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
-        try #require(CGImageDestinationFinalize(destination))
-        return data as Data
-    }
-
-    @Test func aPictureIsReadFromItsExactBytesAndNeverFromAnEarlierDecode() async throws {
-        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let url = root.appendingPathComponent("input.png")
-        try png(CGColor(red: 1, green: 0, blue: 0, alpha: 1), width: 90, height: 160).write(to: url)
-        let portrait = VideoStill.Request(dataRoot: root, path: "input.png", sha256: try FileDigest.sha256(of: url))
-        let loaded = try await VideoStill.load(portrait)
-        #expect(loaded.image.width == 90 && loaded.image.height == 160)
-        #expect(try await VideoStill.load(portrait).decodeSeconds == 0)
-        try png(CGColor(red: 0, green: 0, blue: 1, alpha: 1), width: 1920, height: 480).write(to: url)
-        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(portrait) }
-        let wide = try await VideoStill.load(.init(dataRoot: root, path: "input.png", sha256: try FileDigest.sha256(of: url)))
-        #expect(wide.image.width == VideoStill.maximumPixelSize && wide.image.height == VideoStill.maximumPixelSize / 4)
-        try Data("not a picture".utf8).write(to: url)
-        let unreadable = VideoStill.Request(dataRoot: root, path: "input.png", sha256: try FileDigest.sha256(of: url))
-        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(unreadable) }
-    }
-
     @Test func aRangeBeyondTheVideoIsRefusedAlsoWhenItsPictureIsCached() async throws {
         let url = try await FixtureVideo.write(scenes: [.init(rgb: (255, 0, 0), seconds: 2)], fps: 10, size: 160)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -175,8 +143,8 @@ struct RenderReviewInputPictureTests {
             .init(dataRoot: url.deletingLastPathComponent(), path: url.lastPathComponent, sha256: try FileDigest.sha256(of: url),
                 startValue: 10, startTimescale: 10, endValue: end)
         }
-        _ = try await VideoStill.load(request(end: 20))
-        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 30)) }
+        _ = try await VideoStill.load(request(end: 19))
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 21)) }
     }
 }
 

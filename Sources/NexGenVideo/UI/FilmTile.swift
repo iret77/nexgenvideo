@@ -11,16 +11,25 @@ struct FilmTileView: View {
 
     enum Mark: Equatable, CaseIterable {
         case chosen, reviewed, rejected
+        /// Blocks approval or damages the video.
+        case problem
 
         var symbol: String {
             switch self {
             case .chosen: "checkmark.circle.fill"
             case .reviewed: "checkmark.circle"
             case .rejected: "xmark.circle"
+            case .problem: "exclamationmark.triangle.fill"
             }
         }
 
-        var color: Color { self == .chosen ? AppTheme.Status.successColor : AppTheme.Text.secondaryColor }
+        var color: Color {
+            switch self {
+            case .chosen: AppTheme.Status.successColor
+            case .reviewed, .rejected: AppTheme.Text.secondaryColor
+            case .problem: AppTheme.Status.errorColor
+            }
+        }
     }
 
     let title: String
@@ -34,7 +43,7 @@ struct FilmTileView: View {
 
     var body: some View {
         StoryboardTileStack(maxHeight: maxHeight, spacing: AppTheme.Spacing.xs) {
-            AssetThumbnailFrame { FilmTilePicture(picture: picture) }
+            FilmTilePicture(picture: picture)
                 .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
                     .strokeBorder(selected ? palette.accent : AppTheme.Background.clearColor, lineWidth: AppTheme.BorderWidth.thick))
                 .overlay(alignment: .topTrailing) {
@@ -74,8 +83,15 @@ struct FilmTileView: View {
     }
 }
 
-/// The picture of a tile, or the Storyboard Board's symbol for one that is not made yet or cannot be shown.
+/// The 16:9 picture of a film tile: the whole image, or the symbol for one that is missing or cannot be shown.
 struct FilmTilePicture: View {
+    let picture: FilmTileView.Picture
+
+    var body: some View { AssetThumbnailFrame { FilmTilePictureContent(picture: picture) } }
+}
+
+/// The picture without a frame, for tiles of another format.
+struct FilmTilePictureContent: View {
     let picture: FilmTileView.Picture
 
     var body: some View {

@@ -52,9 +52,9 @@ struct ProductionRenderReviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 header
-                Text(starting ? PhaseStartPresentation.message("render_review")
-                     : String(localized: "Recording this inspection does not authorize generation costs."))
+                Text("Recording this inspection does not authorize generation costs.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
+                if starting { Text(PhaseStartPresentation.message("render_review")).foregroundStyle(AppTheme.Text.secondaryColor) }
                 AgentReviewProgressView()
                 if loading { ProgressView("Reading current render inputs…") }
                 if let current, let home = loadedHome, let root = DataRootResolver.dataRoot(of: home) {
@@ -67,7 +67,11 @@ struct ProductionRenderReviewView: View {
                     let order = current.shots.map(\.shotID)
                     let rows = RenderReviewPresentation.rows(review: review, isCurrent: reviewIsCurrent, unsaved: draft.findings)
                     let cards = RenderReviewPresentation.cards(rows, order: order)
-                    if let review { recordedReview(review, unplaced: cards[String?.none] ?? []) }
+                    if let review { recordedReview(review) }
+                    ForEach(cards[String?.none] ?? []) { row in
+                        RenderReviewFindingRow(row: row, shots: "", writable: writable,
+                            keep: { beginKeeping(row.finding) }, remove: { discard(row.finding) })
+                    }
                     ForEach(Array(current.shots.enumerated()), id: \.element.shotID) { index, shot in
                         card(shot, number: index + 1, order: order, home: home, root: root, snapshot: current,
                             findings: cards[shot.shotID] ?? [],
@@ -153,19 +157,13 @@ struct ProductionRenderReviewView: View {
         })
     }
 
-    private func recordedReview(_ value: RenderReviewV1, unplaced: [RenderReviewPresentation.Row]) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            HStack(spacing: AppTheme.Spacing.sm) {
-                Text(!reviewIsCurrent ? "Earlier review — inputs have changed" : value.reviewer.kind == .nativeUser ? "Recorded user inspection" : "Recorded model review")
-                if let model = value.reviewer.modelID { Text(ModelRegistry.displayName(for: model)).foregroundStyle(AppTheme.Text.secondaryColor) }
-                if value.findings.isEmpty { Text("No findings recorded.").foregroundStyle(AppTheme.Text.secondaryColor) }
-            }
-            .lineLimit(1)
-            ForEach(unplaced) { row in
-                RenderReviewFindingRow(row: row, shots: "", writable: writable,
-                    keep: { beginKeeping(row.finding) }, remove: { discard(row.finding) })
-            }
+    private func recordedReview(_ value: RenderReviewV1) -> some View {
+        HStack(spacing: AppTheme.Spacing.sm) {
+            Text(!reviewIsCurrent ? "Earlier review — inputs have changed" : value.reviewer.kind == .nativeUser ? "Recorded user inspection" : "Recorded model review")
+            if let model = value.reviewer.modelID { Text(ModelRegistry.displayName(for: model)).foregroundStyle(AppTheme.Text.secondaryColor) }
+            if value.findings.isEmpty { Text("No findings recorded.").foregroundStyle(AppTheme.Text.secondaryColor) }
         }
+        .lineLimit(1)
     }
 
     private func recordUnavailableReason(_ value: PipelineRenderReviewWriter.Snapshot) -> String? {

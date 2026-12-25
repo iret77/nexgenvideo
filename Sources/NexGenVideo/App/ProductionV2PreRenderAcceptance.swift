@@ -120,8 +120,11 @@ enum ProductionV2PreRenderAcceptance {
               snapshot.shots.map(\.shotID) == projection.shots.map(\.id) else { throw GateBlocked("The visible input review does not match the current plan.") }
         for shot in snapshot.shots {
             guard driver.state("render-review.inspected." + shot.shotID, in: window) == false else { throw GateBlocked("A shot was already inspected before native input.") }
-            let visibleRefs = shot.sourceInput.map { [$0] } ?? shot.review.conditioning.filter {
+            // Everything bound to the shot counts, also what was prepared from its original footage.
+            var boundPaths = Set<String>()
+            let visibleRefs = ((shot.sourceInput.map { [$0] } ?? []) + shot.review.conditioning).filter {
                 ["png", "jpg", "jpeg", "webp", "mov", "mp4"].contains(URL(fileURLWithPath: $0.path).pathExtension.lowercased())
+                    && boundPaths.insert($0.path).inserted
             }
             if let predecessor = shot.review.predecessor {
                 guard let previous = snapshot.shots.firstIndex(where: { $0.shotID == predecessor.predecessorShotID }),

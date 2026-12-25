@@ -73,16 +73,18 @@ enum RenderReviewPresentation {
     struct Input: Identifiable, Equatable {
         enum Medium: Equatable { case image, video, audio }
 
-        let id: String
         let title: String
         let medium: Medium
         let reference: CanonicalArtifactReferenceV1
         var range: ProductionInputRange?
+        var id: String { reference.path }
 
         var detail: String? {
             guard let range else { return nil }
-            let length = FilmTileView.duration(range.timebase.seconds(for: range.durationTicks))
-            return ([PackSurfaceFormat.position(range.timebase.seconds(for: range.startTicks))] + [length].compactMap { $0 }).joined(separator: " · ")
+            let start = range.timebase.seconds(for: range.startTicks), length = range.timebase.seconds(for: range.durationTicks)
+            // A range is inspected exactly: hundredths show as soon as it does not last whole seconds.
+            let duration = length.isFinite ? (length * 100).rounded() / 100 : 0
+            return "\(PackSurfaceFormat.position(start)) · \(duration.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))) s"
         }
     }
 
@@ -127,16 +129,18 @@ enum RenderReviewPresentation {
             guard let medium = medium(value.reference.path), paths.insert(value.reference.path).inserted else { return nil }
             let count = counts[value.label, default: 0] + 1
             counts[value.label] = count
-            return Input(id: value.reference.id, title: count == 1 ? value.label : "\(value.label) \(count)", medium: medium,
+            return Input(title: count == 1 ? value.label : "\(value.label) \(count)", medium: medium,
                 reference: value.reference, range: value.range)
         }
     }
 
     static func medium(_ path: String) -> Input.Medium? {
-        let ext = (path as NSString).pathExtension.lowercased()
-        if ProjectMediaExtensions.images.contains(ext) { return .image }
-        if ProjectMediaExtensions.videos.contains(ext) { return .video }
-        return AudioProjectLayout.audioExtensions.contains(ext) ? .audio : nil
+        switch ClipType(fileExtension: (path as NSString).pathExtension.lowercased()) {
+        case .image: .image
+        case .video: .video
+        case .audio: .audio
+        default: nil
+        }
     }
 
     static func label(role: String, path: String) -> String {
@@ -147,6 +151,9 @@ enum RenderReviewPresentation {
         case "reference_image", "video.reference_images", "core.reference-anchor": String(localized: "Reference image")
         case "core.audio-timing", "audio.timing": String(localized: "Timing audio")
         case "core.voice-reference": String(localized: "Voice reference")
+        case "core.style-reference": String(localized: "Style reference")
+        case "core.lighting-reference": String(localized: "Lighting reference")
+        case "core.motion-reference": String(localized: "Motion reference")
         default:
             switch medium(path) {
             case .audio: String(localized: "Audio")
@@ -161,7 +168,7 @@ enum RenderReviewPresentation {
     enum Predecessor: Equatable, Sendable {
         case notMade
         case unavailable
-        case ready(path: String, sha256: String)
+        case ready(path: String, sha256: String, range: ProductionInputRange?)
     }
 
     static func title(_ strategy: RenderReviewV1.PredecessorRecipe.Strategy, shotNumber: Int?) -> String {
@@ -172,15 +179,20 @@ enum RenderReviewPresentation {
     static func predecessor(_ recipe: RenderReviewV1.PredecessorRecipe, dataRoot: URL) -> Predecessor {
         let selection = dataRoot.appendingPathComponent(PipelineProductionRenderWriter.selectionPath(recipe.predecessorShotID))
         guard FileManager.default.fileExists(atPath: selection.path) else { return .notMade }
-        guard let selected = try? PipelineProductionRenderWriter.requireSelected(shotID: recipe.predecessorShotID, dataRoot: dataRoot) else {
+        // Rendering continues only from a selection that runs to the end of its video, and extends only its selected part.
+        guard let selected = try? PipelineProductionRenderWriter.requireSelected(shotID: recipe.predecessorShotID, dataRoot: dataRoot),
+              let source = try? PipelineProductionRenderWriter.sourceRange(record: selected.record, selection: selected.selection, dataRoot: dataRoot),
+              source.endTicks == source.fullDurationTicks else {
             return .unavailable
         }
         switch recipe.strategy {
         case .nativeExtension:
-            return .ready(path: selected.record.output.path, sha256: selected.record.output.sha256)
+            let range = ProductionInputRange(timebase: .init(ticksPerSecond: source.timebase.ticksPerSecond, fpsNumerator: 1),
+                startTicks: source.startTicks, durationTicks: source.endTicks - source.startTicks)
+            return .ready(path: selected.record.output.path, sha256: selected.record.output.sha256, range: source.startTicks > 0 ? range : nil)
         case .frameContinuation:
             guard let frame = selected.selection.lastFrame else { return .unavailable }
-            return .ready(path: frame.path, sha256: frame.sha256)
+            return .ready(path: frame.path, sha256: frame.sha256, range: nil)
         }
     }
 

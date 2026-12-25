@@ -11,7 +11,7 @@ struct RenderReviewTileFace: View {
     var body: some View {
         let width = AppTheme.ComponentSize.sheetTileMinWidth * scale
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            FilmTilePicture(picture: picture)
+            FilmTilePictureContent(picture: picture)
                 .frame(width: width, height: AppTheme.ComponentSize.sheetTileHeight * scale)
                 .background(AppTheme.Background.overlayColor)
                 .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
@@ -34,45 +34,50 @@ private struct RenderReviewInputTile: View {
     let root: URL
     var gallery: [ProductionImage] = []
     let probe: String
-    var proof: String
+    let proof: String
     let play: (RenderReviewPresentation.Input) -> Void
 
     var body: some View {
-        let still = VideoStill.Request(input, dataRoot: root)
-        VideoStillReader(still: still) { shown in
-            let description = ([input.title] + [input.detail, shown.consequence].compactMap { $0 }).joined(separator: ", ")
+        ProductionPictureView(content: .picture(input.picture(root: root))) { picture in
             Group {
                 if input.medium == .image {
-                    ProductionImageButton(image: input.image(home: home, root: root), images: gallery, backLabel: "Render Review",
-                        description: description) { face(shown) }
+                    ProductionPictureOpenButton(image: input.image(home: home, root: root), backLabel: "Render Review",
+                        probe: probe + ".open", images: gallery, description: description(picture)) { face(picture) }
                 } else {
-                    Button { play(input) } label: { face(shown) }
+                    Button { play(input) } label: { face(picture) }
                         .buttonStyle(FilmTileButtonStyle())
-                        .help(description)
-                        .accessibilityLabel(description)
+                        .help(description(picture))
+                        .accessibilityLabel(description(picture))
                         .accessibilityHint("Plays the video")
                 }
             }
-            .reviewAcceptanceProbe(probe, state: shown.loaded != nil, text: proof)
+            .reviewAcceptanceProbe(probe, state: isDecoded(picture), text: proof)
         }
     }
 
-    private func face(_ shown: VideoStill.Shown) -> some View {
-        RenderReviewTileFace(title: input.title, detail: input.detail, picture: shown.picture)
+    private func face(_ picture: FilmTileView.Picture) -> some View {
+        RenderReviewTileFace(title: input.title, detail: input.detail, picture: picture)
+    }
+
+    private func isDecoded(_ picture: FilmTileView.Picture) -> Bool {
+        if case .image = picture { true } else { false }
+    }
+
+    private func description(_ picture: FilmTileView.Picture) -> String {
+        var parts = [input.title]
+        if let detail = input.detail { parts.append(detail) }
+        if case .unavailable = picture {
+            parts.append(String(localized: "The file is missing, changed or cannot be opened. Restore the original file."))
+        }
+        return parts.joined(separator: ", ")
     }
 }
 
-extension VideoStill.Request {
-    init(_ input: RenderReviewPresentation.Input, dataRoot: URL) {
-        self.init(dataRoot: dataRoot, path: input.reference.path, sha256: input.reference.sha256)
-        guard input.medium == .video, let range = input.range else { return }
-        startValue = range.startTicks
-        startTimescale = Int32(clamping: range.timebase.ticksPerSecond)
-        endValue = range.startTicks + range.durationTicks
+extension RenderReviewPresentation.Input {
+    func picture(root: URL) -> ProductionPicture {
+        .init(root: root, path: reference.path, sha256: reference.sha256, range: medium == .video ? range : nil)
     }
-}
 
-private extension RenderReviewPresentation.Input {
     func image(home: URL, root: URL) -> ProductionImage {
         .init(id: id, home: home, root: root, path: reference.path, title: title, group: "render-review", sha256: reference.sha256)
     }
@@ -169,7 +174,7 @@ struct RenderReviewShotCard: View {
                 if let recipe { predecessorTile(recipe) }
                 ForEach(pictures) { input in
                     RenderReviewInputTile(input: input, home: home, root: root, gallery: gallery,
-                        probe: "render-review.preview.\(shot.shotID).\(input.id)", proof: input.reference.sha256) { playing = $0 }
+                        probe: "render-review.preview.\(shot.shotID).\(input.reference.id)", proof: input.reference.sha256) { playing = $0 }
                 }
             }
         }
@@ -183,7 +188,7 @@ struct RenderReviewShotCard: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(input.title)
-            .reviewAcceptanceProbe("render-review.preview.\(shot.shotID).\(input.id)", text: input.reference.sha256)
+            .reviewAcceptanceProbe("render-review.preview.\(shot.shotID).\(input.reference.id)", text: input.reference.sha256)
         }
     }
 
@@ -192,14 +197,14 @@ struct RenderReviewShotCard: View {
         let probe = "render-review.predecessor." + shot.shotID
         let proof = recipe.strategy.rawValue + ":" + recipe.predecessorShotID
         switch predecessor {
-        case .ready(let path, let sha256):
-            RenderReviewInputTile(input: .init(id: "predecessor", title: title,
+        case .ready(let path, let sha256, let range):
+            RenderReviewInputTile(input: .init(title: title,
                 medium: recipe.strategy == .frameContinuation ? .image : .video,
-                reference: .init(id: "predecessor", role: "predecessor", path: path, sha256: sha256)),
+                reference: .init(id: "predecessor", role: "predecessor", path: path, sha256: sha256), range: range),
                 home: home, root: root, probe: probe, proof: proof) { playing = $0 }
         case .unavailable:
             waiting(title, state: String(localized: "Unavailable"), picture: .unavailable,
-                help: String(localized: "The selected take changed or is missing. Select a take of that shot again."))
+                help: String(localized: "The selected take changed, is missing or does not run to the end of its video. Review that shot's take again."))
                 .reviewAcceptanceProbe(probe, state: false, text: proof)
         case .notMade, nil:
             waiting(title, state: String(localized: "Not available yet"), picture: .missing,
