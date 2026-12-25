@@ -139,7 +139,7 @@ struct TakeRepairPlanTests {
         let bytes = Data("a filmed turn".utf8)
         let take = try fixture.take(input(), bytes: bytes)
         let history = GenerationRunHistory(home: fixture.root, dataRoot: fixture.root, runs: [.init(order: "one", createdAt: Date(), type: .video,
-            input: input(), package: nil, subject: nil, started: true,
+            input: input(), package: nil, started: true,
             outputs: [.init(assetID: take.generationEventID, url: fixture.root.appendingPathComponent(take.output.path))])])
         func refusal(_ finding: String, receipt: String? = nil) -> String? {
             var next = input()

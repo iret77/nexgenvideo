@@ -109,8 +109,6 @@ extension ToolExecutor {
             try await GenerationBatchPreparation.$current.withValue(collector) {
                 for entry in entries {
                     let story = entry["tool"] as? String == ToolName.generateImage.rawValue ? storyRequests.removeFirst() : nil
-                    let sheetSubject = try story?.isReference == true ? story.flatMap { GenerationSheetSubject($0) }
-                        : GenerationSheetSubject.parse(entry["sheetSubject"])
                     guard let toolName = entry["tool"] as? String, let tool = ToolName(rawValue: toolName),
                           [.generateImage, .generateVideo].contains(tool),
                           let purpose = (entry["request"] as? [String: Any])?.string("expected") ?? entry["purpose"] as? String,
@@ -121,10 +119,6 @@ extension ToolExecutor {
                         if !items.isEmpty, actualPhase != phase { throw ToolError("One generation batch cannot cross pipeline phases.") }
                         phase = actualPhase
                     }
-                    guard sheetSubject == nil || (phase == "bible" && tool == .generateImage) else {
-                        throw ToolError("Sheet subjects belong to References image requests.")
-                    }
-                    collector.sheetSubject = sheetSubject
                     collector.story = story
                     let request = try expandingIdPrefixes(in: rawRequest, editor: editor)
                     let count = collector.entries.count
@@ -138,7 +132,8 @@ extension ToolExecutor {
                         throw ToolError("The batch item did not produce exactly one prepared request.")
                     }
                     try scope.requireCurrent(editor: editor)
-                    items.append(.init(id: itemID, purpose: purpose, package: prepared.package, sheetSubject: sheetSubject))
+                    items.append(.init(id: itemID, purpose: purpose, package: prepared.package,
+                        sheetSubject: story.flatMap { GenerationSheetSubject($0) }))
                     if let story { storyRecords[itemID] = story }
                     recoveries[itemID] = prepared.recovery
                 }

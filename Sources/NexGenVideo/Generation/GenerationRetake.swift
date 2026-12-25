@@ -41,15 +41,11 @@ enum GenerationRetakeTarget: Sendable, Equatable {
         let view: String
         let obligation: String?
 
-        init?(story: StoryImageRequestV1?, subject: GenerationSheetSubject?) {
-            if let story, story.isReference {
-                kind = story.kind ?? ""; name = Self.normalized(story.name ?? story.subject ?? ""); view = Self.view(story.view ?? "")
-                state = Self.normalized(story.stateID ?? "")
-                obligation = story.obligationID.map { (story.referenceShotID ?? "") + ":" + $0 }
-            } else if let subject {
-                kind = subject.kind.rawValue; name = Self.normalized(subject.name); view = Self.view(subject.view)
-                state = ""; obligation = nil
-            } else { return nil }
+        init?(_ story: StoryImageRequestV1?) {
+            guard let story, story.isReference else { return nil }
+            kind = story.kind ?? ""; name = Self.normalized(story.name ?? story.subject ?? ""); view = Self.view(story.view ?? "")
+            state = Self.normalized(story.stateID ?? "")
+            obligation = story.obligationID.map { (story.referenceShotID ?? "") + ":" + $0 }
         }
 
         /// "Front view" and "frontal" are one view; "three-quarter front view" is another.
@@ -64,7 +60,7 @@ enum GenerationRetakeTarget: Sendable, Equatable {
 
     /// Nil for free library media, upscales and audio.
     init?(type: ClipType, input: GenerationInput, frameRole: @autoclosure () -> String?, story: @autoclosure () -> StoryImageRequestV1?,
-          subject: GenerationSheetSubject?, dataRoot: URL) {
+          dataRoot: URL) {
         let shotID = input.promptShotId.flatMap { ["", "none"].contains($0) ? nil : $0 }
         switch type {
         case .image:
@@ -73,7 +69,7 @@ enum GenerationRetakeTarget: Sendable, Equatable {
                 self = .moment(shotID: selection.shotID, momentID: selection.momentID)
             } else if let shotID {
                 self = .frame(shotID: shotID, role: frameRole() ?? "start")
-            } else if let reference = Reference(story: story(), subject: subject) {
+            } else if let reference = Reference(story()) {
                 self = .reference(reference)
             } else { return nil }
         case .video:
@@ -110,7 +106,6 @@ struct GenerationRunHistory: Sendable {
         let type: ClipType
         let input: GenerationInput
         let package: GenerationPackageV1?
-        let subject: GenerationSheetSubject?
         var batchItem: GenerationBatchAuthorization? = nil
         /// The request reached the provider, whatever became of it.
         let started: Bool
@@ -121,7 +116,7 @@ struct GenerationRunHistory: Sendable {
                 try? GenerationPackageV1.load(id: $0, home: home)
             })?.payload.binding.frameRole, story: (package?.id ?? input.generationPackageID).flatMap {
                 try? StoryEvidenceStore.imageRequest(packageID: $0, batch: batchItem, dataRoot: dataRoot)
-            }, subject: subject, dataRoot: dataRoot)
+            }, dataRoot: dataRoot)
         }
     }
 
@@ -153,7 +148,7 @@ struct GenerationRunHistory: Sendable {
             guard let first = assets.first, let input = first.generationInput, ordered == nil || ordered?.batchID != batchID else { continue }
             let outputs = assets.filter { $0.generationStatus == .none }.map { Output(assetID: $0.id, url: $0.url) }
             runs.append(Run(order: ordered?.batchID ?? transaction, createdAt: input.createdAt ?? ordered?.approvedAt ?? .distantPast,
-                type: first.type, input: input, package: ordered?.item.package, subject: ordered?.item.sheetSubject,
+                type: first.type, input: input, package: ordered?.item.package,
                 batchItem: ordered.map { .init(batchID: $0.batchID, itemID: $0.item.id) },
                 started: !outputs.isEmpty || submitted.contains(transaction), outputs: outputs))
         }
@@ -161,7 +156,7 @@ struct GenerationRunHistory: Sendable {
         for (transaction, ordered) in items where !seen.contains(transaction) && ordered.batchID != batchID && submitted.contains(transaction) {
             guard let type = ClipType(rawValue: ordered.item.package.payload.modality) else { continue }
             runs.append(Run(order: ordered.batchID, createdAt: ordered.approvedAt, type: type,
-                input: ordered.item.package.payload.generationInput, package: ordered.item.package, subject: ordered.item.sheetSubject,
+                input: ordered.item.package.payload.generationInput, package: ordered.item.package,
                 batchItem: .init(batchID: ordered.batchID, itemID: ordered.item.id),
                 started: true, outputs: []))
         }
@@ -257,7 +252,7 @@ extension GenerationRetake {
                 let input = package.payload.generationInput
                 guard let type = ClipType(rawValue: package.payload.modality),
                       let target = GenerationRetakeTarget(type: type, input: input, frameRole: package.payload.binding.frameRole,
-                        story: nil, subject: nil, dataRoot: history.dataRoot) else { return nil }
+                        story: nil, dataRoot: history.dataRoot) else { return nil }
                 return (target, input.promptShotFingerprint)
             }
             return needUserDecision(requests, history: history)

@@ -21,7 +21,7 @@ struct GenerationRetakeTests {
                 try Data(id.utf8).write(to: url)
             }
             return .init(order: order ?? id, createdAt: Date(timeIntervalSince1970: Double(minute) * 60), type: .image, input: input, package: nil,
-                subject: nil, started: started, outputs: finished ? [.init(assetID: id, url: url)] : [])
+                started: started, outputs: finished ? [.init(assetID: id, url: url)] : [])
         }
         func history(_ runs: [GenerationRunHistory.Run]) -> GenerationRunHistory { .init(home: home, dataRoot: root, runs: runs) }
         func sha(_ id: String) -> String { FileDigest.sha256(of: Data(id.utf8)) }
@@ -108,18 +108,19 @@ struct GenerationRetakeTests {
             StoryImageRequestV1(expected: "A lamp.", referenceShotID: "s001", obligationID: obligation, subject: name, name: name, kind: "prop",
                 stateID: state, view: view)
         }
-        func target(_ story: StoryImageRequestV1?, _ subject: GenerationSheetSubject? = nil) throws -> GenerationRetakeTarget {
+        func target(_ story: StoryImageRequestV1) throws -> GenerationRetakeTarget {
             var free = input()
             free.promptShotId = "none"
-            return try #require(GenerationRetakeTarget(type: .image, input: free, frameRole: nil, story: story, subject: subject, dataRoot: project.root))
+            return try #require(GenerationRetakeTarget(type: .image, input: free, frameRole: nil, story: story, dataRoot: project.root))
         }
         var made = input()
         made.promptShotId = nil; made.generationPackageID = "package-one"
         try project.save(request("lamp", name: "Brass lamp", view: "Front"), as: "package-one")
+        #expect(try ImageVerdictRequest.stored(.init(packageID: "package-one", batchID: nil, itemID: nil), dataRoot: project.root)
+            == .init(expected: "A lamp.", referenceShotID: "s001", obligationID: "lamp"))
         let history = try project.history([project.run("lamp", minute: 1, input: made)])
         #expect(try refusal(target(request("lamp", name: "Lamp of brass", view: "front")), made, nil, history) != nil)
         #expect(try refusal(target(request("other-shot", name: "brass  lamp", view: "front")), made, nil, history) != nil)
-        #expect(try refusal(target(nil, .init(kind: .prop, name: "Brass lamp", view: "front")), made, nil, history) != nil)
         #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "seen from the front")), made, nil, history) != nil)
         for other in ["three-quarter front view", "3/4 front view"] {
             #expect(try refusal(target(request("lamp", name: "Brass lamp", view: other)), made, nil, history) == nil)
@@ -139,7 +140,7 @@ struct GenerationRetakeTests {
         #expect(try refusal(target(request("lamp", name: "Brass lamp", view: "front")), made, project.retake("lamp", .chance), history) == nil)
         var free = made
         free.generationPackageID = nil
-        #expect(GenerationRetakeTarget(type: .image, input: free, frameRole: nil, story: nil, subject: nil, dataRoot: project.root) == nil)
+        #expect(GenerationRetakeTarget(type: .image, input: free, frameRole: nil, story: nil, dataRoot: project.root) == nil)
     }
 
     @Test func aFrameRepeatsTwiceOnItsOwnAndThenTheUserDecides() throws {

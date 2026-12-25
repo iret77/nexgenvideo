@@ -44,13 +44,6 @@ struct GeneratedImageQuestionTests {
         #expect(editor.requestedImageThumbnailFocus == nil)
     }
 
-    @Test func subjectRejectsUnknownKindsAndUnexpectedFields() throws {
-        #expect(try GenerationSheetSubject.parse(["kind": "location", "name": "Main street", "view": "wide"])?.kind == .location)
-        #expect(throws: (any Error).self) { try GenerationSheetSubject.parse(["kind": "place", "name": "Main street", "view": "wide"]) }
-        #expect(throws: (any Error).self) { try GenerationSheetSubject.parse(["kind": "location", "name": " ", "view": "wide"]) }
-        #expect(throws: (any Error).self) { try GenerationSheetSubject.parse(["kind": "location", "name": "Main street", "view": "wide", "path": "outside"]) }
-    }
-
     @Test func exactRegenerationSelectionKeepsUnselectedOutputs() throws {
         let question = question()
         var dialog = AgentDialog(id: "dialog", title: "Review sheets", symbol: "photo", intro: nil, costHint: nil,

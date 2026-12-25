@@ -12,8 +12,14 @@ struct ImageVerdictRequest: Equatable, Sendable {
     let referenceShotID: String?
     let obligationID: String?
 
-    /// The stored request of an image; nil for an image made before requests were stored.
-    static func stored(_ origin: Origin, dataRoot: URL) throws -> Self? { nil }
+    /// The request recorded for an image; nil when none was.
+    static func stored(_ origin: Origin, dataRoot: URL) throws -> Self? {
+        var batch: GenerationBatchAuthorization?
+        if let batchID = origin.batchID, let itemID = origin.itemID { batch = .init(batchID: batchID, itemID: itemID) }
+        return try StoryEvidenceStore.imageRequest(packageID: origin.packageID, batch: batch, dataRoot: dataRoot).map {
+            .init(expected: $0.expected, referenceShotID: $0.referenceShotID, obligationID: $0.obligationID)
+        }
+    }
 }
 
 /// The recorded look at one exact generated still for its target; frames have their own audit.

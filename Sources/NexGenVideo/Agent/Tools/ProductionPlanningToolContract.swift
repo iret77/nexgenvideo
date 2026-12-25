@@ -120,7 +120,7 @@ enum ProductionPlanningToolContract {
         "storyEvidence": storyEvidence,
     ], required: ["origin"]) }
 
-    static var storyEvidence: [String: Any] {
+    private static var storyEvidence: [String: Any] {
         var rows = array(object(["shotID": text, "obligationID": text, "quote": text], required: ["shotID", "obligationID"]))
         rows["description"] = "One entry per planned subject the host reports as not named in the story. quote is the exact passage you mean, copied word for "
             + "word from the Script, the Storyboard or a message of the user, for example when it uses another word or language. Omit quote when there is "

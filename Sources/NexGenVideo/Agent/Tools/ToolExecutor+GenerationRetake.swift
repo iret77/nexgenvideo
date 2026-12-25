@@ -21,14 +21,12 @@ extension ToolExecutor {
                        story: StoryImageRequestV1? = nil,
                        editor: EditorViewModel) async throws -> RetakeRequest {
         let history = GenerationRunHistory(editor: editor)
-        let entry = GenerationBatchPreparation.current
-        let request = story ?? entry?.story, subject = entry?.sheetSubject
+        let request = story ?? GenerationBatchPreparation.current?.story
         let target = history.flatMap { history -> GenerationRetakeTarget? in
             var probe = GenerationInput(prompt: "", model: "", duration: 0, aspectRatio: "")
             probe.promptShotId = shotID
             probe.storyboardCompileReceipt = sketchPath
-            return GenerationRetakeTarget(type: type, input: probe, frameRole: frameRole, story: request,
-                subject: subject, dataRoot: history.dataRoot)
+            return GenerationRetakeTarget(type: type, input: probe, frameRole: frameRole, story: request, dataRoot: history.dataRoot)
         }
         var isRepeat = false
         if let history, let target {
