@@ -103,13 +103,6 @@ public enum PackKnowledge {
         return url
     }
 
-    /// Missing or invalid family rules fail closed as MODEL_RULES_UNREADABLE.
-    public static func modelCapabilitiesCatalogURL() -> URL? {
-        guard let url = packDir("model-capabilities.json"),
-              FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
-    }
-
     /// The frozen scoring policy (`pattern-fit-policy.v1.json`).
     public static func patternFitPolicyURL() -> URL? { contractResourceURL("pattern-fit-policy.v1.json") }
 

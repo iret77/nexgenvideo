@@ -46,7 +46,7 @@ struct FramesManifestTests {
         """
         let m = try JSONDecoder().decode(FramesManifest.self, from: Data(json.utf8))
         let frame = m.shot("s001")?.frames.first
-        #expect(frame?.providerPrompt == "")     // absent → empty (what builder_bypass flags)
+        #expect(frame?.providerPrompt == "")     // absent → empty
         #expect(frame?.approved == false)
         #expect(m.shot("s001")?.keyframeStrategy == "start")
     }
