@@ -49,10 +49,6 @@ enum ProductionOutputNamespace {
         _ = try load(dataRoot: dataRoot)
     }
 
-    static func exists(dataRoot: URL) -> Bool {
-        (try? ProjectLocalFile.resolve(relativePath, dataRoot: dataRoot)) != nil
-    }
-
     static func outputPath(area: String, leaf: String, dataRoot: URL) throws -> String {
         guard areas.contains(area), isValidRelativePath(leaf) else { throw NamespaceError.invalidOutput }
         let path = area + "/" + (try load(dataRoot: dataRoot)).id + "/" + leaf

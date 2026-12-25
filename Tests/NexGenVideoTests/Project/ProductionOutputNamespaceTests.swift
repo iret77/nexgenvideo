@@ -54,7 +54,7 @@ struct ProductionOutputNamespaceTests {
         #expect(throws: ProductionOutputNamespace.NamespaceError.self) {
             try ProductionOutputNamespace.initialize(dataRoot: dataRoot, workflow: .core(.current))
         }
-        #expect(!ProductionOutputNamespace.exists(dataRoot: dataRoot))
+        #expect(throws: (any Error).self) { try ProductionOutputNamespace.require(dataRoot: dataRoot) }
     }
 
     private func record(_ dataRoot: URL) throws -> ProductionOutputNamespace.Record {

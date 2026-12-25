@@ -134,10 +134,7 @@ extension ToolExecutor {
 
     func writeProductionPlanTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "shotlist")
-        guard args["shots"] == nil, args["execution_shots"] == nil, let raw = args["proposal"] else {
-            throw ToolError("This workflow requires the normalized production proposal, not a legacy Shot List.")
-        }
-        let proposal = try Self.decodePlanningArgument(PipelineProductionPlanWriter.Proposal.self, value: raw, field: "proposal")
+        let proposal = try Self.decodePlanningArgument(PipelineProductionPlanWriter.Proposal.self, value: args["proposal"], field: "proposal")
         try FinishedPromptGate.requirePlanningText(proposal.shots.flatMap { Self.planningTexts($0.execution) })
         let home = editor.workingRoot
         let projectURL = editor.projectURL
@@ -212,10 +209,7 @@ extension ToolExecutor {
     func prepareProductionAssetsTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract), workflow.isProductionV2 else {
-            throw ToolError("Production asset preparation requires the current production contract.")
-        }
+        let workflow = try resolvedWorkflow(dataRoot: root, declaration: declaration)
         let state = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: PhaseContractRuntime.order(workflow: workflow))
         guard let phase = state.nextPhase, ["bible", "shotlist"].contains(phase), let inputs = args["assets"] as? [[String: Any]] else {
             throw ToolError("Prepare production assets during Bible or Shot List.")

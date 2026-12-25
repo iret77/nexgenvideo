@@ -414,9 +414,6 @@ final class ToolExecutor {
             }
             try validateToolInput(in: args, against: schema, path: tool.rawValue)
             let resolved = try expandingIdPrefixes(in: args, editor: editor)
-            if let reason = try productionV2Refusal(tool: tool, args: resolved, editor: editor) {
-                throw ToolError(reason)
-            }
             if tool == .getRenderReviewInputs {
                 let root = try resolveDataRoot(resolved, editor: editor)
                 try await PipelineRenderReviewWriter.waitForNativeCapture(editor: editor, root: root)
@@ -935,15 +932,14 @@ final class ToolExecutor {
                     case "shot_planning": path = ShotPlanningDraftV1.currentPath
                     case "bible": path = PipelineLayout.bibleFile
                     case "shotlist":
-                        let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-                        path = ProductionPlanProjectionV1.versionPath(projection.header.revision)
+                        path = ProductionPlanProjectionV1.versionPath(try ProductionPlanningLineageV2.latestProjectionRevision(dataRoot: dataRoot) ?? 1)
                     case "sanity": path = PipelineLayout.sanityReportFile
                     case "frames": path = PipelineLayout.framesManifestFile
                     case "render_review": path = RenderReviewV1.currentPath
                     case "render": path = PipelineLayout.renderManifestFile(phase: "final")
                     default: return nil
                     }
-                    return try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
+                    return PipelineLayout.url(path, in: dataRoot)
                 }
             } catch { return nil }
         }
@@ -1099,7 +1095,6 @@ final class ToolExecutor {
         case .writeBrief:           return try await writeProductionBriefTool(editor, args)
         case .writeProductionDesign: return try writeProductionDesignTool(editor, args)
         case .writeTreatment:       return try writeTreatmentTool(editor, args)
-        case .writeStoryboard:      return try writeStoryboardTool(editor, args)
         case .writeScript: return try writeScriptTool(editor, args)
         case .writeStoryboardBundle: return try writeStoryboardBundleTool(editor, args)
         case .writeShotPlanningDraft: return try writeShotPlanningDraftTool(editor, args, origin: origin)
@@ -1107,10 +1102,9 @@ final class ToolExecutor {
         case .getRenderReviewInputs:
             return try await renderReviewInputsTool(editor, args, origin: origin, toolUseID: toolUseID)
         case .writeBible:           return try await writeBibleTool(editor, args)
-        case .writeShotlist:        return try await writeShotlistTool(editor, args)
+        case .writeShotlist:        return try await writeProductionPlanTool(editor, args)
         case .writePhaseExtension:  return try writePhaseExtensionTool(editor, args)
         case .getPattern:           return try getPatternTool(editor, args)
-        case .initProject:          return try initProjectTool(editor, args)
         case .approveGate:
             return try await approveGateTool(
                 editor,
@@ -1130,8 +1124,6 @@ final class ToolExecutor {
                 args,
                 currentPhase: guardedPhase
             )
-        case .recoverConfirmedIdentityProvenance:
-            return try recoverConfirmedIdentityProvenanceTool(editor, args)
         case .runPhase:             return try await runPhaseTool(editor, args)
         case .attachSong:           return try await attachSongTool(editor, args)
         case .nextRenderShot:       return try await nextRenderShotTool(editor, args)

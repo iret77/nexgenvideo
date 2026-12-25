@@ -6,10 +6,7 @@ extension ToolExecutor {
     func writeProductionBriefTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
-            expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract), workflow.isProductionV2 else {
-            return try writeBriefTool(editor, args)
-        }
+        let workflow = try resolvedWorkflow(dataRoot: root, declaration: declaration)
         let args = try BriefResolutionBinding.bind(args, width: editor.timeline.width, height: editor.timeline.height)
         let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "brief")
         guard try PipelineStorySourceWriter.confirmedSelection(dataRoot: root, workflowID: workflow.contractID) != nil else {
@@ -23,7 +20,7 @@ extension ToolExecutor {
         try ArtifactTransaction.perform(paths: paths, dataRoot: root) {
             try access.revalidate()
             if let range { try PipelinePlaybackRangeWriter.requireCurrent(range, dataRoot: root) }
-            let written = try writeBriefTool(editor, args, allowsGenericMode: workflow.packID == nil)
+            let written = try writeBriefTool(editor, args, acceptsGeneric: workflow.packID == nil)
             let source = try PipelineStorySourceWriter.bindCurrentSelection(access: access)
             try PipelineStorySourceWriter.requireConfirmed(source, workflowID: workflow.contractID, dataRoot: root)
             var files = [(StorySourceV1.currentPath, try PlanningWriterIO.json(source))]

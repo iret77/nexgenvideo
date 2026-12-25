@@ -123,6 +123,21 @@ final class ToolHarness {
     }
 }
 
+extension EditorViewModel {
+    /// A new core production, open at its Brief with the story developed from scratch. Returns the working data root.
+    func openCoreBrief(at home: URL, name: String = "demo") throws -> URL {
+        let saved = try CurrentProductionProjectFixture.create(at: home, name: name)
+        let store = YAMLArtifactStore(dataRoot: saved)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        GatesOperations.approve(&gates, phase: "project_init")
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        projectURL = home
+        let root = try #require(workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        try PipelineStorySourceWriter.confirmGreenfield(editor: self)
+        return root
+    }
+}
+
 @Suite("ToolExecutor — smoke")
 @MainActor
 struct ToolExecutorSmokeTests {
@@ -134,11 +149,11 @@ struct ToolExecutorSmokeTests {
         let sessionID = try #require(harness.editor.agentService.currentSessionId)
         harness.editor.agentService.messages = [AgentMessage(
             role: .assistant,
-            blocks: [.toolUse(id: "writer", name: "write_storyboard", inputJSON: "{}")]
+            blocks: [.toolUse(id: "writer", name: "write_storyboard_bundle", inputJSON: "{}")]
         )]
 
         let result = await harness.executor.execute(
-            name: "write_storyboard",
+            name: "write_storyboard_bundle",
             args: [:],
             origin: .inAppChat(sessionID: sessionID),
             toolUseID: "writer"

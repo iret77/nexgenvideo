@@ -66,7 +66,6 @@ enum ToolName: String, CaseIterable, Sendable {
     case listPhases = "list_phases"
     case getBible = "get_bible"
     case runSanity = "run_sanity"
-    case initProject = "init_project"
     case approveGate = "approve_gate"
     case rewind = "rewind"
     case estimateCost = "estimate_cost"
@@ -95,13 +94,10 @@ enum ToolName: String, CaseIterable, Sendable {
     case runProviderTool = "run_provider_tool"
     case listProjectFiles = "list_project_files"
     case copyProjectFile = "copy_project_file"
-    case recoverConfirmedIdentityProvenance =
-        "recover_confirmed_identity_provenance"
     case writeAnalysisInterpretation = "write_analysis_interpretation"
     case writeBrief = "write_brief"
     case writeProductionDesign = "write_production_design"
     case writeTreatment = "write_treatment"
-    case writeStoryboard = "write_storyboard"
     case writeScript = "write_script"
     case writeStoryboardBundle = "write_storyboard_bundle"
     case writeShotPlanningDraft = "write_shot_planning_draft"
@@ -116,12 +112,11 @@ enum ToolName: String, CaseIterable, Sendable {
         switch self {
         // Approving gate tools defer their write to the user's later click.
         case .compilePrompt, .compileStoryboardSketch, .assignStoryboardSketch, .getRenderReviewInputs, .generateVideo, .generateImage, .prepareGenerationBatch, .prepareProductionAssets, .generateAudio, .upscaleMedia, .importMedia,
-             .initProject, .rewind, .runPhase, .recordRender, .recordAffect, .saveFrameAudit,
+             .rewind, .runPhase, .recordRender, .recordAffect, .saveFrameAudit,
              .setLedgerAttribute, .lockLedgerAttribute, .removeLedgerAttribute,
              .attachSong, .copyProjectFile, .extractScene3dPovs, .writeBrief,
-             .recoverConfirmedIdentityProvenance,
              .writeAnalysisInterpretation,
-             .writeProductionDesign, .writeTreatment, .writeStoryboard, .writeBible,
+             .writeProductionDesign, .writeTreatment, .writeBible,
              .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft,
              .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
              .recordStoryVariants, .recordPromptTechnique, .recordImageVerdict:
@@ -145,7 +140,6 @@ enum ToolName: String, CaseIterable, Sendable {
         case .recordAffect, .writeBrief:  return "brief"
         case .writeProductionDesign:      return "production_design"
         case .writeTreatment:             return "treatment"
-        case .writeStoryboard:            return "storyboard"
         case .writeScript:                return "script"
         case .writeStoryboardBundle:      return "storyboard"
         case .writeShotPlanningDraft:     return "shot_planning"
@@ -179,7 +173,7 @@ enum ToolName: String, CaseIterable, Sendable {
     var isCanonicalArtifactWriter: Bool {
         switch self {
         case .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
-             .writeTreatment, .writeStoryboard, .writeBible, .writeShotlist,
+             .writeTreatment, .writeBible, .writeShotlist,
              .writePhaseExtension, .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft:
             true
         default:
@@ -200,7 +194,7 @@ enum ToolName: String, CaseIterable, Sendable {
             return registry.phases[phase] != nil
                 || !registry.deterministicSteps(forPhase: phase).isEmpty
         case .recordRender, .writeAnalysisInterpretation, .writeBrief,
-             .writeProductionDesign, .writeTreatment, .writeStoryboard,
+             .writeProductionDesign, .writeTreatment,
              .writeBible, .writeShotlist, .writePhaseExtension, .writeScript, .writeStoryboardBundle,
              .writeShotPlanningDraft, .runSanity, .saveFrameAudit:
             return true
@@ -1566,11 +1560,6 @@ enum ToolDefinitions {
             description: "Write the next immutable treatment version and update treatment/current.md as an exact mirror. Use this instead of writing Markdown/frontmatter files. The host owns project/version/generated/generator. The body must implement the approved Brief and carry its visual_medium_notes verbatim when present.",
             inputSchema: PipelineArtifactWriteContract.treatmentSchema
         ),
-        AgentTool(
-            name: .writeStoryboard,
-            description: "Write the next validated storyboard version and update storyboard/current.yaml as an exact mirror. Use this instead of authoring YAML. The host owns schema/project/version/generated/generator. List planned_location_ids and use one exact ID as setting_hint in every step. Provide every measured analysis section in order, with its exact interval/label and 4–12 gaplessly numbered, fully composed steps; every nested field is closed and enum-constrained.",
-            inputSchema: PipelineArtifactWriteContract.storyboardSchema
-        ),
         AgentTool(name: .writeScript,
             description: "Write the next canonical Script revision from approved Treatment beats and exact source anchors. Host-owned headers, immutable inputs and revision are not arguments.",
             inputSchema: PipelineArtifactWriteContract.scriptV1Schema),
@@ -1604,13 +1593,13 @@ enum ToolDefinitions {
             inputSchema: objectSchema(properties: ["project_dir": projectDirProperty], required: [])),
         AgentTool(
             name: .writeBible,
-            description: "For legacy Storyboard settings without an exact location ID, list the unmatched setting IDs under storyboard_settings on their actual location. Preserve every required view. Write bible/bible.yaml and its versioned identity-variant contract through the engine models. Use this instead of authoring YAML or JSON. The host owns schema/project/generated/generator and variant revision; validates globally unique ids, exact generated or explicitly user-confirmed Canon provenance, every Storyboard-requested entity/view, synchronized Production Design style/lighting, and variant inheritance. Represent a real outfit/state variant as its own Bible entity plus identity_variants entry; unchanged attributes must equal the base and inherited_identity_paths must name the base Canon inherited by the variant. Declare every state of a recurring prop in entity_states: state_id is the exact Bible entity whose approved sheet shows it (the prop itself for its initial state, otherwise its variant), entity_id is the base prop, holder_entity_id a holder that belongs to the state. Omitted entity_states keep the saved ones. The previous artifacts are preserved in history.",
+            description: "Write bible/bible.yaml and its versioned identity-variant contract through the engine models. Use this instead of authoring YAML or JSON. The host owns schema/project/generated/generator and variant revision; validates globally unique ids, exact generated or explicitly user-confirmed Canon provenance, synchronized Production Design style/lighting, and variant inheritance. Represent a real outfit/state variant as its own Bible entity plus identity_variants entry; unchanged attributes must equal the base and inherited_identity_paths must name the base Canon inherited by the variant. Declare every state of a recurring prop in entity_states: state_id is the exact Bible entity whose approved sheet shows it (the prop itself for its initial state, otherwise its variant), entity_id is the base prop, holder_entity_id a holder that belongs to the state. Omitted entity_states keep the saved ones. The previous artifacts are preserved in history.",
             inputSchema: PipelineArtifactWriteContract.bibleSchema
         ),
         AgentTool(
             name: .writeShotlist,
-            description: "Write the next validated Shot List and its execution plan as one transaction. For Production v2, supply `origin` and `proposal` with `expectedDraftFingerprint`, `expectedAssetGraphFingerprint`, and `shots`; Music Video also requires `proposal.musicvideoPlan`. Each proposal shot uses `execution`, `sourceInTicks`, and `referenceDemands`, with `coreInputs` where required by the approved draft. The host derives source input ranges from the approved draft or its resolved source obligation: omit `sourceInputRange` for imported and unsourced shots; for AI-enhanced shots omit it or echo the exact projected range. A missing approved source range must be resolved in the draft before promotion, not supplied through this proposal. Its generation requirements belong in `execution.generation_requirement`. With continuity rows, the start_state and end_state entity_state_ids of a generated shot name exactly the Bible elements and states its row shows at that boundary, blocking places every character and ensemble it shows, and a prop that blocking places has its holder named at each boundary. For legacy pipelines, supply root-level `shots`, matching `execution_shots`, and any activated `spatial_plan`; Music Video requires `musicvideo_plan`. Legacy reference bindings use `reference_demands` and `core_inputs`. The host validates the proposal against the current approved draft and assets, derives project metadata, hashes and provenance, and publishes only a complete valid plan. For Production v2 it also sets the length to order for a generated video when you give none, adds the extra footage the Brief asks for, reports it in `ordered_lengths`, and returns a given length that leaves that footage out although the model allows it. Generated and AI-enhanced shots carry generation requirements; imported shots keep directorial execution semantics without generation requirements. Read get_project_state.execution_input_contract and list_models.production_routes before authoring execution: bind required references, core inputs and generation_requirement.mode_ids to one activated route within its input limits. Every optional demand must also use an offered slot and mode. Entity kinds (location, character, prop) are not semantic_job_id values. Resolve validation errors from these host contracts; never guess internal identifiers or ask the user to supply them.",
-            inputSchema: shotlistWriteSchema
+            description: "Write the next validated Shot List and its execution plan as one transaction. Supply `origin` and `proposal` with `expectedDraftFingerprint`, `expectedAssetGraphFingerprint`, and `shots`; Music Video also requires `proposal.musicvideoPlan`. Each proposal shot uses `execution`, `sourceInTicks`, and `referenceDemands`, with `coreInputs` where required by the approved draft. The host derives source input ranges from the approved draft or its resolved source obligation: omit `sourceInputRange` for imported and unsourced shots; for AI-enhanced shots omit it or echo the exact projected range. A missing approved source range must be resolved in the draft before promotion, not supplied through this proposal. Its generation requirements belong in `execution.generation_requirement`. With continuity rows, the start_state and end_state entity_state_ids of a generated shot name exactly the Bible elements and states its row shows at that boundary, blocking places every character and ensemble it shows, and a prop that blocking places has its holder named at each boundary. The host validates the proposal against the current approved draft and assets, derives project metadata, hashes and provenance, and publishes only a complete valid plan. It also sets the length to order for a generated video when you give none, adds the extra footage the Brief asks for, reports it in `ordered_lengths`, and returns a given length that leaves that footage out although the model allows it. Generated and AI-enhanced shots carry generation requirements; imported shots keep directorial execution semantics without generation requirements. Read get_project_state.execution_input_contract and list_models.production_routes before authoring execution: bind required references, core inputs and generation_requirement.mode_ids to one activated route within its input limits. Every generated or AI-enhanced video shot sets `coreInputs` and names that route: `selectedModelID` is its model and `selectedOffering` its offering, both copied unchanged. Every optional demand must also use an offered slot and mode. Entity kinds (location, character, prop) are not semantic_job_id values. Resolve validation errors from these host contracts; never guess internal identifiers or ask the user to supply them.",
+            inputSchema: ProductionPlanToolContract.write
         ),
         AgentTool(
             name: .writePhaseExtension,
@@ -1626,19 +1615,6 @@ enum ToolDefinitions {
                     "project_dir": projectDirProperty,
                 ],
                 required: ["phase", "payload"]
-            )
-        ),
-        AgentTool(
-            name: .initProject,
-            description: "Scaffold a fresh project and return `{data_root, project, created}`. WRITES.\n\nCreates the `pipeline/` data root with the engine's format-neutral core subdirs PLUS the active pack's own subdirs (e.g. musicvideo adds audio/lyrics/analysis), and writes `project.yaml` (mode, budget) and `gates.yaml`. `mode` is one of beat/phrase/section/multicam. Omit `home_dir` to scaffold the open project (recommended); pass it only for out-of-band scaffolding. Fails if the target already holds a project.",
-            inputSchema: objectSchema(
-                properties: [
-                    "home_dir": ["type": "string", "description": "Optional. Directory to scaffold under; omit to use the open project."],
-                    "name": ["type": "string", "description": "Project name."],
-                    "mode": ["type": "string", "description": "Cut mode: beat/section/multicam (default beat)."],
-                    "budget_eur": ["type": "number", "description": "Planning budget in EUR (default 50); display only, never a limit."],
-                ],
-                required: ["name"]
             )
         ),
         AgentTool(
@@ -1673,11 +1649,11 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .showArtifact,
-            description: "The Markdown for a gate's artifact, for user review before approval. Read-only.\n\nDispatches `gate` (brief/production_design/treatment/storyboard/bible/shotlist/analysis/render) to its formatter and returns `{gate, markdown}`. A gate with no formatter, or one whose artifact isn't written yet, yields a clear \"nothing yet\" string instead of raising. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "The Markdown for a gate's artifact, for user review before approval. Read-only.\n\nDispatches `gate` (brief/analysis/production_design/treatment/script/storyboard/shot_planning/bible/shotlist/render) to its formatter and returns `{gate, markdown}`. A gate with no formatter, or one whose artifact isn't written yet, yields a clear \"nothing yet\" string instead of raising. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
-                    "gate": ["type": "string", "description": "Gate name to render (brief/production_design/treatment/storyboard/bible/shotlist/analysis/render)."],
+                    "gate": ["type": "string", "description": "Gate name to render (brief/analysis/production_design/treatment/script/storyboard/shot_planning/bible/shotlist/render)."],
                 ],
                 required: ["gate"]
             )
@@ -1704,13 +1680,6 @@ enum ToolDefinitions {
                     "to": ["type": "string", "description": "Destination path, data-root-relative (e.g. 'bible/refs/mouse/face.png')."],
                 ],
                 required: ["to"]
-            )
-        ),
-        AgentTool(
-            name: .recoverConfirmedIdentityProvenance,
-            description: "Explicitly recover the legacy mixed confirmed-identity provenance reported by get_project_state.confirmed_identity_recovery. WRITES. Call only when that object reports `eligible: true` and `action: recover_confirmed_identity_provenance`. The transaction separates creative intake from Bible staging proofs, preserves valid exact source/target hashes, audits and discards altered or symlinked proof claims, and never changes gates or lineage approvals.",
-            inputSchema: objectSchema(
-                properties: ["project_dir": projectDirProperty]
             )
         ),
         AgentTool(
@@ -2155,20 +2124,6 @@ enum ToolDefinitions {
         properties["project_dir"] = projectDirProperty
         properties["project_mode"]?["enum"] = BriefWriteContract.briefProjectModes + [Mode.generic.rawValue]
         return objectSchema(properties: properties, required: BriefWriteContract.requiredKeys)
-    }
-
-    private static var shotlistWriteSchema: [String: Any] {
-        let variants = [PipelineArtifactWriteContract.shotlistSchema, ProductionPlanToolContract.write]
-        var properties: [String: [String: Any]] = [:]
-        for variant in variants {
-            for (key, value) in variant["properties"] as? [String: [String: Any]] ?? [:] {
-                if let existing = properties[key] { properties[key] = ["anyOf": [existing, value]] }
-                else { properties[key] = value }
-            }
-        }
-        var schema = objectSchema(properties: properties, required: [])
-        schema["anyOf"] = variants
-        return schema
     }
 
     // Messages API and MCP require an object at the top level; the per-action rules stay in anyOf.

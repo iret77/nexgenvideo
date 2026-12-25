@@ -274,9 +274,6 @@ final class PipelineAgentHarness {
                 prompt = includeStarter ? instructions : phaseDocument
             }
             guard var prompt else { return nil }
-            if let causality = StoryCausalityContext.prompt(dataRoot: dataRoot, phase: phase) {
-                prompt += "\n\n" + causality
-            }
             if let lyrics = try PipelineRecognizedLyricsContext.prompt(dataRoot: dataRoot, phase: phase, packName: packName) {
                 prompt += "\n\n" + lyrics
             }
@@ -762,7 +759,6 @@ final class PipelineAgentHarness {
         let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
         let phase = coreGatePhases.first { !gates.get($0).approved } ?? "finish"
         let parts = [try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase),
-                     StoryCausalityContext.prompt(dataRoot: dataRoot, phase: phase),
                      try TakeRepairPlan.runtimeInstructions(phase: phase, dataRoot: dataRoot)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }

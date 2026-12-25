@@ -5,54 +5,6 @@ import NexGenEngine
 
 @Suite("Pipeline execution shot inputs")
 struct PipelineExecutionShotInputTests {
-    @Test("shotlist tool publishes three closed execution variants")
-    func schemaVariants() throws {
-        let root = try #require(
-            PipelineArtifactWriteContract.shotlistSchema["properties"]
-                as? [String: [String: Any]]
-        )
-        let executionShots = try #require(root["execution_shots"])
-        let items = try #require(executionShots["items"] as? [String: Any])
-        let variants = try #require(items["anyOf"] as? [[String: Any]])
-        #expect(variants.count == 3)
-
-        let required = Set(
-            PipelineArtifactWriteContract.shotlistSchema["required"] as? [String] ?? []
-        )
-        #expect(required.contains("execution_shots"))
-
-        let keyed = try Dictionary(uniqueKeysWithValues: variants.map { variant in
-            let properties = try #require(
-                variant["properties"] as? [String: [String: Any]]
-            )
-            let source = try #require(properties["source_mode"]?["enum"] as? [String])
-            return (try #require(source.first), properties)
-        })
-        #expect(keyed[ExecutionSourceModeV1.generated.rawValue]?["generation_requirement"] != nil)
-        #expect(keyed[ExecutionSourceModeV1.aiEnhanced.rawValue]?["generation_requirement"] != nil)
-        #expect(keyed[ExecutionSourceModeV1.imported.rawValue]?["generation_requirement"] == nil)
-        #expect(keyed[ExecutionSourceModeV1.imported.rawValue]?["core_inputs"] == nil)
-        #expect(keyed[ExecutionSourceModeV1.imported.rawValue]?["reference_demands"] == nil)
-        for sourceMode in [
-            ExecutionSourceModeV1.generated.rawValue,
-            ExecutionSourceModeV1.aiEnhanced.rawValue,
-        ] {
-            let requirement = try #require(
-                keyed[sourceMode]?["generation_requirement"]
-            )
-            let properties = try #require(
-                requirement["properties"] as? [String: [String: Any]]
-            )
-            #expect(properties["modality_id"]?["enum"] as? [String] == ["video"])
-
-            let coreInputs = try #require(keyed[sourceMode]?["core_inputs"])
-            let coreProperties = try #require(
-                coreInputs["properties"] as? [String: [String: Any]]
-            )
-            #expect(coreProperties["audio_timing_mode_id"] != nil)
-        }
-    }
-
     @Test("decoder rejects fields from a different source-mode variant")
     func rejectsCrossVariantFields() throws {
         var imported = commonInput(sourceMode: .imported)
