@@ -98,10 +98,6 @@ enum PipelineConditioningStrategyStore {
         return plan
     }
 
-    static func strategy(shotID: String, dataRoot: URL) throws -> ShotConditioningStrategyV1? {
-        try loadCurrent(dataRoot: dataRoot)?.strategies.first { $0.shotID == shotID }
-    }
-
     static func snapshot(dataRoot: URL) throws -> Snapshot {
         let url = PipelineLayout.url(ConditioningStrategyPlanV1.relativePath, in: dataRoot)
         return Snapshot(data: FileManager.default.fileExists(atPath: url.path)
@@ -119,32 +115,6 @@ enum PipelineConditioningStrategyStore {
             try data.write(to: url, options: .atomic)
         } else if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
-        }
-    }
-
-    static func validate(
-        shotID: String,
-        referencePlan: ReferencePlanV2,
-        dataRoot: URL
-    ) throws {
-        guard let strategy = try strategy(shotID: shotID, dataRoot: dataRoot) else { return }
-        try ConditioningStrategyValidatorV1.validate(strategy, referencePlan: referencePlan)
-        for binding in strategy.referenceAnchors + [strategy.sourceVideo].compactMap({ $0 }) {
-            guard referencePlan.bindings.contains(where: {
-                $0.path == binding.path
-                    && $0.sha256 == binding.sha256
-                    && $0.modality == binding.modality
-                    && ProductionIdentifierNormalizerV1.matches(
-                        $0.semanticJobID,
-                        binding.semanticJobID
-                    )
-                    && ProductionIdentifierNormalizerV1.matches(
-                        $0.inputSlotID,
-                        binding.inputSlotID
-                    )
-            }) else {
-                throw ConditioningStrategyValidationErrorV1.referencePlanMismatch(shotID)
-            }
         }
     }
 

@@ -146,6 +146,7 @@ enum PipelineProductionPromptCompiler {
         _ = try PipelineContinuityStore.requirements(for: .shot(shotID), dataRoot: dataRoot)
         let promotion = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: dataRoot)
         let chain = projection.chains.first { $0.shotID == shotID }
+        let bible = try loadBible(dataRoot: dataRoot)
         let materialized: PipelineProductionInputMaterializer.Bundle? = chain == nil
             ? try PipelineProductionInputMaterializer.requireCurrent(shotID: shotID, dataRoot: dataRoot) : nil
         let route = materialized?.route ?? plannedRoute
@@ -155,14 +156,11 @@ enum PipelineProductionPromptCompiler {
         }
         let activation = editor?.generationBatchCoordinator.providerActivation() ?? .current()
         let actualCatalog = catalog === ModelCatalog.shared ? (editor?.generationBatchCoordinator.modelCatalog ?? catalog) : catalog
-        let candidates = actualCatalog.productionRouteCandidates(activation: activation)
-        guard let candidate = candidates.first(where: { record in
-            guard record.candidate.providerActivated, record.candidate.liveAvailable,
-                  record.candidate.capabilities.offering == route.offering, record.target != nil,
-                  let hashes = try? ProductionRequirementResolverV1.fingerprints(requirement: requirement, candidate: record.candidate) else { return false }
-            return hashes.requirementSHA256 == route.requirementSHA256 && hashes.capabilitiesSHA256 == route.capabilitiesSHA256
-                && hashes.routeSHA256 == route.routeSHA256
-        }), let target = candidate.target else { throw GateBlocked("The planned provider route is no longer active with its reviewed capabilities.") }
+        let (candidate, target) = try PipelineProductionRouting.liveRoute(route,
+            candidates: actualCatalog.productionRouteCandidates(activation: activation))
+        guard try ProductionRequirementResolverV1.fingerprints(requirement: requirement, candidate: candidate.candidate).routeSHA256 == route.routeSHA256 else {
+            throw GateBlocked("The planned shot no longer matches its reviewed provider route.")
+        }
         let modes = Set([template.coreInputs.firstFrameModeID, template.coreInputs.lastFrameModeID,
             template.coreInputs.predecessorLastFrameModeID, template.coreInputs.sourceVideoModeID,
             template.coreInputs.audioTimingModeID].compactMap { $0 }.map(ProductionIdentifierNormalizerV1.canonical))
@@ -228,7 +226,7 @@ enum PipelineProductionPromptCompiler {
                     actualReferences.append(.init(id: asset.id, role: item.semanticJobID, path: asset.path, sha256: asset.sha256))
                     counts[asset.modality, default: 0] += 1
                     promptReferences.append(.init(planIndex: promptReferences.count, modalityIndex: counts[asset.modality] ?? 1,
-                        modality: modality(asset.modality), role: asset.provenance.kindID == PlanningSpatialAssetV1.provenanceKindID ? .other : role(item.semanticJobID),
+                        modality: modality(asset.modality), role: referenceRole(semanticJobID: item.semanticJobID, asset: asset, bible: bible),
                         semanticJobID: item.semanticJobID, assetID: asset.id, entityID: asset.entityID, stateID: asset.stateID, viewID: asset.viewID,
                         preservationScopeIDs: item.preservationScopeIDs))
                 } else {
@@ -261,7 +259,7 @@ enum PipelineProductionPromptCompiler {
                     geometry: asset.provenance.kindID == PlanningSpatialAssetV1.provenanceKindID)
                 counts[binding.modality, default: 0] += 1
                 return .init(planIndex: index, modalityIndex: counts[binding.modality] ?? 1,
-                    modality: modality(binding.modality), role: asset.provenance.kindID == PlanningSpatialAssetV1.provenanceKindID ? .other : role(binding.semanticJobID),
+                    modality: modality(binding.modality), role: referenceRole(semanticJobID: binding.semanticJobID, asset: asset, bible: bible),
                     semanticJobID: binding.semanticJobID,
                     assetID: binding.assetID, entityID: asset.entityID, stateID: asset.stateID,
                     viewID: asset.viewID, preservationScopeIDs: binding.preservationScopeIDs)
@@ -330,16 +328,25 @@ enum PipelineProductionPromptCompiler {
         switch value { case .image: .image; case .video: .video; case .audio: .audio; case .geometry: .geometry }
     }
 
-    private static func role(_ value: String) -> VideoPromptReferenceRoleV1 {
-        switch ProductionIdentifierNormalizerV1.canonical(value) {
-        case ProductionIdentifierNormalizerV1.canonical(CoreReferenceSemanticJobIDV1.firstFrame),
-             ProductionIdentifierNormalizerV1.canonical(CoreReferenceSemanticJobIDV1.predecessorLastFrame): .startFrame
-        case ProductionIdentifierNormalizerV1.canonical(CoreReferenceSemanticJobIDV1.lastFrame): .endFrame
-        case ProductionIdentifierNormalizerV1.canonical(CoreReferenceSemanticJobIDV1.sourceVideo): .sourceVideo
-        case ProductionIdentifierNormalizerV1.canonical(CoreReferenceSemanticJobIDV1.audioTiming): .audioTiming
-        case ProductionIdentifierNormalizerV1.canonical(CoreReferenceSemanticJobIDV1.styleReference): .style
-        case ProductionIdentifierNormalizerV1.canonical(CoreReferenceSemanticJobIDV1.lightingReference): .lighting
-        default: .other
+    /// The one answer to what a reference is for in a video prompt.
+    static func referenceRole(semanticJobID: String, asset: AssetGraphNodeV1, bible: Bible?) -> VideoPromptReferenceRoleV1 {
+        if asset.provenance.kindID == PlanningSpatialAssetV1.provenanceKindID { return .other }
+        switch ProductionIdentifierNormalizerV1.canonical(semanticJobID) {
+        case CoreReferenceSemanticJobIDV1.firstFrame, CoreReferenceSemanticJobIDV1.predecessorLastFrame: return .startFrame
+        case CoreReferenceSemanticJobIDV1.lastFrame: return .endFrame
+        case CoreReferenceSemanticJobIDV1.sourceVideo: return .sourceVideo
+        case CoreReferenceSemanticJobIDV1.audioTiming: return .audioTiming
+        case CoreReferenceSemanticJobIDV1.styleReference: return .style
+        case CoreReferenceSemanticJobIDV1.lightingReference: return .lighting
+        case CoreReferenceSemanticJobIDV1.motionReference: return .motion
+        case CoreReferenceSemanticJobIDV1.voiceReference: return .voice
+        default: break
+        }
+        switch asset.entityID.flatMap({ bible?.lookupId($0) }) {
+        case .character, .ensemble: return .character
+        case .location: return .location
+        case .prop: return .prop
+        case nil: return .other
         }
     }
 }

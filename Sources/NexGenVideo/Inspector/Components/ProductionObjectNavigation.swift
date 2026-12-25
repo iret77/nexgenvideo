@@ -163,7 +163,11 @@ enum ProductionObjectNavigation {
             guard still.record.output == placement.output else { throw changed() }
             let bytes = try Data(contentsOf: ProjectLocalFile.resolve(still.record.frameReceipt.path, dataRoot: root))
             guard FileDigest.sha256(of: bytes) == still.record.frameReceipt.sha256 else { throw changed() }
-            completed = try JSONDecoder().decode(PipelineProductionFramesWriter.Receipt.self, from: bytes).generation
+            let receipt = try JSONDecoder().decode(PipelineProductionFramesWriter.Receipt.self, from: bytes)
+            completed = receipt.generation
+            guard try PipelineProductionFramesWriter.deliveredImage(generation: completed, crop: receipt.crop).sha256
+                    == placement.output.sha256 else { throw changed() }
+            return try origin(completed: completed, outputSHA256: completed.output.sha256, home: home)
         } else { return nil }
         return try origin(completed: completed, outputSHA256: placement.output.sha256, home: home)
     }

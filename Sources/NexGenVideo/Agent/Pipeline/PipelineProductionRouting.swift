@@ -1,27 +1,11 @@
 import Foundation
 import NexGenEngine
 
-enum PipelineProductionRoutingError: Error, Equatable {
-    case shotNotFound(String)
-    case generationRequirementMissing(String)
-    case noMatchingRoute(ProductionRouteNoMatchV1)
-    case requiredInputsUnsupported(ReferencePlanFailureV2)
-    case providerAdapterUnsupported([CapabilityOfferingIdentityV1])
-    case selectedCatalogModelMissing
+enum PipelineProductionRoutingError: LocalizedError, Equatable {
     case publicationInvalid(String)
-    case publicationFailed(String)
-    case providerInputsUnsatisfiable([String])
-}
 
-private struct PipelineProductionRoutingPublicationSnapshot: Decodable {
-    static let schemaVersion = "production-routing-publication/v1"
-
-    let schema: String
-    let routeArtifactSHA256: String
-
-    private enum CodingKeys: String, CodingKey {
-        case schema
-        case routeArtifactSHA256 = "route_artifact_sha256"
+    var errorDescription: String? {
+        switch self { case .publicationInvalid(let detail): detail }
     }
 }
 
@@ -42,220 +26,10 @@ typealias ProductionRouteCandidateProvider = (
 
 @MainActor
 enum PipelineProductionRouting {
-    private struct Publication: Codable, Equatable {
-        static let schemaVersion = "production-routing-publication/v1"
-
-        let schema: String
-        let routeArtifactSHA256: String
-        let referencePlanSHA256: String
-        let orderedBindingsSHA256: String
-
-        private enum CodingKeys: String, CodingKey {
-            case schema
-            case routeArtifactSHA256 = "route_artifact_sha256"
-            case referencePlanSHA256 = "reference_plan_sha256"
-            case orderedBindingsSHA256 = "ordered_bindings_sha256"
-        }
-
-        init(
-            routeData: Data,
-            referencePlanData: Data,
-            orderedBindingsData: Data
-        ) {
-            schema = Self.schemaVersion
-            routeArtifactSHA256 = FileDigest.sha256(of: routeData)
-            referencePlanSHA256 = FileDigest.sha256(of: referencePlanData)
-            orderedBindingsSHA256 = FileDigest.sha256(of: orderedBindingsData)
-        }
-    }
-
     nonisolated static func isProductionV2(dataRoot: URL) throws -> Bool {
         let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: FrameInventory.projectHome(of: dataRoot))
         return try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
             expectedProductionContract: declaration.productionContract)?.isProductionV2 == true
-    }
-
-    static func resolveAndWrite(
-        shotID: String,
-        dataRoot: URL,
-        activation: ProviderActivation = .current(),
-        candidateProvider: ProductionRouteCandidateProvider = {
-            ModelCatalog.shared.productionRouteCandidates(activation: $0)
-        },
-        declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding?
-    ) throws -> PipelineProductionRouteSelection {
-        guard let selection = try resolveOptions(
-            shotID: shotID,
-            dataRoot: dataRoot,
-            activation: activation,
-            candidateProvider: candidateProvider
-        ).first else {
-            throw PipelineProductionRoutingError.selectedCatalogModelMissing
-        }
-        // The session's own declaration decides the workflow, so a contract that disappears on disk cannot reopen the old route.
-        if try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-            expectedProductionContract: declaredProductionContract)?.isProductionV2 == true { return selection }
-        try publish(
-            route: selection.route,
-            referencePlan: selection.referencePlan,
-            dataRoot: dataRoot,
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract
-        )
-        return selection
-    }
-
-    static func resolveAndWrite(
-        shotID: String,
-        dataRoot: URL,
-        target: ResolvedGenerationTarget,
-        activation: ProviderActivation = .current(),
-        candidateProvider: ProductionRouteCandidateProvider = {
-            ModelCatalog.shared.productionRouteCandidates(activation: $0)
-        },
-        declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding?
-    ) throws -> PipelineProductionRouteSelection {
-        guard let selection = try resolveOptions(
-            shotID: shotID,
-            dataRoot: dataRoot,
-            activation: activation,
-            candidateProvider: candidateProvider
-        ).first(where: { $0.target == target }) else {
-            throw PipelineProductionRoutingError.selectedCatalogModelMissing
-        }
-        // The session's own declaration decides the workflow, so a contract that disappears on disk cannot reopen the old route.
-        if try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-            expectedProductionContract: declaredProductionContract)?.isProductionV2 == true { return selection }
-        try publish(
-            route: selection.route,
-            referencePlan: selection.referencePlan,
-            dataRoot: dataRoot,
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract
-        )
-        return selection
-    }
-
-    static func resolveOptions(
-        shotID: String,
-        dataRoot: URL,
-        activation: ProviderActivation = .current(),
-        candidateProvider: ProductionRouteCandidateProvider = {
-            ModelCatalog.shared.productionRouteCandidates(activation: $0)
-        }
-    ) throws -> [PipelineProductionRouteSelection] {
-        if try isProductionV2(dataRoot: dataRoot) {
-            return [try requireCurrent(shotID: shotID, dataRoot: dataRoot, activation: activation, candidateProvider: candidateProvider)]
-        }
-        let dependencies = try loadDependencies(shotID: shotID, dataRoot: dataRoot)
-        let records = candidateProvider(activation)
-        let matches = try ProductionRequirementResolverV1.matchingRoutes(
-            requirement: dependencies.requirement,
-            demandSet: dependencies.demandSet,
-            assetGraph: dependencies.assetGraph,
-            dataRoot: dataRoot,
-            candidates: records.map(\.candidate)
-        )
-        if matches.isEmpty {
-            let resolution = try ProductionRequirementResolverV1.resolve(
-                requirement: dependencies.requirement,
-                demandSet: dependencies.demandSet,
-                assetGraph: dependencies.assetGraph,
-                dataRoot: dataRoot,
-                candidates: records.map(\.candidate)
-            )
-            if case .noMatch(let noMatch) = resolution {
-                throw PipelineProductionRoutingError.noMatchingRoute(noMatch)
-            }
-            throw PipelineProductionRoutingError.selectedCatalogModelMissing
-        }
-        var selections: [PipelineProductionRouteSelection] = []
-        var firstFailure: ReferencePlanFailureV2?
-        var conditioningFailure: ConditioningStrategyValidationErrorV1?
-        var adapterFailures: [CapabilityOfferingIdentityV1] = []
-        var adapterDeficits: [String: String] = [:]
-        for match in matches {
-            guard let record = records.first(where: {
-                $0.candidate == match.candidate && $0.target != nil
-            }), let target = record.target else {
-                continue
-            }
-            let buildResult = try ReferencePlannerV2.plan(
-                id: "reference-plan-\(shotID)",
-                dataRoot: dataRoot,
-                route: match.route,
-                requirement: dependencies.requirement,
-                demandSet: dependencies.demandSet,
-                graph: dependencies.assetGraph,
-                candidate: match.candidate
-            )
-            guard case .plan(let referencePlan) = buildResult else {
-                if case .requiredInputsUnsupported(let failure) = buildResult,
-                   firstFailure == nil {
-                    firstFailure = failure
-                }
-                continue
-            }
-            do {
-                try PipelineConditioningStrategyStore.validate(
-                    shotID: shotID,
-                    referencePlan: referencePlan,
-                    dataRoot: dataRoot
-                )
-            } catch let error as ConditioningStrategyValidationErrorV1 {
-                guard case .referencePlanMismatch = error else { throw error }
-                conditioningFailure = conditioningFailure ?? error
-                continue
-            }
-            guard providerAdapterSupports(
-                referencePlan: referencePlan,
-                route: match.route,
-                target: target,
-                modelID: record.modelID,
-                requirement: dependencies.requirement
-            ) else {
-                adapterFailures.append(match.route.offering)
-                adapterDeficits[match.route.offering.offeringID] = providerAdapterDeficit(
-                    referencePlan: referencePlan,
-                    route: match.route,
-                    target: target,
-                    modelID: record.modelID,
-                    requirement: dependencies.requirement
-                )
-                continue
-            }
-            selections.append(try makeSelection(
-                modelID: record.modelID,
-                target: target,
-                requirement: dependencies.requirement,
-                route: match.route,
-                referencePlan: referencePlan
-            ))
-        }
-        if selections.isEmpty {
-            if let conditioningFailure { throw conditioningFailure }
-            if let firstFailure {
-                throw PipelineProductionRoutingError.requiredInputsUnsupported(firstFailure)
-            }
-            if !adapterFailures.isEmpty {
-                let offerings = adapterFailures.sorted { $0.offeringID < $1.offeringID }
-                guard !adapterDeficits.isEmpty else {
-                    throw PipelineProductionRoutingError.providerAdapterUnsupported(offerings)
-                }
-                throw PipelineProductionRoutingError.providerInputsUnsatisfiable(offerings.map {
-                    adapterDeficits[$0.offeringID]
-                        ?? "\($0.offeringID): its installed request adapter cannot preserve the exact requirement and ordered inputs."
-                })
-            }
-            throw PipelineProductionRoutingError.selectedCatalogModelMissing
-        }
-        return selections
     }
 
     static func requireCurrent(
@@ -266,215 +40,65 @@ enum PipelineProductionRouting {
             ModelCatalog.shared.productionRouteCandidates(activation: $0)
         }
     ) throws -> PipelineProductionRouteSelection {
-        if try isProductionV2(dataRoot: dataRoot) {
-            let bundle = try PipelineProductionInputMaterializer.requireCurrent(shotID: shotID, dataRoot: dataRoot)
-            guard let record = candidateProvider(activation).first(where: {
-                $0.candidate.providerActivated && $0.candidate.liveAvailable && $0.target != nil
-                    && $0.candidate.capabilities.offering == bundle.route.offering
-                    && ProductionRouteCapabilitySnapshotV1(candidate: $0.candidate) == bundle.route.capabilitySnapshot
-            }), let target = record.target,
-                try ProductionRequirementResolverV1.revalidate(bundle.route, requirement: bundle.receipt.requirement,
-                    demandSet: bundle.demands, assetGraph: bundle.graph, dataRoot: dataRoot, candidate: record.candidate,
-                    assetGraphPath: bundle.receipt.graph.path),
-                providerAdapterSupports(referencePlan: bundle.plan, route: bundle.route, target: target,
-                    modelID: record.modelID, requirement: bundle.receipt.requirement) else {
-                throw PipelineProductionRoutingError.publicationInvalid("The reviewed production route is no longer executable with these exact inputs.")
-            }
-            let selection = try makeSelection(modelID: record.modelID, target: target, requirement: bundle.receipt.requirement,
-                route: bundle.route, referencePlan: bundle.plan)
-            guard selection.routeArtifactSHA256 == bundle.receipt.route.sha256,
-                  selection.referencePlanSHA256 == bundle.receipt.referencePlan.sha256 else {
-                throw PipelineProductionRoutingError.publicationInvalid("The production route differs from its immutable materialization.")
-            }
-            return selection
+        let bundle = try PipelineProductionInputMaterializer.requireCurrent(shotID: shotID, dataRoot: dataRoot)
+        let requirement = bundle.receipt.requirement
+        let (record, target) = try liveRoute(bundle.route, candidates: candidateProvider(activation))
+        guard try ProductionRequirementResolverV1.revalidate(bundle.route, requirement: requirement,
+            demandSet: bundle.demands, assetGraph: bundle.graph, dataRoot: dataRoot, candidate: record.candidate,
+            assetGraphPath: bundle.receipt.graph.path) else {
+            throw PipelineProductionRoutingError.publicationInvalid("The reviewed production route is no longer executable with these exact inputs.")
         }
-        let dependencies = try loadDependencies(shotID: shotID, dataRoot: dataRoot)
-        let directory = routingDirectory(shotID: shotID, dataRoot: dataRoot)
-        let routeURL = directory.appendingPathComponent("route.v1.json")
-        let planURL = directory.appendingPathComponent("plan.v2.json")
-        let publicationURL = directory.appendingPathComponent("publication.v1.json")
-        do {
-            try requireSafeDirectory(directory, dataRoot: dataRoot, allowMissing: false)
-            let publicationBefore = try Data(contentsOf: publicationURL)
-            let routeData = try Data(contentsOf: routeURL)
-            let planData = try Data(contentsOf: planURL)
-            let publicationAfter = try Data(contentsOf: publicationURL)
-            guard publicationBefore == publicationAfter else {
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "The routing publication changed while it was being read."
-                )
-            }
-            let publication = try JSONDecoder().decode(
-                Publication.self,
-                from: publicationAfter
-            )
-            guard publication.schema == Publication.schemaVersion,
-                  publication.routeArtifactSHA256 == FileDigest.sha256(of: routeData),
-                  publication.referencePlanSHA256 == FileDigest.sha256(of: planData) else {
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "The routing publication does not match its committed bytes."
-                )
-            }
-            let route = try JSONDecoder().decode(ProductionRouteV1.self, from: routeData)
-            let records = candidateProvider(activation)
-            guard let record = records.first(where: {
-                $0.candidate.capabilities.offering == route.offering
-                    && ProductionRouteCapabilitySnapshotV1(candidate: $0.candidate)
-                        == route.capabilitySnapshot
-                    && $0.target != nil
-            }), let target = record.target else {
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "The selected provider route is no longer in the live catalog."
-                )
-            }
-            guard try ProductionRequirementResolverV1.revalidate(
-                route,
-                requirement: dependencies.requirement,
-                demandSet: dependencies.demandSet,
-                assetGraph: dependencies.assetGraph,
-                dataRoot: dataRoot,
-                candidate: record.candidate
-            ) else {
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "The selected provider route is no longer current."
-                )
-            }
-            let referencePlan = try ReferencePlanCanonicalCodecV2.decode(
-                planData,
-                dataRoot: dataRoot,
-                route: route,
-                requirement: dependencies.requirement,
-                demandSet: dependencies.demandSet,
-                graph: dependencies.assetGraph,
-                candidate: record.candidate
-            )
-            try PipelineConditioningStrategyStore.validate(
-                shotID: shotID,
-                referencePlan: referencePlan,
-                dataRoot: dataRoot
-            )
-            let selection = try makeSelection(
-                modelID: record.modelID,
-                target: target,
-                requirement: dependencies.requirement,
-                route: route,
-                referencePlan: referencePlan
-            )
-            guard selection.routeArtifactSHA256 == publication.routeArtifactSHA256,
-                  selection.referencePlanSHA256 == publication.referencePlanSHA256,
-                  selection.orderedBindingsSHA256 == publication.orderedBindingsSHA256 else {
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "The routing publication does not match its ordered bindings."
-                )
-            }
-            return selection
-        } catch let error as PipelineProductionRoutingError {
-            throw error
-        } catch {
-            throw PipelineProductionRoutingError.publicationInvalid(
-                error.localizedDescription
-            )
+        guard providerAdapterSupports(referencePlan: bundle.plan, route: bundle.route, target: target,
+            modelID: record.modelID, requirement: requirement) else {
+            throw unsupportedRequest(modelID: record.modelID, [providerAdapterDeficit(referencePlan: bundle.plan, route: bundle.route,
+                target: target, modelID: record.modelID, requirement: requirement)].compactMap { $0 })
         }
+        let selection = try makeSelection(modelID: record.modelID, target: target, requirement: requirement,
+            route: bundle.route, referencePlan: bundle.plan)
+        guard selection.routeArtifactSHA256 == bundle.receipt.route.sha256,
+              selection.referencePlanSHA256 == bundle.receipt.referencePlan.sha256 else {
+            throw PipelineProductionRoutingError.publicationInvalid("The production route differs from its immutable materialization.")
+        }
+        return selection
     }
 
-    nonisolated static func disciplineSidecar(
-        shotlist: Shotlist,
-        dataRoot: URL
-    ) -> ProductionDisciplineSidecarV1 {
-        let executionPlan: ExecutionPlanV1
-        do {
-            executionPlan = try PipelineExecutionPlanWriter.load(dataRoot: dataRoot).0
-            try PipelineExecutionPlanWriter.requireCurrentShotlistBinding(dataRoot: dataRoot)
-        } catch {
-            return ProductionDisciplineSidecarV1(routesByShotID: [:])
+    /// The live offering behind a planned route, or the one cause that stops it and the next step.
+    static func liveRoute(_ route: ProductionRouteV1, candidates: [CatalogProductionRouteCandidate]) throws
+        -> (record: CatalogProductionRouteCandidate, target: ResolvedGenerationTarget) {
+        let record = candidates.first { $0.candidate.capabilities.offering == route.offering }
+        let (candidate, target) = try requireLive(modelID: route.offering.catalogModelID, providerID: route.offering.providerID,
+            candidate: record?.candidate, target: record?.target)
+        guard let record, ProductionRouteCapabilitySnapshotV1(candidate: candidate) == route.capabilitySnapshot else {
+            throw ToolError("The capabilities of \(route.offering.catalogModelID) changed after it was chosen for this shot. Rewind to Shot List and confirm the model again.")
         }
+        return (record, target)
+    }
 
-        let executionShots = Dictionary(uniqueKeysWithValues: executionPlan.shots.map {
-            ($0.id, $0)
+    /// A model a shot can use now: its provider is switched on and offers it.
+    nonisolated static func requireLive(modelID: String, providerID: String, candidate: ProductionRouteCandidateV1?,
+                                        target: ResolvedGenerationTarget?) throws
+        -> (candidate: ProductionRouteCandidateV1, target: ResolvedGenerationTarget) {
+        let provider = GenerationProvider(rawValue: providerID)?.displayName ?? providerID
+        if let candidate, !candidate.providerActivated {
+            throw ToolError("\(provider) is switched off, and this shot uses its model \(modelID). Ask the user to switch \(provider) on in Settings > Providers, or choose another model in Shot List.")
+        }
+        guard let candidate, candidate.liveAvailable, let target else {
+            throw ToolError("\(modelID) is not available at \(provider) right now. Try again later, or choose another model in Shot List.")
+        }
+        return (candidate, target)
+    }
+
+    /// Names which references or settings of a shot its model does not take, and the next step.
+    nonisolated static func unsupportedRequest(modelID: String, _ details: [String]) -> ToolError {
+        let parts = details.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) }
+        let detail = parts.isEmpty ? "." : ": " + parts.joined(separator: "; ") + "."
+        return ToolError("\(modelID) does not take the references or settings of this shot\(detail) In Shot List, choose a model that takes them, or change them.")
+    }
+
+    nonisolated static func unsupportedRequest(modelID: String, _ noMatch: ProductionRouteNoMatchV1) -> ToolError {
+        unsupportedRequest(modelID: modelID, noMatch.evaluations.flatMap(\.deficits).map {
+            "\($0.code.rawValue.replacingOccurrences(of: "_", with: " ")) (needs \($0.requiredValue), has \($0.availableValue ?? "none stated"))"
         })
-        var routes: [String: ProductionRouteDisciplineV1] = [:]
-        for shot in shotlist.shots {
-            guard let requirement = executionShots[shot.id]?.generationRequirement,
-                  let route = try? persistedDisciplineRoute(
-                      shotID: shot.id,
-                      projectID: shotlist.project,
-                      requirement: requirement,
-                      dataRoot: dataRoot
-                  ) else {
-                continue
-            }
-            routes[shot.id] = route
-        }
-        return ProductionDisciplineSidecarV1(routesByShotID: routes)
-    }
-
-    nonisolated private static func persistedDisciplineRoute(
-        shotID: String,
-        projectID: String,
-        requirement: ProductionRequirementV1,
-        dataRoot: URL
-    ) throws -> ProductionRouteDisciplineV1 {
-        let routePath = PipelineLayout.productionRouteFile(shotID: shotID)
-        let directory = (routePath as NSString).deletingLastPathComponent
-        let publicationPath = (directory as NSString).appendingPathComponent(
-            "publication.v1.json"
-        )
-        let routeURL = try ProjectLocalFile.resolve(routePath, dataRoot: dataRoot)
-        let publicationURL = try ProjectLocalFile.resolve(
-            publicationPath,
-            dataRoot: dataRoot
-        )
-        let publicationBefore = try Data(contentsOf: publicationURL)
-        let routeData = try Data(contentsOf: routeURL)
-        let publicationAfter = try Data(contentsOf: publicationURL)
-        guard publicationBefore == publicationAfter else {
-            throw PipelineProductionRoutingError.publicationInvalid(
-                "The routing publication changed while it was being read."
-            )
-        }
-        let publication = try JSONDecoder().decode(
-            PipelineProductionRoutingPublicationSnapshot.self,
-            from: publicationAfter
-        )
-        let route = try JSONDecoder().decode(ProductionRouteV1.self, from: routeData)
-        let candidate = ProductionRouteCandidateV1(
-            capabilities: route.capabilitySnapshot.capabilities,
-            providerActivated: true,
-            liveAvailable: true,
-            qualityScore: route.qualityScore,
-            preferenceScore: route.preferenceScore,
-            qualityTargetIDs: route.capabilitySnapshot.qualityTargetIDs,
-            satisfiedProductionProfileRequirementIDs:
-                route.capabilitySnapshot.satisfiedProductionProfileRequirementIDs,
-            inputSlots: route.capabilitySnapshot.inputSlots,
-            estimatedCost: route.estimatedCost,
-            estimatedLatencySeconds: route.estimatedLatencySeconds
-        )
-        let fingerprints = try ProductionRequirementResolverV1.fingerprints(
-            requirement: requirement,
-            candidate: candidate
-        )
-        guard publication.schema
-                == PipelineProductionRoutingPublicationSnapshot.schemaVersion,
-              publication.routeArtifactSHA256 == FileDigest.sha256(of: routeData),
-              route.schema == productionRouteV1Schema,
-              route.id == "route-\(shotID)",
-              route.projectID == projectID,
-              route.shotID == shotID,
-              route.offering == route.capabilitySnapshot.capabilities.offering,
-              route.capabilitySnapshot == ProductionRouteCapabilitySnapshotV1(
-                  candidate: candidate
-              ),
-              route.requirementSHA256 == fingerprints.requirementSHA256,
-              route.capabilitiesSHA256 == fingerprints.capabilitiesSHA256,
-              route.routeSHA256 == fingerprints.routeSHA256 else {
-            throw PipelineProductionRoutingError.publicationInvalid(
-                "The persisted routing discipline is no longer current."
-            )
-        }
-        return ProductionRouteDisciplineV1(
-            capabilityProfile: route.capabilitySnapshot.capabilities.effective
-        )
     }
 
     static func validateSubmission(
@@ -508,9 +132,7 @@ enum PipelineProductionRouting {
                 "The generation-routing proof does not match the submitted job."
             )
         }
-        if try isProductionV2(dataRoot: dataRoot) {
-            try PipelineProductionSubmissionAuthority.requireReviewed(input: genInput, proof: proof, editor: editor, dataRoot: dataRoot)
-        }
+        try PipelineProductionSubmissionAuthority.requireReviewed(input: genInput, proof: proof, editor: editor, dataRoot: dataRoot)
         let selection = try requireCurrent(
             shotID: proof.shotID,
             dataRoot: dataRoot,
@@ -1366,174 +988,6 @@ enum PipelineProductionRouting {
         return receipt
     }
 
-    private static func loadDependencies(
-        shotID: String,
-        dataRoot: URL
-    ) throws -> (
-        requirement: ProductionRequirementV1,
-        demandSet: ReferenceDemandSetV1,
-        assetGraph: AssetGraphV1
-    ) {
-        let (executionPlan, context) = try PipelineExecutionPlanWriter.load(
-            dataRoot: dataRoot
-        )
-        try PipelineExecutionPlanWriter.requireCurrentShotlistBinding(
-            dataRoot: dataRoot
-        )
-        guard let shot = executionPlan.shots.first(where: { $0.id == shotID }) else {
-            throw PipelineProductionRoutingError.shotNotFound(shotID)
-        }
-        guard let requirement = shot.generationRequirement else {
-            throw PipelineProductionRoutingError.generationRequirementMissing(shotID)
-        }
-        let (graph, demandSet, template) = try PipelineProductionInputsWriter.load(
-            shotID: shotID,
-            dataRoot: dataRoot
-        )
-        let shotIndex = executionPlan.shots.firstIndex(where: { $0.id == shotID })!
-        try ProductionInputTemplateValidatorV1.validate(
-            template,
-            requirement: requirement,
-            chainedFromPredecessor: template.coreInputs.predecessorLastFrameModeID != nil
-                && shotIndex > 0
-        )
-        try ExecutionPlanValidator.validate(
-            executionPlan,
-            against: context,
-            assetGraph: graph,
-            demandSet: demandSet,
-            forShotID: shotID
-        )
-        return (requirement, demandSet, graph)
-    }
-
-    private static func publish(
-        route: ProductionRouteV1,
-        referencePlan: ReferencePlanV2,
-        dataRoot: URL,
-        declaredPack: String?,
-        declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding?
-    ) throws {
-        try requirePackMutation(
-            dataRoot: dataRoot,
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract
-        )
-        let routeData = try ReferencePlanCanonicalCodecV2.encode(route)
-        let planData = try ReferencePlanCanonicalCodecV2.encode(referencePlan)
-        let orderedBindingsData = try ReferencePlanCanonicalCodecV2.encode(
-            referencePlan.bindings
-        )
-        let publicationData = try ReferencePlanCanonicalCodecV2.encode(
-            Publication(
-                routeData: routeData,
-                referencePlanData: planData,
-                orderedBindingsData: orderedBindingsData
-            )
-        )
-        let directory = routingDirectory(shotID: route.shotID, dataRoot: dataRoot)
-        try requireSafeDirectory(directory, dataRoot: dataRoot, allowMissing: true)
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true
-        )
-        try requireSafeDirectory(directory, dataRoot: dataRoot, allowMissing: false)
-        let routeURL = directory.appendingPathComponent("route.v1.json")
-        let planURL = directory.appendingPathComponent("plan.v2.json")
-        let publicationURL = directory.appendingPathComponent("publication.v1.json")
-        let previousRoute = try existingBytes(at: routeURL)
-        let previousPlan = try existingBytes(at: planURL)
-        let previousPublication = try existingBytes(at: publicationURL)
-        let staging = directory.appendingPathComponent(
-            ".routing-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        var canonicalWritesStarted = false
-        do {
-            try FileManager.default.createDirectory(
-                at: staging,
-                withIntermediateDirectories: false
-            )
-            let stagedRoute = staging.appendingPathComponent("route.json")
-            let stagedPlan = staging.appendingPathComponent("plan.json")
-            let stagedPublication = staging.appendingPathComponent("publication.json")
-            try routeData.write(to: stagedRoute, options: .atomic)
-            try planData.write(to: stagedPlan, options: .atomic)
-            try publicationData.write(to: stagedPublication, options: .atomic)
-            try requirePackMutation(
-                dataRoot: dataRoot,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: declaredProductionContract
-            )
-            canonicalWritesStarted = true
-            try Data(contentsOf: stagedRoute).write(to: routeURL, options: .atomic)
-            try Data(contentsOf: stagedPlan).write(to: planURL, options: .atomic)
-            try Data(contentsOf: stagedPublication).write(
-                to: publicationURL,
-                options: .atomic
-            )
-            guard try Data(contentsOf: routeURL) == routeData,
-                  try Data(contentsOf: planURL) == planData,
-                  try Data(contentsOf: publicationURL) == publicationData else {
-                throw PipelineProductionRoutingError.publicationFailed(
-                    "Persisted routing bytes differ from the canonical publication."
-                )
-            }
-        } catch {
-            if !canonicalWritesStarted {
-                try? FileManager.default.removeItem(at: staging)
-                if let routingError = error as? PipelineProductionRoutingError {
-                    throw routingError
-                }
-                throw PipelineProductionRoutingError.publicationFailed(
-                    error.localizedDescription
-                )
-            }
-            do {
-                try restore(previousRoute, at: routeURL)
-                try restore(previousPlan, at: planURL)
-                try restore(previousPublication, at: publicationURL)
-            } catch {
-                try? FileManager.default.removeItem(at: staging)
-                throw PipelineProductionRoutingError.publicationFailed(
-                    "The previous routing publication could not be restored."
-                )
-            }
-            try? FileManager.default.removeItem(at: staging)
-            if let routingError = error as? PipelineProductionRoutingError {
-                throw routingError
-            }
-            throw PipelineProductionRoutingError.publicationFailed(
-                error.localizedDescription
-            )
-        }
-        try? FileManager.default.removeItem(at: staging)
-    }
-
-    private static func requirePackMutation(
-        dataRoot: URL,
-        declaredPack: String?,
-        declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding?
-    ) throws {
-        _ = try ProjectPackGate.requireMutation(
-            projectURL: FrameInventory.projectHome(of: dataRoot),
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract
-        )
-    }
-
-    private static func routingDirectory(shotID: String, dataRoot: URL) -> URL {
-        PipelineLayout.url(
-            PipelineLayout.referencePlanFile(shotID: shotID),
-            in: dataRoot
-        ).deletingLastPathComponent()
-    }
-
     private static func makeSelection(
         modelID: String,
         target: ResolvedGenerationTarget,
@@ -2122,54 +1576,4 @@ enum PipelineProductionRouting {
         return true
     }
 
-    private static func requireSafeDirectory(
-        _ directory: URL,
-        dataRoot: URL,
-        allowMissing: Bool
-    ) throws {
-        let normalizedRoot = dataRoot.standardizedFileURL
-        let normalizedDirectory = directory.standardizedFileURL
-        guard normalizedDirectory.path.hasPrefix(normalizedRoot.path + "/") else {
-            throw PipelineProductionRoutingError.publicationInvalid(
-                "The routing publication escaped the project data root."
-            )
-        }
-        var current = normalizedRoot
-        let suffix = normalizedDirectory.path.dropFirst(normalizedRoot.path.count)
-        for component in suffix.split(separator: "/") {
-            current.appendPathComponent(String(component))
-            if (try? FileManager.default.destinationOfSymbolicLink(
-                atPath: current.path
-            )) != nil {
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "A routing publication path is a symbolic link."
-                )
-            }
-            guard FileManager.default.fileExists(atPath: current.path) else {
-                if allowMissing { return }
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "The routing publication directory is missing."
-                )
-            }
-            let values = try current.resourceValues(forKeys: [.isDirectoryKey])
-            guard values.isDirectory == true else {
-                throw PipelineProductionRoutingError.publicationInvalid(
-                    "A routing publication path is not a directory."
-                )
-            }
-        }
-    }
-
-    private static func existingBytes(at url: URL) throws -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try Data(contentsOf: url)
-    }
-
-    private static func restore(_ data: Data?, at url: URL) throws {
-        if let data {
-            try data.write(to: url, options: .atomic)
-        } else if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
-        }
-    }
 }

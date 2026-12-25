@@ -13,7 +13,6 @@ extension EditorViewModel {
             try pipelineAgentHarness.guardPhaseWork(
                 phase: "shotlist",
                 dataRoot: dataRoot,
-                declaredPack: declaredPluginName,
                 declaredBinding: declaredPluginBinding,
                 declaredProductionContract: declaredProductionContract
             )
@@ -66,7 +65,6 @@ extension EditorViewModel {
             try pipelineAgentHarness.guardPhaseWork(
                 phase: "shotlist",
                 dataRoot: dataRoot,
-                declaredPack: declaredPluginName,
                 declaredBinding: declaredPluginBinding,
                 declaredProductionContract: declaredProductionContract
             )

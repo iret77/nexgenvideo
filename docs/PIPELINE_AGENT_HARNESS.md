@@ -59,7 +59,7 @@ Music Video `project_init` follows the separate observable intake contract in
 | Bible | `write_bible` | `bible/bible.yaml`, generated-asset proof, and referenced files |
 | Shot List | `PipelineShotlistWriter` via `write_shotlist` or native source-mode edit | latest versioned shot list, canonical execution plan, and source-mode-owned production plans |
 | Sanity | `run_sanity` | `sanity/report.json` |
-| Frames | `run_phase`, `record_render`, `save_frame_audit` | role-aware Frames manifest, exact images, exact audits |
+| Frames | `run_phase`, `crop_to_aspect`, `record_render`, `save_frame_audit` | role-aware Frames manifest, exact images, exact audits |
 | Render | `run_phase`, `record_render`, `assemble_timeline` | final render manifest, render-proof sidecar, exact provider videos or accepted animated stills, and exact timeline assembly proof |
 
 ## V2 planning artifacts

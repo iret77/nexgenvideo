@@ -185,24 +185,7 @@ struct TakeReview: Codable, Sendable, Equatable {
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let source = try await capture(takeID: take.id, home: home)
         _ = try await retainedAsset(snapshot: source, editor: editor)
-        let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
-            binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
-        if try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)?.isProductionV2 == true {
-            try await PipelineProductionRenderWriter.selectNative(snapshot: source, editor: editor)
-            return
-        }
-        let proof = try JSONDecoder().decode(RenderShotProvenanceProofV1.self,
-            from: Data(contentsOf: ProjectLocalFile.requireHash(take.provenance.sha256, at: take.provenance.path, dataRoot: root)))
-        let result = await ToolExecutor(editor: editor).execute(name: ToolName.recordRender.rawValue, args: [
-            "project_dir": root.path, "phase": take.phase, "shot_id": take.shotID,
-            "output": take.generationEventID, "expected_take_id": take.id, "cost_eur": proof.renderEntry.costEur,
-        ])
-        if result.isError {
-            throw ToolError(result.content.compactMap { block in
-                if case .text(let text) = block { return text }; return nil
-            }.joined(separator: "\n"))
-        }
+        try await PipelineProductionRenderWriter.selectNative(snapshot: source, editor: editor)
     }
 
     @MainActor

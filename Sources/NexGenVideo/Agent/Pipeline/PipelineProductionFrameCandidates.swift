@@ -173,7 +173,8 @@ enum PipelineProductionFrameCandidates {
                   source.image.path == original.receipt.frame.path, source.image.sha256 == original.usage.outputSHA256,
                   try GenerationOutputReceipt.load(assetID: original.receipt.generation.assetID,
                     home: FrameInventory.projectHome(of: dataRoot)) == original.receipt.generation,
-                  source.image.sha256 == original.receipt.generation.output.sha256 else { throw changed() }
+                  try PipelineProductionFramesWriter.deliveredImage(generation: original.receipt.generation,
+                    crop: original.receipt.crop).sha256 == source.image.sha256 else { throw changed() }
             _ = try ProjectLocalFile.requireHash(source.image.sha256, at: source.image.path, dataRoot: dataRoot)
         }
     }

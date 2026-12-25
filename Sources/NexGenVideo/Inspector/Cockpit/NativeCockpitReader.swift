@@ -575,16 +575,12 @@ enum NativeCockpitReader {
         let productionProfileIDs = registry.activeProductionProfileIDs(metadata: [
             "concept_type": brief?.conceptType.rawValue ?? "",
         ])
-        var context = AuditContext(
+        let context = AuditContext(
             shotlist: shotlist,
             brief: brief,
             bible: bible,
             extra: ["data_root": dataRoot.path],
             productionProfileIDs: productionProfileIDs
-        )
-        context.productionDisciplineSidecar = PipelineProductionRouting.disciplineSidecar(
-            shotlist: shotlist,
-            dataRoot: dataRoot
         )
         return audit(context, checks: registry.sanityChecks)
     }

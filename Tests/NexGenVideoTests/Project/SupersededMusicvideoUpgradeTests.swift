@@ -44,10 +44,10 @@ struct SupersededMusicvideoUpgradeTests {
         let harness = PipelineAgentHarness()
         #expect(throws: ToolError.self) {
             try harness.guardCurrentPhaseWork(tool: .compileStoryboardSketch, dataRoot: root,
-                declaredPack: "musicvideo", declaredBinding: target, declaredProductionContract: nil)
+                declaredBinding: target, declaredProductionContract: nil)
         }
         try harness.guardPhaseWork(tool: .writeStoryboardBundle, phase: "storyboard", dataRoot: root,
-            declaredPack: "musicvideo", declaredBinding: target, declaredProductionContract: nil)
+            declaredBinding: target, declaredProductionContract: nil)
     }
 
     @Test func approvalsThroughScriptAreKeptWhenNeitherPackIsLoadedForTheReview() async throws {

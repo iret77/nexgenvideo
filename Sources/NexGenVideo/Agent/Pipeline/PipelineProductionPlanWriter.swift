@@ -246,11 +246,12 @@ enum PipelineProductionPlanWriter {
                     }
                 } else {
                     guard let selectedModes = input.coreInputs, let selectedModel = input.selectedModelID,
-                          let offering = input.selectedOffering,
-                          let selected = candidates.first(where: { $0.modelID == selectedModel && $0.candidate.capabilities.offering == offering && $0.target != nil }),
-                          selected.candidate.providerActivated, selected.candidate.liveAvailable else {
-                        throw GateBlocked("Choose an actually available model from an enabled provider for this shot.")
+                          let offering = input.selectedOffering else {
+                        throw GateBlocked("Choose a model, its offering and its input modes for this shot.")
                     }
+                    let selected = candidates.first { $0.modelID == selectedModel && $0.candidate.capabilities.offering == offering }
+                    _ = try PipelineProductionRouting.requireLive(modelID: selectedModel, providerID: offering.providerID,
+                        candidate: selected?.candidate, target: selected?.target)
                     modes = selectedModes
                     candidate = selected
                 }
