@@ -165,6 +165,7 @@ struct ProductionPictureOpenButton<Label: View>: View {
     var description: String?
     @ViewBuilder let label: () -> Label
     @Environment(EditorViewModel.self) private var editor
+    @Environment(\.productionImagePresenter) private var present
     @FocusState private var focused: Bool
     @State private var focusIdentity = UUID()
 
@@ -176,21 +177,45 @@ struct ProductionPictureOpenButton<Label: View>: View {
         .focusable().focused($focused)
         .focusEffectDisabled()
         .onKeyPress(keys: [.space, .return]) { _ in open(); return .handled }
-        .onChange(of: focused) { _, value in
-            if value { editor.focusedImageThumbnail = focusIdentity }
-            else if editor.focusedImageThumbnail == focusIdentity { editor.focusedImageThumbnail = nil }
-        }
-        .onDisappear { if editor.focusedImageThumbnail == focusIdentity { editor.focusedImageThumbnail = nil } }
-        .onChange(of: editor.requestedImageThumbnailFocus) { _, value in
-            if value == focusIdentity { focused = true; editor.requestedImageThumbnailFocus = nil }
-        }
+        .modifier(ImageViewerFocusReturn(focused: focused, identity: focusIdentity) { focused = true })
         .accessibilityLabel(description ?? "Show \(image.title) large")
         .help(description ?? "Show \(image.title) large")
         .reviewAcceptanceProbe(probe, text: image.path)
     }
 
     private func open() {
-        focused = true; editor.focusedImageThumbnail = focusIdentity
-        editor.showProductionImages(images.isEmpty ? [image] : images, selectedID: image.id, backLabel: backLabel)
+        focused = true
+        editor.openPicture(image, among: images, backLabel: backLabel, returningFocusTo: focusIdentity, presenter: present)
+    }
+}
+
+/// Registers a focused control with the image viewer and gives it the focus back when the viewer closes.
+struct ImageViewerFocusReturn: ViewModifier {
+    let focused: Bool
+    let identity: UUID
+    let focus: () -> Void
+    @Environment(EditorViewModel.self) private var editor
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: focused) { _, value in
+                if value { editor.focusedImageThumbnail = identity }
+                else if editor.focusedImageThumbnail == identity { editor.focusedImageThumbnail = nil }
+            }
+            .onDisappear { if editor.focusedImageThumbnail == identity { editor.focusedImageThumbnail = nil } }
+            .onChange(of: editor.requestedImageThumbnailFocus) { _, value in
+                if value == identity { focus(); editor.requestedImageThumbnailFocus = nil }
+            }
+    }
+}
+
+extension EditorViewModel {
+    /// Shows a picture large, with the images to step through if there are any: in the sheet it belongs to, otherwise in the workspace.
+    func openPicture(_ image: ProductionImage, among images: [ProductionImage] = [], backLabel: String, returningFocusTo identity: UUID,
+                     presenter: (@MainActor ([ProductionImage], String, String) -> Void)?) {
+        focusedImageThumbnail = identity
+        let shown = images.isEmpty ? [image] : images
+        if let presenter { presenter(shown, image.id, backLabel) }
+        else { showProductionImages(shown, selectedID: image.id, backLabel: backLabel) }
     }
 }

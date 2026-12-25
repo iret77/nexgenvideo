@@ -13,6 +13,8 @@ struct ProductionPlanView: View {
     @State private var filter: ExecutionSourceModeV1?
     @State private var viewportHeight: CGFloat = .infinity
     @State private var assigningReferences = false
+    /// A reference shown large inside its sheet instead of behind it.
+    @State private var referenceImage: ProductionImagePresentation?
     @State private var technicalEdit: TechnicalEdit?
 
     private struct TechnicalEdit: Identifiable {
@@ -64,11 +66,13 @@ struct ProductionPlanView: View {
         .sheet(item: $technicalEdit, onDismiss: { Task { await load() } }) { item in
             ProductionPlanTechnicalEditor(shotID: item.id, number: item.number, home: item.home).environment(editor)
         }
-        .sheet(isPresented: $assigningReferences) {
+        .sheet(isPresented: $assigningReferences, onDismiss: { referenceImage = nil }) {
             VStack(spacing: AppTheme.Spacing.sm) {
-                HStack { Spacer(); Button("Done") { assigningReferences = false }.keyboardShortcut(.cancelAction) }
+                HStack { Spacer(); Button("Done") { assigningReferences = false }
+                    .keyboardShortcut(referenceImage == nil ? KeyboardShortcut.cancelAction : nil) }
                     .padding(.horizontal, AppTheme.Spacing.lg).padding(.top, AppTheme.Spacing.md)
                 ProductionObligationView().environment(editor)
+                    .modifier(ProductionImageViewerHost(presentation: $referenceImage))
             }.frame(width: AppTheme.Layout.productionDecisionReviewWidth, height: AppTheme.Layout.productionDecisionReviewHeight)
         }
     }

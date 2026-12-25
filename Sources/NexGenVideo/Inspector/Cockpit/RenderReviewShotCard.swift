@@ -11,7 +11,7 @@ struct RenderReviewTileFace: View {
     var body: some View {
         let width = AppTheme.ComponentSize.sheetTileMinWidth * scale
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            FilmTilePictureContent(picture: picture)
+            FilmTileImage(picture: picture)
                 .frame(width: width, height: AppTheme.ComponentSize.sheetTileHeight * scale)
                 .background(AppTheme.Background.overlayColor)
                 .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))

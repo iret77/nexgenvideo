@@ -87,11 +87,11 @@ struct FilmTileView: View {
 struct FilmTilePicture: View {
     let picture: FilmTileView.Picture
 
-    var body: some View { AssetThumbnailFrame { FilmTilePictureContent(picture: picture) } }
+    var body: some View { AssetThumbnailFrame { FilmTileImage(picture: picture) } }
 }
 
-/// The picture without a frame, for tiles of another format.
-struct FilmTilePictureContent: View {
+/// The whole image without a frame of its own, or the symbol that stands for it.
+struct FilmTileImage: View {
     let picture: FilmTileView.Picture
 
     var body: some View {
