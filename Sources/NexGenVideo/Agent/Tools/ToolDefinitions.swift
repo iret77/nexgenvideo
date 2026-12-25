@@ -384,7 +384,7 @@ enum ToolDefinitions {
                                     "required": ["startFrame", "endFrame"],
                                 ],
                             ],
-                            "reviewShot": ["type": "string", "description": "Shot id (e.g. 's012') to open in the Review gallery while this dialog is pending."],
+                            "reviewShot": ["type": "string", "description": "Shot id from the production plan to open in the Review gallery while this dialog is pending."],
                         ],
                     ],
                 ],
@@ -501,7 +501,7 @@ enum ToolDefinitions {
                     "videoSourceStartFrame": ["type": "integer", "minimum": 0, "maximum": ToolIntegerArgument.maximumFrame, "description": "Bound start frame of the timeline span an audio request scores."],
                     "videoSourceEndFrame": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame, "description": "Bound end frame of that span."],
                     "model": ["type": "string", "description": "Target model id from list_models — limits and dialect are model-specific."],
-                    "shotId": ["type": "string", "description": "REQUIRED. The shotlist shot being rendered (e.g. 's003'), or \"none\" when this prompt belongs to no shot. A shot id projects the shot's structured camera + framing into the prompt from the spec and runs the compliance drift linter; \"none\" does neither."],
+                    "shotId": ["type": "string", "description": "REQUIRED. The id of the planned shot being rendered, or \"none\" when this prompt belongs to no shot. A shot id projects the shot's structured camera + framing into the prompt from the spec and runs the compliance drift linter; \"none\" does neither."],
                     "steering": promptSteering(
                         description: "Video prompts of shotId \"none\" only: the camera, stated only when listed here with a recorded reason and its camera line in `camera`. Veo writes a camera line in every prompt, so a free Veo compile inside a production needs this entry. Omit it for a planned shot: its prompt states the approved action, scene, blocking and end state plus the steering its Render Review was compiled with. To steer a planned shot differently, renew its Render Review with get_render_review_inputs.",
                         cameraLine: true),
@@ -1569,7 +1569,7 @@ enum ToolDefinitions {
                         "properties": [
                             "shot_id": ["type": "string", "minLength": 1, "description": "The planned video shot."],
                             "axes": promptSteering(
-                                description: "The complete steering of this shot, one entry per axis; an empty array removes it. The prompt states the approved action, scene, blocking and end state; camera, continuity locks and rescue cut are model-owned axes and enter it only through an entry here. The value comes from the shot's plan.",
+                                description: "The complete steering of this shot, one entry per axis; an empty array removes it. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes and enter it only through an entry here. The value comes from the shot's plan.",
                                 cameraLine: false),
                         ],
                         "required": ["shot_id", "axes"],

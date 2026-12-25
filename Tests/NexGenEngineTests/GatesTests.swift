@@ -32,14 +32,6 @@ struct GatesTests {
         #expect(gates.schema == "gates/v2")
     }
 
-    @Test("core gate phases match the Python pipeline order")
-    func corePhasesOrder() {
-        #expect(coreGatePhases == [
-            "project_init", "brief", "production_design", "treatment", "storyboard",
-            "bible", "shotlist", "sanity", "frames", "render",
-        ])
-    }
-
     @Test("get() returns a pending default gate for an unset phase")
     func getDefaultsToPending() {
         let gates = Gates(project: "p")
@@ -126,9 +118,9 @@ struct GatesTests {
     @Test("rewind_to resets the target phase and everything after it")
     func rewindToResetsTargetAndFollowing() throws {
         var gates = Gates(project: "demo")
-        for phase in coreGatePhases { GatesOperations.approve(&gates, phase: phase) }
-        let affected = try GatesOperations.rewindTo(&gates, target: "storyboard")
-        #expect(affected == Array(coreGatePhases[coreGatePhases.firstIndex(of: "storyboard")!...]))
+        for phase in fixturePhases { GatesOperations.approve(&gates, phase: phase) }
+        let affected = try GatesOperations.rewindTo(&gates, target: "storyboard", order: fixturePhases)
+        #expect(affected == Array(fixturePhases[fixturePhases.firstIndex(of: "storyboard")!...]))
         #expect(gates.get("storyboard").approved == false)
         #expect(gates.get("bible").approved == false)
         #expect(gates.get("render").approved == false)
@@ -141,14 +133,14 @@ struct GatesTests {
     func rewindToUnknownGateThrows() {
         var gates = Gates(project: "demo")
         #expect(throws: GatesOperations.RewindError.self) {
-            _ = try GatesOperations.rewindTo(&gates, target: "not-a-phase")
+            _ = try GatesOperations.rewindTo(&gates, target: "not-a-phase", order: fixturePhases)
         }
     }
 
     @Test("needs revision invalidates every downstream approval")
     func needsRevisionInvalidatesDownstream() throws {
         var gates = Gates(project: "demo")
-        for phase in coreGatePhases {
+        for phase in fixturePhases {
             GatesOperations.approve(&gates, phase: phase)
         }
 
@@ -156,6 +148,7 @@ struct GatesTests {
             &gates,
             phase: "storyboard",
             state: .needsRevision,
+            order: fixturePhases,
             notes: "Revise the middle.",
             now: { "2026-07-26T00:00:00Z" }
         )

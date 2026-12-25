@@ -4,7 +4,7 @@ import NexGenEngine
 @testable import NexGenVideo
 
 /// Knowledge 3.6.0 economy on the host compile path: a pinned project states the approved action and
-/// leaves camera and continuity locks to the model unless they are steered.
+/// leaves camera, continuity locks and the match-action cue to the model unless they are steered.
 @Suite("prompt compose: knowledge 3.6.0 economy")
 @MainActor
 struct PromptEconomyComposeTests {
@@ -12,12 +12,12 @@ struct PromptEconomyComposeTests {
         try PromptComposerShotTests.projection(action: "the performer raises one hand", movement: .dollyIn)
     }
 
-    /// The plan's own locks, stated only when steered.
+    /// The plan's own locks and transition, stated only when steered.
     private static func planContext() throws -> PromptComposer.VideoContext {
         .init(modeID: "text-to-video",
               dialect: try PromptDialectRegistry.requireVideoDialect(modelID: "fal/seedance-2.0", modeID: "text-to-video"),
               references: [], startState: "", endState: "", blocking: [], timedActionBeats: [],
-              continuityLocks: ["red jacket remains zipped"], transitionIntent: nil)
+              continuityLocks: ["red jacket remains zipped"], transitionIntent: "cut on the raised hand")
     }
 
     private static func project(technique: ProductionTechniqueV1?) throws -> URL {
@@ -125,6 +125,21 @@ struct PromptEconomyComposeTests {
         #expect(composition.text.contains("single controlled dolly-in"))
         #expect(composition.text.contains("red jacket remains zipped"))
         #expect(projection.steering.map(\.axis) == [.camera, .continuityLocks])
+    }
+
+    @Test("the planned transition enters the prompt exactly when the match-action cue is steered",
+          arguments: [ProductionTechniqueV1.captionSpine, .blockStructure])
+    func transitionNeedsItsSteering(technique: ProductionTechniqueV1) async throws {
+        let shot = try Self.shot(), context = try Self.planContext()
+        let home = try Self.project(technique: technique)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let cue = PromptSteeringV1(axis: .matchActionCue, reason: .canon, basis: "The edit joins both shots on this gesture.")
+
+        let without = try await Self.compose(shot, home: home, videoContext: context)
+        let with = try await Self.compose(shot, home: home, steering: [cue], videoContext: context)
+
+        #expect(!without.text.contains("cut on the raised hand"))
+        #expect(with.text.contains("cut on the raised hand"))
     }
 
     @Test("a project without its technique compiles no video prompt")

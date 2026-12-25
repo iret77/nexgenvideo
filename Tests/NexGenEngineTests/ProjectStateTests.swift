@@ -29,7 +29,7 @@ struct ProjectStateTests {
         let dataRoot = try scaffold(mode: .beat)
         defer { cleanup(dataRoot) }
 
-        var snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: coreGatePhases)
+        var snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.project == "demo")
         #expect(snap.mode == "beat")
         #expect(snap.nextPhase == "project_init")  // nothing approved → first phase
@@ -39,7 +39,7 @@ struct ProjectStateTests {
         GatesOperations.approve(&gates, phase: "project_init")
         try store.save(gates, to: PipelineLayout.gatesFile)
 
-        snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: coreGatePhases)
+        snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.nextPhase == "brief")
     }
 
@@ -50,7 +50,7 @@ struct ProjectStateTests {
         let dataRoot = try scaffold(mode: .beat, budget: 80.0)
         defer { cleanup(dataRoot) }
 
-        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: coreGatePhases)
+        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.budgetEur == 80.0)
         #expect(snap.budgetSpentEur == 0.0)       // fresh project, nothing rendered
         #expect(snap.budgetRemainingEur == 80.0)
@@ -66,7 +66,7 @@ struct ProjectStateTests {
         record(&manifest, shotId: "s2", output: "out2.mp4", costEur: 7.25, phase: "preview")
         try JSONArtifactStore(dataRoot: dataRoot).save(manifest, to: PipelineLayout.renderManifestFile(phase: "preview"))
 
-        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: coreGatePhases)
+        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.budgetSpentEur == 19.75)
         #expect(snap.budgetRemainingEur == 30.25)
     }
@@ -75,7 +75,7 @@ struct ProjectStateTests {
     func modeCarriedThrough() throws {
         let dataRoot = try scaffold(mode: .section)
         defer { cleanup(dataRoot) }
-        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: coreGatePhases)
+        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
         #expect(snap.mode == "section")
         #expect(snap.phases.contains { $0.phase == "bible" })
     }
@@ -101,7 +101,7 @@ struct ProjectStateTests {
     func packPhaseIsNextAfterItsPredecessor() throws {
         let dataRoot = try scaffold(mode: .beat)
         defer { cleanup(dataRoot) }
-        let order: [String] = ["project_init", "analysis"] + coreGatePhases.dropFirst()
+        let order: [String] = ["project_init", "analysis"] + fixturePhases.dropFirst()
 
         // Nothing approved → the very first phase is still project_init.
         var snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: order)
@@ -140,7 +140,7 @@ struct ProjectStateTests {
             Bundle.module.url(forResource: "basic-project", withExtension: nil, subdirectory: "Fixtures")
         )
         let dataRoot = try #require(DataRootResolver.dataRoot(of: home))
-        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: coreGatePhases)
+        let snap = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: fixturePhases)
 
         let produced = try JSONSerialization.data(
             withJSONObject: stateDictionary(snap), options: [.sortedKeys]

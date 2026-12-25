@@ -42,6 +42,7 @@ struct RenderReviewSteering: Codable, Sendable, Equatable {
         switch axis {
         case .camera: true
         case .continuityLocks: !shot.continuityLocks.isEmpty
+        case .matchActionCue: shot.transitionIntent != nil
         case .rescueCut: shot.rescue != nil
         }
     }

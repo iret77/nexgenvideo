@@ -31,6 +31,7 @@ enum PromptComposer {
         let timedActionBeats: [TimedActionBeatV1]
         /// The approved plan's continuity locks, a model-owned axis: stated only when steered.
         let continuityLocks: [String]
+        /// The approved plan's transition into the next shot, the match-action cue: stated only when steered.
         let transitionIntent: String?
         /// Pack policy lines (performance, lip sync, audio timing) stated after the locks.
         var packDirectives: [String] = []
@@ -314,7 +315,7 @@ enum PromptComposer {
                 blocking: videoContext.blocking,
                 timedActionBeats: videoContext.timedActionBeats,
                 continuityLocks: continuityLocks,
-                transitionIntent: videoContext.transitionIntent
+                transitionIntent: projection.projects(.matchActionCue) ? videoContext.transitionIntent : nil
             )
             let irBytes = try VideoPromptCanonicalCodecV1.encode(ir)
             sourceIRData = irBytes

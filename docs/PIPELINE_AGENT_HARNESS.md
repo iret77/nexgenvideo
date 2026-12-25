@@ -162,7 +162,8 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   acceptance as `ExecutionShotV1` in the production plan (`shotlist/vN.v5.yaml`); imported shots omit
   the generation requirement. Active core production profiles determine which conditional fields and
   sanity checks apply. Prompt compilation projects the approved action, states,
-  blocking and Production Design look; camera move and continuity locks enter a video prompt only through a recorded steering entry with its reason, except where a
+  blocking and Production Design look; camera move, continuity locks, match-action cue and rescue
+  cut enter a video prompt only through a recorded steering entry with its reason, except where a
   model's container requires them (the Veo camera line).
 - A required spatial blockout binds stable location-local camera setups, metric layouts, entity
   shapes, State Ladder IDs, camera paths, internal shot ranges, cut kinds, and shot-owned timed

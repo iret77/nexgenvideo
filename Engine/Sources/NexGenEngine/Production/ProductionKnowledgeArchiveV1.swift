@@ -15,8 +15,10 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
         public let kind: String
         public let archiveSHA256: String
         public let path: String
+        public let startLine: Int
         public let endLine: Int
         public let sha256: String
+        public let localDocument: String
     }
 
     public struct Record: Codable, Sendable, Equatable {
@@ -31,7 +33,9 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
         /// Unicode scalar offsets into the governing section (units and medium rows only).
         public let startCharacter: Int?
         public let endCharacter: Int?
+        public let applicationContract: String
         public let consumers: [String]
+        public let intendedConsumers: [String]
         public let disposition: String
     }
 

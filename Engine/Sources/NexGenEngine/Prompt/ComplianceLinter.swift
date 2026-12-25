@@ -93,10 +93,9 @@ public enum ComplianceLinter {
             out.append(ComplianceFinding(
                 severity: "warn", code: "CAMERA_HEIGHT_MISMATCH", matched: m,
                 message: "Provider-Prompt enthaelt \(pythonRepr(m)), aber "
-                    + "shot.camera_setup.height = \(pythonRepr(heightVal)). Aerial/"
+                    + "die geplante Kamerahoehe ist \(pythonRepr(heightVal)). Aerial/"
                     + "overhead-Tokens widersprechen einer eye-level/low-"
-                    + "Kamera. Entweder Prompt anpassen oder camera_setup "
-                    + "in der Shotlist auf high/overhead aendern."
+                    + "Kamera. Prompt anpassen oder die Kamera in der Shot-Planung aendern."
             ))
         }
 
@@ -106,7 +105,7 @@ public enum ComplianceLinter {
             out.append(ComplianceFinding(
                 severity: "warn", code: "CAMERA_LOW_HIGH_MISMATCH", matched: m,
                 message: "Provider-Prompt enthaelt \(pythonRepr(m)) (low angle), "
-                    + "aber shot.camera_setup.height = \(pythonRepr(heightVal)). "
+                    + "aber die geplante Kamerahoehe ist \(pythonRepr(heightVal)). "
                     + "Inkonsistent."
             ))
         }
@@ -115,7 +114,7 @@ public enum ComplianceLinter {
             out.append(ComplianceFinding(
                 severity: "warn", code: "CAMERA_LOW_HIGH_MISMATCH", matched: m,
                 message: "Provider-Prompt enthaelt \(pythonRepr(m)) (high angle), "
-                    + "aber shot.camera_setup.height = \(pythonRepr(heightVal)). "
+                    + "aber die geplante Kamerahoehe ist \(pythonRepr(heightVal)). "
                     + "Inkonsistent."
             ))
         }
@@ -166,7 +165,7 @@ public enum ComplianceLinter {
                             severity: "warn", code: "GAZE_MISMATCH", matched: gazeMatch,
                             message: "Provider-Prompt enthaelt Blick-Phrase "
                                 + "\(pythonRepr(gazeMatch)), aber keiner "
-                                + "der character_blocking[].gaze-Eintraege "
+                                + "der geplanten Blickrichtungen "
                                 + "(\(pythonListRepr(specGazes))) teilt damit ein "
                                 + "thematisches Wort. Pruefen: ist der "
                                 + "Blick im Prompt der gleiche wie in der "

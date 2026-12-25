@@ -75,8 +75,9 @@ Video prompts follow the skill's economy doctrine:
   Spine, block structure or Master Style Block); the technique's fingerprint is part of the
   compiler inputs, so changing it invalidates earlier compiled prompts.
 - `compile_prompt(shotId:)` projects the approved action, its timed beats and end state, the
-  scene, blocking, the job of each reference, the transition and the approved Production Design look. Camera
-  (movement and camera setup), continuity locks and the rescue cut are model-owned axes: they enter
+  scene, blocking, the job of each reference and the approved Production Design look. Camera
+  (movement and camera setup), continuity locks, the match-action cue (the planned transition) and the
+  rescue cut are model-owned axes: they enter
   the prompt only through the `steering` its Render Review was compiled with, each with a recorded
   reason, namely that the canon states it, a deliberate look needs exactly that control, or a failed batch
   of this take showed the model failing on that axis. Numeric look controls (lens, FOV, Kelvin)

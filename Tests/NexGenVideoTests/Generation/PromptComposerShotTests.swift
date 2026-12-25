@@ -201,10 +201,10 @@ struct PromptComposerShotTests {
     func composerScopesLedgerObjects() async throws {
         let bible = try Bible(project: "prompt-test", generated: "2026-09-09", generator: "test",
             characters: [Character(id: "ari", name: "Ari", visualPrompt: "a"), Character(id: "bea", name: "Bea", visualPrompt: "b")],
-            props: [Prop(id: "telescope", name: "Telescope", visualPrompt: "t"), Prop(id: "watering-can", name: "Watering can", visualPrompt: "w")],
+            props: [Prop(id: "telescope", name: "Telescope", visualPrompt: "t"), Prop(id: "watering_can", name: "Watering can", visualPrompt: "w")],
             locations: [Location(id: "observatory", name: "Observatory", visualPrompt: "o"), Location(id: "greenhouse", name: "Greenhouse", visualPrompt: "g")])
         let first = try Self.projection(bible: bible, entityIDs: ["ari", "observatory", "telescope"], id: "shot-first")
-        let second = try Self.projection(bible: bible, entityIDs: ["bea", "greenhouse", "watering-can"], id: "shot-second")
+        let second = try Self.projection(bible: bible, entityIDs: ["bea", "greenhouse", "watering_can"], id: "shot-second")
         let ledger = Ledger(objects: [
             "film": ["grain": Attribute(tag: "fine film grain", locked: true)],
             "look": ["palette": Attribute(tag: "restrained amber palette", locked: true)],
@@ -213,7 +213,7 @@ struct PromptComposerShotTests {
             "location:observatory": ["set": Attribute(tag: "brass observatory interior", locked: true)],
             "location:greenhouse": ["set": Attribute(tag: "glass greenhouse interior", locked: true)],
             "prop:telescope": ["finish": Attribute(tag: "weathered brass telescope", locked: true)],
-            "prop:watering-can": ["finish": Attribute(tag: "red enamel watering can", locked: true)],
+            "prop:watering_can": ["finish": Attribute(tag: "red enamel watering can", locked: true)],
             "shot:shot-first": ["weather": Attribute(tag: "rain traces on the window", locked: true)],
             "shot:shot-second": ["weather": Attribute(tag: "sunlight through wet leaves", locked: true)],
         ])

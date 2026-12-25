@@ -21,6 +21,9 @@ struct HostWorkflowKey: Codable, Equatable, Sendable {
               contract.manifest.schema == PackPipelineManifest.currentSchema else {
             throw PhaseContractError.registryMismatch("the exact project and loaded workflow identities differ")
         }
+        guard binding.id != "musicvideo" || binding.projectSchema == musicvideoV2Schema else {
+            throw PhaseContractError.registryMismatch("the Music Video project schema is unsupported")
+        }
         return Self(packID: binding.id, packVersion: binding.version,
                     projectSchema: binding.projectSchema, manifestSchema: contract.manifest.schema,
                     contractID: contract.manifest.contractID, engineContract: contract.engineContract)

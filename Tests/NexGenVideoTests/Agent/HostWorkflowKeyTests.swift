@@ -12,6 +12,10 @@ struct HostWorkflowKeyTests {
                     resolved(version: "0.7.4", schema: "musicvideo/3.0.0", packID: "documentary")] {
             #expect(throws: (any Error).self) { try HostWorkflowKey.resolve(binding: valid, contract: bad) }
         }
+        let newer = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.4", projectSchema: "musicvideo/4.0.0"))
+        #expect(throws: PhaseContractError.registryMismatch("the Music Video project schema is unsupported")) {
+            try HostWorkflowKey.resolve(binding: newer, contract: resolved(version: "0.7.4", schema: "musicvideo/4.0.0"))
+        }
     }
 
     /// Versions on the Music Video production contract keep their pin: no upgrade and no update notice in the project.

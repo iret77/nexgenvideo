@@ -62,7 +62,7 @@ enum PipelinePhaseAccess {
     ) throws -> Prepared {
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
             expectedProductionContract: declaredProductionContract) else {
-            return Prepared(packName: nil, contract: nil, order: coreGatePhases, manifest: nil)
+            return Prepared(packName: nil, contract: nil, order: ProductionWorkflowV2.corePhases, manifest: nil)
         }
         return try prepare(workflow: workflow)
     }

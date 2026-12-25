@@ -168,7 +168,8 @@ struct PackPipelineManifestTests {
             selectors: .init(
                 artifact: "host.analysis",
                 writer: "host.project_init_intake",
-                gate: "registry.analysis"
+                gate: "registry.analysis",
+                lineage: "registry.analysis"
             ),
             capabilities: .init(phaseBound: [], supporting: []),
             instructions: "phases/init.md"
@@ -183,7 +184,12 @@ struct PackPipelineManifestTests {
         )
         let wrongWriterRegistry = EngineRegistry()
         wrongWriterRegistry.registerGateRequirement("analysis") { _ in }
-        #expect(throws: PhaseContractError.self) {
+        wrongWriterRegistry.registerPhaseLineageProvider("analysis") { _ in
+            PhaseLineageSnapshot(inputFingerprint: "", artifactFingerprint: "")
+        }
+        #expect(throws: PhaseContractError.registryMismatch(
+            "writer selector host.project_init_intake is unknown or not granted by analysis"
+        )) {
             try PhaseContractResolver.resolve(
                 manifest: wrongWriterManifest,
                 packVersion: "1.0.0",
@@ -211,6 +217,7 @@ struct PackPipelineManifestTests {
                 writer: "host.analysis_writer",
                 runner: "registry.analysis",
                 gate: "registry.analysis",
+                lineage: "registry.analysis",
                 deterministicSteps: ["first", "second"]
             ),
             capabilities: .init(
@@ -235,6 +242,9 @@ struct PackPipelineManifestTests {
             let registry = EngineRegistry()
             registry.registerPhase("analysis") { _ in }
             registry.registerGateRequirement("analysis") { _ in }
+            registry.registerPhaseLineageProvider("analysis") { _ in
+                PhaseLineageSnapshot(inputFingerprint: "", artifactFingerprint: "")
+            }
             for id in registeredIDs {
                 registry.registerDeterministicStep(
                     id,
@@ -242,7 +252,9 @@ struct PackPipelineManifestTests {
                     summary: id
                 ) { _ in }
             }
-            #expect(throws: PhaseContractError.self) {
+            #expect(throws: PhaseContractError.registryMismatch(
+                "analysis deterministic-step selectors do not match the registry"
+            )) {
                 try PhaseContractResolver.resolve(
                     manifest: manifest,
                     packVersion: "1.0.0",
