@@ -238,20 +238,43 @@ struct FinishedPromptGateTests {
 
     // MARK: - Batches
 
-    private func item(_ prompt: String, editor: EditorViewModel) async throws -> [String: Any] {
+    /// One look reference for the obligation `look` of the given shot.
+    private func item(_ prompt: String, shotID: String, editor: EditorViewModel) async throws -> [String: Any] {
         let compiled = try await PromptCompiler.compile(intent: prompt, modelId: Self.model, modality: .image,
             editor: editor, modelCatalog: catalog())
-        return ["tool": "generate_image", "purpose": "Fox", "request": ["prompt": compiled.text, "compileToken": compiled.token,
-            "shotId": "none", "model": Self.model, "aspectRatio": "16:9", "numImages": 1] as [String: Any]]
+        return ["tool": "generate_image", "request": ["prompt": compiled.text, "compileToken": compiled.token,
+            "shotId": "none", "model": Self.model, "aspectRatio": "16:9", "numImages": 1,
+            "expected": "Soft side light on a wooden stage.", "referenceShotID": shotID, "obligationID": "look",
+            "referenceSubject": ["kind": "look", "name": "Side lighting", "view": "wide"]] as [String: Any]]
     }
 
     private func prepare(_ items: [[String: Any]], with executor: ToolExecutor) async -> ToolResult {
         await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString, "items": items])
     }
 
-    /// The Bible phase of a production allows free images, so the phase can be approved as a whole.
+    /// A production in References whose shots ask for one look image each.
+    private func productionWithLook() async throws -> (context: Fixture.Context, shotID: String) {
+        let context = try await Fixture.makeScript()
+        var ready = false
+        defer { if !ready { context.document.close() } }
+        try await Fixture.approve("script", in: context)
+        let board = try await Fixture.writeStoryboard(in: context)
+        try await Fixture.approve("storyboard", in: context)
+        let shots = board.timing.shots.map {
+            ShotPlanningDraftV1.ShotIntent(shotID: $0.id, sourceMode: .generated, camera: .init(framing: $0.framing, movement: .static),
+                obligations: [.init(id: "look", kind: .look, subject: "Side lighting", requirement: "Show the soft side light.", required: true)])
+        }
+        try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(shots),
+            "continuity": try Fixture.object(Fixture.emptyContinuity(shots))], in: context)
+        try Fixture.keepUnnamedSubjects(in: context)
+        try await Fixture.approve("shot_planning", in: context)
+        let shotID = try #require(shots.first?.shotID)
+        ready = true
+        return (context, shotID)
+    }
+
     @Test func aBatchUnderAnActivePhaseApprovalIsRefusedBeforePricing() async throws {
-        let context = try await Fixture.makeBible()
+        let (context, shotID) = try await productionWithLook()
         defer { context.document.close() }
         let editor = context.editor, coordinator = editor.generationBatchCoordinator
         let pricing = Pricing()
@@ -259,13 +282,13 @@ struct FinishedPromptGateTests {
         coordinator.startsApprovedBatches = false
         _ = try #require(editor.phaseSpendApproval.grant(phase: "bible", editor: editor, coversUnknownPrices: true))
 
-        let refused = await prepare([try await item(Self.easel, editor: editor)], with: executor)
+        let refused = await prepare([try await item(Self.easel, shotID: shotID, editor: editor)], with: executor)
         #expect(refused.isError)
         #expect(ToolHarness.textOf(refused).contains("painted from behind"), "\(ToolHarness.textOf(refused))")
         #expect(pricing.requests == 0)
         #expect(coordinator.pending == nil && coordinator.autoApprovingPhase == nil)
 
-        let accepted = await prepare([try await item("One fox sits on a wooden stage, warm light.", editor: editor)], with: executor)
+        let accepted = await prepare([try await item("One fox sits on a wooden stage, warm light.", shotID: shotID, editor: editor)], with: executor)
         #expect(!accepted.isError, "\(ToolHarness.textOf(accepted))")
         #expect(pricing.requests > 0)
         #expect(coordinator.autoApprovingPhase == "bible")
