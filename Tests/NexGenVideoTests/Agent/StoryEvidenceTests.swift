@@ -674,7 +674,7 @@ struct StoryEvidenceTests {
         // Both ways repeat the check right before the request is sent.
         _ = try await GenerationBatchStore.approve(pending, editor: editor)
         let restored = try await GenerationController.restoreApprovedBatchItem(.init(batchID: pending.id, itemID: item.id), editor: editor)
-        guard case .ready(let records) = try executor.checkStoryRequests([edit], editor: editor, origin: .direct),
+        guard case .ready(let records) = try await executor.checkStoryRequests([edit], editor: editor, origin: .direct),
               let record = records.first ?? nil else { Issue.record("The edit was asked about."); return }
         let retake = try #require(item.package.payload.generationInput.retake)
         let direct = try await GenerationController.prepare(.init(modality: .image, modelId: model, intent: "", aspectRatio: "16:9",
