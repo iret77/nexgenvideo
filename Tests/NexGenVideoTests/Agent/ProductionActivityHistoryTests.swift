@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import NexGenVideo
 
@@ -163,7 +165,10 @@ struct ProductionActivityHistoryTests {
 
         let answers = DecisionHistoryProjection(messages: messages).answers
         #expect(answers.filter { !$0.values.isEmpty }.count == internals.count * 3)
-        var shown = answers.flatMap { [$0.label, $0.value, $0.reason ?? $0.label] }
+        // An answer is a recorded value or the user's own words; the words stand alone, without a value.
+        let wordsOnly = answers.filter { $0.values.isEmpty }
+        #expect(wordsOnly.count == internals.count && wordsOnly.allSatisfy { $0.userText == words })
+        var shown = answers.flatMap { [$0.label] + $0.values + [$0.reason].compactMap { $0 } }
         shown += messages.compactMap { $0.userPresentation?.choiceRecord?.summary }
         shown += (answers.flatMap(\.materials) + [material]).map(DecisionHistoryProjection.line)
         for text in shown {
@@ -172,6 +177,29 @@ struct ProductionActivityHistoryTests {
         }
         #expect(DecisionHistoryProjection.line(material) == "Attached material · Needs action · 2 files")
         #expect(answers.compactMap(\.userText).allSatisfy { $0 == words })
+    }
+
+    @MainActor
+    @Test("An answer in the user's own words leaves no empty line above them")
+    func wordsAloneLeaveNoEmptyLine() throws {
+        func height(_ value: String, note: String? = nil) -> CGFloat {
+            let fact = AgentResultSummary.Fact(kind: .note, label: "Direction", value: value, state: .info, note: note)
+            let host = NSHostingView(rootView: AgentResultFactRow(fact: fact, columns: .init(facts: [fact], scale: 1), stacked: true, probe: "row")
+                .frame(width: 240))
+            return host.fittingSize.height
+        }
+        let label = NSHostingView(rootView: Text("Direction").interfaceFont(size: AppTheme.FontSize.sm).frame(width: 240)).fittingSize.height
+        #expect(abs(height("") - label) < 1)
+        #expect(height("Draft") > height("") + label / 2)
+        #expect(height("", note: "For this generation only") > height("") + label / 2)
+
+        // Without a phase, a written answer names its question once and adds no empty value.
+        let written = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
+            selections: [.init(label: "Ending", values: [], questionKey: "ending", userText: "A quiet ending")],
+            attachmentNames: [], confirmed: false, dialogTitle: "Story"), typedText: "A quiet ending"))
+        let answer = try #require(DecisionHistoryProjection(messages: [written]).answers.first)
+        #expect(answer.value == "Ending")
+        #expect(answer.userText == "A quiet ending")
     }
 
     @Test("Ordinary answers read as recorded")
