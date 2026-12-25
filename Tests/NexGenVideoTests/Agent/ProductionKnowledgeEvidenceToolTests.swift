@@ -100,11 +100,29 @@ struct ProductionKnowledgeEvidenceToolTests {
         #expect(!runbook.contains("Evidence (never executable)"))
     }
 
-    private func coldSuite() throws -> ProductionKnowledgeColdTestV1.Suite {
+    /// The part of the cold fixture file this suite reads.
+    private struct ColdSuite: Decodable {
+        struct Case: Decodable {
+            struct Frame: Decodable {
+                let genre: String?
+                let namedStyles: [String]
+                let videoModel: String?
+            }
+            struct Expectation: Decodable { let requiredReads: [String] }
+            let id: String
+            let frame: Frame
+            let expect: Expectation
+        }
+        let backends: [String]
+        let forbiddenTools: [String]
+        let cases: [Case]
+    }
+
+    private func coldSuite() throws -> ColdSuite {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("NexGenEngineTests/Fixtures/production-knowledge-cold-3.6/cold-tests.json")
-        return try JSONDecoder().decode(ProductionKnowledgeColdTestV1.Suite.self, from: Data(contentsOf: url))
+        return try JSONDecoder().decode(ColdSuite.self, from: Data(contentsOf: url))
     }
 
     @Test("both selectable backends receive the knowledge tool the cold fixtures read through")
@@ -126,7 +144,7 @@ struct ProductionKnowledgeEvidenceToolTests {
         }
     }
 
-    @Test("the intake fixture passes on the receipts the real tool returns for its frame")
+    @Test("the real tool returns a genuine receipt for every read the intake fixture requires")
     func intakeFixtureThroughTheTool() throws {
         let suite = try coldSuite()
         let test = try #require(suite.cases.first { $0.id == "intake-retrieval" })
@@ -138,22 +156,18 @@ struct ProductionKnowledgeEvidenceToolTests {
             "operation": "read_plan", "plan": "new_project", "genre": genre,
             "named_styles": test.frame.namedStyles, "video_model": videoModel,
         ], dataRoot: current))
-        let receipts = ProductionKnowledgeColdTraceV1.receipts(inToolResult: result)
+        let receipts = try result.matches(of: #/"receipt":(\{[^{}]*\})/#).map {
+            try JSONDecoder().decode(ProductionKnowledgeArchiveV1.Receipt.self, from: Data($0.1.utf8))
+        }
         #expect(receipts.count == test.expect.requiredReads.count)
         let archive = try #require(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0))
-        let delivery = """
-        One grouped question: whose story is it (ASSUMED: the cat's), and which technique — A Caption Spine \
-        (recommended, the reason: short beats), B Block structure or C Master Style Block + story; a draft batch \
-        can decide it. The answers go to bible section B1.
-        """
-        for backend in suite.backends {
-            let trace = ProductionKnowledgeColdTraceV1(
-                testID: test.id, backend: backend, model: nil,
-                toolCalls: [.init(name: ToolName.getProductionKnowledge.rawValue, receipts: receipts)],
-                delivery: delivery, reportedReads: test.expect.requiredReads
-            )
-            let judged = try test.evaluate(trace, suite: suite, archive: archive)
-            #expect(judged.passed, "\(backend): \(judged.findings)")
+        for receipt in receipts {
+            #expect(try archive.read(receipt.recordID).receipt == receipt, "\(receipt.recordID)")
+        }
+        let reads = receipts.compactMap { archive.record($0.recordID) }
+        for reference in test.expect.requiredReads {
+            let required = try #require(archive.record(reference) ?? archive.resolveCitation(reference), "\(reference)")
+            #expect(reads.contains { $0.id == required.id || $0.sectionID == required.id }, "\(reference)")
         }
     }
 }

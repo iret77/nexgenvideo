@@ -327,14 +327,11 @@ struct WorkspaceFocusTests {
         let defaults = UserDefaults.standard
         let sidebar = defaults.object(forKey: "mediaPanelVisible")
         let inspector = defaults.object(forKey: "inspectorPanelVisible")
-        let sidebarTab = defaults.object(forKey: "leftSidebarTab")
         return {
             if let sidebar { defaults.set(sidebar, forKey: "mediaPanelVisible") }
             else { defaults.removeObject(forKey: "mediaPanelVisible") }
             if let inspector { defaults.set(inspector, forKey: "inspectorPanelVisible") }
             else { defaults.removeObject(forKey: "inspectorPanelVisible") }
-            if let sidebarTab { defaults.set(sidebarTab, forKey: "leftSidebarTab") }
-            else { defaults.removeObject(forKey: "leftSidebarTab") }
         }
     }
 }

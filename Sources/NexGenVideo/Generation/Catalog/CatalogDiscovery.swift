@@ -446,7 +446,7 @@ enum CatalogDiscovery {
         var pending: Set<GenerationProvider> = []
         var providerStates: [GenerationProvider: ProviderDiscoveryState] = [:]
         var directDiscoveries: [GenerationProvider] = []
-        for provider in providers where provider.mcpCapability?.auth == .oauth {
+        for provider in providers where provider.mcpCapability != nil {
             providerStates[provider] = beginChecking(
                 provider,
                 current: catalog.providerDiscovery[provider],
@@ -657,6 +657,14 @@ enum CatalogDiscovery {
                         emptyReason: result.mcpEmptyReason
                     )
                     ModelCatalog.shared.setProviderDiscoveryState(state, for: provider)
+                } else if provider.mcpCapability?.auth == .localApp {
+                    let state = localAppDiscoveryState(
+                        provider,
+                        isEnabled: result.mcpConfigured,
+                        answered: result.mcpModelListingIsComplete,
+                        modelCount: publishedEntries.count
+                    )
+                    ModelCatalog.shared.setProviderDiscoveryState(state, for: provider)
                 } else if DirectImageDiscovery.providers.contains(provider) {
                     let state = ProviderKeychain.load(provider) == nil
                         ? ProviderDiscoveryState.inactive
@@ -743,6 +751,19 @@ enum CatalogDiscovery {
             }
         }
         return .checking
+    }
+
+    static func localAppDiscoveryState(
+        _ provider: GenerationProvider,
+        isEnabled: Bool,
+        answered: Bool,
+        modelCount: Int
+    ) -> ProviderDiscoveryState {
+        guard isEnabled else { return .inactive }
+        guard answered else {
+            return .unavailable("\(provider.displayName) does not answer. Open the app on this Mac, then choose Refresh models.")
+        }
+        return .ready(modelCount: modelCount)
     }
 
     static func oauthDiscoveryState(

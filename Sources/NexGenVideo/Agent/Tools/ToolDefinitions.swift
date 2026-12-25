@@ -106,7 +106,6 @@ enum ToolName: String, CaseIterable, Sendable {
     case writeStoryboardBundle = "write_storyboard_bundle"
     case writeShotPlanningDraft = "write_shot_planning_draft"
     case prepareProductionAssets = "prepare_production_assets"
-    case writeRenderReview = "write_render_review"
     case getRenderReviewInputs = "get_render_review_inputs"
     case writeBible = "write_bible"
     case writeShotlist = "write_shotlist"
@@ -123,7 +122,7 @@ enum ToolName: String, CaseIterable, Sendable {
              .recoverConfirmedIdentityProvenance,
              .writeAnalysisInterpretation,
              .writeProductionDesign, .writeTreatment, .writeStoryboard, .writeBible,
-             .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview,
+             .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft,
              .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
              .recordStoryVariants, .recordPromptTechnique, .recordImageVerdict:
             return true
@@ -150,7 +149,6 @@ enum ToolName: String, CaseIterable, Sendable {
         case .writeScript:                return "script"
         case .writeStoryboardBundle:      return "storyboard"
         case .writeShotPlanningDraft:     return "shot_planning"
-        case .writeRenderReview:          return "render_review"
         case .writeBible:                 return "bible"
         case .writeShotlist:              return "shotlist"
         case .writePhaseExtension:
@@ -182,7 +180,7 @@ enum ToolName: String, CaseIterable, Sendable {
         switch self {
         case .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
              .writeTreatment, .writeStoryboard, .writeBible, .writeShotlist,
-             .writePhaseExtension, .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview:
+             .writePhaseExtension, .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft:
             true
         default:
             false
@@ -207,7 +205,7 @@ enum ToolName: String, CaseIterable, Sendable {
         case .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment, .writeStoryboard,
              .writeBible, .writeShotlist, .writePhaseExtension, .writeScript, .writeStoryboardBundle,
-             .writeShotPlanningDraft, .writeRenderReview, .runSanity, .saveFrameAudit:
+             .writeShotPlanningDraft, .runSanity, .saveFrameAudit:
             return true
         default:
             return false
@@ -500,7 +498,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .compilePrompt,
-            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, one camera movement, structured camera/blocking, continuity, and project truth. For Frames, intent is the concrete static t=0 subject; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes }. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. The token also binds lyrics, style instructions and the references of a request without a shot: pass them here with the same field names as in the generate call, and compile again when one changes. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
+            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, one camera movement, structured camera/blocking, continuity, and project truth. For Frames, intent is the concrete static t=0 subject; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes, readingTasks }. readingTasks are open checks: read the prompt against each one before generating. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. The token also binds lyrics, style instructions and the references of a request without a shot: pass them here with the same field names as in the generate call, and compile again when one changes. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
             inputSchema: objectSchema(
                 properties: [
                     "intent": ["type": "string", "description": "English free intent for shotId=\"none\"; a concrete static t=0 subject for Frames. Planned video action/camera wording is ignored and replaced by the current structured production plan."],
@@ -543,6 +541,7 @@ enum ToolDefinitions {
                             "required": ["axis", "reason", "basis"],
                         ],
                     ],
+                    "rewriteOf": ["type": "string", "description": "Only after compile_prompt refused a prompt: the refusal id it returned, sent with the one rewrite. If the rewrite is still ambiguous, the host asks the user which reading is meant. There is no second rewrite."],
                     "techniqueCandidate": [
                         "type": "string",
                         "enum": ProductionTechniqueV1.allCases.map(\.rawValue),
@@ -1606,9 +1605,6 @@ enum ToolDefinitions {
         AgentTool(name: .getRenderReviewInputs,
             description: "Prepare the complete current Render Review manifest and its native usage decision. The host performs page reviews and synthesis in separate bounded contexts and preserves every finding. This tool returns text only and suspends the conversation; do not submit a replacement model review in this turn.",
             inputSchema: objectSchema(properties: ["project_dir": projectDirProperty], required: [])),
-        AgentTool(name: .writeRenderReview,
-            description: "Unavailable for new model reviews. Call get_render_review_inputs to prepare the host-owned page review and native usage decision.",
-            inputSchema: ProductionPlanningToolContract.renderReview),
         AgentTool(
             name: .writeBible,
             description: "For legacy Storyboard settings without an exact location ID, list the unmatched setting IDs under storyboard_settings on their actual location. Preserve every required view. Write bible/bible.yaml and its versioned identity-variant contract through the engine models. Use this instead of authoring YAML or JSON. The host owns schema/project/generated/generator and variant revision; validates globally unique ids, exact generated or explicitly user-confirmed Canon provenance, every Storyboard-requested entity/view, synchronized Production Design style/lighting, and variant inheritance. Represent a real outfit/state variant as its own Bible entity plus identity_variants entry; unchanged attributes must equal the base and inherited_identity_paths must name the base Canon inherited by the variant. Declare every state of a recurring prop in entity_states: state_id is the exact Bible entity whose approved sheet shows it (the prop itself for its initial state, otherwise its variant), entity_id is the base prop, holder_entity_id a holder that belongs to the state. Omitted entity_states keep the saved ones. The previous artifacts are preserved in history.",
@@ -1642,7 +1638,7 @@ enum ToolDefinitions {
                 properties: [
                     "home_dir": ["type": "string", "description": "Optional. Directory to scaffold under; omit to use the open project."],
                     "name": ["type": "string", "description": "Project name."],
-                    "mode": ["type": "string", "description": "Cut mode: beat/phrase/section/multicam (default beat)."],
+                    "mode": ["type": "string", "description": "Cut mode: beat/section/multicam (default beat)."],
                     "budget_eur": ["type": "number", "description": "Planning budget in EUR (default 50); display only, never a limit."],
                 ],
                 required: ["name"]
@@ -1756,14 +1752,14 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .recordRender,
-            description: "Record a completed shot artifact into the phase manifest. WRITES.\n\nFor `status=rendered`, `output` must resolve to completed project media on disk produced by a schema-validated generation call: an image for `frames`, a video for provider-video delivery, or the exact accepted Frames start image for `timeline_animated_still`. Animated-still delivery rejects substitutions, video routing, take-history records, added render cost, and unaudited image bytes. Imported shots never enter a provider render manifest; place their source footage on the timeline. The host stores a project-relative path, exact output hash, compiled provider prompt, generation model, shot status/cost, and `updated_at`. For frames, pass `role=start|end`; the host also records the exact compiled provider prompt in `frames/manifest.json`, which the Frames gate binds to a vision audit of the exact file. Reported cost is a production note; provider charges remain the authoritative ledger. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Record one completed shot artifact. WRITES.\n\nFor `phase=frames`, `output` is the completed generated keyframe for `shot_id` and `role`. `selected` tells whether it is now the shot's current frame or a further candidate. For `phase=final`, `output` is the completed generated video; the host keeps it as a take, returns its `take_id`, and leaves the selection to the user's native take review. A shot with `delivery_mode=timeline_animated_still` needs no `output` and no further generation: the host reuses its exact approved Frames image. Imported shots are never recorded; assemble_timeline places their approved source footage. Only completed media can be recorded: a failed or pending generation stays in its generation job. The host stores the exact file hash, compiled provider prompt, model and references. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
                     "phase": ["type": "string", "enum": ["frames", "preview", "final"], "description": "The render phase."],
                     "shot_id": ["type": "string", "description": "The shot id to record."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "Frame role for phase=frames (default start). Omit for video phases."],
-                    "output": ["type": "string", "description": "Completed project media asset id or project path (omit if not done)."],
+                    "output": ["type": "string", "description": "Completed project media asset id or project path. Omit for a timeline_animated_still shot."],
                     "expected_take_id": ["type": "string", "description": "When selecting an existing take, require this exact generation-event/output identity and its accepted native review."],
                     "cost_eur": ["type": "number", "minimum": 0, "description": "Reported EUR cost for production notes (default 0)."],
                     "status": ["type": "string", "enum": ["rendered", "pending", "failed"], "description": "Render status (default rendered)."],
@@ -1842,13 +1838,13 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .extractScene3dPovs,
-            description: "Cut perspective camera views out of a location's 360\u{00B0} panorama. WRITES. Deterministic local resample \u{2014} no model, no provider, no cost. All views come from the same panorama, so their geometry agrees across angles.\n\nInput: a project-local equirectangular (2:1) panorama; anything else is refused rather than silently skewed. Default set: the four cardinal walls (wide_front / wide_right / wide_back / wide_left), 75\u{00B0} lens tilted 5\u{00B0} down, 1280\u{00D7}720. Output: style-neutral clay POVs under `bible/<location_id>/scene3d/povs_clay/`; each POV `name` is the `Location.sheets` key a shot's `locationView` names. Returns `{location_id, panorama, povs: {name: path}, size, scene3d}` plus `restyle` when a look style is known; `scene3d` is the exact block to record on the location. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Cut perspective camera views out of a location's 360\u{00B0} panorama. WRITES. Deterministic local resample \u{2014} no model, no provider, no cost. All views come from the same panorama, so their geometry agrees across angles.\n\nInput: a project-local equirectangular (2:1) panorama; anything else is refused rather than silently skewed. Default set: the four cardinal walls (wide_front / wide_right / wide_back / wide_left), 75\u{00B0} lens tilted 5\u{00B0} down, 1280\u{00D7}720. The views carry the panorama's own look. Each call writes them to a new project folder and returns their paths; each view's `name` is the `Location.sheets` key a shot's `locationView` names. Returns `{location_id, panorama, povs: {name: path}, size, scene3d}` plus `restyle` when a look style is known; `scene3d` is the exact block to record on the location. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
                     "location_id": ["type": "string", "description": "Bible location id the views belong to."],
                     "panorama": ["type": "string", "description": "Equirectangular panorama, relative to the pipeline data root. Omit to use the location's recorded scene3d.panorama."],
-                    "style": ["type": "string", "description": "Restyle target for the clay POVs. Omit to use the bible's look.style. The response's `restyle.instruction` is the ready composition-preserving prompt — use it as-is."],
+                    "style": ["type": "string", "description": "Restyle target for the views. Omit to use the bible's look.style. The response's `restyle.instruction` is the ready composition-preserving prompt — use it as-is."],
                     "povs": [
                         "type": "array",
                         "description": "Custom camera set. Omit for the four cardinal walls.",
@@ -1870,7 +1866,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .assembleTimeline,
-            description: "Apply the current reviewed shot selections to the timeline. WRITES.\n\nBuilds a canonical AssemblyPlan and applies it through the generic timeline assembler. Every required source must be present and exact-byte current before the timeline changes. Use `reviewed_ranges` to assign separately reviewed frame ranges from a multi-shot take; the original take remains untrimmed. Music Video projects resolve their pack policy to beat/downbeat cuts and place the approved song at frame 0. Generic and fixture projects use their shot timings without requiring Song, BPM or analysis. Re-running the same plan is idempotent. If the previously assembled region was edited, choose `drift_action` explicitly: `rebuild` replaces it from the canonical plan; `adopt` preserves it for explicit Finish-source adoption and does not misreport it as an applied AssemblyPlan. Returns exact source ranges, placements and the AssemblyManifest path. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Build the final timeline from the approved production plan. WRITES.\n\nEvery generated shot needs its natively selected take, every animated still its recorded delivery, and every imported shot its approved source, all unchanged on disk. The host places them at the plan's exact times and source ranges; Music Video projects also get the approved song. The timeline frame rate must match the plan. Use `reviewed_ranges` to assign separately reviewed frame ranges from a multi-shot take; the original take remains untrimmed. Repeating the call on an unchanged assembly changes nothing. If the assembled tracks were edited, the call is refused and the edits stay; pass `drift_action=rebuild` only to replace those tracks from the plan. Returns `shots_placed` and `assembly`, the path of the assembly proof. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1889,7 +1885,7 @@ enum ToolDefinitions {
                     "drift_action": [
                         "type": "string",
                         "enum": ["adopt", "rebuild"],
-                        "description": "Required only after edits to the previously assembled region.",
+                        "description": "Pass `rebuild` to replace edited assembled tracks from the plan.",
                     ],
                 ]
             )

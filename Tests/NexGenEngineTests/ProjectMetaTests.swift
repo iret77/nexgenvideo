@@ -45,7 +45,6 @@ struct ProjectMetaTests {
     @Test("Mode enum matches the Python raw values")
     func modeRawValues() {
         #expect(Mode.beat.rawValue == "beat")
-        #expect(Mode.phrase.rawValue == "phrase")
         #expect(Mode.section.rawValue == "section")
         #expect(Mode.multicam.rawValue == "multicam")
     }

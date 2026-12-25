@@ -1,11 +1,10 @@
 import Foundation
 
-/// Generic workflow mode. A pack may use a subset (music uses phrase/section);
+/// Generic workflow mode. A pack may use a subset (music uses beat/section/multicam);
 /// duration semantics per mode live in a pack's `DurationPolicy`, not here.
 /// Port of `core/modes.py::Mode`.
 public enum Mode: String, Codable, Sendable, CaseIterable {
     case beat
-    case phrase
     case section
     case multicam
     case generic  // Swift-side follow-up (issue #99); Python modes.py has no such case yet.

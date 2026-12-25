@@ -197,10 +197,8 @@ enum NativeCockpitReader {
             "project": s.project,
             "mode": s.mode,
             "budget_eur": s.budgetEur,
-            "budget_stop_eur": NSNull(),
             "budget_spent_eur": spend.verifiedEur,
             "budget_remaining_eur": remaining,
-            "hard_stop_remaining_eur": NSNull(),
             "phases": phases,
             "next_phase": s.nextPhase.map { $0 as Any } ?? NSNull(),
         ]
@@ -476,14 +474,12 @@ enum NativeCockpitReader {
         let verifiedTotal: Any = spend.isComplete
             ? spend.verifiedEur
             : NSNull()
-        // The budget is a display, never a limit; these keys stay for pinned packs.
+        // The budget is a display, never a limit.
         let base: [String: Any] = [
             "project": snapshot.project,
             "budget_eur": snapshot.budgetEur,
-            "budget_stop_eur": NSNull(),
             "spent_eur": verifiedTotal,
             "remaining_eur": NSNull(),
-            "hard_stop_remaining_eur": NSNull(),
             "over_budget": false,
             "next_phase": snapshot.nextPhase.map { $0 as Any } ?? NSNull(),
         ]

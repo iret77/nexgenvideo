@@ -1,4 +1,5 @@
 import Foundation
+@testable import NexGenEngine
 
 /// The cold tests of skill 3.6.0 (agent-models, "The cold-test protocol"), adapted to NGV's local
 /// retrieval instead of an installed skill: a fresh agent session gets only the harness, the project

@@ -294,12 +294,6 @@ extension EditorViewModel {
         return plans
     }
 
-    func subtitleCaptionPlan(from url: URL, sourceFilename: String? = nil, sourceAssetID: String? = nil) async throws -> SubtitleCaptionPlan {
-        let plans = try await prepareSubtitlePlans([.init(url: url, filename: sourceFilename, assetID: sourceAssetID)])
-        guard let plan = plans.first else { throw CaptionError.placementFailed }
-        return plan
-    }
-
     @discardableResult
     func importCaptions(from url: URL, sourceFilename: String? = nil, sourceAssetID: String? = nil) async throws -> [String] {
         let state = CaptionProjectState(self)
@@ -420,27 +414,5 @@ extension EditorViewModel {
         let result = NSMutableString(string: text)
         for removal in removals.reversed() { result.deleteCharacters(in: removal) }
         return result as String
-    }
-
-    /// Strips a fixed filler-word list from every caption on the timeline. Deterministic —
-    /// no model call — so this runs natively instead of round-tripping through the agent.
-    /// Timing is untouched; one undo step for the whole pass.
-    @discardableResult
-    func removeFillerWordsFromCaptions() -> Int {
-        let captionClips = timeline.tracks.flatMap(\.clips).filter { $0.mediaType == .text && $0.captionGroupId != nil }
-        let edits: [(id: String, text: String)] = captionClips.compactMap { clip in
-            guard let original = clip.textContent else { return nil }
-            let stripped = Self.stripFillerWords(original)
-            return stripped != original ? (clip.id, stripped) : nil
-        }
-        guard !edits.isEmpty else { return 0 }
-
-        undoManager?.beginUndoGrouping()
-        for edit in edits {
-            commitClipProperty(clipId: edit.id) { $0.textContent = edit.text }
-        }
-        undoManager?.setActionName("Remove Filler Words")
-        undoManager?.endUndoGrouping()
-        return edits.count
     }
 }
