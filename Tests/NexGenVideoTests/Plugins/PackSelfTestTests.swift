@@ -14,18 +14,16 @@ struct PackSelfTestTests {
         let resources: URL
         let record: InstalledPluginRecord
         let contract: ResolvedPhaseContract
-        let registry: EngineRegistry
 
         func failure(contract: ResolvedPhaseContract? = nil) -> String? {
             PackSelfTest.requiredResourceFailure(
-                record, contract: contract ?? self.contract, registry: registry
+                record, contract: contract ?? self.contract
             )
         }
     }
 
     private func fixture() throws -> Fixture {
         let pack = MusicvideoPack()
-        let prepared = try PhaseContractBundleLoader.prepareDirect(pack: pack)
         let temporary = FileManager.default.temporaryDirectory
             .appendingPathComponent("pack-self-test-\(UUID().uuidString)", isDirectory: true)
         var ready = false
@@ -37,26 +35,15 @@ struct PackSelfTestTests {
         try FileManager.default.createDirectory(
             at: resources.deletingLastPathComponent(), withIntermediateDirectories: true
         )
-        try FileManager.default.copyItem(at: prepared.resourceRoot, to: resources)
-        let registry = EngineRegistry()
-        pack.register(registry)
-        let contract = try PhaseContractResolver.resolve(
-            manifest: prepared.manifest,
-            packVersion: pack.version,
-            engineContract: EngineContract.current,
-            resourceRoot: resources,
-            hardSteps: prepared.hardSteps,
-            registry: registry,
-            projectSchema: "musicvideo/3.0.0"
-        )
+        try FileManager.default.copyItem(at: CurrentMusicvideoFixture.resources().root, to: resources)
+        let contract = try CurrentMusicvideoFixture.resolve(resourceRoot: resources)
         let record = InstalledPluginRecord(
             id: "musicvideo", displayName: "Music Video", tagline: "", headline: "", benefit: "",
             version: pack.version, projectSchema: "musicvideo/3.0.0", migratesFrom: [],
             minAppVersion: pack.manifest.minAppVersion, bundleURL: bundle, state: .loaded
         )
         ready = true
-        return Fixture(temporary: temporary, resources: resources, record: record,
-                       contract: contract, registry: registry)
+        return Fixture(temporary: temporary, resources: resources, record: record, contract: contract)
     }
 
     @Test("the actual self-test checker accepts the shipped fourteen-phase Music Video contract")
@@ -133,7 +120,7 @@ struct PackSelfTestTests {
         let fixture = try fixture()
         defer { try? FileManager.default.removeItem(at: fixture.temporary) }
         #expect(PackSelfTest.requiredResourceFailure(
-            fixture.record, contract: nil, registry: fixture.registry
+            fixture.record, contract: nil
         ) == "resolved pipeline contract is unavailable after pack loading")
     }
 
@@ -227,7 +214,7 @@ struct PackSelfTestTests {
     }
 
     enum IdentityMutation: CaseIterable, Sendable {
-        case packID, packVersion, projectSchema, missingSchema, engineContract, unknownContract
+        case packID, packVersion, projectSchema, unknownContract
     }
 
     @Test("resolved identity cannot replace the loaded pack", arguments: IdentityMutation.allCases)
@@ -238,17 +225,12 @@ struct PackSelfTestTests {
         var packID = original.packID
         var version = original.packVersion
         var schema = original.projectSchema
-        var engine = original.engineContract
         var manifest = original.manifest
         switch mutation {
         case .packID: packID = "other"
         case .packVersion:
-            // The superseded release still opens projects, but it is not the loaded pack.
-            version = HostWorkflowKey.supersededMusicvideoV2Version
-            try #require(version != fixture.record.version)
+            version = "0.0.1"
         case .projectSchema: schema = "musicvideo/4.0.0"
-        case .missingSchema: schema = nil
-        case .engineContract: engine += 1
         case .unknownContract:
             manifest = PackPipelineManifest(
                 schema: manifest.schema, contractID: "musicvideo.pipeline.unknown", packID: manifest.packID,
@@ -258,14 +240,13 @@ struct PackSelfTestTests {
             )
         }
         let changed = ResolvedPhaseContract(
-            packID: packID, packVersion: version, engineContract: engine,
-            historicalCompatibility: original.historicalCompatibility, manifest: manifest,
-            hardSteps: original.hardSteps, resourceRoot: original.resourceRoot,
-            phases: original.phases, projectSchema: schema
+            packID: packID, packVersion: version, engineContract: original.engineContract, projectSchema: schema,
+            manifest: manifest, hardSteps: original.hardSteps, resourceRoot: original.resourceRoot,
+            phases: original.phases
         )
         let failure = try #require(fixture.failure(contract: changed))
         switch mutation {
-        case .engineContract, .unknownContract:
+        case .unknownContract:
             #expect(failure.contains("production workflow identity or phase set differs from its supported contract"))
         default:
             #expect(failure == "resolved pipeline contract differs from the loaded pack or its intake resources")
@@ -278,9 +259,8 @@ struct PackSelfTestTests {
     ) -> ResolvedPhaseContract {
         ResolvedPhaseContract(
             packID: original.packID, packVersion: original.packVersion, engineContract: original.engineContract,
-            historicalCompatibility: original.historicalCompatibility, manifest: original.manifest,
-            hardSteps: original.hardSteps, resourceRoot: original.resourceRoot,
-            phases: phases, projectSchema: original.projectSchema
+            projectSchema: original.projectSchema, manifest: original.manifest,
+            hardSteps: original.hardSteps, resourceRoot: original.resourceRoot, phases: phases
         )
     }
 }

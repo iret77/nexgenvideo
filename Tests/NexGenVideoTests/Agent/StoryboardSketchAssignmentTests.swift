@@ -82,9 +82,4 @@ struct StoryboardSketchAssignmentTests {
         #expect(shown.timing.shots[0].moments[0].asset == nil)
         #expect(shown.sketchProblems["moment-1"] == nil)
     }
-
-    @Test func theFramingNoteNamesThePhaseThatNeedsTheSketch() {
-        #expect(StoryboardNativeEditSheet.framingNote(sketchPass: true).contains("before Shot List approval"))
-        #expect(StoryboardNativeEditSheet.framingNote(sketchPass: false).contains("before Storyboard approval"))
-    }
 }

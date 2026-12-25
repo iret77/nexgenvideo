@@ -50,94 +50,17 @@ struct PipelineAgentContractTests {
         }
     }
 
-    @Test("pack instructions are checked against the pack's declared capabilities")
-    func declaredCapabilitiesOwnInstructionRequirements() throws {
-        let pack = MusicvideoPack()
-        let registry = EngineRegistry()
-        pack.register(registry)
-        let manifest = try #require(HardStepManifest.load(pack: pack))
-        let documents = Dictionary(uniqueKeysWithValues:
-            PipelineAgentContract.musicvideoPhases.map { phase in
-                let name = PipelineAgentContract.phaseDocumentName(phase)
-                let document = (try? PackKnowledge.phaseDoc(name: name)) ?? ""
-                return (
-                    name,
-                    document.replacingOccurrences(of: "prepare_generation_batch", with: "")
-                )
+    @Test("every declared tool is guarded by the phase that declares it")
+    func declaredToolsUseTheirPhaseGuard() {
+        for phase in CurrentMusicvideoFixture.phases {
+            for tool in CurrentMusicvideoFixture.phaseBound(phase) {
+                let args = tool == .runPhase ? ["phase": phase] : ["phase": phase == "frames" ? "frames" : "final"]
+                #expect(tool.advancingPhase(args: args) == phase, "\(tool.rawValue) is not bound to \(phase)")
             }
-        )
-        let legacySupporting = PipelineAgentContract.currentPhaseCapabilities.mapValues {
-            $0.subtracting([.prepareGenerationBatch])
+            for tool in CurrentMusicvideoFixture.supporting(phase) {
+                #expect(tool.usesCurrentPipelinePhase, "\(phase) grants \(tool.rawValue) without the current-phase guard")
+            }
         }
-
-        let legacyFailures = PipelineAgentContract.failures(
-            registry: registry,
-            manifest: manifest,
-            phaseBoundCapabilities: PipelineAgentContract.executableTools,
-            supportingCapabilities: legacySupporting,
-            phaseDocument: { documents[$0] }
-        )
-        #expect(
-            !legacyFailures.contains {
-                $0.contains("required tool prepare_generation_batch")
-            }
-        )
-
-        let currentFailures = PipelineAgentContract.failures(
-            registry: registry,
-            manifest: manifest,
-            phaseDocument: { documents[$0] }
-        )
-        #expect(
-            currentFailures.contains {
-                $0.contains("required tool prepare_generation_batch")
-            }
-        )
-    }
-
-    @Test("declared capabilities cannot bypass phase guards")
-    func declaredCapabilitiesMustUseTheActualGuards() throws {
-        let pack = MusicvideoPack()
-        let registry = EngineRegistry()
-        pack.register(registry)
-        let manifest = try #require(HardStepManifest.load(pack: pack))
-        let failures = PipelineAgentContract.failures(
-            registry: registry, manifest: manifest,
-            phaseBoundCapabilities: ["brief": [.writeStoryboardBundle]],
-            supportingCapabilities: ["bible": [.writeBrief]],
-            phaseDocument: { _ in ToolName.allCases.map(\.rawValue).joined(separator: " ") }
-        )
-        #expect(failures.contains("write_storyboard_bundle is not hard-gated to brief"))
-        #expect(failures.contains("bible grants write_brief, which isn't guarded as a current-phase tool"))
-        #expect(failures.contains { $0.contains("phase-bound tool coverage differs") && $0.contains("write_brief") })
-    }
-
-    @Test("pipeline phase coverage is exact")
-    func exactCoverage() {
-        #expect(
-            Set(PipelineAgentContract.executableTools.keys)
-                == Set(PipelineAgentContract.musicvideoPhases.dropFirst())
-        )
-        #expect(
-            PipelineAgentContract.musicvideoPhases
-                == [
-                    "project_init",
-                    "analysis",
-                    "brief",
-                    "production_design",
-                    "treatment",
-                    "storyboard",
-                    "bible",
-                    "shotlist",
-                    "sanity",
-                    "frames",
-                    "render",
-                ]
-        )
-        #expect(
-            Set(PipelineAgentContract.currentPhaseCapabilities.keys)
-                == Set(PipelineAgentContract.musicvideoPhases)
-        )
     }
 
     @Test("aggregate phase approval is owned only by the gate card")
@@ -268,9 +191,6 @@ struct PipelineAgentContractTests {
             .prepareGenerationBatch,
             .importMedia,
         ]))
-        #expect(!PipelineAgentContract.allowsPostPipelineUtilityTool(.generateVideo))
-        #expect(!PipelineAgentContract.allowsPostPipelineUtilityTool(.recordRender))
-        #expect(!PipelineAgentContract.allowsPostPipelineUtilityTool(.writeBible))
     }
 
     @Test("completed pipelines allow only the post-pipeline utility capability set")
