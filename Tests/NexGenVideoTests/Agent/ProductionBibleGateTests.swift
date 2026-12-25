@@ -74,9 +74,9 @@ struct ProductionBibleGateTests {
             #expect(harness.bibleCheck === prepared, "\(tool.rawValue) checked the unchanged Bible again")
         }
 
-        let bible = try #require(try loadBible(dataRoot: root))
-        let image = try #require(GeneratedImageGate.uses(bible).map(\.path).first)
-        let url = try ProjectLocalFile.resolve(image, dataRoot: root)
+        // An image the approved Bible relies on, stored beside the pipeline folder.
+        let url = try ProjectLocalFile.resolve("production_design/refs/lighting.png", dataRoot: root)
+        #expect(!url.path.hasPrefix(root.standardizedFileURL.path + "/"))
         let bytes = try Data(contentsOf: url)
         try Data("changed".utf8).write(to: url)
         #expect(refusal(.generateImage, context) != nil)
