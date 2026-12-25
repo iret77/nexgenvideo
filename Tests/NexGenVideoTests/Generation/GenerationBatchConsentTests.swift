@@ -138,12 +138,14 @@ struct GenerationBatchConsentTests {
         }
         #expect(probes(doneState, in: window).map(\.acceptanceText) == ["complete"])
         #expect(probes(runningState, in: window).map(\.acceptanceText) == ["running"])
-        let doneLine = GenerationBatchProgressView.line(for: done, state: .complete)
-        #expect(doneLine.hasPrefix(done.purpose) && doneLine.contains(model) && doneLine.contains(provider) && doneLine.hasSuffix("Complete"),
-            "\(doneLine)")
-        let runningLine = GenerationBatchProgressView.line(for: running, state: .running)
-        #expect(runningLine.hasPrefix(running.purpose) && runningLine.contains(model) && runningLine.hasSuffix("Running"), "\(runningLine)")
-        // The summary "1 of 3 complete" is shown once, as the label of the open batch, not again inside its list.
+        let route = "generation-batch.route." + batch.id
+        #expect(probes(route, in: window).map(\.acceptanceText) == [model + " · " + provider])
+        let tiles = GenerationBatchPresentation(snapshot: try #require(coordinator.snapshots.first), facts: nil, progresses: true, library: []).tiles
+        for (tile, item, state) in [(tiles[0], done, "Complete"), (tiles[1], running, "Running")] {
+            #expect(tile.help.contains(item.purpose) && tile.help.contains(model) && tile.help.contains(provider) && tile.help.hasSuffix(state),
+                "\(tile.help)")
+        }
+        // The summary "1 of 3 images" is shown once, as the label of the open batch, not again beside its tiles.
         #expect(probes("generation-batch.summary." + batch.id, in: window).map(\.acceptanceText) == ["1"])
     }
 
