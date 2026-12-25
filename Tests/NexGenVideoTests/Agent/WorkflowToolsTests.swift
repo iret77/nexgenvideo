@@ -2708,7 +2708,8 @@ struct WorkflowToolsTests {
         let before = try Data(contentsOf: analysisURL)
         let home = FrameInventory.projectHome(of: dataRoot)
         try ProjectPluginSettings.setProductionContract(nil, projectURL: home)
-        try ProjectPluginSettings.setActivePlugin("unavailable-pack", projectURL: home)
+        let unavailable = try #require(ProjectPackBinding(id: "unavailable-pack", version: "1.0.0", projectSchema: "unavailable-pack/1.0.0"))
+        try ProjectPluginSettings.setActivePlugin(unavailable, projectURL: home)
 
         let result = await h.runRaw(
             "write_analysis_interpretation",
@@ -2725,7 +2726,7 @@ struct WorkflowToolsTests {
         )
 
         #expect(result.isError)
-        #expect(ToolHarness.textOf(result).contains("not pinned to an exact version"))
+        #expect(ToolHarness.textOf(result).contains("isn't the pack code active in this session"))
         #expect(try Data(contentsOf: analysisURL) == before)
     }
 
