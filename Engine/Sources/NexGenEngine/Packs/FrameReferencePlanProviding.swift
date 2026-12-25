@@ -91,11 +91,3 @@ public struct FrameReferencePlanV1: Codable, Sendable, Equatable {
         return FileDigest.sha256(of: data)
     }
 }
-
-public protocol FrameReferencePlanProviding: Sendable {
-    func planFrameReferences(
-        dataRoot: URL,
-        shotID: String,
-        maxReferenceImages: Int
-    ) -> FrameReferencePlanV1?
-}

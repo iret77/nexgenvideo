@@ -35,13 +35,6 @@ public enum YAMLCoding {
         guard let any = try Yams.load(yaml: yaml) else { return nil }
         return YAMLValue(any: any)
     }
-
-    /// True when two YAML documents describe the same structure regardless of
-    /// mapping key order. Scalars are normalized so `"1"` and `1` compare by
-    /// their canonical representation, matching how a round-trip may re-tag them.
-    public static func semanticYAMLEqual(_ lhs: String, _ rhs: String) throws -> Bool {
-        try canonical(lhs) == canonical(rhs)
-    }
 }
 
 /// A YAML document reduced to a comparable, order-normalized value tree built

@@ -26,7 +26,7 @@ struct ExecutionPlanV1Tests {
 
         try ExecutionPlanValidator.validate(plan)
         let data = try ExecutionPlanCanonicalCodec.encode(plan)
-        #expect(try ExecutionPlanCanonicalCodec.decodePlan(data) == plan)
+        #expect(try JSONDecoder().decode(ExecutionPlanV1.self, from: data) == plan)
         let text = String(decoding: data, as: UTF8.self)
         #expect(!text.localizedCaseInsensitiveContains("song"))
         #expect(!text.localizedCaseInsensitiveContains("seedance"))
@@ -142,65 +142,6 @@ struct ExecutionPlanV1Tests {
         }
     }
 
-    @Test("only the explicit shotlist-v4 adapter creates a readable legacy projection")
-    func legacyIncomplete() throws {
-        let shot = try Shot(
-            id: "s001",
-            section: "scene",
-            timeStart: 0,
-            timeEnd: 4,
-            durationS: 4,
-            type: .performance,
-            sourceMode: .imported,
-            description: "The source performance continues.",
-            visualPrompt: "Preserve the source.",
-            mood: "restrained",
-            sourcePath: "import/source.mov"
-        )
-        let song = try Song(
-            title: "Fixture",
-            audioPath: "audio/track.wav",
-            analysisPath: "analysis/analysis.json",
-            bpm: 120,
-            durationS: 4
-        )
-        let shotlist = try Shotlist(
-            schema_: shotlistSchemaVersion,
-            mode: .section,
-            project: "project-001",
-            song: song,
-            generated: "2026-08-31",
-            generator: "legacy-fixture",
-            shots: [shot]
-        )
-        let context = ProjectCreativeContextV1(
-            projectID: "project-001",
-            artifacts: [],
-            media: [
-                ProjectMediaReferenceV1(
-                    id: "source-001",
-                    role: "source.video",
-                    path: "import/source.mov",
-                    sha256: digest
-                ),
-            ]
-        )
-        let plan = try ShotlistV4ExecutionPlanAdapter.project(
-            shotlist,
-            planID: "legacy-projection",
-            context: context
-        )
-
-        #expect(plan.completeness == .legacyIncomplete)
-        #expect(!plan.incompleteReasons.isEmpty)
-        #expect(plan.shots.map(\.sourceMode) == [.imported])
-        #expect(plan.shots.map(\.sourceAssetID) == ["source-001" as String?])
-        let data = try ExecutionPlanCanonicalCodec.encode(plan)
-        #expect(throws: ExecutionPlanValidationError.planIncomplete(plan.incompleteReasons)) {
-            _ = try ExecutionPlanCanonicalCodec.decodePlan(data)
-        }
-    }
-
     @Test("execution-plan source modes reject the legacy live_action alias")
     func sourceModeIsClosed() throws {
         let plan = makePlan(
@@ -228,7 +169,7 @@ struct ExecutionPlanV1Tests {
         )
         #expect(legacyAlias != encoded)
         #expect(throws: (any Error).self) {
-            _ = try ExecutionPlanCanonicalCodec.decodePlan(Data(legacyAlias.utf8))
+            _ = try JSONDecoder().decode(ExecutionPlanV1.self, from: Data(legacyAlias.utf8))
         }
     }
 
@@ -308,139 +249,6 @@ struct ExecutionPlanV1Tests {
             )
         ) {
             try ExecutionPlanValidator.validate(missingPlan, against: missing)
-        }
-    }
-
-    @Test("reference demands resolve through the asset graph instead of context media")
-    func referenceDemandBinding() throws {
-        let requirement = GenerationRequirementV1(
-            modalityID: "video",
-            modeIDs: ["reference-to-video"],
-            visibleEntityCount: 1,
-            referenceDemandIDs: ["look-demand-001"]
-        )
-        let shot = ExecutionShotV1(
-            id: "shot-001",
-            sourceMode: .generated,
-            startState: ExecutionStateV1(summary: "The generated shot begins."),
-            endState: ExecutionStateV1(summary: "The generated shot ends."),
-            primaryAction: "The performer turns toward camera.",
-            camera: ExecutionCameraPlanV1(movementID: "core.static"),
-            renderability: .green,
-            acceptance: [criterion()],
-            generationRequirement: requirement
-        )
-        let context = ProjectCreativeContextV1(
-            projectID: "project-001",
-            artifacts: []
-        )
-        let plan = makePlan(
-            shots: [shot],
-            contextSHA256: FileDigest.sha256(
-                of: try ExecutionPlanCanonicalCodec.encode(context)
-            )
-        )
-        let asset = try AssetGraphContentAddressV1.reidentified(AssetGraphNodeV1(
-            id: "pending",
-            version: 1,
-            path: "import/look.png",
-            sha256: digest,
-            modality: .image,
-            approval: .approved,
-            provenance: AssetProvenanceV1(
-                kindID: "fixture.import",
-                recordedAt: "2026-08-31T00:00:00Z"
-            ),
-            allowedUseIDs: ["look.identity"]
-        ))
-        let graph = AssetGraphV1(
-            id: try AssetGraphContentAddressV1.graphID(
-                projectID: "project-001",
-                assets: [asset]
-            ),
-            projectID: "project-001",
-            assets: [asset]
-        )
-        let graphData = try AssetGraphCanonicalCodecV1.encode(graph)
-        let demandSet = ReferenceDemandSetV1(
-            id: "reference-demands-shot-001",
-            projectID: "project-001",
-            shotID: "shot-001",
-            assetGraph: CanonicalArtifactReferenceV1(
-                id: graph.id,
-                role: AssetGraphV1.artifactRole,
-                path: PipelineLayout.assetGraphFile,
-                sha256: FileDigest.sha256(of: graphData)
-            ),
-            demands: [
-                ReferenceDemandV1(
-                    id: "look-demand-001",
-                    assetID: asset.id,
-                    modality: .image,
-                    semanticJobID: "look.identity",
-                    isRequired: true,
-                    priority: 100,
-                    inputSlotID: "reference.image",
-                    modeID: "reference-to-video"
-                ),
-            ]
-        )
-
-        try ExecutionPlanValidator.validate(plan, against: context)
-        try ExecutionPlanValidator.validate(
-            plan,
-            against: context,
-            assetGraph: graph,
-            referenceDemandSetsByShotID: ["shot-001": demandSet]
-        )
-        let futureShot = ExecutionShotV1(
-            id: "shot-002",
-            sourceMode: .generated,
-            startState: ExecutionStateV1(summary: "The next shot begins."),
-            endState: ExecutionStateV1(summary: "The next shot ends."),
-            primaryAction: "The performer exits frame.",
-            camera: ExecutionCameraPlanV1(movementID: "core.static"),
-            renderability: .green,
-            acceptance: [criterion()],
-            generationRequirement: GenerationRequirementV1(
-                modalityID: "video",
-                modeIDs: ["text-to-video"],
-                visibleEntityCount: 1
-            )
-        )
-        let sequentialPlan = makePlan(
-            shots: [shot, futureShot],
-            contextSHA256: FileDigest.sha256(
-                of: try ExecutionPlanCanonicalCodec.encode(context)
-            )
-        )
-        try ExecutionPlanValidator.validate(
-            sequentialPlan,
-            against: context,
-            assetGraph: graph,
-            demandSet: demandSet,
-            forShotID: "shot-001"
-        )
-        #expect(throws: (any Error).self) {
-            try ExecutionPlanValidator.validate(
-                sequentialPlan,
-                against: context,
-                assetGraph: graph,
-                referenceDemandSetsByShotID: ["shot-001": demandSet]
-            )
-        }
-
-        #expect(
-            throws: ExecutionPlanValidationError.invalidGenerationRequirement(
-                shotID: "shot-001"
-            )
-        ) {
-            try ExecutionPlanValidator.validate(
-                plan,
-                against: context,
-                assetGraph: graph,
-                referenceDemandSetsByShotID: [:]
-            )
         }
     }
 
@@ -594,5 +402,15 @@ struct ExecutionPlanV1Tests {
             requirement: "The intended action remains legible.",
             severity: "required"
         )
+    }
+}
+
+private extension ExecutionPlanValidator {
+    static func validate(_ plan: ExecutionPlanV1) throws {
+        try validate(plan, creativeContextPath: PipelineLayout.creativeContextFile)
+    }
+
+    static func validate(_ plan: ExecutionPlanV1, against context: ProjectCreativeContextV1) throws {
+        try validate(plan, against: context, creativeContextPath: PipelineLayout.creativeContextFile)
     }
 }

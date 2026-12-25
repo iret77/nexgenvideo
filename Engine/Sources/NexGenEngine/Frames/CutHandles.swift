@@ -28,13 +28,6 @@ public enum CutHandles {
         return (pre, post)
     }
 
-    /// Gross render duration: the net action plus whichever handles this shot carries. Handles are
-    /// content, so they are billed — this is what the cost estimate prices.
-    public static func grossDuration(for shot: Shot, forceAll: Bool) -> Double {
-        let h = handles(for: shot, forceAll: forceAll)
-        return shot.durationS + h.pre + h.post
-    }
-
     /// The gross duration as a whole second that can actually be ORDERED. Video models take discrete
     /// whole-second durations, and a beat-derived net is often fractional (e.g. 3.5s), so the raw gross
     /// is frequently unorderable. Any slack from the round-up lands in the handle material, which

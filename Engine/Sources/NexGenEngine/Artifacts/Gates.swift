@@ -125,11 +125,9 @@ public struct GateBlocked: Swift.Error, Sendable, Equatable, LocalizedError {
 
 /// Deterministic hard-gate enforcement. This is the code that physically prevents the agent from
 /// advancing a phase whose prerequisites aren't genuinely satisfied — the port of the predecessor's
-/// `require()`-chain + sanity self-approval guard. Two layers:
-///  - `checkApprovable`: a pack's per-phase artifact precondition (e.g. `analysis` must have produced
-///    real beats/downbeats) is verified BEFORE the gate can be stamped, in both approve paths.
-///  - `requireChain`: before an expensive downstream compute step (assembly/render), every phase up
-///    to and including a target must already be approved.
+/// `require()`-chain + sanity self-approval guard: a pack's per-phase artifact precondition (e.g.
+/// `analysis` must have produced real beats/downbeats) is verified BEFORE the gate can be stamped,
+/// in both approve paths.
 public enum GateGuard {
     /// Verify the deterministic precondition for approving `phase`. Prose phases that carry no
     /// registered requirement are approvable on the user's judgement alone; phases with a requirement
@@ -151,15 +149,6 @@ public enum GateGuard {
                 "Can't change pipeline state: the \"\(declared ?? "")\" workflow isn't wired into this session "
                     + "— its engine↔plugin link is broken, so its gates and analysis are inactive. Reopen "
                     + "the project; if it persists, report it.")
-        }
-    }
-
-    /// Terminal backstop: every phase up to and including `phase` in `order` must be approved, else
-    /// `GateBlocked`. Mirrors the predecessor render dispatcher's require-loop over the whole chain.
-    public static func requireChain(_ gates: Gates, order: [String], through phase: String) throws {
-        guard let idx = order.firstIndex(of: phase) else { return }
-        for p in order[...idx] {
-            _ = try GatesOperations.require(gates, phase: p)
         }
     }
 

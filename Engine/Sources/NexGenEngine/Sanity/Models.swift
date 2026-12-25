@@ -47,9 +47,6 @@ public struct SanityReport: Codable, Sendable, Equatable {
 
     /// Port of `SanityReport.warnings`.
     public var warnings: [Finding] { findings.filter { $0.level == .warn } }
-
-    /// Port of `SanityReport.is_clean`.
-    public var isClean: Bool { errors.isEmpty }
 }
 
 public struct SanityArtifact: Codable, Sendable, Equatable {

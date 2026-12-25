@@ -17,7 +17,6 @@ BUNDLE_PATHS = (
     'Sources/NexGenVideo/ThreeD/**',
     '.github/workflows/bpy-*.yml',
     'Sources/MusicvideoPlugin/**',
-    'Sources/FixtureFictionPlugin/**',
     'Sources/NexGenVideo/Agent/Intake/HardStepManifest.swift',
     'Sources/NexGenVideo/Agent/Pipeline/**',
     'Sources/NexGenVideo/Agent/Tools/ToolDefinitions.swift',

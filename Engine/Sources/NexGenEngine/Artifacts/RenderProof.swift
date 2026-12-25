@@ -136,13 +136,3 @@ public func loadRenderProofManifest(
         at: relative
     )
 }
-
-public func saveRenderProofManifest(
-    _ manifest: RenderProofManifest,
-    dataRoot: URL
-) throws {
-    try JSONArtifactStore(dataRoot: dataRoot).save(
-        manifest,
-        to: PipelineLayout.renderProofFile(phase: manifest.phase)
-    )
-}
