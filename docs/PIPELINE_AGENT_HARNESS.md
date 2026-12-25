@@ -111,11 +111,12 @@ request is sent, only confirms by file stamps that nothing changed; after a chan
 
 From the second run on for the same storyboard moment, shot frame, reference obligation and view, or shot
 video, a request carries `retake`: the newest result, the finding, one cause (wording, reference, model or
-chance) and, except for chance, one line that names what changes. A look image fulfils no obligation and its
-name is only a label, so its checks decide: after a look that was rejected or never checked, the next look
-request repeats it, whatever its name is, until a look matches or the user answers the image question about
-it. Several looks of one batch are no repeats of each other. Looks derived in Bible count per approved
-Production Design image they come from. `TakeRepairPlan.requireForGeneration` checks `retake` before the approval, before
+chance) and, except for chance, one line that names what changes. The name of a look and the view of a
+reference are the agent's own words, so the checks decide: after a look, or a reference image of the same
+obligation or subject, that was rejected or never checked, the next request repeats it, whatever its name or
+view is, until an image matches or the user answers the image question about it. The images of one batch are
+no repeats of each other. An accepted view is repeated only when it is ordered again. Looks derived in Bible
+count per approved Production Design image they come from. `TakeRepairPlan.requireForGeneration` checks `retake` before the approval, before
 submission and before dispatch, for single and batch requests alike. It rests on the image verdict, the
 frame audit, or for a video the user's take review or the `inspect_media` receipt. A sketch is judged
 against the moment it was compiled for. A run without a result and the variants of one order are no repeats.
