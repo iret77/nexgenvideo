@@ -622,13 +622,6 @@ public enum MusicvideoAnalysisRunner {
         return false
     }
 
-    static func normalizedSystemTimes(_ values: [Double], durationS: Double) -> [Double] {
-        SystemMusicUnderstandingContract.normalizedTimes(
-            values,
-            durationS: durationS
-        )
-    }
-
     /// The project's provided lyrics (with `[Section]` markers / `(stage directions)`),
     /// read from the single lyric file in `<dataRoot>/lyrics/`. Returns nil when
     /// none was supplied and rejects ambiguous or unreadable input.
@@ -660,25 +653,6 @@ public enum MusicvideoAnalysisRunner {
     }
 
     /// Maps DSP diagnostics and measured system structure onto canonical schema v3.
-    static func toCanonical(
-        _ raw: AudioAnalysis, project: String, songPath: String, stems: Stems? = nil,
-        lyricsAlignment: [AlignmentLine] = [], chords: [Chord] = [],
-        pipelineStages: [String] = ["load_audio", "rhythm", "structure", "features"],
-        songSha256: String? = nil
-    ) throws -> Analysis {
-        try toCanonicalDetailed(
-            raw,
-            project: project,
-            songPath: songPath,
-            stems: stems,
-            lyricsAlignment: lyricsAlignment,
-            alignmentReport: nil,
-            chords: chords,
-            pipelineStages: pipelineStages,
-            songSha256: songSha256
-        ).analysis
-    }
-
     static func toCanonicalDetailed(
         _ raw: AudioAnalysis, project: String, songPath: String, stems: Stems? = nil,
         lyricsAlignment: [AlignmentLine] = [], alignmentReport: LyricsAlignment.Result? = nil,

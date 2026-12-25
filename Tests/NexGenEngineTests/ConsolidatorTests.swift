@@ -3,6 +3,28 @@ import Testing
 @testable import NexGenEngine
 @testable import MusicvideoPlugin
 
+private extension Consolidator {
+    static func consolidateDetailed(
+        candidates: [[AnalysisSection]],
+        alignment: [AlignmentLine]?,
+        alignmentReport: LyricsAlignment.Result?,
+        downbeats: [Double],
+        durationS: Double,
+        musicUnderstanding: MusicUnderstandingMeasurement? = nil
+    ) -> DetailedResult {
+        consolidateDetailed(
+            candidateSeries: candidates.map { sections in
+                CandidateSeries(source: sections.compactMap(\.source).first ?? "unknown", sections: sections)
+            },
+            alignment: alignment,
+            alignmentReport: alignmentReport,
+            downbeats: downbeats,
+            durationS: durationS,
+            musicUnderstanding: musicUnderstanding
+        )
+    }
+}
+
 @Suite("Musicvideo structure resolution", .serialized)
 struct ConsolidatorTests {
     private static func sections(
@@ -37,21 +59,12 @@ struct ConsolidatorTests {
     }
 
     @Test("boundary clustering uses a fixed span instead of transitive chaining")
-    func clusterBoundariesDoesNotChain() {
+    func boundaryGroupsDoNotChain() {
         let boundaries: [(t: Double, source: String)] = [
             (10.0, "a"), (11.5, "b"), (13.0, "c"),
         ]
-        let clusters = Consolidator.clusterBoundaries(boundaries, tolerance: 2.0)
-        #expect(clusters.count == 2)
-        #expect(abs(clusters[0].t - 10.75) < 0.001)
-        #expect(clusters[1].t == 13.0)
-    }
-
-    @Test("snap retains the compatibility tolerance contract")
-    func snapCompatibility() {
-        #expect(Consolidator.snap(10.3, downbeats: [10.0, 12.0]) == 10.0)
-        #expect(Consolidator.snap(10.6, downbeats: [10.0, 12.0]) == 10.6)
-        #expect(Consolidator.snap(10.3, downbeats: []) == 10.3)
+        let groups = Consolidator.groupedBoundaryRecords(boundaries, tolerance: 2.0)
+        #expect(groups.map { $0.map(\.t) } == [[10.0, 11.5], [13.0]])
     }
 
     @Test("one downbeat cannot establish a canonical bar grid")

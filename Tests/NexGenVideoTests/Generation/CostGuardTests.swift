@@ -652,7 +652,7 @@ struct CostGuardTests {
             }
         )
         try ProjectPluginSettings.setActivePlugin(
-            "musicvideo",
+            CurrentMusicvideoFixture.binding,
             projectURL: try #require(fixture.editor.workingRoot)
         )
 

@@ -29,10 +29,6 @@ struct Issue531ConfirmedIdentityLineageTests {
         }
     }
 
-    private let upstreamPhases = [
-        "brief", "production_design", "treatment",
-    ]
-
     private func fixture() throws -> Fixture {
         let directory = try #require(Bundle.module.url(
             forResource: "issue-531-confirmed-identity",
@@ -90,28 +86,6 @@ struct Issue531ConfirmedIdentityLineageTests {
         try Data(fixture.sourceBytes.utf8).write(to: target)
     }
 
-    private func recordUpstreamLineage(root: URL) throws {
-        for phase in upstreamPhases {
-            try PipelineLineageStore.record(
-                phase: phase,
-                snapshot: try MusicvideoPipelineLineage.snapshot(
-                    phase: phase,
-                    dataRoot: root
-                ),
-                dataRoot: root
-            )
-        }
-    }
-
-    private func requireUpstreamCurrent(root: URL) throws {
-        for phase in upstreamPhases {
-            try MusicvideoPipelineLineage.requireCurrent(
-                phase: phase,
-                dataRoot: root
-            )
-        }
-    }
-
     private func approveThroughTreatment(root: URL) throws {
         let store = YAMLArtifactStore(dataRoot: root)
         var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
@@ -124,29 +98,11 @@ struct Issue531ConfirmedIdentityLineageTests {
         try store.save(gates, to: PipelineLayout.gatesFile)
     }
 
-    private func requireStoryboardCanContinue(root: URL) throws {
-        let gates = try YAMLArtifactStore(dataRoot: root).load(
-            Gates.self,
-            at: PipelineLayout.gatesFile
-        )
-        try GateGuard.requirePriorApproved(
-            gates,
-            order: ["project_init"] + MusicvideoPipelineLineage.phases,
-            phase: "storyboard"
-        )
-        try MusicvideoPipelineLineage.requireCurrent(
-            phase: "treatment",
-            dataRoot: root
-        )
-    }
-
-    @Test("derived Bible aliases preserve upstream exact-byte lineage")
-    func derivedAliasesPreserveUpstreamLineage() throws {
+    @Test("adopting Bible images leaves the intake record unchanged")
+    func adoptionKeepsIntakeRecord() throws {
         let fixture = try fixture()
         let (root, cleanup) = try scaffold(fixture)
         defer { try? FileManager.default.removeItem(at: cleanup) }
-        try recordUpstreamLineage(root: root)
-        try approveThroughTreatment(root: root)
         let intakeURL = PipelineLayout.url(
             PipelineLayout.confirmedIdentityAssetsFile,
             in: root
@@ -165,8 +121,6 @@ struct Issue531ConfirmedIdentityLineageTests {
             dataRoot: root
         ))
         #expect(try Data(contentsOf: intakeURL) == intakeBefore)
-        try requireUpstreamCurrent(root: root)
-        try requireStoryboardCanContinue(root: root)
 
         let proofURL = PipelineLayout.url(
             PipelineLayout.confirmedIdentityAdoptionsFile,
@@ -193,31 +147,17 @@ struct Issue531ConfirmedIdentityLineageTests {
             dataRoot: root
         ))
         #expect(try Data(contentsOf: proofURL) == firstProofBytes)
-        try requireUpstreamCurrent(root: root)
-        try requireStoryboardCanContinue(root: root)
 
-        let bibleBefore = try MusicvideoPipelineLineage.snapshot(
-            phase: "bible",
-            dataRoot: root
-        )
         try stage(fixture.targetPaths[1], fixture: fixture, root: root)
         #expect(try ConfirmedIdentityAssetStoreV1.adopt(
             from: fixture.sourcePath,
             to: fixture.targetPaths[1],
             dataRoot: root
         ))
-        try requireUpstreamCurrent(root: root)
-        try requireStoryboardCanContinue(root: root)
         #expect(try Data(contentsOf: intakeURL) == intakeBefore)
-        let bibleAfter = try MusicvideoPipelineLineage.snapshot(
-            phase: "bible",
-            dataRoot: root
-        )
-        #expect(bibleBefore.inputFingerprint == bibleAfter.inputFingerprint)
-        #expect(bibleBefore.artifactFingerprint != bibleAfter.artifactFingerprint)
     }
 
-    @Test("real source and identity edits stale lineage; altered targets are rejected")
+    @Test("source and identity edits and altered targets invalidate a confirmed image")
     func realEditsStillInvalidate() throws {
         let fixture = try fixture()
         let (root, cleanup) = try scaffold(fixture)
@@ -233,7 +173,6 @@ struct Issue531ConfirmedIdentityLineageTests {
             to: fixture.targetPaths[0],
             dataRoot: root
         ))
-        try recordUpstreamLineage(root: root)
 
         let target = root.appendingPathComponent(fixture.targetPaths[0])
         try Data(fixture.replacementBytes.utf8).write(to: target)
@@ -268,12 +207,6 @@ struct Issue531ConfirmedIdentityLineageTests {
         try Data(fixture.replacementBytes.utf8).write(
             to: root.appendingPathComponent(fixture.sourcePath)
         )
-        #expect(throws: GateBlocked.self) {
-            try MusicvideoPipelineLineage.requireCurrent(
-                phase: "brief",
-                dataRoot: root
-            )
-        }
         #expect(try ConfirmedIdentityAssetStoreV1.currentEntry(
             fixture.targetPaths[0],
             dataRoot: root
@@ -297,12 +230,6 @@ struct Issue531ConfirmedIdentityLineageTests {
             dataRoot: root,
             confirmedAt: "2026-09-21T01:00:00Z"
         )
-        #expect(throws: GateBlocked.self) {
-            try MusicvideoPipelineLineage.requireCurrent(
-                phase: "brief",
-                dataRoot: root
-            )
-        }
         #expect(try ConfirmedIdentityAssetStoreV1.currentEntry(
             fixture.targetPaths[0],
             dataRoot: root

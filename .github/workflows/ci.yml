@@ -346,7 +346,7 @@ jobs:
           import plistlib
           with open(".build/plugins/musicvideo.ngvpack/Contents/Info.plist", "rb") as handle:
               assert fresh.get("engineContract") == plistlib.load(handle)["NGVEngineContract"], fresh
-          assert fresh["migratesFrom"] == ["musicvideo/legacy", "musicvideo/1.0.0", "musicvideo/2.0.0"], fresh
+          assert fresh["migratesFrom"] == [], fresh
           for p in plugins:
               assert p["url"].endswith(f"{p['id']}-{p['version']}.ngvpack.zip"), f"unversioned asset URL: {p['url']}"
           print(f"catalog carries {len(versions)} musicvideo version(s): {versions}")

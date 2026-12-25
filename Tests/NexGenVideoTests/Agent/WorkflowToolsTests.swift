@@ -2472,7 +2472,7 @@ struct WorkflowToolsTests {
         ]
         _ = try await h.runOK("write_analysis_interpretation", args: arguments)
         try MusicvideoGateChecks.requireRealAnalysis(dataRoot: dataRoot)
-        try MusicvideoPipelineLineage.requireCurrent(phase: "analysis", dataRoot: dataRoot)
+        try MusicvideoProductionLineageV2.requireCurrent(phase: "analysis", dataRoot: dataRoot)
     }
 
     @Test("analysis interpretation repairs a previously persisted wrong label without reanalysis")
@@ -2530,7 +2530,7 @@ struct WorkflowToolsTests {
         #expect(NSDictionary(dictionary: repaired).isEqual(to: broken))
         #expect(try Data(contentsOf: proofURL) == proofBefore)
         try MusicvideoGateChecks.requireRealAnalysis(dataRoot: dataRoot)
-        try MusicvideoPipelineLineage.requireCurrent(phase: "analysis", dataRoot: dataRoot)
+        try MusicvideoProductionLineageV2.requireCurrent(phase: "analysis", dataRoot: dataRoot)
     }
 
     @Test("write_analysis_interpretation requires the exact measured alignment source")

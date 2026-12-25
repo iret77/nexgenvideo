@@ -4,7 +4,7 @@ import Testing
 @testable import MusicvideoPlugin
 
 /// Pure chord decode (Viterbi smoothing + run-length merge) and the analysis seam that carries a
-/// recognized chord progression through `toCanonical`. CI never runs the ONNX model — same split as
+/// recognized chord progression through the canonical mapping. CI never runs the ONNX model — same split as
 /// Demucs / Beat This!: the pure parts are covered here, real inference is validated on-device.
 @Suite("ChordDecode")
 struct ChordDecodeTests {
@@ -75,15 +75,15 @@ struct ChordDecodeTests {
             energyCurve: [EnergyPoint(t: 0, rms: 0.1)], tempoCurve: [TempoPoint(t: 0, bpm: 120)])
     }
 
-    @Test("toCanonical carries chords through and round-trips them via the schema")
+    @Test("the canonical mapping carries chords through and round-trips them via the schema")
     func chordsPassThrough() throws {
         let chords = [
             Chord(start: 0.0, end: 2.0, label: "C"),
             Chord(start: 2.0, end: 4.0, label: "Am"),
         ]
-        let analysis = try MusicvideoAnalysisRunner.toCanonical(
+        let analysis = try MusicvideoAnalysisRunner.toCanonicalDetailed(
             rawAnalysis(), project: "P", songPath: "audio/song.mp3", chords: chords,
-            pipelineStages: ["load_audio", "rhythm", "structure", "features", "chords"])
+            pipelineStages: ["load_audio", "rhythm", "structure", "features", "chords"]).analysis
         #expect(analysis.chordProgression == chords)
         #expect(analysis.pipelineStages.contains("chords"))
 
@@ -96,8 +96,8 @@ struct ChordDecodeTests {
 
     @Test("absent recognizer ⇒ empty chords, no chords stage")
     func absentRecognizer() throws {
-        let analysis = try MusicvideoAnalysisRunner.toCanonical(
-            rawAnalysis(), project: "P", songPath: "audio/song.mp3")
+        let analysis = try MusicvideoAnalysisRunner.toCanonicalDetailed(
+            rawAnalysis(), project: "P", songPath: "audio/song.mp3").analysis
         #expect(analysis.chordProgression.isEmpty)
         #expect(!analysis.pipelineStages.contains("chords"))
     }

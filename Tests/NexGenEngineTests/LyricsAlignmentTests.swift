@@ -6,9 +6,9 @@ import Testing
 struct LyricsAlignmentTests {
     @Test("exact single line inherits ASR word timings")
     func exactSingleLine() {
-        let lines = LyricsAlignment.align(
+        let lines = LyricsAlignment.alignDetailed(
             lyrics: "Hello world",
-            transcript: [.init(text: "hello", start: 0, end: 1), .init(text: "world", start: 1, end: 2)])
+            transcript: [.init(text: "hello", start: 0, end: 1), .init(text: "world", start: 1, end: 2)]).lines
         #expect(lines.count == 1)
         let line = lines[0]
         #expect(line.text == "Hello world")
@@ -34,7 +34,7 @@ struct LyricsAlignmentTests {
             .init(text: "la", start: 3, end: 3.5), .init(text: "la", start: 3.5, end: 4),
             .init(text: "la", start: 4, end: 4.5),
         ]
-        let lines = LyricsAlignment.align(lyrics: lyrics, transcript: asr)
+        let lines = LyricsAlignment.alignDetailed(lyrics: lyrics, transcript: asr).lines
         #expect(lines.count == 2)
         #expect(lines[0].sectionMarker == "verse1")
         #expect(lines[1].sectionMarker == "chorus")
@@ -91,9 +91,9 @@ struct LyricsAlignmentTests {
 
     @Test("fuzzy ASR mishearing still matches the lyric word")
     func fuzzyMatch() {
-        let lines = LyricsAlignment.align(
+        let lines = LyricsAlignment.alignDetailed(
             lyrics: "bright colour",
-            transcript: [.init(text: "bright", start: 0, end: 1), .init(text: "color", start: 1, end: 2)])
+            transcript: [.init(text: "bright", start: 0, end: 1), .init(text: "color", start: 1, end: 2)]).lines
         #expect(lines.count == 1)
         #expect(lines[0].words.count == 2)
         // "colour" ~ "color" is a fuzzy hit: it inherits the ASR time, not an interpolated one.
@@ -103,9 +103,9 @@ struct LyricsAlignmentTests {
 
     @Test("a word the ASR dropped is interpolated between its neighbors")
     func interpolatesMissingWord() {
-        let lines = LyricsAlignment.align(
+        let lines = LyricsAlignment.alignDetailed(
             lyrics: "one two three",
-            transcript: [.init(text: "one", start: 0, end: 1), .init(text: "three", start: 2, end: 3)])
+            transcript: [.init(text: "one", start: 0, end: 1), .init(text: "three", start: 2, end: 3)]).lines
         #expect(lines.count == 1)
         let words = lines[0].words
         #expect(words.count == 3)
@@ -119,8 +119,8 @@ struct LyricsAlignmentTests {
 
     @Test("empty lyrics or empty transcript yield no alignment")
     func emptyInputs() {
-        #expect(LyricsAlignment.align(lyrics: "", transcript: [.init(text: "x", start: 0, end: 1)]).isEmpty)
-        #expect(LyricsAlignment.align(lyrics: "hello", transcript: []).isEmpty)
+        #expect(LyricsAlignment.alignDetailed(lyrics: "", transcript: [.init(text: "x", start: 0, end: 1)]).lines.isEmpty)
+        #expect(LyricsAlignment.alignDetailed(lyrics: "hello", transcript: []).lines.isEmpty)
     }
 
     @Test("normalization folds case, diacritics and punctuation")
@@ -196,13 +196,13 @@ struct LyricsAlignmentTests {
 
     @Test("ad-lib ASR words between lines are not pulled into a line")
     func adLibsExcluded() {
-        let lines = LyricsAlignment.align(
+        let lines = LyricsAlignment.alignDetailed(
             lyrics: "hello world\ngood day",
             transcript: [
                 .init(text: "hello", start: 1.0, end: 1.3), .init(text: "world", start: 1.3, end: 1.8),
                 .init(text: "ohh", start: 1.8, end: 2.4), .init(text: "yeah", start: 2.4, end: 2.6),
                 .init(text: "good", start: 3.0, end: 3.3), .init(text: "day", start: 3.3, end: 3.8),
-            ])
+            ]).lines
         #expect(lines.count == 2)
         #expect(lines[0].end == 1.8)   // stops before the ad-libs
         #expect(lines[1].start == 3.0)
@@ -210,13 +210,13 @@ struct LyricsAlignmentTests {
 
     @Test("a line the ASR never transcribed is dropped, not fabricated")
     func unmappedLineDropped() {
-        let lines = LyricsAlignment.align(
+        let lines = LyricsAlignment.alignDetailed(
             lyrics: "hello world\nthis was swallowed by whisper\nfinal line here",
             transcript: [
                 .init(text: "hello", start: 1.0, end: 1.3), .init(text: "world", start: 1.3, end: 1.8),
                 .init(text: "final", start: 5.0, end: 5.3), .init(text: "line", start: 5.3, end: 5.6),
                 .init(text: "here", start: 5.6, end: 5.9),
-            ])
+            ]).lines
         #expect(lines.count == 2)
         #expect(lines[0].text == "hello world" && lines[0].end == 1.8)
         #expect(lines[1].text == "final line here" && lines[1].start == 5.0)
