@@ -2984,10 +2984,10 @@ struct WorkflowToolsTests {
         // The state before a song is chosen: the audio is in the library and only the user's cuts use it.
         h.editor.timeline.tracks = [userTrack]
         h.editor.mediaManifest.songAnchorAssetId = nil
-        h.editor.mediaManifest.songAnchorClipId = nil
+        h.editor.mediaManifest.songAnchorClip = nil
 
         _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": first.path])
-        let placed = try #require(h.editor.mediaManifest.songAnchorClipId)
+        let placed = try #require(h.editor.mediaManifest.songAnchorClip?.id)
         #expect(h.editor.timeline.tracks.first { $0.id == userTrack.id }?.clips == cuts)
         let songClips = h.editor.timeline.tracks.flatMap(\.clips).filter { !cuts.map(\.id).contains($0.id) }
         #expect(songClips.map(\.id) == [placed] && songClips.first?.startFrame == 0)
@@ -2996,11 +2996,77 @@ struct WorkflowToolsTests {
         _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": second.path, "replace": true])
         #expect(h.editor.timeline.tracks.first { $0.id == userTrack.id }?.clips == cuts)
         let replaced = h.editor.timeline.tracks.flatMap(\.clips).filter { !cuts.map(\.id).contains($0.id) }
-        let replacement = try #require(h.editor.mediaManifest.songAnchorClipId)
+        let replacement = try #require(h.editor.mediaManifest.songAnchorClip?.id)
         #expect(replaced.map(\.id) == [replacement] && replacement != placed)
         #expect(replaced.first?.mediaRef == h.editor.mediaManifest.songAnchorAssetId && replaced.first?.mediaRef != asset)
         let kept = try #require(h.editor.mediaAssets.first { $0.id == asset })
         #expect(FileManager.default.fileExists(atPath: kept.url.path))
+    }
+
+    @Test("replacing the song removes only the clip the app placed and nobody changed",
+          arguments: ["source", "trim", "volume"], ["edited", "undone", "redone", "reopened"])
+    func attachSongKeepsAnEditedSongClip(edit: String, history: String) async throws {
+        let (h, dataRoot, cleanup) = try scaffold()
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        let first = cleanup.appendingPathComponent("first.wav")
+        let second = cleanup.appendingPathComponent("second.wav")
+        try writeStub(first, frequency: 220)
+        try writeStub(second, frequency: 880)
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": first.path])
+        let placed = try #require(h.editor.mediaManifest.songAnchorClip)
+        let other = MediaAsset(url: cleanup.appendingPathComponent("other.wav"), type: .audio, name: "Other", duration: 1)
+        h.editor.mediaAssets.append(other)
+
+        let undo = UndoManager()
+        h.editor.undoManager = undo
+        if edit == "source" {
+            h.editor.replaceClipMediaRef(clipId: placed.id, newAssetId: other.id)
+        } else {
+            h.editor.mutateClips(ids: [placed.id], actionName: "Edit Clip") { clip in
+                if edit == "trim" { clip.durationFrames -= 1; clip.trimEndFrame = 1 } else { clip.volume = 0.5 }
+            }
+        }
+        let edited = try #require(h.editor.clipFor(id: placed.id))
+        #expect(edited != placed)
+        if history == "undone" || history == "redone" { undo.undo() }
+        if history == "redone" { undo.redo() }
+        if history == "reopened" {
+            h.editor.timeline = try JSONDecoder().decode(Timeline.self, from: JSONEncoder().encode(h.editor.timeline))
+            h.editor.mediaManifest = try JSONDecoder().decode(MediaManifest.self, from: JSONEncoder().encode(h.editor.mediaManifest))
+        }
+        h.editor.undoManager = nil
+
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": second.path, "replace": true])
+        let current = try #require(h.editor.mediaManifest.songAnchorClip)
+        let clips = h.editor.timeline.tracks.flatMap(\.clips)
+        #expect(Set(clips.map(\.id)) == (history == "undone" ? [current.id] : [placed.id, current.id]))
+        #expect(h.editor.clipFor(id: placed.id) == (history == "undone" ? nil : edited))
+    }
+
+    @Test("a new frame rate leaves the song clip the app's own", arguments: [false, true])
+    func attachSongAfterFrameRateChange(undone: Bool) async throws {
+        let (h, savedRoot, cleanup) = try scaffold()
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: cleanup)
+        }
+        let dataRoot = try h.openProject(dataRoot: savedRoot)
+        let first = cleanup.appendingPathComponent("first.wav")
+        let second = cleanup.appendingPathComponent("second.wav")
+        try writeStub(first, frequency: 220)
+        try writeStub(second, frequency: 880)
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": first.path])
+        let placed = try #require(h.editor.mediaManifest.songAnchorClip)
+        let undo = UndoManager()
+        h.editor.undoManager = undo
+        h.editor.applyTimelineSettings(fps: h.editor.timeline.fps * 2, width: h.editor.timeline.width, height: h.editor.timeline.height)
+        #expect(h.editor.clipFor(id: placed.id) != placed)
+        if undone { undo.undo() }
+        h.editor.undoManager = nil
+
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": second.path, "replace": true])
+        let current = try #require(h.editor.mediaManifest.songAnchorClip)
+        #expect(h.editor.timeline.tracks.flatMap(\.clips).map(\.id) == [current.id])
     }
 
     @Test("attach_song preserves the current song when replacement staging fails")

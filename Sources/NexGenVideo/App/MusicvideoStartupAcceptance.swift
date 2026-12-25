@@ -89,7 +89,8 @@ enum MusicvideoStartupAcceptance {
             let song = track.appendingPathComponent("song.wav")
             try FullflowAcceptanceFixture.writeTone(to: song, duration: seconds)
             _ = try await editor.attachProjectSong(from: song, dataRoot: working, replace: true, originalFilename: "song.wav",
-                declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding)
+                declaration: .init(packName: editor.declaredPluginName, binding: editor.declaredPluginBinding,
+                    productionContract: editor.declaredProductionContract))
         }
         try await ProductionPlanningAcceptanceFixture.approve("project_init", in: context)
         if case .measured(_, let configure) = analysis {

@@ -2655,8 +2655,7 @@ extension ToolExecutor {
                 dataRoot: root,
                 replace: replace,
                 originalFilename: originalFilename,
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaration: declaration
             )
         } catch {
             throw ToolError(error.localizedDescription)

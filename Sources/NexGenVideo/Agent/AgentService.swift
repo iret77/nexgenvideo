@@ -1193,8 +1193,8 @@ final class AgentService {
                 dataRoot: dataRoot,
                 replace: true,
                 originalFilename: filename,
-                declaredPack: editor.declaredPluginName,
-                declaredBinding: editor.declaredPluginBinding
+                declaration: .init(packName: editor.declaredPluginName, binding: editor.declaredPluginBinding,
+                    productionContract: editor.declaredProductionContract)
             )
             let routing: String
             if let next = editor.projectState?.nextPhaseName, next != "analysis" {

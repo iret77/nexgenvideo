@@ -19,7 +19,10 @@ extension EditorViewModel {
     func applyTimelineSettings(fps: Int, width: Int, height: Int) {
         guard fps > 0, width > 0, height > 0 else { return }
         rememberSourcePosition()
-        let before = TimelineSettingsSnapshot(timeline: timeline, currentFrame: currentFrame, sourceFrame: sourcePlayheadFrame)
+        let before = TimelineSettingsSnapshot(timeline: timeline, songClip: mediaManifest.songAnchorClip,
+            currentFrame: currentFrame, sourceFrame: sourcePlayheadFrame)
+        let ownedSongClip = mediaManifest.songAnchorClip.flatMap { clipFor(id: $0.id) }
+            .flatMap { mediaManifest.ownsSongClip($0) ? $0.id : nil }
         let prevFPS = timeline.fps
         let prevWidth = timeline.width
         let prevHeight = timeline.height
@@ -80,13 +83,17 @@ extension EditorViewModel {
         timeline.width = width
         timeline.height = height
         timeline.settingsConfigured = true
-        let after = TimelineSettingsSnapshot(timeline: timeline, currentFrame: currentFrame, sourceFrame: sourcePlayheadFrame)
+        // The app rescaled its own clip; that is no edit by the user.
+        if let ownedSongClip { mediaManifest.songAnchorClip = clipFor(id: ownedSongClip) }
+        let after = TimelineSettingsSnapshot(timeline: timeline, songClip: mediaManifest.songAnchorClip,
+            currentFrame: currentFrame, sourceFrame: sourcePlayheadFrame)
         if before != after { registerSettingsSwap(undo: before, redo: after) }
         notifyTimelineChanged()
     }
 
     private struct TimelineSettingsSnapshot: Equatable, Sendable {
         let timeline: Timeline
+        let songClip: Clip?
         let currentFrame: Int
         let sourceFrame: Int
     }
@@ -96,6 +103,7 @@ extension EditorViewModel {
         if opensGroup { undoManager?.beginUndoGrouping() }
         undoManager?.registerUndo(withTarget: self) { editor in
             editor.timeline = undo.timeline
+            editor.mediaManifest.songAnchorClip = undo.songClip
             editor.currentFrame = undo.currentFrame
             editor.sourcePlayheadFrame = undo.sourceFrame
             editor.rememberSourcePosition()

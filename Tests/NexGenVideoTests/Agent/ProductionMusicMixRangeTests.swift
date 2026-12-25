@@ -54,16 +54,39 @@ struct ProductionMusicMixRangeTests {
         var timeline = Timeline(); timeline.tracks = [track]
         var manifest = MediaManifest(); manifest.songAnchorAssetId = song.mediaRef
         manifest.intakeRoleByAssetID[song.mediaRef] = "song"
+        manifest.entries = [.init(id: song.mediaRef, name: "Song", type: .audio, source: .project(relativePath: "media/song.wav"), duration: 8)]
         let media = [PipelineProductionAssemblyWriter.ExistingMedia(id: song.mediaRef, path: "media/song.wav", url: url, type: .audio)]
-        #expect(try PipelineProductionMusicMix.startupSongTrack(timeline: timeline, manifest: manifest, media: media, source: source) == track.id)
-        try PipelineProductionMusicMix.requireNoForeignTracks(timeline, owned: [track.id])
-        let cut = Track(type: .audio, clips: [Clip(mediaRef: song.mediaRef, mediaType: .audio, sourceClipType: .audio, startFrame: 30, durationFrames: 30)])
-        timeline.tracks = [cut, track]
-        #expect(throws: (any Error).self) {
+        func replaced() throws -> String? {
             try PipelineProductionMusicMix.startupSongTrack(timeline: timeline, manifest: manifest, media: media, source: source)
         }
-        manifest.songAnchorClipId = song.id
-        #expect(try PipelineProductionMusicMix.startupSongTrack(timeline: timeline, manifest: manifest, media: media, source: source) == track.id)
+        // The user placed the whole song exactly as the app would.
+        #expect(try replaced() == track.id)
+        try PipelineProductionMusicMix.requireNoForeignTracks(timeline, owned: [track.id])
+
+        // An edited clip is the user's, whoever placed it.
+        let edits: [(inout Clip) -> Void] = [
+            { $0.durationFrames = 210; $0.trimEndFrame = 30 }, { $0.durationFrames = 210; $0.trimStartFrame = 30 },
+            { $0.startFrame = 30 }, { $0.durationFrames = 120 }, { $0.volume = 0.5 }, { $0.mediaRef = "other" },
+        ]
+        for placed in [nil, song] {
+            manifest.songAnchorClip = placed
+            for (index, edit) in edits.enumerated() {
+                timeline.tracks = [track]
+                edit(&timeline.tracks[0].clips[0])
+                #expect(try replaced() == nil, "edit \(index)")
+                #expect(throws: (any Error).self) { try PipelineProductionMusicMix.requireNoForeignTracks(timeline, owned: []) }
+            }
+        }
+        // The app's own clip is found beside a user's cut and after saving; it needs no matching length.
+        manifest.entries[0].duration = 4
+        let cut = Track(type: .audio, clips: [Clip(mediaRef: song.mediaRef, mediaType: .audio, sourceClipType: .audio, startFrame: 30, durationFrames: 30)])
+        timeline.tracks = [cut, track]
+        manifest = try JSONDecoder().decode(MediaManifest.self, from: JSONEncoder().encode(manifest))
+        timeline = try JSONDecoder().decode(Timeline.self, from: JSONEncoder().encode(timeline))
+        #expect(try replaced() == track.id)
+        manifest.songAnchorClip = nil
+        #expect(try replaced() == nil)
+        manifest.songAnchorClip = song
         timeline.tracks = [track]
         timeline.tracks[0].clips.append(Clip(mediaRef: "other", mediaType: .audio, sourceClipType: .audio, startFrame: 240, durationFrames: 30))
         #expect(throws: (any Error).self) {
