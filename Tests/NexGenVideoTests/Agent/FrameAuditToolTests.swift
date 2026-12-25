@@ -121,38 +121,37 @@ struct FrameAuditToolTests {
         #expect(ToolHarness.textOf(raw).contains("gaze"))
     }
 
-    @Test("blocking → RERENDER, and a genuine re-render (new sha) bumps the attempt counter")
+    @Test("the attempt counter follows the repeats that were started, whether or not each was audited")
     func rerenderAttemptCounter() async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        _ = try saveShotlist(try minimalShotlist(), to: dataRoot)
-
-        let pathA = try writeFrame("frameA", dataRoot: dataRoot)
-        let first = try await h.runOK("save_frame_audit", args: [
-            "project_dir": dataRoot.path, "shot_id": "s001", "auditor": "x", "overall": "blocking",
-            "path": pathA, "checks": checks(["framing": "blocking"]),
-            "auto_rerender_patch": "STRICT: subject must face away",
-        ]) as? [String: Any]
+        let (h, scaffolded, cleanup) = try scaffold()
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
+        _ = try saveShotlist(try minimalShotlist(), to: scaffolded)
+        let dataRoot = try h.openProject(dataRoot: scaffolded)
+        func generate(_ id: String, minute: Double) throws -> String {
+            let path = try writeFrame(id, dataRoot: dataRoot, name: id + ".png")
+            var input = GenerationInput(prompt: "A marker.", model: "fixture-image", duration: 0, aspectRatio: "16:9")
+            input.promptShotId = "s001"; input.promptShotFingerprint = "plan"; input.createdAt = Date(timeIntervalSince1970: minute * 60)
+            h.editor.mediaAssets.append(MediaAsset(id: id, url: URL(fileURLWithPath: path), type: .image, name: id, generationInput: input))
+            return path
+        }
+        func audit(_ path: String) async throws -> [String: Any]? {
+            try await h.runOK("save_frame_audit", args: ["project_dir": dataRoot.path, "shot_id": "s001", "auditor": "x", "overall": "blocking",
+                "path": path, "checks": checks(["framing": "blocking"])]) as? [String: Any]
+        }
+        let first = try await audit(generate("first", minute: 1))
         #expect(first?["verdict"] as? String == "RERENDER")
         #expect(first?["auto_rerender_attempt"] as? Int == 0)
         #expect(first?["attempts_left"] as? Int == 2)
 
-        // Re-render produced different bytes at the same path → new sha → attempt bumps to 1.
-        let pathB = try writeFrame("frameB-different", dataRoot: dataRoot)
-        #expect(pathA == pathB)  // same filename, new content
-        let second = try await h.runOK("save_frame_audit", args: [
-            "project_dir": dataRoot.path, "shot_id": "s001", "auditor": "x", "overall": "blocking",
-            "path": pathB, "checks": checks(["framing": "blocking"]),
-        ]) as? [String: Any]
-        #expect(second?["auto_rerender_attempt"] as? Int == 1)
-        #expect(second?["verdict"] as? String == "RERENDER")
+        _ = try generate("second", minute: 2)
+        let third = try await audit(generate("third", minute: 3))
+        #expect(third?["auto_rerender_attempt"] as? Int == 2)
+        #expect(third?["verdict"] as? String == "USER_DECIDES")
 
         // get_frame_audit reflects the stored verdict.
-        let got = try await h.runOK("get_frame_audit", args: [
-            "project_dir": dataRoot.path, "shot_id": "s001",
-        ]) as? [String: Any]
+        let got = try await h.runOK("get_frame_audit", args: ["project_dir": dataRoot.path, "shot_id": "s001"]) as? [String: Any]
         #expect(got?["exists"] as? Bool == true)
-        #expect(got?["auto_rerender_attempt"] as? Int == 1)
+        #expect(got?["auto_rerender_attempt"] as? Int == 2)
         #expect(got?["overall"] as? String == "blocking")
     }
 

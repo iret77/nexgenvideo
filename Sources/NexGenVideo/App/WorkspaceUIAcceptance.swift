@@ -3340,6 +3340,9 @@ extension WorkspaceUIAcceptance {
         try savePipelineAssetProof(.init(project: "Legacy locations", scope: "bible", entries: [reference: .init(
             path: reference, sha256: FileDigest.sha256(of: root.appendingPathComponent(reference)),
             providerPrompt: "Compiled location reference.", generationModel: "fixture-image", sourceMediaId: "location")]), dataRoot: root)
+        try ImageVerdictFixture.saveMatches(path: reference, subjects: ids.enumerated().flatMap { index, id in
+            views.map { ImageVerdictV1.Subject(kind: .location, entityID: id, name: names[index], view: $0) }
+        }, dataRoot: root)
         let document = try await VideoProject.load(from: home)
         defer { document.close() }
         document.makeWindowControllers()

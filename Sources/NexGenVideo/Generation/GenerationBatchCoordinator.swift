@@ -41,6 +41,8 @@ final class GenerationBatchRecovery {
 final class GenerationBatchPreparation {
     @TaskLocal static var current: GenerationBatchPreparation?
     var entries: [(package: GenerationPackageV1, recovery: GenerationBatchRecovery)] = []
+    /// What the entry being prepared must show.
+    var story: StoryImageRequestV1?
 }
 
 @MainActor
@@ -341,6 +343,8 @@ final class GenerationBatchCoordinator {
             guard let self else { return }
             defer { if self.autoApprovingPhase == phase { self.autoApprovingPhase = nil } }
             guard let editor, let manifest = self.pending, manifest.id == expectedBatchID,
+                  await !GenerationRetake.needUserDecision(manifest.payload.items.map(\.package), editor: editor),
+                  self.pending?.id == expectedBatchID,
                   PhaseSpendApprovalController.covers(grant, priceKnown: manifest.totalEUR != nil),
                   editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
             await self.approveRecordingPhaseRun(manifest, editor: editor, grant: grant)

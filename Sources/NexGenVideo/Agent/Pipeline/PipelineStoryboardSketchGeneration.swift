@@ -310,6 +310,8 @@ enum PipelineStoryboardSketchGeneration {
         let source = try ProjectLocalFile.requireHash(completed.output.sha256, at: completed.output.path, dataRoot: home)
         guard source.standardizedFileURL == media.url.standardizedFileURL else { throw changed() }
         _ = try FrameRasterizer.loadImage(at: source)
+        try ImageVerdictReview.load(dataRoot: root).requireSketch(sha256: completed.output.sha256, mediaID: media.id,
+            shotID: selection.shotID, momentID: selection.momentID)
         let imageBytes = try Data(contentsOf: source)
         let imagePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
             leaf: UUID().uuidString.lowercased() + "." + source.pathExtension.lowercased(), dataRoot: root)
@@ -408,7 +410,7 @@ enum PipelineStoryboardSketchGeneration {
         }
     }
 
-    nonisolated private static func recordedSelection(path: String, dataRoot: URL) throws -> CompileSelection {
+    nonisolated static func recordedSelection(path: String, dataRoot: URL) throws -> CompileSelection {
         let value = try PlanningWriterIO.read(CompileSelection.self, at: path, dataRoot: dataRoot)
         guard path == "storyboard/sketch-compilations/" + FileDigest.sha256(of: try PlanningWriterIO.json(value)) + ".v1.json" else { throw changed() }
         return value
