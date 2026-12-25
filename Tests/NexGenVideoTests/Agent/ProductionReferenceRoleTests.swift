@@ -56,7 +56,7 @@ struct ProductionReferenceRoleTests {
         var request: [String: Any] = ["prompt": prompt, "compileToken": try #require(shot["compileToken"] as? String),
             "shotId": try #require(shot["shot_id"] as? String), "model": Self.modelID]
         let planned = await project.refusal("generate_video", request)
-        #expect(!planned.contains("media references of a planned shot"), "\(planned)")
+        #expect(!planned.localizedCaseInsensitiveContains("media reference"), "\(planned)")
         request["referenceImageMediaRefs"] = ["another-image"]
         let substituted = await project.refusal("generate_video", request)
         #expect(substituted.contains("The media references of a planned shot come from its reviewed plan."), "\(substituted)")
