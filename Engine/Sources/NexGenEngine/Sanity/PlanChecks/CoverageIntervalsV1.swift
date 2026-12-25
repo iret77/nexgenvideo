@@ -23,19 +23,19 @@ public enum CoverageIntervalsV1 {
         var lastEnd = rangeStartSeconds
         for shot in shots {
             if shot.startSeconds > lastEnd + 0.5 {
-                out.append(.init(level: .info, code: "UNCOVERED_GAP", message: String(
+                out.append(.init(.uncoveredGap, message: String(
                     format: "gap with no shot: %.2fs -> %.2fs (%.2fs)", lastEnd, shot.startSeconds, shot.startSeconds - lastEnd)))
             }
             lastEnd = max(lastEnd, shot.endSeconds)
         }
         if lastEnd < rangeEndSeconds - 0.5 {
-            out.append(.init(level: .info, code: "UNCOVERED_TAIL", message: String(
+            out.append(.init(.uncoveredTail, message: String(
                 format: "timeline ends at %.2fs, last shot ends at %.2fs", rangeEndSeconds, lastEnd)))
         }
         var longest: CoverageIntervalV1?
         for shot in shots {
             if let first = longest, shot.startSeconds < first.endSeconds - 0.01 {
-                out.append(.init(level: .warn, code: "SHOT_OVERLAP", shotId: shot.id, message: String(
+                out.append(.init(.shotOverlap, shotId: shot.id, relatedShotIds: [first.id], message: String(
                     format: "overlaps %@ (%.2fs vs %.2fs)", first.id, first.endSeconds, shot.startSeconds)))
             }
             if longest.map({ shot.endSeconds > $0.endSeconds }) ?? true { longest = shot }

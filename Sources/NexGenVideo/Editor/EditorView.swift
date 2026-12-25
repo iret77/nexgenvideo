@@ -159,7 +159,7 @@ final class EditorSplitViewController: PaddedDividerSplitViewController {
     )
     private lazy var productionSidebarHC: NSViewController = makeHosting(ProductionWorkspaceSidebar(), panel: .agent)
     private lazy var productionInspectorHC: NSViewController = makeHosting(ProductionInspectorView(), panel: .inspector)
-    private lazy var previewHC: NSViewController   = makeHosting(PreviewContainerView(), panel: .preview)
+    private lazy var previewHC: NSViewController   = makeHosting(PreviewImageWorkspace(), panel: .preview)
     private lazy var inspectorHC: NSViewController = makeHosting(InspectorView(), panel: .inspector)
     private lazy var cockpitHC: NSViewController   = makeHosting(ProjectCockpitView(production: true), panel: .project)
     private lazy var timelineHC: NSViewController  = makeHosting(TimelinePanel(), panel: .timeline)

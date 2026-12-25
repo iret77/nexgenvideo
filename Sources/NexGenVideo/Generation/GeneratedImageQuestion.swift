@@ -17,16 +17,36 @@ extension GenerationSheetSubject {
 }
 
 struct GeneratedImageQuestion: Codable, Equatable, Sendable {
+    /// What the recorded look found; nil for an image without a verdict that is not a requested sheet.
+    enum Verdict: Codable, Equatable, Sendable {
+        case missing, match
+        /// `answered` is true once the user has decided with this line shown.
+        case mismatch(line: String, answered: Bool)
+    }
     struct Output: Codable, Equatable, Sendable, Identifiable {
         let image: ProductionImage
         let subject: GenerationSheetSubject?
+        var verdict: Verdict? = nil
         var id: String { image.id }
+
+        func keptAsMismatch(_ selected: Set<String>) -> Bool {
+            guard case .mismatch = verdict else { return false }
+            return !selected.contains(id)
+        }
     }
     let batchID: String
     let projectKey: String
     let phase: String?
     let outputs: [Output]
     static let selectionKey = "host-generated-image-selection"
+
+    /// Mismatching images start selected for Regenerate, once: after an answer the user's own choice stands.
+    var preselected: Set<String> {
+        Set(outputs.filter {
+            guard case .mismatch(line: _, answered: false) = $0.verdict else { return false }
+            return true
+        }.map(\.id))
+    }
 
     @MainActor
     static func latest(editor: EditorViewModel, batchID: String? = nil) throws -> Self? {
@@ -56,6 +76,23 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
             }
         }
         guard !outputs.isEmpty else { return nil }
+        if let root = DataRootResolver.dataRoot(of: home) {
+            let review = try ImageVerdictReview.load(dataRoot: root)
+            for index in outputs.indices {
+                let id = outputs[index].id, sha256 = outputs[index].image.sha256
+                // Two outputs can have the same bytes and serve different views; the media ID tells them apart.
+                let own = review.document.verdicts.filter { $0.mediaID == id && $0.sha256 == sha256 }
+                let asked = own.filter { verdict in
+                    guard let subject = outputs[index].subject else { return false }
+                    return verdict.subject.kind.rawValue == subject.kind.rawValue
+                        && verdict.subject.name.localizedCaseInsensitiveCompare(subject.name) == .orderedSame
+                }
+                if let verdict = try review.deciding(asked.isEmpty ? own : asked) {
+                    outputs[index].verdict = verdict.matches ? .match
+                        : .mismatch(line: verdict.mismatch ?? "The check is incomplete.", answered: verdict.answered)
+                } else if phase == "bible", outputs[index].subject != nil { outputs[index].verdict = .missing }
+            }
+        }
         return .init(batchID: snapshot.batch.id, projectKey: key, phase: phase, outputs: outputs)
     }
 
@@ -63,8 +100,23 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         .init(batchID: batchID, projectKey: projectKey, phase: phase, outputs: outputs.map { output in
             .init(image: .init(id: output.id, home: home, root: home, path: output.image.path,
                 title: output.image.title, group: output.image.group, sha256: output.image.sha256,
-                object: .mediaAsset(output.id)), subject: output.subject)
+                object: .mediaAsset(output.id)), subject: output.subject, verdict: output.verdict)
         })
+    }
+
+    /// Remembers that the user decided with the mismatches shown, so a later look cannot turn them into matches.
+    func recordAnswered(dataRoot: URL) throws {
+        let shown = outputs.compactMap { output -> (id: String, sha256: String?, line: String)? in
+            guard case .mismatch(let line, _) = output.verdict else { return nil }
+            return (output.id, output.image.sha256, line)
+        }
+        guard !shown.isEmpty else { return }
+        var document = try ImageVerdictDocument.load(dataRoot: dataRoot)
+        for index in document.verdicts.indices where !document.verdicts[index].matches {
+            let verdict = document.verdicts[index]
+            if shown.contains(where: { $0.id == verdict.mediaID && $0.sha256 == verdict.sha256 && $0.line == verdict.mismatch }) { document.verdicts[index].answered = true }
+        }
+        try document.save(dataRoot: dataRoot)
     }
 
     @MainActor
@@ -87,8 +139,10 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         let action = selected.isEmpty ? "Keep all these exact images" : "Regenerate only the selected images; keep every unselected image"
         let images = outputs.map { output in
             "\(output.image.title): asset=\(output.id), sha256=\(output.image.sha256 ?? ""), action=\(selected.contains(output.id) ? "regenerate" : "keep")"
+                + (output.keptAsMismatch(selected) ? ", stays in the library, does not become a reference" : "")
         }.joined(separator: "\n")
         return "Host image decision for batch \(batchID): \(action). No generation was submitted by this answer; further paid work uses the normal approval.\n" + images
+            + (selected.isEmpty ? "" : "\n" + GenerationRetake.instruction)
     }
 }
 

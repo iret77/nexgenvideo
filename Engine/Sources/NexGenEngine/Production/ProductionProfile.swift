@@ -83,50 +83,6 @@ public enum ProductionDiscipline {
         }
     }
 
-    @available(*, deprecated, message: "Revalidate ProductionRequirementV1 against a selected route")
-    public static func hasTooManyVisibleCharacters(
-        _ shot: Shot,
-        bible: Bible? = nil
-    ) -> Bool {
-        hasTooManyVisibleCharacters(shot, bible: bible, route: nil)
-    }
-
-    public static func hasTooManyVisibleCharacters(
-        _ shot: Shot,
-        bible: Bible?,
-        route: ProductionRouteDisciplineV1?
-    ) -> Bool {
-        guard let maximum = route?.maximumVisibleCharacters else { return false }
-        return shot.sourceMode == .generated
-            && visibleCharacterCount(shot, bible: bible)
-                > maximum
-    }
-
-    @available(*, deprecated, message: "Revalidate ProductionRequirementV1 against a selected route")
-    public static func hasUndeclaredLongTake(_ shot: Shot) -> Bool {
-        hasUndeclaredLongTake(shot, route: nil)
-    }
-
-    public static func hasUndeclaredLongTake(
-        _ shot: Shot,
-        route: ProductionRouteDisciplineV1?
-    ) -> Bool {
-        guard let maximum = route?.maximumDurationSeconds else { return false }
-        guard shot.sourceMode == .generated,
-              shot.durationS > maximum,
-              let plan = shot.productionPlan else { return false }
-        return !plan.risks.contains(.longTake)
-    }
-
-    public static func exceedsReferenceCapacity(
-        _ shot: Shot,
-        route: ProductionRouteDisciplineV1? = nil
-    ) -> Bool {
-        guard let maximum = route?.maximumReferences else { return false }
-        return shot.sourceMode != .imported
-            && shot.referenceImageRefs.count > maximum
-    }
-
     public static func hasUnanchoredCharacterBlocking(_ shot: Shot) -> Bool {
         let plan = shot.productionPlan
         return shot.sourceMode == .generated

@@ -398,37 +398,3 @@ enum ImageModelCaps {
     }
     static let referenceFallback = 9
 }
-
-extension MusicvideoChecks {
-    public static let referenceBudgetCheck: SanityCheck = { ctx in
-        guard let bible = ctx.bible, let brief = ctx.brief, let root = ctx.extra?["data_root"] else { return [] }
-        let projectDir = URL(fileURLWithPath: root)
-        let maxRefs = ImageModelCaps.maxReferenceImages(brief.frameImageModel) ?? ImageModelCaps.referenceFallback
-        var out: [Finding] = []
-        for shot in ctx.shotlist.shots {
-            guard shot.keyframeStrategy == .start || shot.keyframeStrategy == .startEnd else { continue }
-            guard !shot.characterRefs.isEmpty
-                    || shot.locationRef != nil
-                    || !shot.propRefs.isEmpty
-                    || !shot.referenceImageRefs.isEmpty
-                    || !bible.look.lightingAnchor.isEmpty else { continue }
-            let plan = ReferencePlanner.planShotRefs(
-                projectDir: projectDir, bible: bible,
-                characterRefs: shot.characterRefs, locationRef: shot.locationRef, propRefs: shot.propRefs,
-                characterViews: shot.characterViews, locationView: shot.locationView, propViews: shot.propViews,
-                referenceImageRefs: shot.referenceImageRefs,
-                maxRefs: maxRefs)
-            for deficit in plan.deficits {
-                out.append(Finding(
-                    level: .error,
-                    code: deficit.requirementID == "offering:image-reference-capacity"
-                        ? "REF_BUDGET_EXCEEDED"
-                        : "REQUIRED_REFERENCE_MISSING",
-                    shotId: shot.id,
-                    message: deficit.detail
-                ))
-            }
-        }
-        return out
-    }
-}

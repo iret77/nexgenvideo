@@ -591,6 +591,7 @@ struct ToolDefinitionContractTests {
             .writeTreatment, .writeStoryboard, .writeBible, .writeShotlist,
             .writePhaseExtension, .nextRenderShot,
             .cropToAspect, .assembleTimeline, .runSanity, .recordStoryVariants, .recordPromptTechnique,
+            .recordImageVerdict,
         ]
 
         #expect(Set(ToolName.allCases.filter(\.isDurableWrite)) == expected)

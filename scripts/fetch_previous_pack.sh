@@ -145,9 +145,7 @@ done < "$selection"
   exit 1
 }
 
-[ -n "$latest_compatible" ] || {
-  echo "no compatible historical pack for $pack_id before $current_version on app $app_version" >&2
-  exit 1
-}
+[ -n "$latest_compatible" ] \
+  || echo "no published $pack_id before $current_version meets engine contract $minimum_contract" >&2
 
 printf '%s\n' "$latest_compatible"

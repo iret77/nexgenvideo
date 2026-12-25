@@ -206,14 +206,13 @@ struct ProductionPlanConsumerV1Tests {
         }
     }
 
-    @Test func coverageKeepsExistingInformationalGapPolicy() throws {
+    @Test func uncoveredTimeIsAWarning() throws {
         let plan = projection(start: 24)
         let report = try ProductionPlanAuditV1.run(projection: plan, timing: timing(start: 24, range: 120),
                                                   profileIDs: [], routes: .init(routesByShotID: [:]))
-        #expect(report.findings.filter { $0.code == "UNCOVERED_GAP" }.map(\.level) == [.info])
-        #expect(report.findings.filter { $0.code == "UNCOVERED_TAIL" }.map(\.level) == [.info])
+        #expect(report.findings.filter { $0.code == "UNCOVERED_GAP" }.map(\.level) == [.warn])
+        #expect(report.findings.filter { $0.code == "UNCOVERED_TAIL" }.map(\.level) == [.warn])
         #expect(report.errors.isEmpty)
-        #expect(!report.findings.contains { $0.code == "SOURCE_MODE_NEEDS_FOOTAGE" })
     }
 
     @Test func narrativeProfileRejectsMissingExplicitBeat() throws {

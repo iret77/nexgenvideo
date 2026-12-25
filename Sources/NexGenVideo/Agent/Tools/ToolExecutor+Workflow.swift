@@ -245,28 +245,13 @@ extension ToolExecutor {
 
     func runSanityTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        let report: SanityReport
-        let artifact: SanityArtifact
-        if let workflow = try resolvedWorkflow(dataRoot: root, editor: editor), workflow.isProductionV2 {
-            let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-            artifact = try ProductionPlanAuditV1.save(projection: projection, dataRoot: root)
-            report = SanityReport(project: artifact.project, findings: artifact.findings)
-        } else {
-            guard let existing = NativeCockpitReader.sanityReport(dataRoot: root,
-                activePack: activePluginFor(dataRoot: root)) else {
-                throw ToolError("No shot list exists. Write and approve the shot list before running sanity.")
-            }
-            report = existing
-            do {
-                artifact = try SanityArtifactStore.save(report: report, dataRoot: root)
-            } catch {
-                throw ToolError("Couldn't persist the sanity report: \(error.localizedDescription)")
-            }
+        guard let workflow = try resolvedWorkflow(dataRoot: root, editor: editor), workflow.isProductionV2 else {
+            throw ToolError("No production plan exists. Write and approve the shot list before running sanity.")
         }
-        let data = try NativeCockpitReader.sanityJSON(report)
-        guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ToolError("The sanity report could not be encoded.")
-        }
+        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        let artifact = try ProductionPlanAuditV1.save(projection: projection, dataRoot: root)
+        var object = NativeCockpitReader.sanityDictionary(
+            SanityReport(project: artifact.project, findings: artifact.findings), plan: projection)
         object["schema"] = artifact.schema
         object["generated"] = artifact.generated
         object["input_fingerprint"] = artifact.inputFingerprint
@@ -2651,8 +2636,7 @@ extension ToolExecutor {
         var proof = mutationSnapshot.proof
         var routingProof = mutationSnapshot.routingProof
         record(&manifest, shotId: shotId, output: output, costEur: costEur, status: status, phase: phase)
-        // #231: stamp what this render was ACTUALLY conditioned on, so `plan_adherence` can audit it
-        // against what `next_render_shot` planned. Read off the submitted GenerationInput — the record
+        // #231: stamp what this render was ACTUALLY conditioned on. Read off the submitted GenerationInput — the record
         // of the real submission — not off the agent's say-so.
         if status == .rendered, let output, !output.isEmpty {
             guard let completedAsset else {
@@ -3060,7 +3044,7 @@ extension ToolExecutor {
     /// here and any agent-supplied values for them are ignored. Strict: all 10 standard check keys
     /// required, statuses enum-constrained, and `FrameAudit.validate()` enforces overall/worst-status
     /// consistency — violations come back verbatim for a fix-and-re-call.
-    func saveFrameAuditTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
+    func saveFrameAuditTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let shotId = try args.requireString("shot_id")
         let role = args.string("role") ?? "start"
@@ -3087,6 +3071,12 @@ extension ToolExecutor {
             throw ToolError("Rendered frame not readable on disk: \(fileURL.path).")
         }
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        // auto_rerender_attempt is machine-owned: the repeats started for this frame, whether or not each was audited.
+        let history = GenerationRunHistory(editor: editor)
+        let attempt = await Task.detached(priority: .utility) {
+            history?.startedRepeats(of: .frame(shotID: shotId, role: role), sha256: sha) ?? 0
+        }.value
+        guard try resolveDataRoot(args, editor: editor) == root else { throw ToolError("The project changed while its frame was read. Audit the open project's frame.") }
 
         // Expected per standard check comes from the shot spec, never the model.
         var expected: [String: String]
@@ -3174,16 +3164,6 @@ extension ToolExecutor {
             throw ToolError("`checks` is missing required standard keys: \(missing.joined(separator: ", ")). "
                 + "All 10 must be present (use status \"n/a\" where the spec doesn't constrain it).")
         }
-
-        // auto_rerender_attempt is machine-owned: bump only when a PRIOR blocking audit is being
-        // replaced by a genuinely different render (new sha). Same sha, or a non-blocking prior,
-        // preserves the counter. The model never touches it.
-        let prior = try readFrameAudit(dataRoot: root, shotId: shotId, role: role)
-        let attempt: Int = {
-            guard let prior else { return 0 }
-            let reRendered = prior.hasBlocking && prior.renderSha256 != sha
-            return prior.autoRerenderAttempt + (reRendered ? 1 : 0)
-        }()
 
         let audit: FrameAudit
         do {

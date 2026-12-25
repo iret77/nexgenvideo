@@ -40,7 +40,7 @@ enum CurrentMusicvideoFixture {
 
     static var binding: ProjectPackBinding {
         get throws {
-            try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.3", projectSchema: "musicvideo/3.0.0"))
+            try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.4", projectSchema: "musicvideo/3.0.0"))
         }
     }
 
@@ -48,7 +48,7 @@ enum CurrentMusicvideoFixture {
     static func load() throws -> ResolvedPhaseContract {
         let pack = MusicvideoPack()
         let binding = try binding
-        try #require(pack.version == binding.version && EngineContract.current == 13)
+        try #require(pack.version == binding.version && EngineContract.current == 14)
         let prepared = try PhaseContractBundleLoader.prepareDirect(pack: pack)
         let registry = EngineRegistry()
         pack.register(registry)

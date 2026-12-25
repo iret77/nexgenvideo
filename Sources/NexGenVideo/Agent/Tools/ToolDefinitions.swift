@@ -30,6 +30,7 @@ enum ToolName: String, CaseIterable, Sendable {
     case showResultSummary = "show_result_summary"
     case recordPromptTechnique = "record_prompt_technique"
     case recordStoryVariants = "record_story_variants"
+    case recordImageVerdict = "record_image_verdict"
     case compilePrompt = "compile_prompt"
     case compileStoryboardSketch = "compile_storyboard_sketch"
     case assignStoryboardSketch = "assign_storyboard_sketch"
@@ -123,7 +124,7 @@ enum ToolName: String, CaseIterable, Sendable {
              .writeProductionDesign, .writeTreatment, .writeStoryboard, .writeBible,
              .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft,
              .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
-             .recordStoryVariants, .recordPromptTechnique:
+             .recordStoryVariants, .recordPromptTechnique, .recordImageVerdict:
             return true
         case .nextRenderShot:
             return true
@@ -250,6 +251,19 @@ enum ToolDefinitions {
             inputSchema: objectSchema(properties: ["batchID": ["type": "string", "description": "Optional. Read this exact manifest and journal; omit for compact progress across batches."]]))
     ]
 
+    /// The check of the previous result a repeated image or video carries.
+    private static var retakeSchema: [String: Any] {
+        var schema = objectSchema(properties: [
+            "media": ["type": "string", "description": "Asset ID of the newest result of this target. A check of an older result does not count."],
+            "cause": ["type": "string", "enum": GenerationRetake.Cause.allCases.map(\.rawValue), "description": "Why that result does not fit: wording, reference, model, or chance. For a video one or two failures are chance. For chance send the same prompt, references and model; otherwise change what caused it."],
+            "finding": ["type": "string", "minLength": 1, "maxLength": GenerationRetake.maximumFindingLength, "description": "One sentence: what the previous result shows compared with what it should show and the user's reason. If the user reviewed the take, quote the rejected finding word for word."],
+            "change": ["type": "string", "minLength": 1, "maxLength": GenerationRetake.maximumChangeLength, "description": "One short line in the interface language that tells the user everything that changes in this run. Leave out for chance."],
+            "observationReceipt": ["type": "string", "description": "Video only, when the user has not reviewed that take: the receipt inspect_media returned for it."],
+        ], required: ["media", "cause", "finding"])
+        schema["description"] = "Required from the second run on for the same storyboard moment, shot frame, reference sheet or shot video, also in a batch. First look at the newest result and record it: record_image_verdict for sketches and references, save_frame_audit for frames, inspect_media for videos. If the cause is in approved Storyboard, Shot Planning or Shot List text, do not generate; tell the user and offer the step back. Omit for a first run, after a run without a result, and for free library media."
+        return schema
+    }
+
     private static let base: [AgentTool] = [
         AgentTool(
             name: .getProductionKnowledge,
@@ -295,7 +309,7 @@ enum ToolDefinitions {
             description: "Present a native structured dialog in the current task interaction dock for an enumerable user decision instead of asking with an option list in prose. It is the one input surface while open. Keep it focused: at most 3 sections; split larger decisions. Write every option from the user's point of view: first person always means the user, different actors must be named, and each outcome must be clear without its icon (for example, 'Create sequences for me' versus 'I'll provide sequences'). Every question is its own section with the question as its label and its own answer control: 'choices' when the answers can be listed, 'text' for a written answer, 'toggle' for on/off. Never put two questions in one section or a question into the intro. Set offersProposals on a text section when the user may prefer suggestions. Phrase an assumption as a suggestion the user can confirm or change; internal markers such as ASSUMED, phrases to type, and question counts in the title or intro are rejected. Use everyday words instead of editing jargon: ask about 'extra footage before and after each shot', never 'handles' or 'back to back', and never mix story and technical questions in one card. At most one section per card sets allowsCustom, for a non-exhaustive choice set. Use costHint when confirmation spends money. When the decision is between concrete image assets, call get_media and give every option its exact mediaRef plus a descriptive shortLabel; the card shows clickable thumbnails and the library filename, so never use bare labels such as v1/v2. Format-pack inputs such as the track, lyrics, scripts, prepared identities, and style references are host-owned hard steps: never ask for, combine, replace, or duplicate them with this tool. During Audio Analysis, workflowDecision is mandatory and the host accepts only its three bounded decisions; story, identity, style, and later-phase questions are rejected. At the start of Treatment, workflowDecision=treatment_path is mandatory and must offer agent_proposal before user_supplied; never require the user to bring a treatment. To let the user pick between story variants, first record them with record_story_variants so they appear as cards in the Treatment workspace, then ask with workflowDecision=treatment_variant whose options are exactly those variants; never offer content candidates as bare labels. Use fileIntake only for ad-hoc media-library input the workflow did not declare. The sole recovery exception is replacing a track after run_phase(\"analysis\") proved it undecodable: collect one audio file as ordinary media, then call attach_song(media, replace:true). Only one decision may be pending; after calling, STOP and wait for the user's answer. Use projection.timelineRanges for visible timeline spans and projection.reviewShot for generated-frame choices.",
             inputSchema: objectSchema(
                 properties: [
-                    "imageBatchID": ["type": "string", "description": "For a question about generated images, the exact completed batch ID from get_generation_batches. The host attaches and verifies every completed image and provides Keep all / Regenerate selected controls. Do not duplicate those controls in sections."],
+                    "imageBatchID": ["type": "string", "description": "For a question about generated images, the exact completed batch ID from get_generation_batches. The host attaches and verifies every completed image and provides Keep all / Regenerate selected controls. In the Bible phase, record every image's verdict with record_image_verdict first. Do not duplicate those controls in sections."],
                     "title": ["type": "string", "description": "Short imperative title, e.g. 'Shape the B-roll'."],
                     "symbol": ["type": "string", "description": "SF Symbol for the dialog, e.g. 'film'."],
                     "intro": ["type": "string", "description": "One short sentence of context (optional). No questions and no count of the questions; the card shows them."],
@@ -447,6 +461,14 @@ enum ToolDefinitions {
             ], required: ["technique", "reason"])
         ),
         AgentTool(
+            name: .recordImageVerdict,
+            description: "Record what you see in generated images before they become references: look images in Production Design and Bible, character, ensemble, prop and location images in Bible, Storyboard sketches in Shot List. WRITES. Generated frames use save_frame_audit instead. First look at each exact image with inspect_media; for a generated image it also returns expected and, when stored, referenceShotID and obligationID. Compare the picture with expected and with the requirement of the approved Shot Planning obligation, not with the prompt or the file name. Check every panel, above all details that belong to one side of the body. Send all looked-at images in one call. One verdict covers one image for one target: a Bible entity and view, a look, or the moment of a sketch; an image used for several views or entities needs one verdict each. write_bible and Bible approval refuse a generated sheet or reference image without a current match, and assign_storyboard_sketch refuses such a sketch. A mismatch is preselected for Regenerate in the image question, so record verdicts before show_dialog with imageBatchID. Never regenerate a paid image without the user's decision. Refused entries come back with their reason; the others are saved.",
+            inputSchema: objectSchema(properties: [
+                "project_dir": projectDirProperty,
+                "verdicts": ["type": "array", "minItems": 1, "maxItems": 50, "items": imageVerdictSchema],
+            ], required: ["verdicts"])
+        ),
+        AgentTool(
             name: .recordStoryVariants,
             description: "Treatment only, before the first Treatment exists and after the user chose agent_proposal: record 2–3 materially different story variants as the phase's candidate set. The host shows them side by side as cards in the Treatment workspace and keeps them across resume. Each variant: id (lowercase letters, digits, underscores), title (short card and option label), logline (one sentence), approach (story/performance/abstract approach and look), song_use (how it uses the measured song sections and the lyrics, by section label), key_images (1–4 concrete images). Write in the interface language. Then ask with show_dialog workflowDecision=treatment_variant: one single-select treatment_variant section with Other enabled whose options are exactly these ids and titles, in order, followed by one text section with required false for the user's direction. Recording again replaces the set. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
             inputSchema: objectSchema(
@@ -518,7 +540,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .inspectMedia,
-            description: "Look at a media asset before referencing or editing it. Images: the image plus dimensions and EXIF. Video: sample frames plus a transcription of the audio track. Audio: transcription. Lottie: frames sampled evenly across the animation (over gray), plus framerate and duration — use this to verify a Lottie you wrote looks and moves right. Set coordinateGrid=true on image, video-frame, or Lottie inspection to overlay a labeled 0–1 grid without changing the asset. Its display-oriented source space and top-left origin exactly match set_clip_properties.crop: a visible box [x0, y0]–[x1, y1] maps to left=x0, top=y0, right=1−x1, bottom=1−y1. The grid is unavailable on overview storyboards because every tile has its own source space. Transcription is sentence-level segments — [text, start, end] tuples, capped at 400 — in source seconds, or project frames when clipId is set. When capped, pass the returned nextStartSeconds as startSeconds for the next page.\n\nLong media: pass overview=true for a one-image storyboard, read the segments, then re-call with startSeconds/endSeconds and coordinateGrid=true to zoom — windowed calls only transcribe that span, so they are fast.",
+            description: "Look at a media asset before referencing or editing it. Images: the image plus dimensions and EXIF. Video: sample frames plus a transcription of the audio track; a generated video also returns the observationReceipt a repeated run needs. Audio: transcription. Lottie: frames sampled evenly across the animation (over gray), plus framerate and duration — use this to verify a Lottie you wrote looks and moves right. Set coordinateGrid=true on image, video-frame, or Lottie inspection to overlay a labeled 0–1 grid without changing the asset. Its display-oriented source space and top-left origin exactly match set_clip_properties.crop: a visible box [x0, y0]–[x1, y1] maps to left=x0, top=y0, right=1−x1, bottom=1−y1. The grid is unavailable on overview storyboards because every tile has its own source space. Transcription is sentence-level segments — [text, start, end] tuples, capped at 400 — in source seconds, or project frames when clipId is set. When capped, pass the returned nextStartSeconds as startSeconds for the next page.\n\nLong media: pass overview=true for a one-image storyboard, read the segments, then re-call with startSeconds/endSeconds and coordinateGrid=true to zoom — windowed calls only transcribe that span, so they are fast.",
             inputSchema: objectSchema(
                 properties: [
                     "mediaRef": ["type": "string", "description": "Asset ID from get_media."],
@@ -986,6 +1008,7 @@ enum ToolDefinitions {
                     "referenceAudioMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of audio references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
                     "draftTakeId": ["type": "string", "description": "Optional, final phase of a project on knowledge 3.6.0 only. The draft_take_id that get_render_manifest reports under production_take draft_to_final: renders that approved draft roll as its final (Draft→Final) at a final resolution. Prompt, references, duration and aspect ratio must equal the draft's. Omit for every other generation."],
+                    "retake": retakeSchema,
                 ],
                 required: ["prompt", "shotId"]
             )
@@ -1023,6 +1046,7 @@ enum ToolDefinitions {
                     "storyboardCompileReceipt": ["type": "string", "description": "Required for every image in Shot List: this request's exact host receipt path returned by compile_storyboard_sketch. Pass its compiledPrompt as prompt, compileToken and shotId unchanged, use the same model, and set numImages=1."],
                     "referenceProjectPaths": ["type": "array", "items": ["type": "string"], "description": "Project-local image paths under pipeline/ for free or design-sheet generation. A look image in References without a look obligation needs the approved Production Design image here. Production Design and format-pack Frames shots attach their host-owned sets automatically; omit this field there."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
+                    "retake": retakeSchema,
                 ],
                 required: ["prompt", "shotId"]
             )
@@ -1549,7 +1573,7 @@ enum ToolDefinitions {
                 "expected_fingerprint": ["type": "string", "pattern": "^[a-f0-9]{64}$"]],
                 required: ["shot_id", "moment_id", "expected_fingerprint"])),
         AgentTool(name: .assignStoryboardSketch,
-            description: "Assign the exact completed generated image to its compiled Storyboard moment. The host verifies actual compiler IR, generation package, provider/spend evidence and decoded output bytes, then publishes the sketch and its proof. The approved Storyboard, Shot Planning, Bible and the Storyboard fingerprint stay unchanged. This cannot adopt an arbitrary uploaded or unrelated generated image.",
+            description: "Assign the exact completed generated image to its compiled Storyboard moment. The host verifies actual compiler IR, generation package, provider/spend evidence and decoded output bytes, then publishes the sketch and its proof. It refuses a sketch without a current matching record_image_verdict entry. The approved Storyboard, Shot Planning, Bible and the Storyboard fingerprint stay unchanged. This cannot adopt an arbitrary uploaded or unrelated generated image.",
             inputSchema: objectSchema(properties: ["project_dir": projectDirProperty,
                 "media_ref": ["type": "string"], "compilation_receipt": ["type": "string"],
                 "expected_fingerprint": ["type": "string", "pattern": "^[a-f0-9]{64}$"]],
@@ -1748,7 +1772,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .saveFrameAudit,
-            description: "Record a vision-audit verdict for a rendered keyframe and get the routing decision. WRITES.\n\nCall this AFTER record_render for a keyframe and BEFORE surfacing it to the user: inspect the rendered image against the shot spec (framing, character count, gaze, blocking at t=0, forbidden elements, visible zones, proportion anchor) and report one status per audit point. The result's `verdict` routes deterministically — APPROVE (clean) → surface for approval; RERENDER (blocking, budget left) → repair the owning artifact when the patch identifies a spec defect, otherwise recompile the unchanged current shot and rerender; USER_DECIDES (minor, or blocking with budget spent) → surface the findings and let the user decide. Never inject the patch into a provider prompt and never exceed 2 auto re-renders per shot+role.\n\nYou judge; the machine measures. Supply only `status`/`observed`/`note` per check plus `overall`, `auditor`, and (when blocking) `auto_rerender_patch`. The executor fills `render_sha256`, `generated`, each `expected` (from the shot spec), and the `auto_rerender_attempt` counter — values you pass for those are ignored. All 10 standard check keys are required; extra keys are allowed. Strictly validated: `overall` must match the worst check status (a blocking check with a non-blocking overall is rejected), `pending` is never a valid end state — fix and re-call on any violation. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Record a vision-audit verdict for a rendered keyframe and get the routing decision. WRITES.\n\nCall this AFTER record_render for a keyframe and BEFORE surfacing it to the user: inspect the rendered image against the shot spec (framing, character count, gaze, blocking at t=0, forbidden elements, visible zones, proportion anchor) and report one status per audit point. The result's `verdict` routes deterministically — APPROVE (clean) → surface for approval; RERENDER (blocking, budget left) → repair the owning artifact when the patch identifies a spec defect, otherwise recompile the unchanged current shot and rerender; USER_DECIDES (minor, or blocking with budget spent) → surface the findings and let the user decide. Never inject the patch into a provider prompt and never exceed 2 auto re-renders per shot+role: after two started repeats, or for a frame the user chose, the host asks the user about each further run.\n\nYou judge; the machine measures. Supply only `status`/`observed`/`note` per check plus `overall`, `auditor`, and (when blocking) `auto_rerender_patch`. The executor fills `render_sha256`, `generated`, each `expected` (from the shot spec), and the `auto_rerender_attempt` counter — values you pass for those are ignored. All 10 standard check keys are required; extra keys are allowed. Strictly validated: `overall` must match the worst check status (a blocking check with a non-blocking overall is rejected), `pending` is never a valid end state — fix and re-call on any violation. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "observation_receipt": ["type": "string", "description": "Receipt returned with the current image by inspect_media. Required when the project has a selected production style."],
@@ -2186,6 +2210,27 @@ enum ToolDefinitions {
             ),
         ]
         return schema
+    }
+
+    private static var imageVerdictSchema: [String: Any] {
+        var checks: [String: [String: Any]] = [:]
+        for check in ImageVerdictV1.Check.allCases {
+            let outcomes = ImageVerdictV1.Outcome.allCases.filter { check != .subject || $0 != .notApplicable }
+            checks[check.rawValue] = ["type": "string", "enum": outcomes.map(\.rawValue)]
+        }
+        return objectSchema(properties: [
+            "media": ["type": "string", "description": "Asset ID of the generated image."],
+            "observationReceipt": ["type": "string", "description": "Receipt returned by inspect_media for this exact image."],
+            "kind": ["type": "string", "enum": ImageVerdictV1.Kind.allCases.map(\.rawValue)],
+            "entityID": ["type": "string", "minLength": 1, "maxLength": 160, "description": "Character, ensemble, prop or location: the Bible entity ID you bind it to in write_bible. A state is its own entity. Omit for a look or sketch."],
+            "name": ["type": "string", "minLength": 1, "maxLength": 160, "description": "The entity's Bible name, or what a look image sets, for example Night street light. Omit for a sketch; the host knows its moment."],
+            "view": ["type": "string", "minLength": 1, "maxLength": 80, "description": "Character, ensemble, prop or location: the sheet view key you bind it to in write_bible, panorama for a location panorama, or the view a plain reference image shows. Omit for a look or sketch."],
+            "referenceShotID": ["type": "string", "description": "Shot whose approved obligation this image serves. Omit only when no obligation names the entity."],
+            "obligationID": ["type": "string", "description": "That shot's obligation ID."],
+            "checks": objectSchema(properties: checks, required: ImageVerdictV1.Check.allCases.map(\.rawValue)),
+            "observation": ["type": "string", "minLength": 1, "maxLength": 1_000, "description": "What the picture shows: subject and state, view, each panel, and on which side every one-sided detail sits."],
+            "mismatch": ["type": "string", "minLength": 1, "maxLength": ImageVerdictV1.maximumMismatchLength, "description": "Exactly when a check is a mismatch: one short plain line for the user in the interface language, naming what differs."],
+        ], required: ["media", "observationReceipt", "kind", "checks", "observation"])
     }
 
     private static func objectSchema(

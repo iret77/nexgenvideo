@@ -67,6 +67,8 @@ struct AIEditMenu: View {
     }
 
     private func rerun() {
+        do { if try editor.startProductionRerun(asset: asset) { return } }
+        catch { editor.mediaPanelToast = MediaPanelToast(message: error.localizedDescription); return }
         let modelId = asset.generationInput?.model ?? ""
         if UpscaleModelConfig.allIds.contains(modelId) {
             Task { @MainActor in

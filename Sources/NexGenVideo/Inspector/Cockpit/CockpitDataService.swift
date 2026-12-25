@@ -232,7 +232,7 @@ enum CockpitDataService {
                 case "treatment": return .success(try NativeCockpitReader.treatmentJSON(dataRoot: root))
                 case "bible": return .success(try NativeCockpitReader.bibleJSON(dataRoot: root))
                 case "shotlist": return .success(try NativeCockpitReader.shotlistJSON(dataRoot: root, workflow: workflow))
-                case "sanity": return .success(try NativeCockpitReader.sanityJSON(dataRoot: root, activePack: activePack, workflow: workflow))
+                case "sanity": return .success(try NativeCockpitReader.sanityJSON(dataRoot: root, workflow: workflow))
                 case "frames": return .success(try NativeCockpitReader.framesJSON(dataRoot: root, workflow: workflow))
                 case "ledger": return .success(try NativeCockpitReader.ledgerJSON(dataRoot: root))
                 case "cost": return .success(try NativeCockpitReader.costJSON(dataRoot: root, activePack: activePack))

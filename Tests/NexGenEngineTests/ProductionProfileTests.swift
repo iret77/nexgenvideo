@@ -3,11 +3,11 @@ import Testing
 
 @Suite("Production profiles")
 struct ProductionProfileTests {
-    @Test("engine planning contract preserves the legacy compatibility floor")
+    @Test("engine contract refuses packs built before the sanity registry was removed")
     func engineVersion() {
         #expect(NexGenEngine.version == "0.3.0")
-        #expect(EngineContract.current == 13)
-        #expect(EngineContract.minimumCompatible == 2)
+        #expect(EngineContract.current == 14)
+        #expect(EngineContract.minimumCompatible == 14)
     }
 
     @Test("profile activation is driven by generic project metadata")
@@ -31,26 +31,5 @@ struct ProductionProfileTests {
             registry.activeProductionProfileIDs(metadata: ["concept_type": "performance"])
                 == [.generativeFilm]
         )
-    }
-
-    @Test("audit profile carrier preserves arbitrary metadata and exact identifiers")
-    func auditProfileCarrier() throws {
-        var context = AuditContext(
-            shotlist: try ShotlistTests.shotlist(),
-            extra: ["owner": "project"]
-        )
-        context.productionProfileIDs = [
-            .generativeFilm,
-            ProductionProfileID(rawValue: "studio,custom"),
-        ]
-
-        #expect(context.productionProfileIDs == [
-            .generativeFilm,
-            ProductionProfileID(rawValue: "studio,custom"),
-        ])
-        #expect(context.extra?["owner"] == "project")
-
-        context.productionProfileIDs = []
-        #expect(context.extra == ["owner": "project"])
     }
 }

@@ -105,6 +105,22 @@ moments; `generate_image` accepts only a compiled sketch request there. An assig
 Planning and Bible stay valid. A generated sketch never replaces an image the user chose. Shot List
 approval requires a verified sketch for every Storyboard moment.
 
+Every generated still that is not a frame gets one recorded look in `image-verdicts.v1.json`, written by
+`record_image_verdict` and bound to the project, the exact file, its request, its target and the approved
+text. A generated Bible sheet or reference image and a generated sketch need a current match before they
+are bound or assigned. Images the user confirmed or chose and spatial geometry need none. Frames keep
+`save_frame_audit`.
+
+From the second run on for the same storyboard moment, shot frame, reference obligation and view, or shot
+video, a request carries `retake`: the newest result, the finding, one cause (wording, reference, model or
+chance) and, except for chance, one line that names what changes. `TakeRepairPlan.requireForGeneration`
+checks it before the approval, before submission and before dispatch, for single and batch requests alike.
+The look it rests on is the image verdict, the frame audit, or for a video the user's take review or the
+`inspect_media` receipt. A run without a result and the variants of one order are no repeats. After two
+started repeats of a frame with an open finding, or for a frame that passed its check or that the user chose,
+a phase approval or an automatic amount does not cover the next run; the user decides on its card. "Rerun"
+on such a result starts an agent task; free library media reruns directly.
+
 Upgrading a Music Video 0.6.0 project keeps the approvals up to and including Script when their evidence
 still verifies and restarts at Storyboard. The former Storyboard, its sketches and all later planning move
 to the project history; none of those sketches counts as assigned.

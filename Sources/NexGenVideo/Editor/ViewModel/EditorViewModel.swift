@@ -199,20 +199,45 @@ final class EditorViewModel {
         }
     }
 
-    var selectedObjectRevisionTask: AgentTask? {
-        let context = AgentTaskSelectionContext.capture(editor: self)
+    var selectedObjectRevisionTask: AgentTask? { revisionTask(AgentTaskSelectionContext.capture(editor: self)) }
+
+    /// The displayed item and its source range, whatever else is selected in the workspace.
+    func revisionTask(for asset: MediaAsset) -> AgentTask? {
+        revisionTask(AgentTaskSelectionContext.capture(editor: self, displayed: asset))
+    }
+
+    private func revisionTask(_ context: AgentTaskSelectionContext) -> AgentTask? {
         guard let label = context.label, let target = context.target else { return nil }
         return AgentTask(title: "Revise: " + label, systemImage: "pencil",
             prompt: "Revise only this selected target: " + target + ". Apply the supplied correction through the existing project tools and respect phase gates.",
             requiresDirection: true, originContext: context.hint)
     }
 
-    /// Outside the Storyboard and V2 Shot List inspectors, any non-clip object stays inspectable; task capture shares this rule.
+    /// The Storyboard and the V2 Shot List inspect their own shot; media stays inspectable in every phase. Task capture shares this rule.
     func productionInspectorPresents(_ object: InspectedObject) -> Bool {
-        guard cockpitTab != .storyboard, !(cockpitTab == .shotlist && usesProductionPlanningV2) else { return false }
         switch object {
-        case .entity, .look, .shot, .shotUse, .mediaAsset, .projectReference: return true
+        case .mediaAsset, .projectReference: return true
+        case .entity, .look, .shot, .shotUse: return !hasShotInspector
         case .clip: return false
+        }
+    }
+
+    private var hasShotInspector: Bool { cockpitTab == .storyboard || (cockpitTab == .shotlist && usesProductionPlanningV2) }
+
+    /// A media item selected after the shot takes the place of the shot's inspector.
+    var productionInspectsMedia: Bool {
+        switch inspectedObject {
+        case .mediaAsset(let id)?: mediaAssets.contains { $0.id == id }
+        case .projectReference(let id)?: projectReferenceImage(id) != nil
+        default: false
+        }
+    }
+
+    /// Selecting a shot returns the inspector to it.
+    func inspectProductionShot() {
+        switch inspectedObject {
+        case .mediaAsset?, .projectReference?: inspectedObject = nil
+        default: break
         }
     }
 
@@ -1191,7 +1216,9 @@ final class EditorViewModel {
     var presentedMaximizedPanel: FocusedPanel? {
         theaterActive ? .preview : productionActivityVisible ? nil : maximizedPanel
     }
-    var cockpitTab: CockpitTab = .pipeline
+    var cockpitTab: CockpitTab = .pipeline {
+        didSet { if cockpitTab != oldValue, hasShotInspector { inspectProductionShot() } }
+    }
     var storyboardPlanningSelection: StoryboardPlanningSelection?
     var productionPlanSelection: ProductionPlanSelection?
     var acknowledgedReviewRequests: Set<String> = []
@@ -1605,6 +1632,9 @@ final class EditorViewModel {
     var mediaPanelCurrentFolderId: String?
     var mediaPanelPasteRequestTick: Int = 0
     var mediaPanelToast: MediaPanelToast?
+    var generationFailure: GenerationFailureReport?
+    /// The media asset whose inspector opens on Details, whatever tab was used last.
+    var requestedMediaDetailsID: String?
     var mediaImportProgress: MediaImportProgress?
     @ObservationIgnored var mediaImportTail: Task<MediaImportSummary, Never>?
     @ObservationIgnored var mediaImportCancellation: (() -> Void)?

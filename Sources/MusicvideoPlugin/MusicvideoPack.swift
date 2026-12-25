@@ -32,7 +32,7 @@ public struct MusicDurationPolicy: DurationPolicy {
 
 public struct MusicvideoPack: Pack, PackResourceRootProviding {
     public let name = "musicvideo"
-    public let version = "0.7.3"
+    public let version = "0.7.4"
 
     static let productionProfiles: [ProductionProfile] = [
         StandardProductionProfiles.generativeFilm,
@@ -412,35 +412,6 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
         registry.registerReferencePlanProvider(referencePlanner)
         registry.registerFrameReferencePlanProvider(referencePlanner)
         registry.registerProjectDirs(["audio", "lyrics", "analysis"])
-        registry.registerSanityCheck("tempo", MusicvideoChecks.tempoCheck)
-        registry.registerSanityCheck("pacing", MusicvideoChecks.pacingCheck)
-        registry.registerSanityCheck("bible_integration", MusicvideoChecks.bibleReferenceIntegrityCheck)
-        registry.registerSanityCheck("blocking", MusicvideoChecks.noBlockingAtT0Check)
-        registry.registerSanityCheck("content_block", MusicvideoChecks.contentBlockRiskCheck)
-        registry.registerSanityCheck("prompt_language", MusicvideoChecks.promptLanguageCheck)
-        registry.registerSanityCheck("still_only_discipline", MusicvideoChecks.stillOnlyDisciplineCheck)
-        registry.registerSanityCheck("variation", MusicvideoChecks.variationCheck)
-        registry.registerSanityCheck("redundancy", MusicvideoChecks.redundancyCheck)
-        registry.registerSanityCheck("keyframe_anchor", MusicvideoChecks.keyframeAnchorCheck)
-        registry.registerSanityCheck("location_view", MusicvideoChecks.locationViewCheck)
-        registry.registerSanityCheck("proportion_anchor", MusicvideoChecks.proportionAnchorCheck)
-        registry.registerSanityCheck("composition", MusicvideoChecks.compositionCheck)
-        registry.registerSanityCheck("provider_consistency", MusicvideoChecks.providerConsistencyCheck)
-        registry.registerSanityCheck("reference_mode_prompt", MusicvideoChecks.referenceModePromptCheck)
-        registry.registerSanityCheck("literal", MusicvideoChecks.literalCheck)
-        registry.registerSanityCheck("plausibility", MusicvideoChecks.plausibilityCheck)
-        registry.registerSanityCheck("compatibility", MusicvideoChecks.compatibilityCheck)
-        registry.registerSanityCheck("pattern_drift", MusicvideoChecks.patternDriftCheck)
-        registry.registerSanityCheck("expanding_camera", MusicvideoChecks.expandingCameraCheck)
-        registry.registerSanityCheck("seedance_camera", MusicvideoChecks.seedanceDisciplineCheck)
-        registry.registerSanityCheck("references", MusicvideoChecks.referenceBudgetCheck)
-        registry.registerSanityCheck("frame_ratio", MusicvideoChecks.frameRatioCheck)
-        registry.registerSanityCheck("frame_size", MusicvideoChecks.frameSizeCheck)
-        registry.registerSanityCheck("builder_bypass", MusicvideoChecks.builderBypassCheck)
-        registry.registerSanityCheck("plan_adherence", MusicvideoChecks.planAdherenceCheck)
-        registry.registerSanityCheck("handle_discipline", MusicvideoChecks.handleDisciplineCheck)
-        registry.registerSanityCheck("scene3d_geometry", MusicvideoChecks.scene3dGeometryCheck)
-        registry.registerSanityCheck("frame_audit_bridge", MusicvideoChecks.frameAuditBridgeCheck)
         // The runner resolves the audio decoder from the registry at run time
         // (weak capture — the registry outlives the call; no retain cycle). A
         // missing decoder surfaces as an actionable error, not a crash.
