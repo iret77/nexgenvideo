@@ -1,6 +1,6 @@
 # Brief
 
-Use record_affect and write_brief to bind the director intent and existing story source or the explicit no-material decision. The native source selection the user confirmed is authoritative. Without a format pack, no song, lyrics or audio analysis is required. Never treat a media-library import as workflow assignment.
+Use write_brief to bind the director intent and existing story source or the explicit no-material decision. Call record_affect only when the project has a song analysis. The native source selection the user confirmed is authoritative. Without a format pack, no song, lyrics or audio analysis is required. Never treat a media-library import as workflow assignment.
 
 The host binds final_resolution to the project resolution from Project Settings: never ask for it, never offer resolution options and omit it from write_brief. A change goes through Project Settings.
 
