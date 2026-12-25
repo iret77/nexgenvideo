@@ -40,7 +40,7 @@ struct ProductionPlanningWorkflowTests {
             ("init_project", ["name": ProductionPlanningAcceptanceFixture.projectName],
              "Production is started in the app with Start Production"),
             ("record_render", ["phase": "preview", "shot_id": "shot-1", "output": "render/shot-1.mp4"],
-             "Production V2 records renders only for phase frames or final"),
+             "record_render.phase: expected one of frames, final"),
         ]
         for refusal in refusals {
             let result = await fixture.executor.execute(name: refusal.name, args: refusal.args)

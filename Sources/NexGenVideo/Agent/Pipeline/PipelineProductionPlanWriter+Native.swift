@@ -391,10 +391,7 @@ extension PipelineProductionPlanWriter {
             try requirePlannedAdapter(target, requirement: requirement, demands: demands.demands, route: route, modelID: modelID)
             return route
         case .noMatch(let noMatch):
-            let problems = noMatch.evaluations.flatMap(\.deficits).map {
-                "\($0.code.rawValue): requires \($0.requiredValue); available \($0.availableValue ?? "unverified")"
-            }
-            throw GateBlocked(problems.isEmpty ? "The model cannot satisfy this shot." : problems.joined(separator: "\n"))
+            throw PipelineProductionRouting.unsupportedRequest(modelID: modelID, noMatch)
         }
     }
 
@@ -567,11 +564,8 @@ extension PipelineProductionPlanWriter {
         demands: [ReferenceDemandV1], route: ProductionRouteV1, modelID: String) throws {
         guard PipelineProductionRouting.plannedProviderAdapterSupports(demands: demands, route: route, target: target,
             modelID: modelID, requirement: requirement) else {
-            if let deficit = PipelineProductionRouting.plannedProviderAdapterDeficit(demands: demands, route: route,
-                target: target, modelID: modelID, requirement: requirement) {
-                throw GateBlocked(deficit)
-            }
-            throw GateBlocked("The provider's executable adapter cannot deliver this combination of mode, duration, output settings and conditioning inputs.")
+            throw PipelineProductionRouting.unsupportedRequest(modelID: modelID, [PipelineProductionRouting.plannedProviderAdapterDeficit(
+                demands: demands, route: route, target: target, modelID: modelID, requirement: requirement)].compactMap { $0 })
         }
     }
 

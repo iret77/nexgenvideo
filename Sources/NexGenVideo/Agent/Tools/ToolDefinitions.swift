@@ -199,10 +199,7 @@ enum ToolName: String, CaseIterable, Sendable {
             )
             return registry.phases[phase] != nil
                 || !registry.deterministicSteps(forPhase: phase).isEmpty
-        case .recordRender:
-            let phase = args["phase"] as? String
-            return phase == "frames" || phase == "final"
-        case .writeAnalysisInterpretation, .writeBrief,
+        case .recordRender, .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment, .writeStoryboard,
              .writeBible, .writeShotlist, .writePhaseExtension, .writeScript, .writeStoryboardBundle,
              .writeShotPlanningDraft, .runSanity, .saveFrameAudit:
@@ -1005,7 +1002,7 @@ enum ToolDefinitions {
                     "compileToken": ["type": "string", "description": "Token from compile_prompt proving 'prompt' is the compiled prompt. Required unless rawPrompt=true."],
                     "rawPrompt": ["type": "boolean", "description": "Pro escape hatch: send the prompt uncompiled. Only works when the user enabled Raw prompts in Settings."],
                     "prompt": ["type": "string", "description": "Text description of the video to generate"],
-                    "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt, including the literal 'none' for free generation."],
+                    "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt, including the literal 'none' for free generation. For a planned shot the host takes every media reference, the duration, aspect ratio and resolution from the reviewed plan: omit them; a differing value is refused."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
                     "model": ["type": "string", "description": "Model ID (e.g. 'veo3.1-fast'). Use list_models to see options. Defaults to the user's This Time Only choice for the request's use case in this chat, else the project's preferred model for it, then the first model of that setup; name the model you picked by fit from list_models. The inputs name the use case (text, start frame, first and last frame, references, source video); whether a source video is edited or extended follows the model the prompt was compiled for."],
                     "duration": [
@@ -1019,7 +1016,7 @@ enum ToolDefinitions {
                     "resolution": ["type": "string", "description": "Resolution (e.g. '720p', '1080p', '4k')"],
                     "startFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the first frame (image-to-video)"],
                     "endFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the last frame, together with startFrameMediaRef (supported by some models)"],
-                    "sourceVideoMediaRef": ["type": "string", "description": "Media asset ID of a source video. For an AI-enhanced pipeline shot this must be the exact source_video_media_ref returned by next_render_shot; the host rejects substitutions before generation."],
+                    "sourceVideoMediaRef": ["type": "string", "description": "Media asset ID of a source video."],
                     "sourceClipId": ["type": "string", "description": "Optional. Clip id (from get_timeline) referencing sourceVideoMediaRef. When set and the clip is trimmed, only the clip's visible range is sent to the model, not the full source — matches the UI's 'Use trimmed portion only'."],
                     "referenceImageMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of image references. See the selected runnable offering in list_models for its exact maxReferenceImages and input mode."],
                     "referenceVideoMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of video references. See the selected runnable offering in list_models for its exact maximum and combined-duration limit."],
@@ -1741,39 +1738,36 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .nextRenderShot,
-            description: "The next shot artifact to deliver for `phase`, in Shot List order. WRITES the exact provider route and ordered ReferencePlan when the execution plan requires provider video.\n\nFor `frames`, completion is role-aware against the authoritative Frames manifest: a `start_end` shot is returned once with `role=start` and again with `role=end`; missing files or provider-prompt provenance make that role pending again. For video delivery, the phase render manifest plus immutable routing provenance determine completion. For `delivery_mode=timeline_animated_still`, no video provider is selected: the tool returns the exact accepted Frames image as `output_media_ref`, and the caller passes it directly to `record_render`. Returns `{phase, shot_id:null, done:true}` only when every required artifact exists. A missing, unreadable, or corrupt source artifact is an error. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "The next open work of `phase`, in the order of the production plan. WRITES.\n\nFor `frames`, returns one `{shot_id, role, visual_prompt}` at a time: a shot with start and end images comes once with `role=start` and again with `role=end`. A recorded image whose file or evidence changed is open again. For `final`, prepares the exact inputs of the next shot and returns its reviewed model and compiled prompt; the host supplies the media references itself. For `delivery_mode=timeline_animated_still` no video is generated; call `record_render` for the shot directly. Returns `{phase, shot_id:null, done:true}` when nothing is open. When a planned model cannot be used, the refusal names the cause and the next step. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
-                    "phase": ["type": "string", "enum": ["frames", "preview", "final"], "description": "The render phase."],
+                    "phase": ["type": "string", "enum": ["frames", "final"], "description": "The render phase."],
                 ],
                 required: ["phase"]
             )
         ),
         AgentTool(
             name: .recordRender,
-            description: "Record one completed shot artifact. WRITES.\n\nFor `phase=frames`, `output` is the completed generated keyframe for `shot_id` and `role`. `selected` tells whether it is now the shot's current frame or a further candidate. For `phase=final`, `output` is the completed generated video; the host keeps it as a take, returns its `take_id`, and leaves the selection to the user's native take review. A shot with `delivery_mode=timeline_animated_still` needs no `output` and no further generation: the host reuses its exact approved Frames image. Imported shots are never recorded; assemble_timeline places their approved source footage. Only completed media can be recorded: a failed or pending generation stays in its generation job. The host stores the exact file hash, compiled provider prompt, model and references. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Record one completed shot artifact. WRITES.\n\nFor `phase=frames`, `output` is the completed generated keyframe for `shot_id` and `role`, or its crop from crop_to_aspect. `selected` tells whether it is now the shot's current frame or a further candidate. For `phase=final`, `output` is the completed generated video; the host keeps it as a take, returns its `take_id`, and leaves the selection to the user's native take review. A shot with `delivery_mode=timeline_animated_still` needs no `output` and no further generation: the host reuses its exact approved Frames image. Imported shots are never recorded; assemble_timeline places their approved source footage. Only completed media can be recorded: a failed or pending generation stays in its generation job. The host stores the exact file hash, compiled provider prompt, model and references. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
-                    "phase": ["type": "string", "enum": ["frames", "preview", "final"], "description": "The render phase."],
+                    "phase": ["type": "string", "enum": ["frames", "final"], "description": "The render phase."],
                     "shot_id": ["type": "string", "description": "The shot id to record."],
-                    "role": ["type": "string", "enum": ["start", "end"], "description": "Frame role for phase=frames (default start). Omit for video phases."],
+                    "role": ["type": "string", "enum": ["start", "end"], "description": "Frame role for phase=frames (default start). Omit for phase=final."],
                     "output": ["type": "string", "description": "Completed project media asset id or project path. Omit for a timeline_animated_still shot."],
-                    "expected_take_id": ["type": "string", "description": "When selecting an existing take, require this exact generation-event/output identity and its accepted native review."],
-                    "cost_eur": ["type": "number", "minimum": 0, "description": "Reported EUR cost for production notes (default 0)."],
-                    "status": ["type": "string", "enum": ["rendered", "pending", "failed"], "description": "Render status (default rendered)."],
                 ],
                 required: ["phase", "shot_id"]
             )
         ),
         AgentTool(
             name: .getRenderManifest,
-            description: "A video pass's shot-level render records, retained takes and progress summary. Read-only.\n\nEach entry exposes `current_output`, model, exact output hash, and a non-authoritative `reported_cost_eur` production note; missing or replaced bytes count as pending. Takes expose attributed review findings and generation-package identities. Pass `take_id` to return one take with its complete exact generation package or a repairable package error. The summary covers completion and `reported_phase_cost_eur`; use `estimate_cost` for authoritative project spend. Use `get_frames_manifest` for separate start/end frame audits. `project_dir` is the pipeline data root; omit for the open project.",
+            description: "Every shot of the production plan in plan order, with what is recorded and what is missing. Read-only.\n\n`shots` lists each shot with its required images (`frames`) or its delivery and output (`final`), and a status; `missing` names the shot ids that still have open work. A recorded file whose bytes or evidence changed counts as missing and carries the reason. `final` also returns the retained takes with their review findings and generation packages. Pass `take_id` to return one take with its complete exact generation package or a repairable package error. Use `estimate_cost` for project spend and `get_frames_manifest` for the audits of start and end images. `project_dir` is the pipeline data root; omit for the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
-                    "phase": ["type": "string", "enum": ["frames", "preview", "final"], "description": "The render phase."],
+                    "phase": ["type": "string", "enum": ["frames", "final"], "description": "The render phase."],
                     "take_id": ["type": "string", "description": "Optional exact take ID for detailed generation-package inspection."],
                 ],
                 required: ["phase"]
@@ -1823,17 +1817,17 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .cropToAspect,
-            description: "Deterministically crop a current shot-bound generated frame to a target aspect (render-larger-then-crop). WRITES.\n\nComputes the largest box of the requested aspect that fits inside the source image and crops to it — exact, reproducible geometry (no model, no eyeballing). `shot_id` names the target shot; the source must be an image generated for that shot's current production plan, and the crop preserves its exact provider prompt and model provenance. Bible masters may condition that generation but cannot be cropped directly into Frames. Resolve the source from an explicit `path` (project-home-relative or absolute), or omit `path` to use that target shot's recorded frame for `role`. Writes the cropped PNG into the project's media library and imports it as a usable asset. Returns `{asset_id, output, aspect, anchor, target_size, box}`. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Crop a generated image to a target aspect without generating again. WRITES.\n\nUse it when a shot needs a tighter or differently placed composition: generate the image wider, crop it, then record the crop with record_render and audit it like any other image. `media` is the image generated for this shot and `role`; a crop of a crop or of any other media is refused. The crop is exact geometry: the largest box of `aspect` that fits, placed by `anchor`. It keeps a link to the generated image, and when that image changes or goes missing the crop is refused and must be made again. Returns `{asset_id, source_asset_id, output, aspect, anchor, target_size, box, instruction}`. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
                     "aspect": ["type": "string", "description": "Target aspect as \"W:H\", e.g. \"16:9\" or \"9:16\"."],
                     "anchor": ["type": "string", "enum": ["center", "left", "right", "top", "bottom"], "description": "Which side to keep when cropping (default center)."],
-                    "path": ["type": "string", "description": "Optional source image path (home-relative or absolute)."],
-                    "shot_id": ["type": "string", "description": "Target shot that owns the cropped frame and its provenance."],
-                    "role": ["type": "string", "enum": ["start", "end"], "description": "Target keyframe role; also selects the source frame when path is omitted (default \"start\")."],
+                    "media": ["type": "string", "description": "The generated image to crop: its media id or project path."],
+                    "shot_id": ["type": "string", "description": "The shot the image was generated for."],
+                    "role": ["type": "string", "enum": ["start", "end"], "description": "The boundary the image was generated for (default \"start\")."],
                 ],
-                required: ["aspect", "shot_id"]
+                required: ["aspect", "media", "shot_id"]
             )
         ),
         AgentTool(
@@ -1870,7 +1864,6 @@ enum ToolDefinitions {
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
-                    "phase": ["type": "string", "enum": ["preview", "final"], "description": "The render phase to assemble (default \"final\")."],
                     "reviewed_ranges": [
                         "type": "array",
                         "description": "Optional exact reviewed take range for each shot in a multi-shot generation.",
@@ -1884,8 +1877,8 @@ enum ToolDefinitions {
                     ],
                     "drift_action": [
                         "type": "string",
-                        "enum": ["adopt", "rebuild"],
-                        "description": "Pass `rebuild` to replace edited assembled tracks from the plan.",
+                        "enum": ["rebuild"],
+                        "description": "Replace edited assembled tracks from the production plan. Only when the user wants that.",
                     ],
                 ]
             )

@@ -56,12 +56,9 @@ enum PipelineProductionInputMaterializer {
         let originalGraph = try PipelineShotPlanningPromotionStore.plannedGraph(promotion: promotion, dataRoot: root)
         let originalDemand = try PipelineShotPlanningPromotionStore.plannedDemands(for: shotID, promotion: promotion, dataRoot: root)
         let plannedRoute = try PipelineShotPlanningPromotionStore.route(for: shotID, promotion: promotion, dataRoot: root)
-        guard let routeRef = promotion.routes.first(where: { $0.shotID == shotID })?.route,
-              let candidate = catalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation()).first(where: {
-                  $0.candidate.providerActivated && $0.candidate.liveAvailable && $0.target != nil
-                    && $0.candidate.capabilities.offering == plannedRoute.offering
-                    && (try? ProductionRequirementResolverV1.fingerprints(requirement: requirement, candidate: $0.candidate).capabilitiesSHA256) == plannedRoute.capabilitiesSHA256
-              }) else { throw changed() }
+        guard let routeRef = promotion.routes.first(where: { $0.shotID == shotID })?.route else { throw changed() }
+        let (candidate, target) = try PipelineProductionRouting.liveRoute(plannedRoute,
+            candidates: catalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation()))
         var assets = Dictionary(uniqueKeysWithValues: originalGraph.assets.map { ($0.path, $0) })
         var demands = originalDemand.demands
         var inputs: [CanonicalArtifactReferenceV1] = []
@@ -198,20 +195,34 @@ enum PipelineProductionInputMaterializer {
         let identity = FileDigest.sha256(of: try PlanningWriterIO.json(Identity(workflow: workflow, projectKey: projectKey,
             plan: planRef, promotion: promotionRef, plannedRoute: routeRef, graphSHA256: FileDigest.sha256(of: graphBytes),
             media: preparedMedia, demands: demands, predecessor: predecessor, requirement: materializedRequirement,
-            inputs: inputs, candidate: candidate.candidate, target: candidate.target, modelID: candidate.modelID)))
+            inputs: inputs, candidate: candidate.candidate, target: target, modelID: candidate.modelID)))
         let directory = "execution/materialized/\(shotID)/\(identity)"
         let graphRef = PlanningWriterIO.reference(directory + "/asset-graph.v1.json", id: graph.id, role: AssetGraphV1.artifactRole, bytes: graphBytes)
         let demand = ReferenceDemandSetV1(id: "materialized-demands-" + shotID, projectID: projection.header.projectID,
             shotID: shotID, assetGraph: graphRef, demands: demands)
         let demandBytes = try AssetGraphCanonicalCodecV1.encode(demand)
         let demandRef = PlanningWriterIO.reference(directory + "/demands.v1.json", id: demand.id, role: ReferenceDemandSetV1.artifactRole, bytes: demandBytes)
-        guard case .matched(let route, _) = try ProductionRequirementResolverV1.resolve(requirement: materializedRequirement,
-            demandSet: demand, assetGraph: graph, dataRoot: root, candidates: [candidate.candidate], assetGraphPath: graphRef.path),
-              case .plan(let referencePlan) = try ReferencePlannerV2.plan(id: "materialized-plan-" + shotID,
-                dataRoot: root, route: route, requirement: materializedRequirement, demandSet: demand, graph: graph,
-                candidate: candidate.candidate, assetGraphPath: graphRef.path, demandSetPath: demandRef.path),
-              PipelineProductionRouting.providerAdapterSupports(referencePlan: referencePlan, route: route,
-                target: candidate.target!, modelID: candidate.modelID, requirement: materializedRequirement) else { throw changed() }
+        let route: ProductionRouteV1
+        switch try ProductionRequirementResolverV1.resolve(requirement: materializedRequirement,
+            demandSet: demand, assetGraph: graph, dataRoot: root, candidates: [candidate.candidate], assetGraphPath: graphRef.path) {
+        case .matched(let matched, _): route = matched
+        case .noMatch(let noMatch): throw PipelineProductionRouting.unsupportedRequest(modelID: candidate.modelID, noMatch)
+        }
+        let referencePlan: ReferencePlanV2
+        switch try ReferencePlannerV2.plan(id: "materialized-plan-" + shotID, dataRoot: root, route: route,
+            requirement: materializedRequirement, demandSet: demand, graph: graph, candidate: candidate.candidate,
+            assetGraphPath: graphRef.path, demandSetPath: demandRef.path) {
+        case .plan(let plan): referencePlan = plan
+        case .requiredInputsUnsupported(let failure):
+            throw PipelineProductionRouting.unsupportedRequest(modelID: candidate.modelID,
+                failure.deficits.map { $0.code.rawValue.replacingOccurrences(of: "_", with: " ") + " " + $0.scopeID })
+        }
+        guard PipelineProductionRouting.providerAdapterSupports(referencePlan: referencePlan, route: route,
+            target: target, modelID: candidate.modelID, requirement: materializedRequirement) else {
+            throw PipelineProductionRouting.unsupportedRequest(modelID: candidate.modelID,
+                [PipelineProductionRouting.providerAdapterDeficit(referencePlan: referencePlan, route: route,
+                    target: target, modelID: candidate.modelID, requirement: materializedRequirement)].compactMap { $0 })
+        }
         let routeBytes = try PlanningWriterIO.json(route)
         let materializedRoute = PlanningWriterIO.reference(directory + "/route.v1.json", id: route.id, role: "core.production-route", bytes: routeBytes)
         let referenceBytes = try ReferencePlanCanonicalCodecV2.encode(referencePlan)

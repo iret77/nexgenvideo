@@ -311,7 +311,6 @@ final class ToolExecutor {
         return try editor.pipelineAgentHarness.guardCurrentPhaseWork(
             tool: tool,
             dataRoot: dataRoot,
-            declaredPack: declaration.packName,
             declaredBinding: declaration.binding,
             declaredProductionContract: declaration.productionContract
         )
@@ -440,7 +439,6 @@ final class ToolExecutor {
                         tool: tool,
                         phase: phase,
                         dataRoot: root,
-                        declaredPack: declaration.packName,
                         declaredBinding: declaration.binding,
                         declaredProductionContract: declaration.productionContract
                     )
@@ -453,7 +451,6 @@ final class ToolExecutor {
                     guardedPhase = try editor.pipelineAgentHarness.guardCurrentPhaseWork(
                         tool: tool,
                         dataRoot: root,
-                        declaredPack: declaration.packName,
                         declaredBinding: declaration.binding,
                         declaredProductionContract: declaration.productionContract
                     )
@@ -578,10 +575,7 @@ final class ToolExecutor {
             if tool != .runPhase,
                ![ToolName.setLedgerAttribute, .lockLedgerAttribute, .removeLedgerAttribute].contains(tool),
                !ProductionWorkflowV2.newWriterNames.contains(tool.rawValue),
-               !([ToolName.writeBrief, .writeTreatment].contains(tool)
-                    && (guardedDeclaration?.productionContract != nil
-                        || guardedDeclaration?.binding?.projectSchema == HostWorkflowKey.musicvideoV2Schema)),
-               tool != .writeShotlist,
+               ![ToolName.writeBrief, .writeTreatment, .writeShotlist].contains(tool),
                !result.isError,
                result.turnDisposition == .continueTurn,
                let phase = guardedPhase,
@@ -601,17 +595,9 @@ final class ToolExecutor {
                 }
                 do {
                     let captureLineage = tool.writesPhaseArtifact(args: resolved, dataRoot: root)
-                    let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
-                        expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract)
-                    if workflow?.isProductionV2 == true {
-                        // V2 render lineage needs the assembled film; the assembly writer captures it.
-                        try await editor.pipelineAgentHarness.recordPhaseMutation(phase: phase, dataRoot: root,
-                            captureLineage: captureLineage && phase != "render", declaredPack: declaration.packName,
-                            declaredBinding: declaration.binding, declaredProductionContract: declaration.productionContract)
-                    } else {
-                        try await phaseMutationRecorder(editor, phase, root, captureLineage,
-                            declaration.packName, declaration.binding, declaration.productionContract)
-                    }
+                    // Render lineage needs the assembled film; the assembly writer captures it.
+                    try await phaseMutationRecorder(editor, phase, root, captureLineage && phase != "render",
+                        declaration.packName, declaration.binding, declaration.productionContract)
                     await editor.refreshEngineState()
                 } catch {
                     phaseRecordFailed = true

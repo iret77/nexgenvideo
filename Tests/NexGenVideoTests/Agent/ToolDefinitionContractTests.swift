@@ -217,12 +217,11 @@ struct ToolDefinitionContractTests {
                 .contains("show_dialog.sections[0].options[0].mediaRef: expected at least 1 character(s)")
         )
 
-        let negativeCost = await harness.runRaw("record_render", args: [
-            "phase": "preview",
-            "shot_id": "s001",
-            "cost_eur": -0.01,
+        let negativeStart = await harness.runRaw("inspect_media", args: [
+            "mediaRef": "video-one",
+            "startSeconds": -0.01,
         ])
-        #expect(ToolHarness.textOf(negativeCost).contains("expected at least 0"))
+        #expect(ToolHarness.textOf(negativeStart).contains("expected at least 0"))
 
         let empty = await harness.runRaw("show_blocks", args: [
             "version": AgentBlocks.currentVersion,
@@ -396,44 +395,6 @@ struct ToolDefinitionContractTests {
                 let relation = try #require(blockingProperties["relation_to_set"])
                 #expect(relation["pattern"] != nil)
             }
-        }
-    }
-
-    @Test("video generation binds AI-enhanced shots to the declared source")
-    func videoGenerationSourceContract() throws {
-        #expect(throws: Never.self) {
-            try ToolExecutor.validateVideoShotSourceContract(
-                sourceMode: .aiEnhanced,
-                modelRequiresSourceVideo: true,
-                submittedSourceId: "declared-source",
-                expectedSourceId: "declared-source"
-            )
-        }
-        for submitted in [nil, "substituted-source"] as [String?] {
-            #expect(throws: ToolError.self) {
-                try ToolExecutor.validateVideoShotSourceContract(
-                    sourceMode: .aiEnhanced,
-                    modelRequiresSourceVideo: true,
-                    submittedSourceId: submitted,
-                    expectedSourceId: "declared-source"
-                )
-            }
-        }
-        #expect(throws: ToolError.self) {
-            try ToolExecutor.validateVideoShotSourceContract(
-                sourceMode: .aiEnhanced,
-                modelRequiresSourceVideo: false,
-                submittedSourceId: "declared-source",
-                expectedSourceId: "declared-source"
-            )
-        }
-        #expect(throws: ToolError.self) {
-            try ToolExecutor.validateVideoShotSourceContract(
-                sourceMode: .generated,
-                modelRequiresSourceVideo: true,
-                submittedSourceId: "source",
-                expectedSourceId: nil
-            )
         }
     }
 
