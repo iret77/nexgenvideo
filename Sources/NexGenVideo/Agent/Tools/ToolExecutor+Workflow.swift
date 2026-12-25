@@ -565,10 +565,10 @@ extension ToolExecutor {
             try Self.requirePipelineAssetCopyPath(fromRel, source: true)
         }
         _ = try resolvedWorkflow(dataRoot: root, editor: editor)
-        try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: root)
+        try ProductionOutputNamespace.require(dataRoot: root)
         let toRel: String
         do {
-            toRel = try ProductionWorkflowRecoveryMigration.namespacedNewOutput(
+            toRel = try ProductionOutputNamespace.namespacedNewOutput(
                 requestedTo == Self.fixedLightingAnchorPath
                     ? Self.lightingAnchorArea + "/lighting_anchor.png"
                     : requestedTo,
@@ -671,7 +671,7 @@ extension ToolExecutor {
                 paths: transactionPaths,
                 dataRoot: root
             ) {
-                try ProductionWorkflowRecoveryMigration.requireNewOutput(toRel, dataRoot: root)
+                try ProductionOutputNamespace.requireNewOutput(toRel, dataRoot: root)
                 try FileManager.default.createDirectory(
                     at: to.deletingLastPathComponent(),
                     withIntermediateDirectories: true
@@ -1902,7 +1902,7 @@ extension ToolExecutor {
             throw ToolError("POV width and height must each be between 64 and 4096 pixels.")
         }
         _ = try resolvedWorkflow(dataRoot: root, editor: editor)
-        let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible",
+        let path = try ProductionOutputNamespace.outputPath(area: "bible",
             leaf: UUID().uuidString.lowercased() + "/" + locationId + "/scene3d/povs", dataRoot: root)
         let outDir = root.appendingPathComponent(path, isDirectory: true)
 

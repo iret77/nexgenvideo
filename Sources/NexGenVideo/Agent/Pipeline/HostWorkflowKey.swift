@@ -196,9 +196,9 @@ extension PhaseContractRuntime {
         let phases = try order(workflow: workflow)
         let gates = Gates(project: existing.project, gates: Dictionary(uniqueKeysWithValues: phases.map { ($0, Gate()) }))
         try ArtifactTransaction.perform(paths: [dataRoot.appendingPathComponent(PipelineLayout.gatesFile),
-            dataRoot.appendingPathComponent(ProductionWorkflowRecoveryMigration.OutputNamespace.relativePath)], dataRoot: dataRoot) {
+            dataRoot.appendingPathComponent(ProductionOutputNamespace.relativePath)], dataRoot: dataRoot) {
             try store.save(gates, to: PipelineLayout.gatesFile)
-            try ProductionWorkflowRecoveryMigration.initializeOutputNamespace(dataRoot: dataRoot, workflow: workflow)
+            try ProductionOutputNamespace.initialize(dataRoot: dataRoot, workflow: workflow)
         }
     }
 
@@ -212,7 +212,7 @@ extension PhaseContractRuntime {
         guard Set(existing.gates.keys) == Set(try order(workflow: workflow)) else {
             throw GateBlocked("The production setup is incomplete. Reopen the project before starting production.")
         }
-        try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: dataRoot)
+        try ProductionOutputNamespace.require(dataRoot: dataRoot)
     }
 
     private static func exactPackContract(binding: ProjectPackBinding) throws -> ResolvedPhaseContract {

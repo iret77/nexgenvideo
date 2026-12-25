@@ -291,14 +291,6 @@ enum PipelineMusicvideoProductionWriter {
         )
     }
 
-    static func referencesShot(
-        _ shotID: String,
-        dataRoot: URL
-    ) throws -> Bool {
-        guard let draft = try loadDraftIfPresent(dataRoot: dataRoot) else { return false }
-        return draft.performanceSegments.contains { $0.shotIDs.contains(shotID) }
-    }
-
     static func materializedSegment(
         for shotID: String,
         dataRoot: URL

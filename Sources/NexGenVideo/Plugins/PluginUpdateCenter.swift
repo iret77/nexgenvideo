@@ -107,8 +107,8 @@ final class PluginUpdateCenter {
         target: ProjectPackBinding?,
         current: ProjectPackBinding
     ) -> Attention? {
-        if let target, target != current,
-           ProjectPackMigration.sharesProductionContract(source: current, target: target) { return nil }
+        // No project moves to a version on the production contract: one on it keeps its pin, an older one can't continue.
+        if let target, target != current, ProjectPackMigration.usesProductionContract(target) { return nil }
         return global == .restartRequired && target == current
             ? nil
             : global

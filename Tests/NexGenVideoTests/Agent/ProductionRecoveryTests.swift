@@ -315,7 +315,6 @@ struct ProductionRecoveryTests {
             slot(CoreReferenceInputSlotIDV1.referenceImage, .image, order: 2),
         ])
         try PipelineReferenceRouteContract.validate([input], routes: [route], discoveryComplete: false)
-        try PipelineReferenceRouteContract.validate([input], check: .storedDemands)
         #expect(!PipelineReferenceRouteContract.routesBind([input], routes: []), "only a missing route waits for discovery")
         #expect(PipelineReferenceRouteContract.routesBind([input], routes: [route]))
     }

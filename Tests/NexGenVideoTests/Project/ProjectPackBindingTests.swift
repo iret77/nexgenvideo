@@ -91,7 +91,7 @@ struct ProjectPackBindingTests {
         }
     }
 
-    @Test func idOnlyProjectsRemainExplicitlyLegacy() throws {
+    @Test func bindingWithoutVersionFailsClosed() throws {
         let project = try directory()
         defer { try? FileManager.default.removeItem(at: project) }
         try Data(#"{"activePlugin":"musicvideo"}"#.utf8).write(
@@ -100,7 +100,7 @@ struct ProjectPackBindingTests {
 
         #expect(
             ProjectPluginSettings.bindingResolution(projectURL: project)
-                == .legacy("musicvideo")
+                == .unreadable
         )
     }
 
@@ -126,7 +126,7 @@ struct ProjectPackBindingTests {
         let source = try #require(ProjectPackBinding(
             id: "musicvideo",
             version: "0.0.5",
-            projectSchema: "musicvideo/legacy"
+            projectSchema: "musicvideo/0.9.0"
         ))
         let target = try #require(ProjectPackBinding(
             id: "musicvideo",
@@ -206,7 +206,7 @@ struct ProjectPackBindingTests {
     }
 
     @Test func closingKeepsOnlyARequestHandedToTheRestart() throws {
-        let source = try #require(ProjectPackBinding(id: "musicvideo", version: "0.0.5", projectSchema: "musicvideo/legacy"))
+        let source = try #require(ProjectPackBinding(id: "musicvideo", version: "0.0.5", projectSchema: "musicvideo/0.9.0"))
         let target = try #require(ProjectPackBinding(id: "musicvideo", version: "0.0.6", projectSchema: "musicvideo/1.0.0"))
         let abandoned = try directory(), restarted = try directory()
         defer {
@@ -309,46 +309,6 @@ struct ProjectPackBindingTests {
         ) == savedSettings)
     }
 
-    @Test func legacyRestartRequiresThePersistedIDAndRequiredTarget() throws {
-        let project = try directory()
-        defer {
-            ProjectPackMigration.cancel(projectURL: project)
-            try? FileManager.default.removeItem(at: project)
-        }
-        try ProjectPluginSettings.setActivePlugin(
-            "musicvideo",
-            projectURL: project
-        )
-        _ = try ProjectIdentity.regenerate(at: project)
-        let target = try #require(ProjectPackBinding(
-            id: "musicvideo",
-            version: "1.3.0",
-            projectSchema: "musicvideo/1.0.0"
-        ))
-        let other = try #require(ProjectPackBinding(
-            id: "musicvideo",
-            version: "1.2.0",
-            projectSchema: "musicvideo/1.0.0"
-        ))
-        try ProjectPackMigration.scheduleLegacy(
-            projectURL: project,
-            target: target
-        )
-
-        #expect(
-            ProjectPackMigration.restartResolution(
-                required: target,
-                projectURL: project
-            ) == .legacy(target)
-        )
-        #expect(
-            ProjectPackMigration.restartResolution(
-                required: other,
-                projectURL: project
-            ) == .versionConflict(other)
-        )
-    }
-
     @Test func changedSchemaRequiresPackOwnedMigration() throws {
         let source = try #require(ProjectPackBinding(
             id: "musicvideo",
@@ -419,6 +379,16 @@ struct ProjectPackBindingTests {
             targetMigratesFrom: [source.projectSchema],
             hasRuntimeMigration: true
         ) == .schemaMigration)
+    }
+
+    @Test func noOlderProjectIsUpgradedIntoTheMusicVideoProductionContract() throws {
+        let target = try CurrentMusicvideoFixture.binding
+        for (version, schema) in [("0.5.8", "musicvideo/2.0.0"), ("0.6.0", target.projectSchema)] {
+            let source = try #require(ProjectPackBinding(id: target.id, version: version, projectSchema: schema))
+            #expect(!ProjectPackMigration.declaresUpgrade(source: source, target: target, targetMigratesFrom: [schema]))
+            #expect(ProjectPackMigration.compatibleUpgradeKind(source: source, target: target,
+                targetMigratesFrom: [schema], hasRuntimeMigration: true) == nil)
+        }
     }
 
     @Test func downgradeIsNeverPresentedAsAnUpgrade() throws {

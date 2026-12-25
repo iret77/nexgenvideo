@@ -527,9 +527,6 @@ public enum ExecutionPlanValidator {
             "\(DataRootResolver.pipelineDirname)/\(PipelineLayout.executionPlanFile)",
             "\(DataRootResolver.pipelineDirname)/\(PipelineLayout.creativeContextFile)",
             "\(DataRootResolver.pipelineDirname)/\(ExecutionPlanV1.publicationArtifactPath)",
-            "\(DataRootResolver.legacyPipelineDirname)/\(PipelineLayout.executionPlanFile)",
-            "\(DataRootResolver.legacyPipelineDirname)/\(PipelineLayout.creativeContextFile)",
-            "\(DataRootResolver.legacyPipelineDirname)/\(ExecutionPlanV1.publicationArtifactPath)",
         ])
         if writerOutputs.contains(path),
            !(allowCreativeContextOutput && path == PipelineLayout.creativeContextFile) {

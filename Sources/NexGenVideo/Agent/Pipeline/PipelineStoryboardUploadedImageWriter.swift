@@ -33,9 +33,9 @@ enum PipelineStoryboardUploadedImageWriter {
                 let writer = try PipelinePlanningWriteAccess(dataRoot: staging, declaration: access.declaration, phase: phase)
                 guard try PlanningWriterIO.storyboard(dataRoot: staging, requireVisuals: false).fingerprint == expectedFingerprint else { throw changed() }
                 let id = UUID().uuidString.lowercased()
-                let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
+                let path = try ProductionOutputNamespace.outputPath(area: "storyboard/sketches",
                     leaf: id + "." + url.pathExtension.lowercased(), dataRoot: staging)
-                try ProductionWorkflowRecoveryMigration.requireNewOutput(path, dataRoot: staging)
+                try ProductionOutputNamespace.requireNewOutput(path, dataRoot: staging)
                 _ = try ProjectLocalFile.ensureDirectory((path as NSString).deletingLastPathComponent, dataRoot: staging)
                 try bytes.write(to: staging.appendingPathComponent(path), options: .atomic)
                 _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.requireHash(sha, at: path, dataRoot: staging))

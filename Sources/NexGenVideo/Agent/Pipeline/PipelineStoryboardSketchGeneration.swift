@@ -316,7 +316,7 @@ enum PipelineStoryboardSketchGeneration {
         try ImageVerdictReview.load(dataRoot: root).requireSketch(sha256: completed.output.sha256, mediaID: media.id,
             shotID: selection.shotID, momentID: selection.momentID)
         let imageBytes = try Data(contentsOf: source)
-        let imagePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
+        let imagePath = try ProductionOutputNamespace.outputPath(area: "storyboard/sketches",
             leaf: UUID().uuidString.lowercased() + "." + source.pathExtension.lowercased(), dataRoot: root)
         let image = PlanningWriterIO.reference(imagePath, id: "sketch-" + completed.output.sha256,
             role: "core.storyboard-sketch", bytes: imageBytes)
