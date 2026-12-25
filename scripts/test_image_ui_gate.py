@@ -6,7 +6,7 @@ import zipfile
 
 import image_ui_gate as gate
 import product_fingerprint
-from test_product_fingerprint import DRIVER, Repository
+from test_product_fingerprint import DRIVER, Repository, plist
 
 SECTIONS = ('planning.script-100', 'frames.sketches-100', 'performance-100')
 DIGEST = 'sha256:' + '0' * 64
@@ -126,6 +126,19 @@ class ImageGateTests(unittest.TestCase):
         report = self.evaluate([2, 1])
         self.assertTrue(report['accepted'], gate.describe(report))
         self.assertEqual([item['runID'] for item in report['sections']], [1, 2, 1])
+
+    def test_only_a_new_build_number_keeps_the_evidence(self):
+        path = product_fingerprint.BUILD_PLIST
+        tested = self.repository.write({path: plist('183')})
+        self.add(1, tested, dict.fromkeys(SECTIONS, True))
+        self.repository.write({path: plist('184')}, 'next build number')
+        report = self.evaluate([1])
+        self.assertTrue(report['accepted'], gate.describe(report))
+        self.assertNotEqual(report['candidateFingerprint'], report['runs'][0]['fingerprint'])
+        self.repository.write({path: plist('184', version='0.8.1')}, 'next version')
+        report = self.evaluate([1])
+        self.assertFalse(report['accepted'])
+        self.assertEqual(set(self.states(report).values()), {'mismatch'})
 
     def test_a_later_rerun_of_an_older_run_does_not_override_a_newer_run(self):
         self.add(5, self.first, {'frames.sketches-100': False})

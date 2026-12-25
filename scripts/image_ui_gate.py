@@ -5,7 +5,8 @@ be a dispatch of workspace-ui-acceptance.yml in this repository on a reviewed st
 first-parent history or the exact head of a pull request merged into it). It either built its app from its own
 head commit, or it requalified such a run's evidence with its own validators; then the origin run's app and driver
 count, and the product may not differ between the two commits. The gate recomputes the product fingerprint from
-git and never accepts a recorded value alone."""
+git and never accepts a recorded value alone. Only the app's build number may differ between the tested product and
+the candidate: the image job writes that number itself, after this gate."""
 import argparse
 import json
 import os
@@ -232,13 +233,15 @@ def qualify_run(github, run_id, states, workspace, cwd):
             raise ValueError('its qualification result lists ' + row_id(row) + ' twice')
         rows[row_id(row)] = row['completed']
     return {'runID': run_id, 'runNumber': run['run_number'], 'attempt': run['run_attempt'], 'commit': commit,
-            'validatorCommit': head, 'originRunID': origin, 'fingerprint': computed, 'sections': rows}
+            'validatorCommit': head, 'originRunID': origin, 'fingerprint': computed,
+            'product': product_fingerprint.fingerprint(commit, cwd, build_number=False), 'sections': rows}
 
 
 def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sections=None):
     github = github or GitHub()
     sections = sections or required_sections()
     candidate_print = product_fingerprint.fingerprint(candidate, cwd)
+    candidate_product = product_fingerprint.fingerprint(candidate, cwd, build_number=False)
     states = merged_states(candidate, cwd)
     runs, refused = [], []
     with tempfile.TemporaryDirectory(prefix='image-ui-gate-') as workspace:
@@ -255,7 +258,7 @@ def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sect
         decider = next((item for item in newest_first if section in item['sections']), None)
         if decider is None:
             verdicts.append({'section': section, 'state': 'missing'})
-        elif decider['fingerprint'] != candidate_print:
+        elif decider['product'] != candidate_product:
             verdicts.append({'section': section, 'state': 'mismatch', 'runID': decider['runID'], 'commit': decider['commit']})
         elif not decider['sections'][section]:
             verdicts.append({'section': section, 'state': 'red', 'runID': decider['runID'], 'attempt': decider['attempt']})

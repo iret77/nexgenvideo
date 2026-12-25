@@ -238,8 +238,11 @@ switches of the pack-recovery, Settings and Smart Search drivers, and the gate w
 diagnostics) count as product; `test_product_fingerprint.py` fails when product code reaches
 another driver or a bundling script reaches an unlisted file. The UI run records the fingerprint in
 its qualification artifact; the gate recomputes it from git for the run's commit and for the
-candidate and accepts a section only when the recorded, the recomputed and the candidate's values
-agree. A version bump changes `Info.plist` and therefore the fingerprint, so the UI run follows it.
+candidate and accepts a section only when the recorded and the recomputed value agree and the tested
+product is the candidate's. For that last comparison the app's build number (`CFBundleVersion` in
+`Info.plist`) is left out: the image job writes the number itself after the gate, so no UI run ever
+tests the final one. The marketing version and every other byte of `Info.plist` still count, so the
+UI run follows a version bump.
 
 ### Release checkpoints and notarization continuation
 

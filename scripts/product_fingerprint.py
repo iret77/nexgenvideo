@@ -51,6 +51,9 @@ SWITCHED_CALLERS = frozenset({
     'Sources/NexGenVideo/ThreeD/BpyRuntimeSelfTest.swift',
 })
 
+BUILD_PLIST = 'Sources/NexGenVideo/Resources/Info.plist'
+BUILD_NUMBER = re.compile(rb'(?<=<key>CFBundleVersion</key>\n\t<string>)[1-9][0-9]*(?=</string>\n)')
+
 
 def is_driver(path):
     return fnmatch.fnmatchcase(path, DRIVER_PATTERN) and '/' not in path[len('Sources/NexGenVideo/App/'):]
@@ -83,9 +86,20 @@ def tree(commit, cwd=ROOT):
     return sorted(entries, key=lambda entry: entry[3].encode('utf-8', 'surrogateescape'))
 
 
-def fingerprint(commit, cwd=ROOT):
+def without_build_number(obj, cwd=ROOT):
+    """The plist object with its one build number blanked; any other form of the number keeps the object as it is."""
+    content = git('cat-file', 'blob', obj, cwd=cwd)
+    if content.count(b'CFBundleVersion') != 1 or len(BUILD_NUMBER.findall(content)) != 1:
+        return obj
+    return 'unnumbered-' + hashlib.sha256(BUILD_NUMBER.sub(b'', content)).hexdigest()
+
+
+def fingerprint(commit, cwd=ROOT, build_number=True):
+    """With build_number=False two commits that differ only in the app's build number are the same product."""
     value = hashlib.sha256()
     for mode, kind, obj, path in tree(commit, cwd):
+        if path == BUILD_PLIST and not build_number:
+            obj = without_build_number(obj, cwd)
         value.update(f'{mode} {kind} {obj}\t'.encode() + path.encode('utf-8', 'surrogateescape') + b'\0')
     return value.hexdigest()
 

@@ -9,6 +9,11 @@ DRIVER = 'Sources/NexGenVideo/App/PlanningFlowAcceptance.swift'
 SWITCHED_DRIVER = 'Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift'
 
 
+def plist(build='183', version='0.8.0', extra=''):
+    return ('<plist version="1.0">\n<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>' + version
+            + '</string>\n\t<key>CFBundleVersion</key>\n\t<string>' + build + '</string>\n' + extra + '</dict>\n</plist>\n')
+
+
 class Repository:
     """A synthetic repository with the product layout; every commit is made explicitly."""
 
@@ -50,6 +55,9 @@ class ProductFingerprintTests(unittest.TestCase):
     def print_of(self, commit):
         return fingerprint.fingerprint(commit, self.repository.root)
 
+    def unnumbered(self, commit):
+        return fingerprint.fingerprint(commit, self.repository.root, build_number=False)
+
     def test_product_changes_change_the_fingerprint(self):
         for name in ('Sources/NexGenVideo/App/main.swift', 'Package.swift', 'plugins/musicvideo.json',
                      'scripts/bundle.sh', SWITCHED_DRIVER, 'Engine/Package.swift', 'Runtime/bpy/runtime-lock.json'):
@@ -75,6 +83,30 @@ class ProductFingerprintTests(unittest.TestCase):
         before = self.print_of(self.base)
         (self.repository.root / 'Sources/NexGenVideo/App/main.swift').write_text('print(2)\n')
         self.assertEqual(before, self.print_of(self.base))
+
+    def test_only_the_build_number_can_be_left_out(self):
+        path = fingerprint.BUILD_PLIST
+        numbered = self.repository.write({path: plist()})
+
+        def same(commit):
+            return self.unnumbered(numbered) == self.unnumbered(commit)
+
+        bumped = self.repository.write({path: plist('184')})
+        self.assertTrue(same(bumped))
+        self.assertNotEqual(self.print_of(numbered), self.print_of(bumped))
+        for name, files in {
+                'marketing version': {path: plist('184', version='0.8.1')},
+                'another key': {path: plist('184', extra='\t<key>LSUIElement</key>\n\t<true/>\n')},
+                'a second number': {path: plist('184', extra='\t<key>CFBundleVersion</key>\n\t<string>185</string>\n')},
+                'not a number': {path: plist('184-debug')},
+                'an empty number': {path: plist('')},
+                'another file': {path: plist('184'), 'plugins/musicvideo.json': '{"version": 2}\n'}}.items():
+            with self.subTest(name=name):
+                self.assertFalse(same(self.repository.write(files)))
+                self.repository.git('reset', '-q', '--hard', bumped)
+        (self.repository.root / path).chmod(0o755)
+        self.repository.git('commit', '-qam', 'mode')
+        self.assertFalse(same(self.repository.head()))
 
     def test_an_abbreviated_commit_is_refused(self):
         with self.assertRaises(ValueError):
@@ -104,6 +136,11 @@ class RepositoryInventoryTests(unittest.TestCase):
                       if path not in fingerprint.PRODUCT_DRIVERS}
         self.assertEqual(unexpected, {}, 'Product code calls these acceptance drivers; list them in PRODUCT_DRIVERS')
         self.assertEqual(foreign, [], 'Acceptance drivers must not extend product types')
+
+    def test_the_app_plist_has_one_number_the_gate_can_leave_out(self):
+        content = (fingerprint.ROOT / fingerprint.BUILD_PLIST).read_bytes()
+        self.assertEqual(content.count(b'CFBundleVersion'), 1)
+        self.assertEqual(len(fingerprint.BUILD_NUMBER.findall(content)), 1)
 
     def test_listed_files_exist(self):
         root = fingerprint.ROOT
