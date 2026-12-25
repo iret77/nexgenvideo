@@ -211,6 +211,9 @@ final class ToolExecutor {
     private var pipelineRepairAttempts = PipelineRepairAttempts()
     private(set) var lastPipelineWriteFailed = false
 
+    /// Refused prompts waiting for their one rewrite, by refusal id.
+    var openPromptRefusals = OpenPromptRefusals()
+
     func resetPipelineRepairAttempts() { pipelineRepairAttempts.reset() }
 
     let imageObservations = ImageObservationCache()
@@ -266,7 +269,7 @@ final class ToolExecutor {
         dataRoot: URL,
         editor: EditorViewModel
     ) throws -> UUID? {
-        guard tool != .runPhase, tool != .getRenderReviewInputs, tool != .writeRenderReview, tool.isDurableWrite else { return nil }
+        guard tool != .runPhase, tool != .getRenderReviewInputs, tool.isDurableWrite else { return nil }
         return try reservePipelineMutation(
             label: phase ?? tool.rawValue,
             dataRoot: dataRoot,
@@ -1042,7 +1045,7 @@ final class ToolExecutor {
         case .recordPromptTechnique: return try await recordPromptTechnique(editor, args, turn: hostTurnReference)
         case .recordImageVerdict: return try await recordImageVerdictTool(editor, args)
         case .recordStoryVariants: return try await recordStoryVariantsTool(editor, args)
-        case .compilePrompt: return try await compilePrompt(editor, args)
+        case .compilePrompt: return try await compilePrompt(editor, args, origin: origin)
         case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args, origin: origin)
         case .assignStoryboardSketch: return try assignStoryboardSketchTool(editor, args)
         case .generateVideo:
@@ -1103,8 +1106,6 @@ final class ToolExecutor {
         case .prepareProductionAssets: return try await prepareProductionAssetsTool(editor, args)
         case .getRenderReviewInputs:
             return try await renderReviewInputsTool(editor, args, origin: origin, toolUseID: toolUseID)
-        case .writeRenderReview:
-            return try await writeRenderReviewTool(editor, args, origin: origin, toolUseID: toolUseID)
         case .writeBible:           return try await writeBibleTool(editor, args)
         case .writeShotlist:        return try await writeShotlistTool(editor, args)
         case .writePhaseExtension:  return try writePhaseExtensionTool(editor, args)

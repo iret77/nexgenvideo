@@ -455,7 +455,7 @@ struct FixtureFictionPackTests {
         let legacy = try project("legacy", pinned: false)
         func context(_ dataRoot: URL, _ phase: String) throws -> String {
             try PipelineProductionKnowledgeContext.append(to: "", dataRoot: dataRoot, phase: phase,
-                packName: "fixture-fiction")
+                packName: "fixture-fiction", videoModel: nil)
         }
 
         for phase in ["project_init", "screenplay"] {

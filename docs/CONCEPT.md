@@ -140,7 +140,7 @@ MCP-Spine, Projekt-Layout.
 **PLUGIN (dünn, kategoriespezifisch) — nur das Format-Wissen:**
 - **`musicvideo`:** Musik-/Beat-/Tempo-Analyse + eingebundene Audio-Tools Dritter (`analysis`,
   `common/tempo`), Lyrics, **Modi, wie sich Story/Storyboard/Schnitt zu Musik & Takt verhalten**
-  (Mode.phrase/section, lyrics_anchor, refrain-anchor), **Genre/Mood + Blueprints berühmter
+  (Mode.section, lyrics_anchor, refrain-anchor), **Genre/Mood + Blueprints berühmter
   Musikvideo-Regisseure** (`patterns/library/*.yaml`), Cover.
 - **`explainer` (geplant):** Aufmerksamkeitspsychologie, Pädagogik/Didaktik, Wissensstrukturierung,
   Pacing für Verständnis, Skript-/Voiceover-Logik.
@@ -149,7 +149,7 @@ MCP-Spine, Projekt-Layout.
 **MIXED (heute im `musicvideo`-Monolith verwoben; beim Extrahieren hinter ein Engine-Interface):**
 `brief/schema`, `shotlist/schema`, `storyboard/schema`, `render/dispatcher` + `frames/generate`
 (Shot-Interface entkoppeln), `show/formatters`. Riskanteste Naht: Music-Annahmen in generischem Code
-(`Shot.duration_s` ↔ `perceived_bpm`, `lyrics_anchor`, `Mode.phrase/section`). Lösung: das Pack
+(`Shot.duration_s` ↔ `perceived_bpm`, `lyrics_anchor`, `Mode.section`). Lösung: das Pack
 registriert seine Builder/Checks/Bands über eine **Engine-Schnittstelle** — der Core kennt keine Musik.
 
 ## 5. Provider- & Modell-Einbindung

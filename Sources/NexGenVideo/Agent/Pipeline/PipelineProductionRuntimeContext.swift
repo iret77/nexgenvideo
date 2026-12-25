@@ -25,7 +25,7 @@ enum PipelineProductionRuntimeContext {
     }
 
     static func prepare(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration,
-                        timeline: Timeline, resolver: MediaResolver) throws -> Prepared {
+                        videoModel: String?, timeline: Timeline, resolver: MediaResolver) throws -> Prepared {
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
             expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract),
               workflow.isProductionV2,
@@ -40,7 +40,8 @@ enum PipelineProductionRuntimeContext {
         let media = try PipelineNativeTakeSourceFence.capture(Array(mediaURLs.values))
         let revision = PackCatalog.revision(named: workflow.packID ?? "")
         let prompt = try state.nextPhase.map {
-            try instructions(dataRoot: dataRoot, workflow: workflow, phase: $0, timeline: timeline, resolver: resolver)
+            try instructions(dataRoot: dataRoot, workflow: workflow, phase: $0, videoModel: videoModel,
+                             timeline: timeline, resolver: resolver)
         }
         try source.requireCurrent()
         try media.requireUnchanged()
@@ -49,7 +50,7 @@ enum PipelineProductionRuntimeContext {
             instructions: prompt, packRevision: revision, source: source, mediaURLs: mediaURLs, media: media)
     }
 
-    static func instructions(dataRoot: URL, workflow: HostWorkflowKey, phase: String,
+    static func instructions(dataRoot: URL, workflow: HostWorkflowKey, phase: String, videoModel: String? = nil,
                              timeline: Timeline? = nil, resolver: MediaResolver? = nil) throws -> String {
         guard workflow.isProductionV2 else { throw changed() }
         let contract = try PhaseContractRuntime.contract(workflow: workflow)
@@ -71,9 +72,10 @@ enum PipelineProductionRuntimeContext {
                 prompt += "\n\n" + lyrics
             }
             prompt = try PipelineProductionKnowledgeContext.append(to: prompt,
-                dataRoot: dataRoot, phase: phase, packName: packName)
+                dataRoot: dataRoot, phase: phase, packName: packName, videoModel: videoModel)
         } else {
-            prompt = try PipelineProductionKnowledgeContext.appendCore(to: prompt, dataRoot: dataRoot, phase: phase)
+            prompt = try PipelineProductionKnowledgeContext.appendCore(to: prompt, dataRoot: dataRoot, phase: phase,
+                videoModel: videoModel)
         }
         return prompt
     }

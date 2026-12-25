@@ -63,20 +63,9 @@ enum BriefWriteContract {
         }
     }
 
-    /// Modes a brief may NOT carry, with the reason. `Brief.projectMode` is a plain `String` (the
-    /// engine's `Mode` is generic and packs use subsets), so without this the agent could persist
-    /// `phrase` — which `shotlist.md` documents as deferred and tells the agent to fall back from — or
-    /// a plain typo, and nothing would reject it. Enforcing it here is the point of the tool: the
-    /// solution space is constrained by the contract, not by doc discipline.
-    private static let modesUnsupportedInBrief: Set<Mode> = [
-        .phrase,    // needs a downstream phrase-mode artifact and gate contract
-        .generic,   // engine placeholder (#99), not a musicvideo cut mode
-    ]
-
-    /// Derived, never hand-listed: a new `Mode` case shows up automatically unless it is explicitly
-    /// excluded above.
-    static let briefProjectModes: [String] =
-        Mode.allCases.filter { !modesUnsupportedInBrief.contains($0) }.map(\.rawValue)
+    /// Every cut mode; `generic` is the engine's mode for projects without a pack (#99). Listed here because
+    /// `Brief.projectMode` is a plain `String` the decoder accepts unchecked.
+    static let briefProjectModes: [String] = Mode.allCases.filter { $0 != .generic }.map(\.rawValue)
 
     /// Ordered agent-facing fields. Wire keys match `Brief.CodingKeys`; enum options come from
     /// `.allCases`. `required` marks the fields the `Brief` decoder has NO default for.
@@ -93,26 +82,16 @@ enum BriefWriteContract {
               required: true, description: "Output aspect ratio. Use 'other' + aspect_ratio_other for unlisted."),
         Field(key: "aspect_ratio_other", kind: .string, required: false,
               description: "Free text when aspect_ratio is 'other'."),
-        Field(key: "length_mode", kind: .string, required: false,
-              description: "Full song or an excerpt (default 'full_song')."),
         Field(key: "project_mode", kind: .enumField(options: briefProjectModes),
-              required: true, description: "Cut mode. 'phrase' is deliberately not offered because its artifact and gate contract are not implemented."),
-        Field(key: "model_preference", kind: .enumField(options: ModelPreference.allCases.map(\.rawValue)),
-              required: false, description: "Preferred video model, or 'per_shot'. Defer to the shotlist phase if unknown."),
-        Field(key: "model_preference_other", kind: .string, required: false,
-              description: "Free text when model_preference is 'other'."),
+              required: true, description: "Cut mode."),
         Field(key: "frame_image_model", kind: .enumField(options: FrameImageModel.allCases.map(\.rawValue)),
               required: false, description: "Image model for stills/bible sheets. Resolve against the host's registered models."),
         Field(key: "frame_image_model_other", kind: .string, required: false,
               description: "Required when frame_image_model is 'other'. Use the host image catalog ID from list_models (catalog_model_id), never a display name."),
         Field(key: "bible_image_model", kind: .enumField(options: FrameImageModel.allCases.map(\.rawValue)),
               required: false, description: "High-consistency model for bible sheets (hybrid routing)."),
-        Field(key: "composite_image_model", kind: .enumField(options: FrameImageModel.allCases.map(\.rawValue)),
-              required: false, description: "Layout/text-strong model for shot composites (hybrid routing)."),
         Field(key: "budget_eur", kind: .double, required: false,
               description: "Planning budget in EUR (default 50). Must be > 0."),
-        Field(key: "budget_stop_eur", kind: .double, required: false,
-              description: "Legacy field accepted for older packs and ignored; the budget never stops work. Omit it."),
         Field(key: "concept_type", kind: .enumField(options: ConceptType.allCases.map(\.rawValue)),
               required: true, description: "Concept type. Use 'other' + concept_type_other for unlisted."),
         Field(key: "concept_type_other", kind: .string, required: false,
@@ -139,18 +118,12 @@ enum BriefWriteContract {
               required: true, description: "How lyrics map to visuals. Use 'other' + lyrics_integration_other for unlisted."),
         Field(key: "lyrics_integration_other", kind: .string, required: false,
               description: "Free text when lyrics_integration is 'other'."),
-        Field(key: "enable_chord_analysis", kind: .bool, required: false,
-              description: "Whether downstream phases consume chords (default false)."),
-        Field(key: "stems_provider", kind: .enumField(options: StemsProvider.allCases.map(\.rawValue)),
-              required: false, description: "Stem-separation provider that ran (default demucs)."),
         Field(key: "final_resolution", kind: .enumField(options: VideoResolution.allCases.map(\.rawValue)),
               required: false, description: "Final render resolution. A production workflow binds it to the project resolution; omit it there."),
         Field(key: "cut_handles_mode", kind: .enumField(options: CutHandlesMode.allCases.map(\.rawValue)),
               required: false, description: "Cut-handles override (default with_overlap). Ask it as extra footage before and after each shot: with_overlap orders it with every generated video the model can deliver that long, except videos that run on a song phrase or extend another video; back_to_back orders the planned length, and a shot with a planned fade or crossfade gets the longer length you set in the Shot List."),
         Field(key: "director_pattern", kind: .string, required: false,
               description: "Chosen director pattern id (optional)."),
-        Field(key: "allow_genre_cross_patterns", kind: .bool, required: false,
-              description: "Allow patterns outside the song's genre (default false)."),
         Field(key: "allow_text_overlays", kind: .bool, required: false,
               description: "Allow rendered text overlays / title cards (default false)."),
         Field(key: "notes", kind: .string, required: false,

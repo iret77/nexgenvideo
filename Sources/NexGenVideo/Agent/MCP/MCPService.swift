@@ -151,7 +151,7 @@ final class MCPService {
         on server: Server,
         origin: MCPHTTPServer.SessionOrigin
     ) async {
-        let tools: [Tool] = ToolDefinitions.all.filter { $0.name != .writeRenderReview }.map { def in
+        let tools: [Tool] = ToolDefinitions.all.map { def in
             Tool(name: def.name.rawValue, description: def.description, inputSchema: def.mcpSchemaValue)
         }
 
@@ -249,7 +249,6 @@ final class MCPService {
                 )
             }
             let tools = ToolDefinitions.all
-                .filter { $0.name != .writeRenderReview }
                 .sorted { $0.name.rawValue < $1.name.rawValue }
                 .map { definition in
                     MCP20260728.WireValue.object([

@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from reuse_bpy_binary_evidence import (REPOSITORY, SOURCE_LIMIT, NoRedirect, api, download,
+from reuse_bpy_binary_evidence import (REPOSITORY, SOURCE_LIMIT, NoRedirect, api, download, instant,
                                       pages, request, require_source_producer)
 from verify_bpy_distributable_source import LOCK_PATH, digest, validate
 
@@ -26,6 +26,11 @@ QUALIFIED_HANDOFF = {
     'originalReceiptSHA256': 'e28a77d6f63e7c7a6a5282428c202cd5027ae1684949a60e78d9b90dec840a53',
     'publicSourceAssetSHA256': '8e3f678144da89beccf5fbc6a379c4fec8cef25f40a2c5cbf351f7b5baed37ea',
     'validationSHA256': 'fdbcc4dcc4e978041a799f8ce2d90cfa9475a178d37aa3714c292551438e3730'}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
 
 
 def canonical_sha(value):
@@ -43,7 +48,6 @@ def qualified_handoff(receipt, public, source_sha):
 
 
 def physical_directory(directory, *, create=False):
-    from compiled_app_release import source_directory_identity
     path = directory.absolute()
     bases = [Path(os.environ[key]).absolute() for key in ('RUNNER_TEMP', 'GITHUB_WORKSPACE')
         if os.environ.get(key) and path.is_relative_to(Path(os.environ[key]).absolute())
@@ -63,7 +67,6 @@ def physical_directory(directory, *, create=False):
 
 
 def persist_raw(path, raw):
-    from compiled_app_release import source_directory_identity
     base, anchor = physical_directory(path.parent, create=True)
     descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -105,7 +108,6 @@ def verify_reuse(directory, source_sha, evidence=None):
         or proof.get('sourceDirectory') != str(directory.resolve())
         or proof.get('freshOrigin') != receipt['origin']):
         raise ValueError('Source reuse proof lost its original qualification or current consumer')
-    from compiled_app_release import source_directory_identity, verify_source_origin
     base, _ = physical_directory(directory)
     source_directory_identity(directory, base, tuple(proof.get('directoryAnchor', ())))
     verify_source_origin(proof.get('originEvidence', {}), public, proof['acquiredAt'])
@@ -243,7 +245,6 @@ def copy_actions(public, directory):
     if not any(item.get('id') == producer['artifactID'] and item.get('expired') is False for item in artifacts):
         if canonical_sha(public) != QUALIFIED_HANDOFF['publicSourceAssetSHA256']:
             raise ValueError('Original source artifact expired or is unavailable before publication; run an explicit source qualification rebuild and review new pins')
-        from compiled_app_release import acquire_source_pair, commit_source_pair
         base, anchor = physical_directory(directory)
         with tempfile.TemporaryDirectory(prefix='qualified-bpy-source-') as temporary:
             stage = Path(temporary)
@@ -257,6 +258,165 @@ def copy_actions(public, directory):
         download(artifact, archive)
         extract_original(archive, directory, public)
     return {'kind': 'actions', 'producer': producer}
+
+
+def source_directory_identity(directory, root, expected=None):
+    path, base = directory.absolute(), root.absolute()
+    require(path.is_relative_to(base) and path != base and path.is_dir()
+        and not path.is_symlink() and path.resolve().is_relative_to(base.resolve()), 'Source directory escaped its owned root')
+    for parent in path.parents:
+        if parent == base:
+            break
+        require(not parent.is_symlink(), 'Source directory has a linked ancestor')
+    info = path.lstat()
+    actual = (str(path.resolve()), info.st_dev, info.st_ino)
+    require(expected is None or actual == expected, 'Source directory was replaced during acquisition')
+    return actual
+
+
+SOURCE_PAIR_CARRIER = {
+    'runID': 46900605800, 'jobID': 143529180840, 'artifactID': 15615817642,
+    'sourceSHA': '5fbcfe03584048214fcddbc0b4a1d210fe9eec16',
+    'artifactName': 'managed-bpy-source-5fbcfe03584048214fcddbc0b4a1d210fe9eec16', 'bytes': 1941295629,
+    'sha256': 'd338a0b7cd7599930f35c765161350bbf960f63f1e1917b8e9243e95e744e894',
+}
+
+
+def verify_source_pair_carrier(carrier, public, acquired_at):
+    selected = SOURCE_PAIR_CARRIER
+    require(type(carrier) is dict and set(carrier) == {'run', 'job', 'artifact'}
+        and canonical_sha(public) == QUALIFIED_HANDOFF['publicSourceAssetSHA256'],
+        'Corresponding-source carrier does not bind the qualified public pins')
+    run, job, artifact = (carrier[name] for name in ('run', 'job', 'artifact'))
+    require((run.get('id'), run.get('head_sha'), run.get('workflow_id'), run.get('run_attempt'))
+        == (selected['runID'], selected['sourceSHA'], 374856589, 1)
+        and run.get('path') == '.github/workflows/ci-batch.yml'
+        and run.get('actor', {}).get('login') == 'iret77' and run.get('status') == 'completed'
+        and run.get('repository', {}).get('full_name') == REPOSITORY
+        and run.get('head_repository', {}).get('full_name') == REPOSITORY
+        and run.get('event') == 'workflow_dispatch'
+        and (job.get('id'), job.get('run_id'), job.get('head_sha'), job.get('run_attempt'))
+        == (selected['jobID'], selected['runID'], selected['sourceSHA'], 1)
+        and job.get('name') == 'bpy-qualification / source' and job.get('labels') == ['ubuntu-24.04']
+        and job.get('status') == 'completed' and job.get('conclusion') == 'success',
+        'Corresponding-source carrier producer differs')
+    require((artifact.get('id'), artifact.get('name'), artifact.get('digest'), artifact.get('size_in_bytes'),
+            artifact.get('expired'))
+        == (selected['artifactID'], selected['artifactName'], 'sha256:' + selected['sha256'], selected['bytes'], False)
+        and artifact.get('workflow_run', {}).get('id') == selected['runID']
+        and artifact.get('workflow_run', {}).get('head_sha') == selected['sourceSHA'],
+        'Corresponding-source carrier archive differs')
+    require(instant(job['started_at']) <= instant(artifact['created_at']) <= instant(artifact['updated_at'])
+        <= instant(job['completed_at']) <= instant(acquired_at) < instant(artifact['expires_at']),
+        'Corresponding-source carrier acquisition chronology differs')
+
+
+def source_pair_carrier_metadata(public):
+    selected = SOURCE_PAIR_CARRIER
+    carrier = {'run': api(f"/actions/runs/{selected['runID']}"),
+        'job': api(f"/actions/jobs/{selected['jobID']}"),
+        'artifact': api(f"/actions/artifacts/{selected['artifactID']}")}
+    verify_source_pair_carrier(carrier, public, datetime.datetime.now(datetime.timezone.utc).isoformat())
+    return carrier
+
+
+def require_carrier_archive(path, selected):
+    require(digest(path) == selected['sha256'], 'Qualified source carrier bytes changed')
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+    require(entries and sum(item.file_size for item in entries) <= selected['bytes']
+        and len({item.filename.casefold() for item in entries}) == len(entries),
+        'Source carrier archive inventory or bounds differ')
+
+
+def acquire_source_pair_carrier(public, stage):
+    selected = SOURCE_PAIR_CARRIER
+    carrier = source_pair_carrier_metadata(public)
+    anchor = source_directory_identity(stage, stage.parent)
+    transport = stage / 'qualified-bpy-source-carrier.zip'
+    download(carrier['artifact'], transport)
+    source_directory_identity(stage, stage.parent, anchor)
+    require_carrier_archive(transport, selected)
+    extract_original(transport, stage, public)
+    verify_source_pair(stage, public)
+    require(datetime.datetime.now(datetime.timezone.utc) < instant(carrier['artifact']['expires_at']),
+        'Corresponding-source carrier expired during verification')
+    return carrier
+
+
+def acquire_source_pair(public, stage):
+    producer = public['producer']
+    anchor = source_directory_identity(stage, stage.parent)
+    run = api(f"/actions/runs/{producer['runID']}")
+    artifacts = pages(f"/actions/runs/{producer['runID']}/artifacts", 'artifacts')
+    jobs = pages(f"/actions/runs/{producer['runID']}/jobs?filter=all", 'jobs')
+    if not any(item.get('id') == producer['artifactID'] and item.get('expired') is False for item in artifacts):
+        job, = [item for item in jobs if item.get('id') == producer['jobID']]
+        origin = {'run': run, 'job': job, 'sourceCarrier': acquire_source_pair_carrier(public, stage)}
+        verify_source_origin(origin, public, datetime.datetime.now(datetime.timezone.utc).isoformat())
+        return origin
+    artifact = require_original_producer(public, run, artifacts, jobs)
+    source_directory_identity(stage, stage.parent, anchor)
+    download(artifact, stage / 'original-bpy-zip')
+    source_directory_identity(stage, stage.parent, anchor)
+    extract_original(stage / 'original-bpy-zip', stage, public)
+    verify_source_pair(stage, public)
+    return {'run': run, 'job': next(job for job in jobs if job['id'] == producer['jobID']), 'artifact': artifact}
+
+
+def commit_source_pair(stage, directory, public, root, anchor):
+    source_directory_identity(directory, root, anchor)
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(descriptor)
+        require((info.st_dev, info.st_ino) == anchor[1:], 'Source directory descriptor changed')
+        for name in (public['filename'], public['manifestFilename']):
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            target = os.open(name, flags, 0o644, dir_fd=descriptor)
+            with os.fdopen(target, 'wb') as sink, (stage / name).open('rb') as stream:
+                shutil.copyfileobj(stream, sink, 1024 * 1024)
+                sink.flush(); os.fsync(sink.fileno())
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    source_directory_identity(directory, root, anchor)
+    verify_source_pair(directory, public)
+
+
+def verify_source_origin(evidence, public, acquired_at):
+    producer = public['producer']
+    origin_run, job, artifact = (evidence.get(name, {}) for name in ('run', 'job', 'artifact'))
+    require(origin_run.get('id') == producer['runID'] and origin_run.get('head_sha') == producer['sourceSHA']
+        and origin_run.get('repository', {}).get('full_name') == REPOSITORY
+        and origin_run.get('head_repository', {}).get('full_name') == REPOSITORY
+        and origin_run.get('run_attempt') == producer['jobAttempt'] == 1
+        and origin_run.get('status') == 'completed' and origin_run.get('event') == 'workflow_dispatch'
+        and origin_run.get('path') == producer['workflowPath']
+        and job.get('name') == ('source' if producer['workflowPath'].endswith('/bpy-source-closure.yml') else 'bpy-qualification / source')
+        and job.get('id') == producer['jobID']
+        and job.get('run_id') == producer['runID'] and job.get('head_sha') == producer['sourceSHA']
+        and job.get('run_attempt') == 1 and job.get('status') == 'completed' and job.get('conclusion') == 'success'
+        and 'ubuntu-24.04' in job.get('labels', []), 'Original source producer differs')
+    if 'sourceCarrier' in evidence:
+        require(set(evidence) == {'run', 'job', 'sourceCarrier'}, 'Ambiguous corresponding-source acquisition')
+        verify_source_pair_carrier(evidence['sourceCarrier'], public, acquired_at)
+        return
+    require(artifact.get('id') == producer['artifactID']
+        and artifact.get('name') == producer['artifactName'] and artifact.get('digest') == producer['artifactDigest']
+        and artifact.get('size_in_bytes') == producer['artifactSize'] and artifact.get('expired') is False
+        and artifact.get('workflow_run', {}).get('id') == producer['runID']
+        and artifact.get('workflow_run', {}).get('head_sha') == producer['sourceSHA'], 'Original source archive differs')
+    require(instant(job['started_at']) <= instant(artifact['created_at']) <= instant(artifact['updated_at'])
+        <= instant(job['completed_at']) <= instant(acquired_at) < instant(artifact['expires_at']),
+        'Original source acquisition chronology differs')
+
+
+def verify_source_pair(directory, public):
+    archive, manifest = (directory / public[name] for name in ('filename', 'manifestFilename'))
+    require(directory.is_dir() and not directory.is_symlink()
+        and archive.is_file() and not archive.is_symlink() and manifest.is_file() and not manifest.is_symlink()
+        and archive.stat().st_size == public['size'] and digest(archive) == public['sha256']
+        and digest(manifest) == public['manifestSHA256'], 'Materialized qualified source pair changed')
 
 
 def consume(directory, source_sha, receipt_path=None):
@@ -283,7 +443,6 @@ def consume(directory, source_sha, receipt_path=None):
         release = released(public)
         origin = copy_release(release, public, directory) if release else copy_actions(public, directory)
     else:
-        from compiled_app_release import acquire_source_pair, commit_source_pair, source_directory_identity
         with tempfile.TemporaryDirectory(prefix='qualified-bpy-handoff-') as temporary:
             stage = Path(temporary)
             origin_evidence = acquire_source_pair(public, stage)

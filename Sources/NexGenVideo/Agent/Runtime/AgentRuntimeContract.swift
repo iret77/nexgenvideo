@@ -158,7 +158,7 @@ struct AgentRuntimeHostContext: Sendable {
             ),
             pack: pack,
             phaseInstructions: phaseInstructions,
-            toolSchemas: tools.filter { $0.name != .writeRenderReview }.map {
+            toolSchemas: tools.map {
                 AgentRuntimeToolSchema(
                     name: $0.name.rawValue,
                     description: $0.description,

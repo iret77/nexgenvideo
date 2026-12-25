@@ -168,7 +168,7 @@ public enum ProductionPlanProjectionValidatorV1 {
         try value.timebase.validate()
         try ExecutionPlanValidator.validate(value.executionPlan,
             creativeContextPath: ShotPlanningPromotionV1.creativeContextPath(revision: value.header.revision))
-        try PlanningValidation.require(value.header.projectID == value.executionPlan.projectID && value.mode != .phrase, "productionPlan.project")
+        try PlanningValidation.require(value.header.projectID == value.executionPlan.projectID, "productionPlan.project")
         try PlanningValidation.reference(value.draftReference)
         try PlanningValidation.reference(value.storyboardReference)
         try PlanningValidation.require(value.draftReference.path.hasPrefix("shot-planning/")

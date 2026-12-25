@@ -785,6 +785,9 @@ struct MediaWorkspaceSidebar: View {
             if let progress = editor.mediaImportProgress {
                 MediaImportProgressBanner(progress: progress)
             }
+            if let progress = editor.audioExtractionProgress {
+                AudioExtractionProgressBanner(progress: progress)
+            }
             MediaPanelView(workspace: workspace)
         }
     }

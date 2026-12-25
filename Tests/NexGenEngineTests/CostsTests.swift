@@ -32,8 +32,6 @@ struct CostsTests {
             overlapPreS: 1.5, overlapPostS: 1.5, pollingIntervalS: 5, pollingTimeoutS: 600
         )
         #expect(try cfg.price("seedance2") == pricing)
-        // `isinstance(cfg.cost_guard, CostGuard)` → the default is populated.
-        #expect(cfg.costGuard == CostGuard())
     }
 
     /// Port of `test_load_costs_from_yaml`.
@@ -64,9 +62,6 @@ struct CostsTests {
             polling:
               interval_s: 5
               timeout_s: 600
-            cost_guard:
-              confirm_threshold_eur: 12.0
-              project_wide_budget: true
             """
         let cfg = try loadCosts(fromYAML: yaml)
 
@@ -79,35 +74,6 @@ struct CostsTests {
         #expect(cfg.defaults["final"] == "fal:bytedance/seedance-2.0/pro")
         #expect(cfg.overlapPreS == 1.5)
         #expect(cfg.pollingTimeoutS == 600)
-        #expect(cfg.costGuard.confirmThresholdEur == 12.0)
-        #expect(cfg.costGuard.projectWideBudget == true)
-    }
-
-    /// Port of `test_already_spent_in_project`.
-    @Test("already spent in project sums manifests and honors exclude_phase")
-    func alreadySpentInProjectPort() throws {
-        let tmp = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        let renders = tmp.appendingPathComponent("renders")
-        try FileManager.default.createDirectory(at: renders, withIntermediateDirectories: true)
-
-        // The Python fixtures carry only `eur_spent` — the M1 decoder maps that
-        // into `costEur`. `status` absent → the tolerant `_from_disk` path.
-        try #"{"shots": [{"shot_id": "s001", "eur_spent": 1.5}, {"shot_id": "s002", "eur_spent": 2.0}]}"#
-            .write(
-                to: renders.appendingPathComponent("manifest-preview.json"), atomically: true,
-                encoding: .utf8
-            )
-        try #"{"shots": [{"shot_id": "s001", "eur_spent": 10.0}]}"#.write(
-            to: renders.appendingPathComponent("manifest-final.json"), atomically: true,
-            encoding: .utf8
-        )
-
-        #expect(alreadySpentInProject(dataRoot: tmp) == 13.5)
-        // exclude the final phase → only preview counts
-        #expect(alreadySpentInProject(dataRoot: tmp, excludePhase: .final) == 3.5)
-        // empty project dir → 0.0
-        #expect(alreadySpentInProject(dataRoot: tmp.appendingPathComponent("nope")) == 0.0)
     }
 
     // MARK: - Golden parity (frozen Python-oracle fixtures; see Goldens/README.md)
@@ -337,49 +303,6 @@ struct CostsTests {
         #expect(est.shotEstimates[1].eur == pyRound(8.0 * 0.473, 3))
         #expect(est.shotEstimates[1].notes == "@720p")
         #expect(est.totalEur == pyRound(11.825 + pyRound(8.0 * 0.473, 3), 2))
-    }
-
-    // MARK: - Cost guard
-
-    /// `costGuardCheck` wiring: prior spend (exclude current phase) + the
-    /// confirm threshold + over-budget flags. Port of the semantics of
-    /// `cost_guard_check` / `CostGuardVerdict`.
-    @Test("cost_guard_check — prior spend, confirm threshold, over-budget")
-    func costGuardCheckWiring() throws {
-        let tmp = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        let renders = tmp.appendingPathComponent("renders")
-        try FileManager.default.createDirectory(at: renders, withIntermediateDirectories: true)
-        try #"{"shots": [{"shot_id": "s001", "eur_spent": 4.0}]}"#.write(
-            to: renders.appendingPathComponent("manifest-preview.json"), atomically: true,
-            encoding: .utf8
-        )
-        // A stale final manifest from a previous run of the SAME phase must be
-        // excluded so it doesn't double-count.
-        try #"{"shots": [{"shot_id": "s001", "eur_spent": 99.0}]}"#.write(
-            to: renders.appendingPathComponent("manifest-final.json"), atomically: true,
-            encoding: .utf8
-        )
-
-        let verdict = costGuardCheck(
-            dataRoot: tmp, estimateEur: 12.0, phase: .final, budgetEur: 10.0, guard: CostGuard()
-        )
-        #expect(verdict.newRunEur == 12.0)
-        #expect(verdict.alreadySpentEur == 4.0)  // final excluded, only preview
-        #expect(verdict.projectTotalEur == 16.0)
-        #expect(verdict.overBudget == true)  // 16 > 10
-        #expect(verdict.needsConfirmation == true)  // 12 >= 10
-        #expect(verdict.confirmThresholdEur == 10.0)
-
-        // projectWideBudget=false → prior spend ignored.
-        let noWide = costGuardCheck(
-            dataRoot: tmp, estimateEur: 5.0, phase: .final, budgetEur: 10.0,
-            guard: CostGuard(confirmThresholdEur: 10.0, projectWideBudget: false)
-        )
-        #expect(noWide.alreadySpentEur == 0.0)
-        #expect(noWide.projectTotalEur == 5.0)
-        #expect(noWide.overBudget == false)
-        #expect(noWide.needsConfirmation == false)  // 5 < 10
     }
 
     /// The bundled default and its YAML serialization price identically —

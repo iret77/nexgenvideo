@@ -51,7 +51,7 @@ struct RecognizedLyricsContextTests {
         let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
             binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
         let prepared = try PipelineProductionRuntimeContext.prepare(dataRoot: fixture.dataRoot,
-            declaration: declaration, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot())
+            declaration: declaration, videoModel: nil, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot())
         #expect(prepared.instructions?.contains("stale or unavailable") == true)
         #expect(prepared.instructions?.contains("Morning light") == false)
         try Data("reappeared source".utf8).write(to: source)
@@ -60,7 +60,7 @@ struct RecognizedLyricsContextTests {
         }
         try Data("malformed proof".utf8).write(to: proof)
         let corrupt = try PipelineProductionRuntimeContext.prepare(dataRoot: fixture.dataRoot,
-            declaration: declaration, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot())
+            declaration: declaration, videoModel: nil, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot())
         #expect(corrupt.instructions?.contains("stale or unavailable") == true)
         try originalSource.write(to: source)
         try originalProof.write(to: proof)
@@ -76,7 +76,7 @@ struct RecognizedLyricsContextTests {
         try await ProductionPlanningAcceptanceFixture.approve("brief", in: fixture)
         for phase in ["analysis", "treatment", "storyboard", "shotlist"] {
             let context = try PipelineProductionRuntimeContext.instructions(dataRoot: fixture.dataRoot,
-                workflow: workflow, phase: phase)
+                workflow: workflow, phase: phase, videoModel: nil)
             #expect(context.contains("Morning light"))
             #expect(context.contains("unreviewed speech recognition"))
         }
