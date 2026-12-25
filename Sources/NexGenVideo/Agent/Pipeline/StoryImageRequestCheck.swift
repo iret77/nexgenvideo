@@ -244,7 +244,7 @@ struct StoryImageRequestCheck: Sendable {
     static func requireCurrent(_ generation: GenerationController.PreparedGeneration, editor: EditorViewModel) async throws {
         guard let package = generation.reviewedPackage, package.payload.modality == "image", let home = generation.home,
               let root = DataRootResolver.dataRoot(of: home),
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else { return }
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor) else { return }
         let single = generation.storyRequest, item = generation.batchItem
         try await Task.detached(priority: .userInitiated) {
             if let item {

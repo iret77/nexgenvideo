@@ -6,7 +6,7 @@ import NexGenEngine
 enum ProductionBibleGate {
     private static let anchorPhases: Set<String> = ["production_design", "bible"]
 
-    static func require(tool: ToolName, phase: String, order: [String], dataRoot: URL, superseded: Bool = false) throws {
+    static func require(tool: ToolName, phase: String, order: [String], dataRoot: URL) throws {
         switch tool {
         case .compileStoryboardSketch, .assignStoryboardSketch, .generateVideo: break
         case .generateImage, .prepareGenerationBatch:

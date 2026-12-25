@@ -39,7 +39,7 @@ enum ProductionExportBinding {
                 }
             }
             guard try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-                expectedProductionContract: declaration.productionContract)?.isProductionV2 == true else { return nil }
+                expectedProductionContract: declaration.productionContract) != nil else { return nil }
             guard trusted != nil else {
                 throw ToolError("Reopen the production project to restore its trusted workflow before exporting.")
             }

@@ -538,7 +538,7 @@ enum PipelineRenderRecordWriter {
         guard phase != "frames" else { return [] }
         let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: FrameInventory.projectHome(of: dataRoot))
         guard try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)?.isProductionV2 == true else { return [] }
+            expectedProductionContract: declaration.productionContract) != nil else { return [] }
         let planned = try ShotDeliveryModeResolverV1.stillShotIDs(in: ProductionPlanningLineageV2.projection(dataRoot: dataRoot).executionPlan)
         let rendered = try loadRenderManifest(dataRoot: dataRoot, phase: phase).entries.filter { $0.value.status == .rendered }
         return planned.intersection(Set(rendered.keys))

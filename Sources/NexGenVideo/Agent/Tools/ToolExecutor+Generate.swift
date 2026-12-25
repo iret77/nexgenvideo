@@ -2264,7 +2264,7 @@ extension ToolExecutor {
                     }
                     let preflight: GenerationController.Preflight = {
                         do {
-                            if shotId != "none", try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true {
+                            if shotId != "none", try PipelineProductionPromptCompiler.workflow(editor: editor) != nil {
                                 try PipelineProductionFramesWriter.requireGeneration(compiled: approvedPrompt,
                                     modelID: finalModelID, editor: editor)
                             }
@@ -2358,7 +2358,7 @@ extension ToolExecutor {
     func storyboardSketchRequest(
         _ args: [String: Any], editor: EditorViewModel
     ) throws -> (path: String, selection: PipelineStoryboardSketchGeneration.CompileSelection)? {
-        guard try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true,
+        guard try PipelineProductionPromptCompiler.workflow(editor: editor) != nil,
               let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
               try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root) == "shotlist" else { return nil }
         guard let path = args.string("storyboardCompileReceipt") else {

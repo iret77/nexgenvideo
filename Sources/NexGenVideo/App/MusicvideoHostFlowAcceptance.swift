@@ -64,8 +64,7 @@ final class MusicvideoHostFlowAcceptance {
             try ProjectPluginSettings.setActivePlugin(binding, projectURL: home)
             let root = try ProjectScaffold.initProject(home: home, name: "Musicvideo host flow", mode: .beat,
                 extraDirs: PackCatalog.projectDirs(activePack: "musicvideo"))
-            if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: binding, expectedProductionContract: nil),
-               workflow.isProductionV2 {
+            if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: binding, expectedProductionContract: nil) {
                 try PhaseContractRuntime.initializeWorkflowState(dataRoot: root, workflow: workflow)
             }
             document = try await VideoProject.load(from: home, agentService: makeService(runtime, toolExecutorFactory: toolExecutorFactory))
@@ -294,7 +293,7 @@ final class MusicvideoHostFlowAcceptance {
             "aspect_ratio": "16:9", "project_mode": "section", "concept_type": conceptType.rawValue,
             "visual_medium": "live_action_realistic", "figures": "none", "lyrics_integration": "metaphorical"]
         let productionV2 = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: editor.declaredPluginBinding,
-            expectedProductionContract: editor.declaredProductionContract)?.isProductionV2 == true
+            expectedProductionContract: editor.declaredProductionContract) != nil
         if productionV2 {
             try await requireProjectResolutionBinding(finalResolution)
             try await requireAnsweredChoiceSurvivesResume()

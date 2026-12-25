@@ -30,7 +30,6 @@ enum ProductionOutputNamespace {
                                 "bible", "frames", "renders", "execution/resources", "execution/blockout"]
 
     static func initialize(dataRoot: URL, workflow: HostWorkflowKey) throws {
-        guard workflow.isProductionV2 else { throw NamespaceError.unavailableProduction }
         let home = FrameInventory.projectHome(of: dataRoot)
         let expectedPack = workflow.packID.flatMap { id in workflow.packVersion.flatMap {
             ProjectPackBinding(id: id, version: $0, projectSchema: workflow.projectSchema)

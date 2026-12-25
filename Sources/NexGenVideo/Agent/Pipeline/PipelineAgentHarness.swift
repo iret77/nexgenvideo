@@ -9,8 +9,7 @@ enum IntakePlanner {
         workflowID: String? = nil
     ) -> [HardStep] {
         steps.filter { step in
-            if step.kind == .script, step.phase == "brief", let workflowID,
-               workflowID == HostWorkflowKey.musicvideoV2Contract || workflowID == "core.production.v2" {
+            if step.kind == .script, step.phase == "brief", let workflowID {
                 return (try? PipelineStorySourceWriter.confirmedSelection(dataRoot: dataRoot, workflowID: workflowID)) == nil
             }
             return !ledger.isDeclined(step.id)
@@ -521,8 +520,7 @@ final class PipelineAgentHarness {
             guard contract.allowsPostPipeline(tool) else { throw ToolError("Explicitly rewind the phase that owns this work first.") }
             return nil
         }
-        try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot,
-            superseded: workflow.isSupersededMusicvideo)
+        try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot)
         try guardPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow)
         if phase == "shotlist", ProductionWorkflowV2.sketchPassTools.contains(tool.rawValue) {
             // Sketches rely on the Bible exactly as it was approved, not only on a valid one.
@@ -539,9 +537,6 @@ final class PipelineAgentHarness {
     }
 
     private func guardPhaseWork(tool: ToolName?, phase: String, dataRoot: URL, workflow: HostWorkflowKey) throws {
-        guard workflow.isProductionV2 else {
-            throw ToolError("This project uses a workflow this app no longer runs. Start a new production in the app.")
-        }
         let prepared = try PipelinePhaseAccess.prepare(workflow: workflow)
         try refusing(as: .agentCorrection) {
             try PipelinePhaseAccess.requireCurrentPhaseAndIntake(phase, dataRoot: dataRoot, prepared: prepared)

@@ -424,7 +424,7 @@ enum NativeCockpitReader {
     /// The production plan check: `{project, shot_ids, findings:[{level, code, shot_id, related_shot_ids, message}]}`,
     /// or `{error:"no shotlist", project_dir}` when there is no plan to check yet.
     static func sanityJSON(dataRoot: URL, workflow: HostWorkflowKey? = nil) throws -> Data {
-        guard workflow?.isProductionV2 == true,
+        guard workflow != nil,
               let plan = try ProductionPlanPresentation.projectionIfPresent(dataRoot: dataRoot) else {
             return try serialize(["error": "no shotlist", "project_dir": dataRoot.path])
         }

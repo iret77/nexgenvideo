@@ -47,7 +47,7 @@ enum PipelineProductionAssemblyController {
         _ = try ProjectPackGate.requireMutation(projectURL: context.home, declaredPack: context.declaration.packName,
             declaredBinding: context.declaration.binding, declaredProductionContract: context.declaration.productionContract)
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: context.declaration.binding,
-            expectedProductionContract: context.declaration.productionContract), workflow.isProductionV2 else { throw changed() }
+            expectedProductionContract: context.declaration.productionContract) else { throw changed() }
         let base = try PlanningWriterIO.json(context.timeline) + PlanningWriterIO.json(context.manifest)
             + PlanningWriterIO.json(context.media.map { [$0.id, $0.path, $0.type.rawValue] })
         var refs: [CanonicalArtifactReferenceV1] = []

@@ -711,7 +711,7 @@ enum NativeGateWriter {
         }
         guard let dataRoot = DataRootResolver.dataRoot(of: projectDir) else { throw WriteError.notInitialized }
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-            expectedProductionContract: declaredProductionContract), workflow.isProductionV2 else {
+            expectedProductionContract: declaredProductionContract) else {
             throw WriteError.failed("This project has no production workflow.")
         }
         return NativeGateResolvedRegistry(registry: registry, workflow: workflow)

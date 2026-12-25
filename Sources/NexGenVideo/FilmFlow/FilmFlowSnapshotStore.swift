@@ -174,7 +174,7 @@ enum FilmFlowSnapshotStore {
 
     private static func requireWorkflow(access: PipelineNativeEditAccess) throws {
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: access.root,
-            expectedPack: access.declaration.binding, expectedProductionContract: access.declaration.productionContract), workflow.isProductionV2 else {
+            expectedPack: access.declaration.binding, expectedProductionContract: access.declaration.productionContract) else {
             throw GateBlocked("Choose a production workflow before importing FilmFlow material.")
         }
         let state = try ProjectStateBuilder.buildSnapshot(dataRoot: access.root, order: PhaseContractRuntime.order(workflow: workflow))

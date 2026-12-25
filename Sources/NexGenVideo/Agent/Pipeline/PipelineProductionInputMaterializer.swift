@@ -37,7 +37,7 @@ enum PipelineProductionInputMaterializer {
         try Task.checkCancellation()
         try revalidate?()
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else { throw changed() }
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor) else { throw changed() }
         let state = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: PhaseContractRuntime.order(workflow: workflow))
         guard let phase = state.nextPhase, ["render_review", "render"].contains(phase) else { throw changed() }
         let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: .init(packName: editor.declaredPluginName,

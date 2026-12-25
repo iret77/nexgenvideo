@@ -84,7 +84,7 @@ enum PipelineRenderReviewWriter {
         try Task.checkCancellation()
         try revalidate?()
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else {
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor) else {
             captureDiagnostic("capture.workflow.refused")
             throw GateBlocked("Open a production project first.")
         }

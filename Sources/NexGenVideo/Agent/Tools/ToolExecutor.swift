@@ -919,7 +919,7 @@ final class ToolExecutor {
                 let declaration = try mutationPackDeclaration(editor, dataRoot: dataRoot)
                 let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
                     expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract)
-                if workflow?.isProductionV2 == true {
+                if workflow != nil {
                     let path: String
                     switch phase {
                     case "project_init": path = PipelineLayout.projectFile

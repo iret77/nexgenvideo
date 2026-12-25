@@ -45,8 +45,7 @@ extension ToolExecutor {
 
     private func continuityDeficits(_ scope: ContinuityLedgerV1.Scope, board: StoryboardBundleSnapshot,
                                     access: PipelinePlanningWriteAccess) throws -> [String] {
-        guard access.workflow.requiresContinuityLedger else { return [] }
-        return try PipelineContinuityStore.plannedDeficits(scope, board: board, dataRoot: access.dataRoot).map(\.detail)
+        try PipelineContinuityStore.plannedDeficits(scope, board: board, dataRoot: access.dataRoot).map(\.detail)
     }
 
     func renderReviewInputsTool(_ editor: EditorViewModel, _ args: [String: Any],

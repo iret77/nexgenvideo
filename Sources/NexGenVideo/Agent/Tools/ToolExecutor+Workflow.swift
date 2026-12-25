@@ -60,7 +60,7 @@ extension ToolExecutor {
 
     func resolvedWorkflow(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration) throws -> HostWorkflowKey {
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract), workflow.isProductionV2 else {
+            expectedProductionContract: declaration.productionContract) else {
             throw ToolError("This project has no production to work on. Start Production in the app first.")
         }
         return workflow

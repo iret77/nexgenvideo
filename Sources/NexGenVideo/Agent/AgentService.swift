@@ -5208,7 +5208,7 @@ final class AgentService {
               let root = DataRootResolver.dataRoot(of: home),
               let projectID = editor.projectId, let key = editor.openWorkingCopyKey,
               let generation = editor.openWorkingCopyGeneration,
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2,
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor),
               editor.pipelinePhaseRunCoordinator.holdsMutation(projectRoot: root, id: leaseID) else {
             throw ToolError("The review has no current production project or owned phase job.")
         }
@@ -5232,7 +5232,7 @@ final class AgentService {
 
     func reviewChildHostContext(tools: [AgentRuntimeToolSchema]) async throws -> AgentRuntimeHostContext {
         guard let editor, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else {
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor) else {
             throw ToolError("Open the current production project before starting the review.")
         }
         let projectGeneration = projectGenerationID

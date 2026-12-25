@@ -10,7 +10,7 @@ extension ToolExecutor {
 
     /// The one check of agent-written image requests, single or batch, before any price or spending decision.
     func checkStoryRequests(_ requests: [[String: Any]], editor: EditorViewModel, origin: ToolCallOrigin) throws -> StoryRequestOutcome {
-        guard !requests.isEmpty, let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2,
+        guard !requests.isEmpty, let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor),
               let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
               let phase = try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root) else {
             return .ready(Array(repeating: nil, count: requests.count))

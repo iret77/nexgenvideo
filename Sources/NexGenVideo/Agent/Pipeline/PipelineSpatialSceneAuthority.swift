@@ -55,7 +55,7 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
 
     nonisolated private static func requireReadable(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration) throws {
         guard try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)?.isProductionV2 == true else {
+            expectedProductionContract: declaration.productionContract) != nil else {
             throw GateBlocked("The production workflow changed. Reopen its location editor.")
         }
         try requireCurrent(dataRoot: dataRoot)
