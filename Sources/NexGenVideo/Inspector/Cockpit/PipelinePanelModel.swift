@@ -34,7 +34,6 @@ struct ProjectStateData: Codable, Sendable, Equatable {
     var providerCredits: [ProviderCreditData]
     var phases: [ProjectPhase]
     var nextPhase: String?
-    var confirmedIdentityRecovery: ConfirmedIdentityRecoveryData?
 
     enum CodingKeys: String, CodingKey {
         case project, mode, phases
@@ -50,7 +49,6 @@ struct ProjectStateData: Codable, Sendable, Equatable {
         case unresolvedRuns = "unresolved_runs"
         case providerCredits = "provider_credits"
         case nextPhase = "next_phase"
-        case confirmedIdentityRecovery = "confirmed_identity_recovery"
     }
 
     init(from decoder: Decoder) throws {
@@ -70,10 +68,6 @@ struct ProjectStateData: Codable, Sendable, Equatable {
         providerCredits = try c.decodeIfPresent([ProviderCreditData].self, forKey: .providerCredits) ?? []
         phases = try c.decodeIfPresent([ProjectPhase].self, forKey: .phases) ?? []
         nextPhase = try c.decodeIfPresent(String.self, forKey: .nextPhase)
-        confirmedIdentityRecovery = try c.decodeIfPresent(
-            ConfirmedIdentityRecoveryData.self,
-            forKey: .confirmedIdentityRecovery
-        )
     }
 
     /// The phase the project is currently working toward (first not-yet-approved), if any.
@@ -139,19 +133,5 @@ struct ProjectPhase: Codable, Sendable, Equatable, Identifiable {
         )
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? (approved ? "approved" : "pending")
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
-    }
-}
-
-struct ConfirmedIdentityRecoveryData: Codable, Sendable, Equatable {
-    var affectedTargets: [String]
-    var discardedTargets: [String]
-    var eligible: Bool
-    var blocker: String?
-    var action: String
-
-    enum CodingKeys: String, CodingKey {
-        case affectedTargets = "affected_targets"
-        case discardedTargets = "discarded_targets"
-        case eligible, blocker, action
     }
 }

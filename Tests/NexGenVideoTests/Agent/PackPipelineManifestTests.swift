@@ -22,156 +22,38 @@ struct PackPipelineManifestTests {
         try Data(text.utf8).write(to: url, options: .atomic)
     }
 
-    private func extensionPhase(
-        id: String,
+    private func phase(
+        _ id: String,
         index: Int,
         after: String?,
-        artifactPath: String? = nil,
-        phaseBound: [ToolName] = [.writePhaseExtension],
-        supporting: [ToolName] = [.compilePrompt],
-        intake: Bool = false
+        artifact: String = "host.brief",
+        writer: String = "host.brief_writer",
+        phaseBound: [ToolName] = [.writeBrief],
+        supporting: [ToolName] = []
     ) -> PackPipelineManifest.Phase {
         PackPipelineManifest.Phase(
             id: id,
             executionIndex: index,
             dependencies: after.map { [$0] } ?? [],
-            roles: intake
-                ? [.intake, .canonicalWriter, .reviewGate]
-                : [.canonicalWriter, .reviewGate],
-            selectors: .init(
-                artifact: PhaseContractHostRegistry.genericSelector,
-                writer: PhaseContractHostRegistry.genericSelector,
-                gate: PhaseContractHostRegistry.genericSelector,
-                lineage: PhaseContractHostRegistry.genericSelector
-            ),
+            roles: [.canonicalWriter, .reviewGate],
+            selectors: .init(artifact: artifact, writer: writer, gate: "registry.\(id)", lineage: "registry.\(id)"),
             capabilities: .init(
                 phaseBound: phaseBound.map(\.rawValue),
                 supporting: supporting.map(\.rawValue)
             ),
-            instructions: "phases/\(id).md",
-            display: .init(label: id.capitalized),
-            extensionArtifact: .init(
-                relativePath: artifactPath ?? "extensions/\(id).json",
-                schemaResource: "schemas/\(id).schema.json"
-            )
+            instructions: "phases/\(id).md"
         )
     }
 
-    private func extensionFixture() throws -> (
-        root: URL,
-        contract: ResolvedPhaseContract
-    ) {
-        let root = try temporaryDirectory("phase-contract-resources")
-        let schema = """
-        {
-          "$schema": "https://json-schema.org/draft/2020-12/schema",
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "title": { "type": "string", "minLength": 1 },
-            "count": { "type": "integer" }
-          },
-          "required": ["title", "count"]
-        }
-        """
-        for phase in ["project_init", "brief", "plan", "review"] {
-            try write("Instructions for \(phase).", to: root.appendingPathComponent("phases/\(phase).md"))
-        }
-        for phase in ["plan", "review"] {
-            try write(schema, to: root.appendingPathComponent("schemas/\(phase).schema.json"))
-        }
-        let projectInit = PackPipelineManifest.Phase(
-            id: "project_init",
-            executionIndex: 0,
-            dependencies: [],
-            roles: [.intake, .canonicalWriter, .reviewGate],
-            selectors: .init(
-                artifact: "host.project_track",
-                writer: "host.project_init_intake",
-                gate: "registry.project_init"
-            ),
-            capabilities: .init(phaseBound: [], supporting: []),
-            instructions: "phases/project_init.md"
-        )
-        let brief = PackPipelineManifest.Phase(
-            id: "brief",
-            executionIndex: 1,
-            dependencies: ["project_init"],
-            roles: [.canonicalWriter, .reviewGate],
-            selectors: .init(
-                artifact: "host.brief",
-                writer: "host.brief_writer",
-                gate: "registry.brief",
-                lineage: "registry.brief"
-            ),
-            capabilities: .init(
-                phaseBound: [ToolName.writeBrief.rawValue],
-                supporting: []
-            ),
-            instructions: "phases/brief.md"
-        )
-        let manifest = PackPipelineManifest(
+    private func manifest(_ root: URL, _ phases: [PackPipelineManifest.Phase]) -> PackPipelineManifest {
+        PackPipelineManifest(
             contractID: "fixture.pipeline.v1",
             packID: "fixture",
             resourceRoot: root.lastPathComponent,
             hardStepsManifestID: "hardsteps/1.0",
             display: .init(title: "Fixture"),
-            phases: [
-                projectInit,
-                brief,
-                extensionPhase(id: "plan", index: 2, after: "brief", intake: true),
-                extensionPhase(id: "review", index: 3, after: "plan"),
-            ]
+            phases: phases
         )
-        let hardSteps = try HardStepManifest.decode(Data(#"""
-        {
-          "schema": "hardsteps/1.0",
-          "phases": [
-            {
-              "phase": "project_init",
-              "steps": [
-                {
-                  "id": "project_init.script",
-                  "attachAs": "script",
-                  "title": "Script"
-                }
-              ]
-            },
-            {
-              "phase": "plan",
-              "steps": [
-                {
-                  "id": "plan.style",
-                  "attachAs": "style",
-                  "title": "Style"
-                }
-              ]
-            }
-          ]
-        }
-        """#.utf8))
-        let registry = EngineRegistry()
-        registry.registerGateRequirement("project_init") { _ in }
-        registry.registerGateRequirement("brief") { _ in }
-        registry.registerPhaseLineageProvider("brief") { dataRoot in
-            PhaseLineageSnapshot(
-                inputFingerprint: try FileDigest.sha256(
-                    of: dataRoot.appendingPathComponent(PipelineLayout.projectFile)
-                ),
-                artifactFingerprint: try FileDigest.sha256(
-                    of: dataRoot.appendingPathComponent("native/brief.txt")
-                )
-            )
-        }
-        let contract = try PhaseContractResolver.resolve(
-            manifest: manifest,
-            packVersion: "1.0.0",
-            engineContract: EngineContract.current,
-            resourceRoot: root,
-            hardSteps: hardSteps,
-            registry: registry
-        )
-        return (root, contract)
     }
 
     @Test("unknown manifest fields are rejected")
@@ -186,98 +68,38 @@ struct PackPipelineManifestTests {
     func invalidGraphsFailClosed() throws {
         let root = try temporaryDirectory("phase-contract-invalid")
         defer { try? FileManager.default.removeItem(at: root) }
-        for phase in ["one", "two"] {
+        for phase in ["brief", "treatment"] {
             try write("Instructions", to: root.appendingPathComponent("phases/\(phase).md"))
-            try write(
-                #"{"type":"object","additionalProperties":false,"properties":{},"required":[]}"#,
-                to: root.appendingPathComponent("schemas/\(phase).schema.json")
-            )
         }
-        let duplicate = PackPipelineManifest(
-            contractID: "fixture.pipeline.v1",
-            packID: "fixture",
-            resourceRoot: root.lastPathComponent,
-            hardStepsManifestID: "hardsteps/1.0",
-            display: .init(title: "Fixture"),
-            phases: [
-                extensionPhase(id: "one", index: 0, after: nil),
-                extensionPhase(id: "one", index: 1, after: "one"),
-            ]
-        )
         #expect(throws: PhaseContractError.self) {
             try PhaseContractResolver.validateStructure(
-                duplicate,
+                manifest(root, [phase("brief", index: 0, after: nil), phase("brief", index: 1, after: "brief")]),
                 resourceRoot: root,
                 hardSteps: .empty
             )
         }
-        let aliasedArtifacts = PackPipelineManifest(
-            contractID: "fixture.pipeline.v1",
-            packID: "fixture",
-            resourceRoot: root.lastPathComponent,
-            hardStepsManifestID: "hardsteps/1.0",
-            display: .init(title: "Fixture"),
-            phases: [
-                extensionPhase(
-                    id: "one",
-                    index: 0,
-                    after: nil,
-                    artifactPath: "extensions/shared.json"
-                ),
-                extensionPhase(
-                    id: "two",
-                    index: 1,
-                    after: "one",
-                    artifactPath: "extensions/SHARED.json"
-                ),
-            ]
-        )
-        #expect(throws: PhaseContractError.self) {
-            try PhaseContractResolver.validateStructure(
-                aliasedArtifacts,
-                resourceRoot: root,
-                hardSteps: .empty
-            )
+        let registry = EngineRegistry()
+        registry.registerGateRequirement("brief") { _ in }
+        registry.registerPhaseLineageProvider("brief") { _ in
+            PhaseLineageSnapshot(inputFingerprint: "", artifactFingerprint: "")
         }
-        let unguardedCapability = PackPipelineManifest(
-            contractID: "fixture.pipeline.v1",
-            packID: "fixture",
-            resourceRoot: root.lastPathComponent,
-            hardStepsManifestID: "hardsteps/1.0",
-            display: .init(title: "Fixture"),
-            phases: [
-                extensionPhase(
-                    id: "one",
-                    index: 0,
-                    after: nil,
-                    phaseBound: [.writePhaseExtension, .generateImage]
-                ),
-            ]
-        )
-        #expect(throws: PhaseContractError.self) {
-            try PhaseContractResolver.resolve(
-                manifest: unguardedCapability,
+        func resolve(phaseBound: [ToolName]) throws {
+            _ = try PhaseContractResolver.resolve(
+                manifest: manifest(root, [phase("brief", index: 0, after: nil, phaseBound: phaseBound)]),
                 packVersion: "1.0.0",
                 engineContract: EngineContract.current,
                 resourceRoot: root,
                 hardSteps: .empty,
-                registry: EngineRegistry()
+                registry: registry
             )
         }
-        let cycle = PackPipelineManifest(
-            contractID: "fixture.pipeline.v1",
-            packID: "fixture",
-            resourceRoot: root.lastPathComponent,
-            hardStepsManifestID: "hardsteps/1.0",
-            display: .init(title: "Fixture"),
-            phases: [
-                extensionPhase(id: "one", index: 0, after: nil),
-                extensionPhase(id: "two", index: 1, after: "two"),
-            ]
-        )
+        try resolve(phaseBound: [.writeBrief])
+        #expect(throws: PhaseContractError.self) {
+            try resolve(phaseBound: [.writeBrief, .generateImage])
+        }
         #expect(throws: PhaseContractError.self) {
             try PhaseContractResolver.validateStructure(
-                cycle,
+                manifest(root, [phase("brief", index: 0, after: nil), phase("treatment", index: 1, after: "treatment")]),
                 resourceRoot: root,
                 hardSteps: .empty
             )
@@ -415,152 +237,80 @@ struct PackPipelineManifestTests {
         }
     }
 
-    @Test("generic host writer validates, persists, gates, and chains exact lineage")
-    func genericExtensionLifecycle() throws {
-        let fixture = try extensionFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let ignoredRegistryGate = EngineRegistry()
-        ignoredRegistryGate.registerGateRequirement("plan") { _ in }
-        #expect(throws: PhaseContractError.self) {
+    @Test("the intake phase notices changed files and its own declined steps, and grants stay per phase")
+    func intakeLineageAndGrants() throws {
+        let root = try temporaryDirectory("phase-contract-intake")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for phase in ["project_init", "treatment"] {
+            try write("Instructions", to: root.appendingPathComponent("phases/\(phase).md"))
+        }
+        let intake = PackPipelineManifest.Phase(
+            id: "project_init",
+            executionIndex: 0,
+            dependencies: [],
+            roles: [.intake, .canonicalWriter, .reviewGate],
+            selectors: .init(
+                artifact: "host.project_track",
+                writer: "host.project_init_intake",
+                gate: "registry.project_init"
+            ),
+            capabilities: .init(phaseBound: [], supporting: []),
+            instructions: "phases/project_init.md"
+        )
+        let treatment = phase(
+            "treatment",
+            index: 1,
+            after: "project_init",
+            artifact: "host.treatment",
+            writer: "host.treatment_writer",
+            phaseBound: [.writeTreatment],
+            supporting: [.compilePrompt]
+        )
+        let hardSteps = try HardStepManifest.decode(Data(#"""
+        {"schema":"hardsteps/1.0","phases":[{"phase":"project_init","steps":[
+          {"id":"project_init.story","attachAs":"script","title":"Script"}
+        ]}]}
+        """#.utf8))
+        let registry = EngineRegistry()
+        registry.registerGateRequirement("project_init") { _ in }
+        registry.registerGateRequirement("treatment") { _ in }
+        registry.registerPhaseLineageProvider("treatment") { _ in
+            PhaseLineageSnapshot(inputFingerprint: "", artifactFingerprint: "")
+        }
+        func resolve() throws -> ResolvedPhaseContract {
             try PhaseContractResolver.resolve(
-                manifest: fixture.contract.manifest,
+                manifest: manifest(root, [intake, treatment]),
                 packVersion: "1.0.0",
                 engineContract: EngineContract.current,
-                resourceRoot: fixture.root,
-                hardSteps: fixture.contract.hardSteps,
-                registry: ignoredRegistryGate
+                resourceRoot: root,
+                hardSteps: hardSteps,
+                registry: registry
             )
         }
-        let home = try temporaryDirectory("phase-contract-project")
-        defer { try? FileManager.default.removeItem(at: home) }
-        let dataRoot = try ProjectScaffold.initProject(
-            home: home.appendingPathComponent("project"),
-            name: "fixture",
-            mode: .section
-        )
-        let nativeBriefURL = dataRoot.appendingPathComponent("native/brief.txt")
-        let initScriptURL = dataRoot.appendingPathComponent("import/script.md")
-        let planStyleURL = dataRoot.appendingPathComponent("import/plan-style.png")
-        try write("Native brief", to: nativeBriefURL)
-        try write("Init script", to: initScriptURL)
-        try write("Plan style", to: planStyleURL)
-        let briefLineageProvider = try #require(
-            fixture.contract.phase("brief")?.nativeLineageProvider
-        )
-        try PipelineLineageStore.record(
-            phase: "brief",
-            snapshot: try briefLineageProvider(dataRoot),
-            dataRoot: dataRoot
-        )
+        let contract = try resolve()
+        #expect(contract.allowsPhaseBound(.writeTreatment, phase: "treatment"))
+        #expect(!contract.allowsPhaseBound(.generateImage, phase: "treatment"))
+        #expect(contract.allowsSupporting(.compilePrompt, phase: "treatment"))
+        #expect(!contract.allowsSupporting(.compilePrompt, phase: "project_init"))
 
-        _ = try GenericPhaseExtensionWriter.write(
-            contract: fixture.contract,
-            phase: "plan",
-            payload: ["title": "Plan", "count": 1],
-            dataRoot: dataRoot
-        )
-        let planLineage = try GenericPhaseExtensionWriter.lineageSnapshot(
-            contract: fixture.contract,
-            phase: "plan",
-            dataRoot: dataRoot
-        )
-        try PipelineLineageStore.record(
-            phase: "plan",
-            snapshot: planLineage,
-            dataRoot: dataRoot
-        )
-        try GenericPhaseExtensionWriter.requireCurrent(
-            contract: fixture.contract,
-            phase: "plan",
-            dataRoot: dataRoot
-        )
+        let lineage = try #require(contract.phase("project_init")?.nativeLineageProvider)
+        let dataRoot = root.appendingPathComponent("data", isDirectory: true)
+        let script = dataRoot.appendingPathComponent("import/script.md")
+        try write("name: fixture", to: dataRoot.appendingPathComponent(PipelineLayout.projectFile))
+        try write("Script", to: script)
+        let approved = try lineage(dataRoot)
 
-        _ = try GenericPhaseExtensionWriter.write(
-            contract: fixture.contract,
-            phase: "review",
-            payload: ["title": "Review", "count": 2],
-            dataRoot: dataRoot
-        )
-        let reviewLineage = try GenericPhaseExtensionWriter.lineageSnapshot(
-            contract: fixture.contract,
-            phase: "review",
-            dataRoot: dataRoot
-        )
-        try PipelineLineageStore.record(
-            phase: "review",
-            snapshot: reviewLineage,
-            dataRoot: dataRoot
-        )
-        try GenericPhaseExtensionWriter.requireCurrent(
-            contract: fixture.contract,
-            phase: "review",
-            dataRoot: dataRoot
-        )
-
-        #expect(fixture.contract.allowsPhaseBound(.writePhaseExtension, phase: "plan"))
-        #expect(!fixture.contract.allowsPhaseBound(.generateImage, phase: "plan"))
-        #expect(fixture.contract.allowsSupporting(.compilePrompt, phase: "review"))
-        #expect(!fixture.contract.allowsSupporting(.generateImage, phase: "review"))
-        var gates = Gates(project: "fixture")
-        GatesOperations.approve(&gates, phase: "plan")
-        GatesOperations.approve(&gates, phase: "review")
-        let reset = try GatesOperations.rewindTo(
-            &gates,
-            target: "plan",
-            order: fixture.contract.order
-        )
-        #expect(reset == ["plan", "review"])
-
-        #expect(throws: ToolError.self) {
-            try GenericPhaseExtensionWriter.write(
-                contract: fixture.contract,
-                phase: "plan",
-                payload: ["title": "Invalid", "count": 3, "unknown": true],
-                dataRoot: dataRoot
-            )
-        }
         try IntakeLedger(declined: ["later.optional.step"]).save(dataRoot: dataRoot)
-        try GenericPhaseExtensionWriter.requireCurrent(
-            contract: fixture.contract,
-            phase: "review",
-            dataRoot: dataRoot
-        )
-        try write("Changed plan style", to: planStyleURL)
-        #expect(throws: GateBlocked.self) {
-            try GenericPhaseExtensionWriter.requireCurrent(
-                contract: fixture.contract,
-                phase: "review",
-                dataRoot: dataRoot
-            )
-        }
-        try write("Plan style", to: planStyleURL)
-        try GenericPhaseExtensionWriter.requireCurrent(
-            contract: fixture.contract,
-            phase: "review",
-            dataRoot: dataRoot
-        )
-        try write("Changed init script", to: initScriptURL)
-        #expect(throws: GateBlocked.self) {
-            try GenericPhaseExtensionWriter.requireCurrent(
-                contract: fixture.contract,
-                phase: "review",
-                dataRoot: dataRoot
-            )
-        }
-        try write("Init script", to: initScriptURL)
-        try GenericPhaseExtensionWriter.requireCurrent(
-            contract: fixture.contract,
-            phase: "review",
-            dataRoot: dataRoot
-        )
-        try write("Changed native brief", to: nativeBriefURL)
-        #expect(throws: GateBlocked.self) {
-            try GenericPhaseExtensionWriter.requireCurrent(
-                contract: fixture.contract,
-                phase: "review",
-                dataRoot: dataRoot
-            )
-        }
+        #expect(try lineage(dataRoot) == approved)
+        try write("Changed script", to: script)
+        #expect(try lineage(dataRoot).artifactFingerprint != approved.artifactFingerprint)
+        try write("Script", to: script)
+        #expect(try lineage(dataRoot) == approved)
+        try IntakeLedger(declined: ["project_init.story"]).save(dataRoot: dataRoot)
+        #expect(try lineage(dataRoot).inputFingerprint != approved.inputFingerprint)
+
+        registry.registerGateRequirement("undeclared") { _ in }
+        #expect(throws: PhaseContractError.self) { try resolve() }
     }
 
     @Test("historical compatibility is exact by id, version, engine, and resource layout")
@@ -593,7 +343,7 @@ struct PackPipelineManifestTests {
             {
               "phase": "project_init",
               "steps": [
-                {"id":"project_init.script","attachAs":"script","title":"Script"},
+                {"id":"project_init.story","attachAs":"script","title":"Script"},
                 {"id":"project_init.characters","attachAs":"character","title":"Characters"},
                 {"id":"project_init.locations","attachAs":"location","title":"Locations"},
                 {"id":"project_init.style","attachAs":"style","title":"Style"}

@@ -72,17 +72,11 @@ struct IntakeLedger: Equatable, Sendable {
 
     static let filename = "intake.json"
     private static let schema = "intake/1.0"
-    private static let migratedStepIDs = [
-        "project_init.script": "brief.script",
-        "project_init.characters": "brief.characters",
-        "project_init.locations": "brief.locations",
-        "project_init.style": "brief.style",
-    ]
 
     private(set) var declined: Set<String>
 
     init(declined: Set<String> = []) {
-        self.declined = Set(declined.map { Self.migratedStepIDs[$0] ?? $0 })
+        self.declined = declined
     }
 
     func isDeclined(_ stepId: String) -> Bool { declined.contains(stepId) }

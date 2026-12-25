@@ -38,9 +38,6 @@ struct ScriptPanelView: View {
             if editor.agentService.isComposerBlocked {
                 return "The Script is approved. Respond to the pending decision below before requesting a revision."
             }
-            if editor.projectState?.confirmedIdentityRecovery != nil {
-                return "The Script is approved. Resolve the project recovery below before requesting a revision."
-            }
             if editor.agentService.isStreaming || editor.agentService.currentSpendRun != nil
                 || editor.generationBatchCoordinator.activeBatchID != nil {
                 return "The Script is approved. Wait for the current task to finish, then choose ‘Revise Script…’ below."

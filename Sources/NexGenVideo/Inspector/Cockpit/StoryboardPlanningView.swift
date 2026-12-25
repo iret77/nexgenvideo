@@ -120,9 +120,6 @@ struct StoryboardPlanningView: View {
             return "Choose or replace sketches here. Other Storyboard changes need ‘Revise Storyboard…’ below, which reopens the later phases."
         }
         if editor.projectState?.phases.first(where: { $0.phase == "storyboard" })?.approved == true {
-            if editor.projectState?.confirmedIdentityRecovery != nil {
-                return "The Storyboard is approved. Resolve the project recovery below before requesting a revision."
-            }
             if editor.agentService.currentSpendRun != nil || editor.generationBatchCoordinator.activeBatchID != nil {
                 return "The Storyboard is approved. Wait for the current task to finish, then choose ‘Revise Storyboard…’ below."
             }
