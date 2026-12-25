@@ -108,6 +108,7 @@ extension EditorViewModel {
         }
 
         mediaAssets.removeAll { assetIdsToDelete.contains($0.id) }
+        GenerationPendingDownload.remove(assetIdsToDelete, editor: self)
         mediaManifest.entries.removeAll { assetIdsToDelete.contains($0.id) }
         mediaManifest.intakeRoleByAssetID = mediaManifest.intakeRoleByAssetID.filter {
             !assetIdsToDelete.contains($0.key)
@@ -284,6 +285,9 @@ extension EditorViewModel {
         videoEngine?.activateTab(activePreviewTab)
         refreshMissingMediaCache()
         notifyTimelineChanged()
+        for asset in mediaAssets where !previousIDs.contains(asset.id) {
+            if let url = asset.pendingDownloadURL { GenerationPendingDownload.keep(asset, at: url, editor: self) }
+        }
         var finalizations: [Task<Bool, Never>] = []
         for asset in mediaAssets where !previousIDs.contains(asset.id) && asset.generationStatus == .none && !isMediaOffline(asset.id) {
             finalizations.append(Task { await finalizeImportedAsset(asset) })

@@ -572,6 +572,7 @@ extension EditorViewModel {
         }
 
         mediaAssets.removeAll { ids.contains($0.id) }
+        GenerationPendingDownload.remove(ids, editor: self)
         mediaManifest.entries.removeAll { ids.contains($0.id) }
         mediaManifest.intakeRoleByAssetID = mediaManifest.intakeRoleByAssetID.filter {
             !ids.contains($0.key)

@@ -164,18 +164,45 @@ enum GenerationBatchStore {
         let updatedRecord = try authority.update(expected: authorityRecord, journal: updatedJournal,
             adding: addingSpendEvents)
         let updated = Snapshot(record: updatedRecord, recoveredOutputs: current.recoveredOutputs)
+        publish(updatedRecord, snapshot: updated, home: home, scope: scope, workingCopyGeneration: workingCopyGeneration, editor: editor)
+        return updated
+    }
+
+    private static func publish(_ record: GenerationExecutionAuthorityStore.Record, snapshot: Snapshot, home: URL,
+                                scope: GenerationProjectMutationScope, workingCopyGeneration: UUID?, editor: EditorViewModel) {
         do {
             try scope.requireCurrent(editor: editor)
-            try writeProjectProjection(record: updatedRecord, home: home)
+            try writeProjectProjection(record: record, home: home)
         } catch {
-            Log.generation.error("batch \(updatedRecord.batch.id) changed without a project projection: \(error.localizedDescription)")
+            Log.generation.error("batch \(record.batch.id) changed without a project projection: \(error.localizedDescription)")
         }
         if editor.openWorkingCopyGeneration == workingCopyGeneration,
-           editor.projectId == updated.batch.payload.projectKey,
+           editor.projectId == snapshot.batch.payload.projectKey,
            (try? scope.requireCurrent(editor: editor)) != nil {
-            editor.generationBatchCoordinator.record(updated)
+            editor.generationBatchCoordinator.record(snapshot)
         }
-        return updated
+    }
+
+    /// The recorded state of one item, read without verifying the media of its batch.
+    static func recordedState(of item: GenerationBatchAuthorization, editor: EditorViewModel) throws -> GenerationBatchJournal.State? {
+        guard let projectKey = editor.projectId else {
+            throw GenerationRequestError.storage("The batch project is closed.")
+        }
+        return try GenerationExecutionAuthorityStore.live().state(projectKey: projectKey, batchID: item.batchID)
+            .journal.executions.first { $0.itemID == item.itemID }?.state
+    }
+
+    static func recordFailure(_ item: GenerationBatchAuthorization, detail: String, editor: EditorViewModel) throws {
+        guard let state = try recordedState(of: item, editor: editor), [.submitting, .running].contains(state) else { return }
+        guard let home = editor.workingRoot, let projectKey = editor.projectId else {
+            throw GenerationRequestError.storage("The batch project is closed.")
+        }
+        let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
+        let workingCopyGeneration = editor.openWorkingCopyGeneration
+        try markDirty(editor: editor)
+        let record = try GenerationExecutionAuthorityStore.live().recordFailure(item, projectKey: projectKey, detail: detail)
+        publish(record, snapshot: Snapshot(record: record), home: home, scope: scope,
+            workingCopyGeneration: workingCopyGeneration, editor: editor)
     }
 
     static func updateExecution(_ expected: Snapshot, itemID: String, editor: EditorViewModel,

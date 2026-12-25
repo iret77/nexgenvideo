@@ -137,7 +137,8 @@ struct GenerationExecutionAuthorityStore: Sendable {
         return record
     }
 
-    func load(projectKey: String, batchID: String) throws -> Record {
+    /// The record alone; `load` also verifies every retained input.
+    func state(projectKey: String, batchID: String) throws -> Record {
         let folder = try batchFolder(projectKey: projectKey, batchID: batchID)
         let file = folder.appendingPathComponent("record.json")
         let bytes = try Data(contentsOf: file)
@@ -147,6 +148,12 @@ struct GenerationExecutionAuthorityStore: Sendable {
               try GenerationPackageV1.canonicalData(record) == bytes else {
             throw GenerationRequestError.storage("The approved generation execution record changed.")
         }
+        return record
+    }
+
+    func load(projectKey: String, batchID: String) throws -> Record {
+        let folder = try batchFolder(projectKey: projectKey, batchID: batchID)
+        let record = try state(projectKey: projectKey, batchID: batchID)
         for retained in record.retainedFiles {
             let file = try safeResolve("retained/" + retained.relativePath, under: folder)
             guard try FileDigest.sha256(of: file) == retained.sha256 else {
@@ -192,6 +199,17 @@ struct GenerationExecutionAuthorityStore: Sendable {
         }
         try write(updated)
         return updated
+    }
+
+    /// Closes one item under the record lock; no input or output is read for it.
+    func recordFailure(_ item: GenerationBatchAuthorization, projectKey: String, detail: String) throws -> Record {
+        let lock = try lockRecord(projectKey: projectKey, batchID: item.batchID)
+        defer { Darwin.close(lock) }
+        var current = try state(projectKey: projectKey, batchID: item.batchID)
+        try current.journal.stop(itemID: item.itemID, state: .failed, detail: detail)
+        try validate(current)
+        try write(current)
+        return current
     }
 
     func recordSpendEvent(_ event: GenerationSpendEvent, authorization: GenerationBatchAuthorization) throws {

@@ -88,6 +88,7 @@ final class GenerationService {
     private var pendingReceipts: [String: (authorization: GenerationAuthorization, requestID: String, resumable: Bool)] = [:]
     var lastReconciliation: [URL: Date] = [:]
     var reconcilingHomes: Set<URL> = []
+    private(set) var downloadingAssetIDs: Set<String> = []
 
     @discardableResult
     func generate(
@@ -631,22 +632,21 @@ final class GenerationService {
         return placeholder
     }
 
-    /// Move a freshly downloaded file into the project's Caches-tier staging dir (per-project,
-    /// purgeable) and return the staged URL. Falls back to the original URL when no project is open or
-    /// the move fails — staging is a convenience, never a hard dependency of the download.
-    @MainActor
-    private static func stageDownload(_ downloaded: URL, ext: String, editor: EditorViewModel) -> URL {
-        guard let key = editor.openWorkingCopyKey else { return downloaded }
-        let dir = AppPaths.ensure(AppPaths.projectStaging(projectId: key))
-        let dest = dir.appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension(ext.isEmpty ? "bin" : ext)
-        do {
-            try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.moveItem(at: downloaded, to: dest)
-            return dest
-        } catch {
-            return downloaded
+    /// The project's purgeable staging place for a download, named so its media can be read there.
+    private static func stagingURL(ext: String, editor: EditorViewModel) -> URL {
+        let folder = editor.openWorkingCopyKey.map { AppPaths.ensure(AppPaths.projectStaging(projectId: $0)) }
+            ?? FileManager.default.temporaryDirectory
+        return folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+    }
+
+    /// Checks a staged download and returns its digest, with the digest of a file that already occupies its destination.
+    nonisolated private static func inspectDownload(_ staged: URL, type: ClipType, destination: URL) async throws
+        -> (sha256: String, occupied: String?) {
+        do { try await GenerationOutputReceipt.requireMedia(type, at: staged) } catch {
+            throw GenerationBackendError.transport("The download did not contain a readable \(type.rawValue) file.")
         }
+        let occupied = try FileManager.default.fileExists(atPath: destination.path) ? FileDigest.sha256(of: destination) : nil
+        return (try FileDigest.sha256(of: staged), occupied)
     }
 
     private static func destinationDirectory(for projectURL: URL?) -> URL {
@@ -667,35 +667,49 @@ final class GenerationService {
         batchItem: GenerationBatchAuthorization? = nil
     ) async -> Bool {
         asset.generationStatus = .downloading
+        downloadingAssetIDs.insert(asset.id)
         var transientURL: URL?
         defer {
+            downloadingAssetIDs.remove(asset.id)
             if let transientURL {
                 try? FileManager.default.removeItem(at: transientURL)
             }
         }
         do {
-            let (downloadURL, _) = try await reconciliation.session.download(from: remoteURL)
+            let (downloadURL, response) = try await reconciliation.session.download(from: remoteURL)
             transientURL = downloadURL
+            if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
+                throw GenerationBackendError.transport("The provider answered the download with HTTP \(status).")
+            }
             guard editor.mediaAssets.contains(where: { $0.id == asset.id }) else {
                 return false
             }
             try mutationScope?.requireCurrent(editor: editor)
+            var destination = asset.url
             let realExt = remoteURL.pathExtension.lowercased()
-            if !realExt.isEmpty, realExt != asset.url.pathExtension.lowercased(),
-               ClipType(fileExtension: realExt) != nil {
-                asset.url = asset.url.deletingPathExtension().appendingPathExtension(realExt)
+            if realExt != destination.pathExtension.lowercased(), ClipType(fileExtension: realExt) == asset.type {
+                destination = destination.deletingPathExtension().appendingPathExtension(realExt)
             }
-            // Stage the freshly downloaded bytes in the project's Caches-tier scratch (purgeable,
-            // per-project) before finalizing into the working media store. Falls back to the
-            // system temp URL when no project is open.
-            let tempURL = Self.stageDownload(downloadURL, ext: asset.url.pathExtension, editor: editor)
+            let tempURL = Self.stagingURL(ext: destination.pathExtension, editor: editor)
+            try FileManager.default.moveItem(at: downloadURL, to: tempURL)
             transientURL = tempURL
-            if batchItem != nil, FileManager.default.fileExists(atPath: asset.url.path) {
-                throw GenerationRequestError.storage("An unverified batch output already occupies this destination. Preserve it for reconciliation.")
+            let type = asset.type, target = destination
+            let download = try await Task.detached(priority: .userInitiated) {
+                try await Self.inspectDownload(tempURL, type: type, destination: target)
+            }.value
+            guard editor.mediaAssets.contains(where: { $0.id == asset.id }) else {
+                return false
             }
-            try? FileManager.default.removeItem(at: asset.url)
-            try FileManager.default.moveItem(at: tempURL, to: asset.url)
-            transientURL = nil
+            try mutationScope?.requireCurrent(editor: editor)
+            if download.occupied != download.sha256 {
+                if batchItem != nil, FileManager.default.fileExists(atPath: destination.path) {
+                    throw GenerationRequestError.storage("An unverified batch output already occupies this destination. Preserve it for reconciliation.")
+                }
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: tempURL, to: destination)
+                transientURL = nil
+            }
+            asset.url = destination
 
             asset.pendingDownloadURL = nil
             asset.generationStatus = .none
@@ -704,10 +718,11 @@ final class GenerationService {
             await editor.finalizeImportedAsset(asset)
             try await GenerationOutputReceipt.record(asset: asset, editor: editor)
             if let batchItem { try await GenerationBatchOutput.record(asset: asset, authorization: batchItem, editor: editor) }
+            GenerationPendingDownload.remove([asset.id], editor: editor)
             return true
         } catch {
             let message = error.localizedDescription
-            Log.generation.error("download failed url=\(remoteURL.absoluteString) error=\(message)")
+            Log.generation.error("download failed asset=\(asset.id.prefix(8)) error=\(message)")
             asset.pendingDownloadURL = remoteURL
             asset.generationStatus = .failed(message)
             return false
@@ -2178,6 +2193,8 @@ final class GenerationService {
         onFailure: (@MainActor () -> Void)?
     ) async {
         guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
+        keepAddresses(outputMedia.map { if case .remoteURL(let value) = $0 { value } else { nil } },
+            placeholders: placeholders, completedAssetIDs: completedAssetIDs, editor: editor)
         var finalized: [MediaAsset] = []
         for (index, placeholder) in placeholders.enumerated() {
             if completedAssetIDs.contains(placeholder.id) { continue }
@@ -2576,6 +2593,14 @@ final class GenerationService {
         return URL(fileURLWithPath: path)
     }
 
+    /// Before the first download starts, so that no delivered result depends on this session.
+    private func keepAddresses(_ addresses: [String?], placeholders: [MediaAsset], completedAssetIDs: Set<String>, editor: EditorViewModel) {
+        for (placeholder, address) in zip(placeholders, addresses) where !completedAssetIDs.contains(placeholder.id) {
+            guard let url = address.flatMap(URL.init(string:)), editor.mediaAssets.contains(where: { $0.id == placeholder.id }) else { continue }
+            GenerationPendingDownload.keep(placeholder, at: url, editor: editor)
+        }
+    }
+
     private func finalizeSuccess(
         job: BackendGenerationJob,
         placeholders: [MediaAsset],
@@ -2599,6 +2624,7 @@ final class GenerationService {
         if urlStrings.count < placeholders.count {
             Log.generation.notice("backend returned \(urlStrings.count) URL(s) for \(placeholders.count) placeholder(s); marking extras as failed")
         }
+        keepAddresses(urlStrings, placeholders: placeholders, completedAssetIDs: completedAssetIDs, editor: editor)
 
         var finalized: [MediaAsset] = []
         for (i, placeholder) in placeholders.enumerated() {
