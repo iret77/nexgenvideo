@@ -168,6 +168,36 @@ struct ProductionFrameSpendTests {
         #expect(upscaled.usage.plan == original.usage.plan)
         #expect(upscaled.usage.outputSHA256 == FileDigest.sha256(of: upscaledBytes))
 
+        // An image nobody looked at steers no order in Frames either; a frame gets its look by its audit, any other image by a verdict.
+        func isUnseen(_ id: String) async -> Bool {
+            let result = await context.executor.execute(name: "compile_prompt", args: ["intent": "A plain color test card", "shotId": "none",
+                "model": Self.imageModel, "referenceMediaRefs": [id]])
+            return result.isError && ToolHarness.textOf(result).contains("(media \(id)) has no recorded visual check")
+        }
+        #expect(await isUnseen(frameID))
+        #expect(await isUnseen(upscaledID))
+        func verdict(_ id: String) async throws -> ToolResult {
+            let seen = try await object("inspect_media", ["mediaRef": id], in: context)
+            let receipt = try #require(seen["observationReceipt"] as? String)
+            return await context.executor.execute(name: "record_image_verdict", args: ["verdicts": [ImageVerdictFixture.arguments(
+                media: id, receipt: receipt, subject: .init(kind: .image, entityID: id, name: id))]])
+        }
+        let ofFrame = try await verdict(frameID)
+        #expect(ofFrame.isError && ToolHarness.textOf(ofFrame).contains("save_frame_audit"))
+        // A look that already rejected the image is not replaced by a milder one.
+        let unjudged = try ImageVerdictDocument.load(dataRoot: root)
+        var rejecting = unjudged
+        try rejecting.record(ImageVerdictFixture.verdict(media: upscaledID, sha256: FileDigest.sha256(of: upscaledBytes),
+            subject: .init(kind: .look, entityID: "Dawn", name: "Dawn"), mismatch: "The haze is missing."))
+        try rejecting.save(dataRoot: root)
+        let ofRejected = try await verdict(upscaledID)
+        #expect(ofRejected.isError && ToolHarness.textOf(ofRejected).contains("does not match: The haze is missing."))
+        try unjudged.save(dataRoot: root)
+        try saveFrameAudit(FrameAudit(shotId: shotID, role: role, renderPath: original.receipt.frame.path, renderSha256: FileDigest.sha256(of: frameBytes),
+            generated: currentTimestamp(), auditor: "test", overall: .clean), dataRoot: root)
+        try await ImageVerdictFixture.recordMatches([(upscaledID, .init(kind: .image, entityID: upscaledID, name: upscaledID))], in: context)
+        _ = try await free(compiling: [frameID, upscaledID])
+
         // A generated reference rejected after its order was prepared is not sent, although the user approved the order.
         let sent = submissions
         let order = await batch(try await free(compiling: [frameID], sending: frameID), purpose: "Test card", in: context)

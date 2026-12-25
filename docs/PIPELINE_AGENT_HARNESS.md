@@ -100,14 +100,17 @@ Every generated still that is not a frame gets one recorded look in `image-verdi
 text. A generated Production Design reference or lighting anchor, every generated image a Bible binds and a
 generated sketch need a current match before they are bound or assigned. `GeneratedImageGate` decides this
 for the writers and approvals of both phases; it recognizes a generated image by its generation receipt or
-staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. Frames
-keep `save_frame_audit`.
+staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. While
+Frames is open, a generated frame gets its look with `save_frame_audit`.
 
 The same gate covers the free references of an agent's image or video order, single or batch: before the
-prompt is compiled or priced, and again right before the request is sent. In Production Design and Bible a
-generated reference needs a current match; later phases record no such looks and refuse only an image that was
-recorded as a mismatch. One repeat may send a mismatching image: the one that edits it, for the same target and
-with `retake` naming it (`GenerationEdit`); the new image needs its own look. The references of planned
+prompt is compiled or priced, and again right before the request is sent. Where the image comes from decides, not
+the phase: every generated reference needs a current match for some target, or, for a frame, an audit without an
+unaccepted blocking finding. Outside Production Design and Bible `record_image_verdict` takes kind `image` for it, a
+look against the image's own request that binds nothing in the Bible. In Production Design a request sends the
+reference images it names, otherwise those the design draft binds, without looks rejected since; other files under
+`production_design/refs/` are not sent. One repeat may send a mismatching image: the one that edits it, for the same
+target and with `retake` naming it (`GenerationEdit`); the new image needs its own look. The references of planned
 sketches, frames and videos passed their own approval, and what the user sends from the Generation panel is
 the user's choice.
 
