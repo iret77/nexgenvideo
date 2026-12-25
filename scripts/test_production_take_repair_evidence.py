@@ -28,7 +28,7 @@ def repair_fixture(directory, native):
         "renders/takes/final/" + take_id + ".v1.json": encoded(take), review_path: encoded(review),
         "renders/takes/index-final.v1.json": encoded({"takeIDs": [take_id], "decisions": []})}
     before = {name: write("before/" + name, raw) for name, raw in actual.items()}
-    state("native take repair decisions begin", {"takeID": take_id, "shotID": shot_id, "files": before,
+    state("native take repair decisions begin", {"takeID": take_id, "shotID": shot_id, "shotNumber": 2, "files": before,
         "providerRequestsBefore": 4, "spendEventsBefore": 1})
     choices = []
     for index, (operation, title) in enumerate(zip(OPERATIONS, LABELS)):
@@ -46,8 +46,8 @@ def repair_fixture(directory, native):
         raw = encoded(plan); identifier = digest(raw)
         message = {"id": "user-" + operation, "role": "user", "hidden": True,
             "userPresentation": {"typedText": reason, "choiceRecord": {"selections": [
-                {"label": "Shot", "values": [shot_id]}, {"label": "Decision", "values": [title]}]}},
-            "blocks": [{"kind": "text", "text": "Read get_render_manifest for final. Any generation still needs the existing spend approval."}]}
+                {"label": "Shot", "values": ["2"]}, {"label": "Decision", "values": [title]}]}},
+            "blocks": [{"kind": "text", "text": "Read get_render_manifest for final and the recorded iteration decision for shot " + shot_id + ". Any generation still needs the existing spend approval."}]}
         turn = [message, {"id": "assistant-" + operation, "role": "assistant",
             "blocks": [{"kind": "text", "text": "Acceptance transport received render."}]}]
         files = {identifier + ".json": write(identifier + ".json", raw), operation + "-current.json": write(operation + "-current.json", raw),
@@ -155,7 +155,12 @@ class RepairEvidenceTests(unittest.TestCase):
         self.assertFalse(self.check())
 
     def test_retained_files_and_attribution_cannot_be_substituted(self):
-        self.edit_turn("stop", lambda value: value[0]["userPresentation"]["choiceRecord"]["selections"][0].update(values=["wrong-shot"]))
+        self.edit_turn("stop", lambda value: value[0]["userPresentation"]["choiceRecord"]["selections"][0].update(values=["1"]))
+        self.assertFalse(self.check())
+
+    def test_the_decision_names_its_shot_to_the_agent(self):
+        self.edit_turn("stop", lambda value: value[0]["blocks"][0].update(
+            text=value[0]["blocks"][0]["text"].replace("actual-shot", "another-shot")))
         self.assertFalse(self.check())
 
     def test_changed_provider_count_and_wrong_reason_are_rejected(self):

@@ -12,7 +12,10 @@ enum ProductionTakeRepairAcceptance {
         let initialReview = try await Task.detached { try TakeReview.load(take: snapshot.take, dataRoot: root) }.value
         guard let initialReview, initialReview.findings.count == 1, initialReview.findings[0].pass == .identity,
               initialReview.findings[0].verdict == .rejected else { throw failed("Repair requires the actual one-pass identity rejection.") }
-        try driver.record("native take repair decisions begin", fields: ["takeID": snapshot.take.id, "shotID": shotID, "files": before,
+        let shots = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root).shots.map(\.id) }.value
+        guard let shotIndex = shots.firstIndex(of: shotID) else { throw failed("The reviewed take's shot is not in the Shot List.") }
+        try driver.record("native take repair decisions begin", fields: ["takeID": snapshot.take.id, "shotID": shotID,
+            "shotNumber": shotIndex + 1, "files": before,
             "providerRequestsBefore": requests, "spendEventsBefore": spends])
         if let _ = try await Task.detached(operation: { try TakeRepairPlan.current(shotID: shotID, dataRoot: root) }).value {
             throw failed("The shot already had an iteration decision before native input.")

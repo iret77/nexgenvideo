@@ -33,6 +33,8 @@ def validate(native, root):
             or any(value["continueEnabled"] is not False for value in pending)):
             return False
         first, last = beginnings[0], endings[0]
+        if type(first["shotNumber"]) is not int or first["shotNumber"] < 1:
+            return False
         if first["takeID"] != last["takeID"] or first["shotID"] != last["shotID"] or first["files"] != last["files"]:
             return False
         files = first["files"]
@@ -89,7 +91,8 @@ def validate(native, root):
             selected = presentation["choiceRecord"]["selections"]
             commands = "\n".join(value["text"] for value in user["blocks"] if value["kind"] == "text")
             if (user["hidden"] is not True or presentation["typedText"] != plan["reason"]
-                or selected != [{"label": "Shot", "values": [first["shotID"]]}, {"label": "Decision", "values": [title]}]
+                or selected != [{"label": "Shot", "values": [str(first["shotNumber"])]}, {"label": "Decision", "values": [title]}]
+                or f"the recorded iteration decision for shot {first['shotID']}." not in commands
                 or f"Read get_render_manifest for {take['phase']}" not in commands
                 or "Any generation still needs the existing spend approval." not in commands
                 or not any(block.get("kind") == "text" and block.get("text") == "Acceptance transport received render."
