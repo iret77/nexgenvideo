@@ -255,7 +255,6 @@ struct StoryPanelView: View {
         Self.add(&rows, "Composite images", modelName(brief.compositeImageModel, other: frameName))
         Self.add(&rows, "Stems", brief.stemsProvider)
         Self.add(&rows, "Resolution", brief.finalResolution)
-        Self.add(&rows, "Preview pass", brief.previewMode.map(BriefPresentation.choice))
         Self.add(&rows, "Chords", brief.enableChordAnalysis.map { $0 ? "On" : "Off" })
         Self.add(&rows, "Text overlays", brief.allowTextOverlays.map { $0 ? "Allowed" : "Not allowed" })
         Self.add(&rows, "Genre cross", brief.allowGenreCrossPatterns.map { $0 ? "Allowed" : "Not allowed" })

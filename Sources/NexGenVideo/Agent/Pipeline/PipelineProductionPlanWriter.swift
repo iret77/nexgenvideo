@@ -245,9 +245,8 @@ enum PipelineProductionPlanWriter {
                         throw GateBlocked("Animated-still delivery uses the accepted Frames image. It has no final video route or provider duration.")
                     }
                 } else {
-                    guard let selectedModes = input.coreInputs, let selectedModel = input.selectedModelID,
-                          let offering = input.selectedOffering,
-                          let selected = candidates.first(where: { $0.modelID == selectedModel && $0.candidate.capabilities.offering == offering && $0.target != nil }),
+                    guard let selectedModes = input.coreInputs,
+                          let selected = selectedCandidate(input, in: candidates),
                           selected.candidate.providerActivated, selected.candidate.liveAvailable else {
                         throw GateBlocked("Choose an actually available model from an enabled provider for this shot.")
                     }
@@ -384,6 +383,10 @@ enum PipelineProductionPlanWriter {
             guard try PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: root) == preparation else { throw changed() }
         }
         return projection
+    }
+
+    nonisolated static func selectedCandidate(_ input: ShotProposal, in candidates: [CandidateInput]) -> CandidateInput? {
+        candidates.first { $0.modelID == input.selectedModelID && $0.candidate.capabilities.offering == input.selectedOffering && $0.target != nil }
     }
 
     nonisolated private static func sourceAsset(intent: ShotPlanningDraftV1.ShotIntent, assets: [String: AssetGraphNodeV1],
