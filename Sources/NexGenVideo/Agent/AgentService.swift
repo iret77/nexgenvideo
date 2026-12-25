@@ -4271,7 +4271,6 @@ final class AgentService {
             } else { prepared = nil }
             resolved = try editor.pipelineAgentHarness.runtimeContext(
                 dataRoot: dataRoot,
-                declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract,
                 videoModel: videoModel,

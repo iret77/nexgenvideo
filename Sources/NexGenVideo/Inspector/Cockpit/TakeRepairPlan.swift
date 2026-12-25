@@ -326,7 +326,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
         _ = try ProjectPackGate.requireLiveMutation(projectURL: snapshot.home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let reviewBytes = try Data(contentsOf: ProjectLocalFile.resolve(TakeReview.path(takeID: snapshot.take.id), dataRoot: root))
         guard try JSONDecoder().decode(TakeReview.self, from: reviewBytes) == review else { throw ToolError("The take review changed before the decision was saved.") }
         guard FileDigest.sha256(of: reviewBytes) == expectedReview else { throw ToolError("The take review changed. Check it, then save the decision again.") }

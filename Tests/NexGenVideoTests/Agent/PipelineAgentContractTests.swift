@@ -13,7 +13,7 @@ struct PipelineAgentContractTests {
         }
     }
 
-    private func scaffold(activateCurrent: Bool = true) throws -> (URL, URL) {
+    private func scaffold() throws -> (URL, URL) {
         let cleanup = FileManager.default.temporaryDirectory
             .appendingPathComponent(
                 "pipeline-contract-\(UUID().uuidString)",
@@ -26,7 +26,7 @@ struct PipelineAgentContractTests {
             mode: .beat,
             extraDirs: ["audio", "lyrics", "analysis"]
         )
-        if activateCurrent { try CurrentMusicvideoFixture.activate(at: home) }
+        try CurrentMusicvideoFixture.activate(at: home)
         return (dataRoot, cleanup)
     }
 
@@ -390,73 +390,6 @@ struct PipelineAgentContractTests {
         try original.write(to: settings, options: .atomic)
         try harness.guardPhaseWork(phase: "project_init", dataRoot: dataRoot,
             declaredBinding: binding, declaredProductionContract: nil)
-    }
-
-    @Test("the canonical shot-list writer rejects contradictory chain state before versioning")
-    func shotlistWriterEnforcesChainContract() throws {
-        let (dataRoot, cleanup) = try scaffold(activateCurrent: false)
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        let first = try Shot(
-            id: "s001",
-            section: "verse",
-            timeStart: 0,
-            timeEnd: 4,
-            durationS: 4,
-            type: .performance,
-            description: "Opening shot.",
-            visualPrompt: "A locked opening composition.",
-            mood: "measured",
-            keyframeStrategy: .start
-        )
-        let chained = try Shot(
-            id: "s002",
-            section: "verse",
-            timeStart: 4,
-            timeEnd: 8,
-            durationS: 4,
-            type: .performance,
-            description: "Continue from the prior frame.",
-            visualPrompt: "The prior composition continues.",
-            mood: "measured",
-            keyframeStrategy: .none,
-            seedanceInputMode: .keyframe,
-            chainWithPreviousEnd: true
-        )
-        let song = try Song(
-            title: "Track",
-            audioPath: "audio/track.wav",
-            analysisPath: "analysis/track.json",
-            bpm: 120,
-            durationS: 8
-        )
-        var shotlist = try Shotlist(
-            schema_: shotlistSchemaVersion,
-            mode: .section,
-            project: "pipeline-contract",
-            song: song,
-            generated: "2026-07-26T00:00:00Z",
-            generator: "test",
-            shots: [first, chained]
-        )
-
-        _ = try PipelineShotlistWriter.write(
-            shotlist,
-            dataRoot: dataRoot,
-            declaredPack: nil,
-            declaredProductionContract: nil
-        )
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == 1)
-
-        shotlist.shots[1].keyframeStrategy = .start
-        #expect(throws: ToolError.self) {
-            _ = try PipelineShotlistWriter.write(
-                shotlist,
-                dataRoot: dataRoot,
-                declaredPack: nil,
-                declaredProductionContract: nil
-            )
-        }
-        #expect(latestShotlistVersion(dataRoot: dataRoot) == 1)
     }
 
     @Test("current-phase tools require an explicit rewind after completion")

@@ -21,7 +21,7 @@ struct RecognizedLyricsContextTests {
         defer { fixture.document.close(); fixture.editor.releaseWorkingCopy() }
         let editor = fixture.editor
         let runtime = try editor.pipelineAgentHarness.runtimeContext(dataRoot: fixture.dataRoot,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract)
         #expect(runtime.currentPhase == "brief")
         let prompt = try #require(runtime.instructions)

@@ -40,8 +40,8 @@ extension ToolExecutor {
                                turn: AgentHostTurnReference?) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         try requirePhaseIdle(editor, dataRoot: root)
-        let prepared = try PipelinePhaseAccess.prepare(dataRoot: root, declaredPack: editor.declaredPluginName,
-            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        let prepared = try PipelinePhaseAccess.prepare(dataRoot: root, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract)
         let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: prepared.order)
         guard let contract = prepared.contract,
               prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2",

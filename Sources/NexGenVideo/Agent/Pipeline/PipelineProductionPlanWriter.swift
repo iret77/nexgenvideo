@@ -423,7 +423,7 @@ enum PipelineProductionPlanWriter {
                                sourceDurationSeconds: Double?, audioDurationSeconds: Double? = nil) -> ReferenceDemandSetV1 {
         var demands = real.demands
         let modes = template.coreInputs
-        for (job, mode) in [(PipelineProductionInputsWriter.CoreInputJob.firstFrame, modes.firstFrameModeID),
+        for (job, mode) in [(PipelineProductionCoreInputs.CoreInputJob.firstFrame, modes.firstFrameModeID),
                             (.lastFrame, modes.lastFrameModeID), (.predecessorLastFrame, modes.predecessorLastFrameModeID),
                             (.sourceVideo, modes.sourceVideoModeID), (.audioTiming, modes.audioTimingModeID)] {
             guard let mode else { continue }
@@ -433,7 +433,7 @@ enum PipelineProductionPlanWriter {
             else { duration = nil }
             let assetID = job == .sourceVideo ? (requirement.sourceVideoAssetID ?? "invalid-source-recipe")
                 : "recipe." + job.semanticJobID + "." + intent.shotID
-            demands.append(PipelineProductionInputsWriter.coreDemand(job, shotID: intent.shotID, assetID: assetID,
+            demands.append(PipelineProductionCoreInputs.coreDemand(job, shotID: intent.shotID, assetID: assetID,
                 modeID: mode, durationSeconds: duration, expectedSourceShotID: job == .predecessorLastFrame ? intent.predecessorShotID : nil))
         }
         return .init(id: real.id, projectID: real.projectID, shotID: real.shotID, assetGraph: real.assetGraph, demands: demands)
