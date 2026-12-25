@@ -203,6 +203,7 @@ struct ProjectRoundTripTests {
         ]
         manifest.songAnchorAssetId = "song-1"
         manifest.songAnchorOwnsAsset = true
+        manifest.songAnchorClipId = "clip-1"
         manifest.intakeRoleByAssetID = [
             "song-1": "song",
             "proj-1": "style",
