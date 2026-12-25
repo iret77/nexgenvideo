@@ -55,6 +55,9 @@ enum ProductionV2CoverAcceptance {
                 let artist = try await text(title: "Enter the exact artist name", value: "NATIVE ARTIST", label: "Artist", context: context, driver: driver)
                 let title = try await text(title: "Enter the exact cover title", value: "NIGHT SIGNAL", label: "Title", context: context, driver: driver)
                 explicitWording += [artist, title]
+                // A generated image is sent as a reference only after the agent recorded its look at it.
+                try await ImageVerdictFixture.recordMatches([(media: clean.asset.id,
+                    subject: .init(kind: .image, entityID: clean.asset.id, name: clean.asset.name))], in: context)
                 let variant = try await generate(format: format, reference: clean.asset, artist: artist, title: title,
                     context: context, generation: generation, driver: driver)
                 kept.append(variant.evidence); outputs.append(variant)
@@ -168,11 +171,15 @@ enum ProductionV2CoverAcceptance {
         guard awaitingNativeApproval else { throw GateBlocked("The cover provider started before native spend approval.") }
         try driver.capture("cover-" + key + "-unapproved", target: window)
         try await driver.click("generation-batch.approve", in: window)
+        var refusal: String?
         try await driver.wait("actual cover download completed", seconds: 60) {
+            refusal = editor.generationBatchCoordinator.pausedBatches[batch.id]?.detail
+            guard refusal == nil else { return true }
             guard let value = try? GenerationBatchStore.load(id: batch.id, home: home), let state = value.journal.executions.first?.state else { return false }
             return [.complete, .blocked, .failed, .canceled].contains(state)
                 && editor.generationBatchCoordinator.activeBatchID == nil && !editor.agentService.isStreaming
         }
+        if let refusal { throw GateBlocked("The approved cover request was not sent: " + refusal) }
         let stored = try GenerationBatchStore.load(id: batch.id, home: home)
         guard stored.journal.executions.first?.state == .complete,
               let assetID = stored.journal.executions.first?.outputAssetIDs.first,
