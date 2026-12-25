@@ -835,6 +835,10 @@ final class AgentService {
                 )
                 var answered = result
                 answered.selectedOptionIDs = selectedOptionIDs
+                if dialog.sections.contains(where: { $0.picture != nil }) {
+                    guard let toolExecutor else { return }
+                    try toolExecutor.recordPictureAnswers(dialog, result: answered, editor: editor)
+                }
                 try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
                 if let question = dialog.generatedImageQuestion,
                    let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
