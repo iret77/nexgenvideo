@@ -31,7 +31,7 @@ struct BriefWriteContractTests {
             figures: .artistOnly, figuresOther: "x", figureCountHint: "1",
             lyricsIntegration: .literal, lyricsIntegrationOther: "x",
             enableChordAnalysis: true, stemsProvider: .demucs, finalResolution: .res720p,
-            previewMode: .smallest, cutHandlesMode: .backToBack, directorPattern: "pat",
+            cutHandlesMode: .backToBack, directorPattern: "pat",
             allowGenreCrossPatterns: true, allowTextOverlays: true, notes: "n")
     }
 
@@ -61,7 +61,6 @@ struct BriefWriteContractTests {
             "lyrics_integration": LyricsIntegration.allCases.map(\.rawValue),
             "stems_provider": StemsProvider.allCases.map(\.rawValue),
             "final_resolution": VideoResolution.allCases.map(\.rawValue),
-            "preview_mode": PreviewMode.allCases.map(\.rawValue),
             "cut_handles_mode": CutHandlesMode.allCases.map(\.rawValue),
             "tone": ToneTag.allCases.map(\.rawValue),
             // Derived independently here: every real Mode EXCEPT the two the brief may not carry.

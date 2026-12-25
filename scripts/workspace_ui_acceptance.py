@@ -206,7 +206,7 @@ def valid_production_workbench(row):
     if (not isinstance(screens, list) or len(screens) != 3 or not all(isinstance(item, dict) for item in screens)
         or [item.get("phase") for item in screens] != ["project_init", "brief", "storyboard"]
         or [item.get("screenshot") for item in screens] != row["screenshots"]
-        or not all(item.get("enrollmentOffered") is False and item.get("workflowSidebarShown") is True for item in screens)):
+        or not all(item.get("workflowSidebarShown") is True for item in screens)):
         return False
     planned = row.get("plannedShotIDs")
     if (not isinstance(planned, list) or len(planned) != 2 or len(set(planned)) != 2

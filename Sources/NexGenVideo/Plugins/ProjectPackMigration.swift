@@ -570,18 +570,4 @@ enum ProjectPackMigration {
             UserDefaults.standard.set(true, forKey: rebindKeyPrefix + key)
         }
     }
-
-    static func migrateCoreWorkingCopy(projectURL: URL, workingCopyKey: String,
-                                      intent: ProductionWorkflowRecoveryMigration.Intent) throws {
-        guard intent.source == .core && intent.target == .core else { throw MigrationError.invalidSource }
-        try ProductionWorkflowRecoveryMigration.requireSavedSource(intent, projectURL: projectURL)
-        try ProjectWorkingCopy.transact(key: workingCopyKey) { staging in
-            try ProductionWorkflowRecoveryMigration.archiveAndReset(intent, staging: staging)
-            try ProjectPluginSettings.setProductionContract(.current, projectURL: staging)
-            try ProductionWorkflowRecoveryMigration.finish(intent, staging: staging)
-            try VideoProject.validateEditableContents(at: staging)
-            try ProductionWorkflowRecoveryMigration.requireSavedSource(intent, projectURL: projectURL)
-            try ProductionWorkflowRecoveryMigration.requireSourceCurrent(intent, root: ProjectWorkingCopy.home(workingCopyKey))
-        }
-    }
 }

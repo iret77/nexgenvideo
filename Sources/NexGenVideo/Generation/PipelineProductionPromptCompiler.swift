@@ -45,8 +45,11 @@ enum PipelineProductionPromptCompiler {
         let continuity = try PipelineContinuityStore.requirements(for: .shot(shotID), board: board, dataRoot: dataRoot, frameRole: boundaryRole)
         if let boundaryRole, let iteration = try PipelineProductionFrameCandidates.currentIteration(
             shotID: shotID, role: boundaryRole, dataRoot: dataRoot) { visual += iteration.directives }
+        let cutHandles = boundaryRole == nil
+            ? try PipelineProductionCutHandles.current(shotID: shotID, projection: plan, dataRoot: dataRoot) : nil
         return PromptComposer.ShotProjection(execution: shot, intent: intent, bible: bible, entityIDs: ids.union(continuity.subjects.map(\.shownEntityID)).sorted(),
-            boundaryRole: boundaryRole, visualDirectives: visual + continuity.directives(boundaryRole: boundaryRole), endBoundary: plan.endFrameBoundaries[shotID])
+            boundaryRole: boundaryRole, visualDirectives: visual + continuity.directives(boundaryRole: boundaryRole), endBoundary: plan.endFrameBoundaries[shotID],
+            cutHandles: cutHandles)
     }
 
     static func framePlan(shotID: String, modelID: String, dataRoot: URL, catalog: ModelCatalog, frameRole: String? = nil,
@@ -319,10 +322,13 @@ enum PipelineProductionPromptCompiler {
             try PipelineMusicvideoPromptContextV2.performance(music: $0, shotID: shotID,
                 audioLabel: inputs.references.first(where: { $0.role == .audioTiming })?.providerLabel)
         } ?? []
+        // Beats count from the start of the visible shot; the ordered video starts earlier by the extra footage.
+        let lead = try PipelineProductionCutHandles.current(shotID: shotID, projection: projection, dataRoot: dataRoot)?.pre ?? 0
         return .init(modeID: inputs.modeID, dialect: inputs.dialect, references: inputs.references,
             startState: shot.startState.summary, endState: shot.endState.summary,
             blocking: shot.blocking.map { [$0.entityID, $0.relation, $0.performance ?? ""].filter { !$0.isEmpty }.joined(separator: ": ") },
-            timedActionBeats: shot.timedActionBeats, continuityLocks: shot.continuityLocks, transitionIntent: shot.transitionIntent,
+            timedActionBeats: shot.timedActionBeats.map { .init(timeSeconds: $0.timeSeconds + lead, action: $0.action) },
+            continuityLocks: shot.continuityLocks, transitionIntent: shot.transitionIntent,
             packDirectives: performance)
     }
 

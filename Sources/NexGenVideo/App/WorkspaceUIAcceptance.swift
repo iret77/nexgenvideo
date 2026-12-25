@@ -3966,19 +3966,17 @@ extension WorkspaceUIAcceptance {
             }
             try? await Task.sleep(for: .milliseconds(300))
             host.layoutSubtreeIfNeeded()
-            let enrollmentOffered = findProbe(in: host, identifier: "production.core.enroll") != nil
             let workflowSidebarShown = probeState(identifier: "production.sidebar", in: window) == true
                 && findProbe(in: host, identifier: "pipeline.overview.select.script") != nil
-            guard !enrollmentOffered, workflowSidebarShown else {
-                fail("Production offered the legacy workflow update or did not show the current workflow: \(phase)", scale: scale)
+            guard workflowSidebarShown else {
+                fail("Production did not show the current workflow: \(phase)", scale: scale)
             }
             let name = "scale-\(scaleLabel(scale))-production-\(phase).png"
             guard snapshot(host, at: evidenceURL.appendingPathComponent(name)) else {
                 fail("native production capture failed", scale: scale)
             }
             captures.append(name)
-            productionScreens.append(["phase": phase, "screenshot": name, "enrollmentOffered": enrollmentOffered,
-                "workflowSidebarShown": workflowSidebarShown])
+            productionScreens.append(["phase": phase, "screenshot": name, "workflowSidebarShown": workflowSidebarShown])
         }
         let inspectedShotIDs = inspectorSelections.compactMap { $0["inspectorShotID"] as? String }
         emit("production-workbench", scale: scale, fields: ["screenshots": captures,
