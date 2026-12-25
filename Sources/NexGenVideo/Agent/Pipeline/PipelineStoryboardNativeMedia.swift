@@ -233,7 +233,7 @@ enum PipelineStoryboardNativeMedia {
             guard selected.source == candidate.source.source, selected.duration == candidate.source.duration,
                   selected.selection == candidate.source.selection else { throw changed() }
             let id = UUID().uuidString.lowercased()
-            let imagePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches", leaf: id + ".png", dataRoot: access.root)
+            let imagePath = try ProductionOutputNamespace.outputPath(area: "storyboard/sketches", leaf: id + ".png", dataRoot: access.root)
             let image = PlanningWriterIO.reference(imagePath, id: "source-frame-" + id, role: "core.storyboard-sketch", bytes: candidate.previewData)
             let proof = sketchProof(binding: candidate.binding, image: image,
                 source: .sourceFrame(video: candidate.source.source, timebase: candidate.timebase, sourceTick: candidate.sourceTick,
@@ -279,7 +279,7 @@ enum PipelineStoryboardNativeMedia {
         guard !description.isEmpty else { throw GateBlocked("Describe where the external sketch came from before confirming it.") }
         return try await publish(binding: candidate.binding, editor: editor, name: "Confirm External Sketch") { access, workflow in
             let id = UUID().uuidString.lowercased()
-            let imagePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
+            let imagePath = try ProductionOutputNamespace.outputPath(area: "storyboard/sketches",
                 leaf: id + "." + candidate.extensionName, dataRoot: access.root)
             let image = PlanningWriterIO.reference(imagePath, id: "external-sketch-" + id, role: "core.storyboard-sketch", bytes: candidate.previewData)
             let proof = sketchProof(binding: candidate.binding, image: image, source: .externalConfirmed(original: image, confirmationReceiptID: id))

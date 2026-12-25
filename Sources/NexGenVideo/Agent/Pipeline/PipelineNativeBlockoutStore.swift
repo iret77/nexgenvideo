@@ -168,7 +168,7 @@ enum PipelineNativeBlockoutStore {
             let outputURL = scratch.appendingPathComponent("blockout.mov")
             let duration = CMTime(value: timing.durationTicks, timescale: Int32(board.timing.timebase.ticksPerSecond))
             let id = UUID().uuidString.lowercased()
-            let directory = (try ProductionWorkflowRecoveryMigration.outputPath(area: "execution/blockout",
+            let directory = (try ProductionOutputNamespace.outputPath(area: "execution/blockout",
                 leaf: "native-" + id + "/blockout.mov", dataRoot: access.root) as NSString).deletingLastPathComponent
             var files: [(path: String, bytes: Data)] = []
             var mediaFiles: [(path: String, url: URL, sha256: String)] = []
@@ -235,14 +235,14 @@ enum PipelineNativeBlockoutStore {
                 let current = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: staging, storyboard: PlanningWriterIO.storyboard(dataRoot: staging))
                 guard current == before else { throw changed() }
                 for file in preparedMedia {
-                    try ProductionWorkflowRecoveryMigration.requireNewOutput(file.path, dataRoot: staging)
+                    try ProductionOutputNamespace.requireNewOutput(file.path, dataRoot: staging)
                     _ = try ProjectLocalFile.ensureDirectory((file.path as NSString).deletingLastPathComponent, dataRoot: staging)
                     try PipelineGeometryVideoExport.copyVerified(source: file.url, to: staging.appendingPathComponent(file.path),
                         expectedSHA256: file.sha256)
                 }
                 for file in preparedFiles {
                     guard !FileManager.default.fileExists(atPath: staging.appendingPathComponent(file.path).path) else { throw changed() }
-                    if file.path.hasPrefix("execution/blockout/") { try ProductionWorkflowRecoveryMigration.requireNewOutput(file.path, dataRoot: staging) }
+                    if file.path.hasPrefix("execution/blockout/") { try ProductionOutputNamespace.requireNewOutput(file.path, dataRoot: staging) }
                     _ = try ProjectLocalFile.ensureDirectory((file.path as NSString).deletingLastPathComponent, dataRoot: staging)
                     try file.bytes.write(to: staging.appendingPathComponent(file.path), options: .atomic)
                 }

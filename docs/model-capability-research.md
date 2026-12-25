@@ -67,7 +67,7 @@ Each record contains only:
 - the official source-host allowlist needed to revalidate persisted evidence.
 
 There is no representable field for API keys, raw research prompts, fetched page bodies, project
-paths, or media. V0 documents migrate to V1 on load. Corrupt, unknown, or future schemas fail closed;
+paths, or media. Corrupt, unknown, or future schemas fail closed;
 they are not silently reset. Accept marks the prior active record for the same canonical key as
 superseded. Explicitly disabled or archived records stay that way; deleting an active replacement
 restores only the record it superseded, never one the user explicitly disabled or archived.

@@ -451,7 +451,7 @@ extension ToolExecutor {
         case .initProject:
             // A production is started in the app, which creates its pipeline in one transaction; scaffolding here would bypass it.
             let declaration = try mutationPackDeclaration(editor, projectURL: initProjectHome(editor, args))
-            guard declaration.productionContract != nil else { return nil }
+            guard declaration.packName == nil else { return nil }
             return "Production is started in the app with Start Production; init_project sets up only format-pack projects."
         default:
             return nil
@@ -674,7 +674,7 @@ extension ToolExecutor {
         let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
             expectedProductionContract: declaration.productionContract)
         if let workflow, workflow.isProductionV2 {
-            try ProductionWorkflowRecoveryMigration.requireOutputNamespace(dataRoot: root)
+            try ProductionOutputNamespace.require(dataRoot: root)
             let lightingRequest = requestedTo == Self.fixedLightingAnchorPath
                 || requestedTo.hasPrefix(Self.lightingAnchorArea + "/")
             if lightingRequest, !workflow.acceptsNamespacedLightingAnchor {
@@ -684,7 +684,7 @@ extension ToolExecutor {
                 )
             }
             do {
-                toRel = try ProductionWorkflowRecoveryMigration.namespacedNewOutput(
+                toRel = try ProductionOutputNamespace.namespacedNewOutput(
                     requestedTo == Self.fixedLightingAnchorPath
                         ? Self.lightingAnchorArea + "/lighting_anchor.png"
                         : requestedTo,
@@ -794,7 +794,7 @@ extension ToolExecutor {
                 dataRoot: root
             ) {
                 if workflow?.isProductionV2 == true {
-                    try ProductionWorkflowRecoveryMigration.requireNewOutput(toRel, dataRoot: root)
+                    try ProductionOutputNamespace.requireNewOutput(toRel, dataRoot: root)
                 }
                 try FileManager.default.createDirectory(
                     at: to.deletingLastPathComponent(),
@@ -2087,7 +2087,7 @@ extension ToolExecutor {
         }
         let outDir: URL
         if try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible",
+            let path = try ProductionOutputNamespace.outputPath(area: "bible",
                 leaf: UUID().uuidString.lowercased() + "/" + locationId + "/scene3d/povs", dataRoot: root)
             outDir = root.appendingPathComponent(path, isDirectory: true)
         } else {

@@ -101,9 +101,4 @@ enum TakeTilePresentation {
         guard let date = try? Date(recordedAt, strategy: .iso8601) else { return recordedAt }
         return date.formatted(date: .abbreviated, time: .shortened)
     }
-
-    static func day(_ recordedAt: String) -> String {
-        guard let date = try? Date(recordedAt, strategy: .iso8601) else { return recordedAt }
-        return date.formatted(date: .abbreviated, time: .omitted)
-    }
 }

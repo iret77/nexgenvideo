@@ -2,7 +2,7 @@ import Foundation
 import NexGenEngine
 import UniformTypeIdentifiers
 
-/// Resolves immutable versioned installs and legacy flat bundles.
+/// Resolves immutable versioned installs.
 enum PluginPaths {
     static let bundleExtension = "ngvpack"
     static let typeIdentifier = "de.h5ventures.nexgenvideo.format-pack"
@@ -20,11 +20,6 @@ enum PluginPaths {
             .appendingPathComponent("Plugins", isDirectory: true)
     }
 
-    /// The legacy install location used before project version pinning.
-    static func installURL(id: String) -> URL {
-        installDirectory.appendingPathComponent(id).appendingPathExtension(bundleExtension)
-    }
-
     static func versionDirectory(id: String) -> URL {
         installDirectory.appendingPathComponent(id, isDirectory: true)
     }
@@ -37,21 +32,17 @@ enum PluginPaths {
 
     static func installedBundle(id: String, version: String) -> URL? {
         let versioned = installURL(id: id, version: version)
-        if FileManager.default.fileExists(atPath: versioned.path) { return versioned }
-        let legacy = installURL(id: id)
-        guard let info = PluginBundleInfo(bundleURL: legacy),
-              info.id == id, info.version == version else { return nil }
-        return legacy
+        return FileManager.default.fileExists(atPath: versioned.path) ? versioned : nil
     }
 
-    /// Every installed `.ngvpack`, including legacy flat bundles, sorted by path.
+    /// Every installed `.ngvpack`, sorted by path.
     static func installedBundles() -> [URL] {
         let entries = (try? FileManager.default.contentsOfDirectory(
             at: installDirectory,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
         )) ?? []
-        var bundles = entries.filter { $0.pathExtension == bundleExtension }
+        var bundles: [URL] = []
         for directory in entries where directory.pathExtension.isEmpty {
             let versions = (try? FileManager.default.contentsOfDirectory(
                 at: directory,

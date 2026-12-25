@@ -53,8 +53,6 @@ struct ProductionInspectorView: View {
             } else if editor.cockpitTab == .shotlist, editor.usesProductionPlanningV2,
                       let selection = editor.productionPlanSelection, selection.home == editor.workingRoot {
                 ProductionPlanInspector(selection: selection)
-            } else if editor.cockpitTab == .storyboard, !editor.usesProductionPlanningV2, let selection = editor.storyboardSelection {
-                StoryboardShotInspector(selection: selection)
             } else if let object = editor.inspectedObject, editor.productionInspectorPresents(object) {
                 InspectorView()
             } else {

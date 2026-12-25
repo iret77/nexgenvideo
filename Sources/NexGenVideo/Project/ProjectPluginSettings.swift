@@ -22,10 +22,7 @@ struct ProjectPackBinding: Codable, Equatable, Sendable {
               SemanticVersion(normalizedVersion) != nil,
               schemaParts.count == 2,
               schemaParts[0] == Substring(normalizedID),
-              (
-                  schemaParts[1] == "legacy"
-                      || SemanticVersion(String(schemaParts[1])) != nil
-              ) else {
+              SemanticVersion(String(schemaParts[1])) != nil else {
             return nil
         }
         self.id = normalizedID
@@ -69,7 +66,6 @@ enum ProjectPluginSettings {
 
     enum BindingResolution: Equatable, Sendable {
         case absent
-        case legacy(String)
         case bound(ProjectPackBinding)
         case unreadable
     }
@@ -95,13 +91,8 @@ enum ProjectPluginSettings {
             in: .whitespacesAndNewlines
         )
         guard !normalized.isEmpty else { return .unreadable }
-        let version = json[versionKey]
-        let schema = json[schemaKey]
-        if version == nil, schema == nil {
-            return PluginPaths.isValidID(normalized) ? .legacy(normalized) : .unreadable
-        }
-        guard let version = version as? String,
-              let schema = schema as? String,
+        guard let version = json[versionKey] as? String,
+              let schema = json[schemaKey] as? String,
               let binding = ProjectPackBinding(
                   id: normalized,
                   version: version,
@@ -116,8 +107,6 @@ enum ProjectPluginSettings {
         switch bindingResolution(projectURL: projectURL) {
         case .absent:
             return .absent
-        case .legacy(let id):
-            return .active(id)
         case .bound(let binding):
             return .active(binding.id)
         case .unreadable:
@@ -157,20 +146,8 @@ enum ProjectPluginSettings {
         }
     }
 
-    static func setActivePlugin(_ name: String?, projectURL: URL) throws {
-        try writePlugin(name, binding: nil, projectURL: projectURL)
-    }
-
     static func setActivePlugin(
         _ binding: ProjectPackBinding?,
-        projectURL: URL
-    ) throws {
-        try writePlugin(binding?.id, binding: binding, projectURL: projectURL)
-    }
-
-    private static func writePlugin(
-        _ name: String?,
-        binding: ProjectPackBinding?,
         projectURL: URL
     ) throws {
         let url = projectURL.appendingPathComponent(filename)
@@ -182,18 +159,10 @@ enum ProjectPluginSettings {
             }
             json = existing
         }
-        if let name,
-           !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            json[pluginKey] = name.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            )
-            if let binding {
-                json[versionKey] = binding.version
-                json[schemaKey] = binding.projectSchema
-            } else {
-                json.removeValue(forKey: versionKey)
-                json.removeValue(forKey: schemaKey)
-            }
+        if let binding {
+            json[pluginKey] = binding.id
+            json[versionKey] = binding.version
+            json[schemaKey] = binding.projectSchema
         } else {
             json.removeValue(forKey: pluginKey)
             json.removeValue(forKey: versionKey)

@@ -62,7 +62,7 @@ struct PluginBundleInfo: Equatable {
         version = (plist[Key.version] as? String) ?? ""
         let declaredSchema = (plist[Key.projectSchema] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        projectSchema = declaredSchema.flatMap { $0.isEmpty ? nil : $0 } ?? "\(id)/legacy"
+        projectSchema = declaredSchema ?? ""
         migratesFrom = (plist[Key.migratesFrom] as? [String]) ?? []
         minAppVersion = (plist[Key.minAppVersion] as? String) ?? ""
         // Only a genuine plist integer counts — a string ("2") or a missing key reads as 0 and is
@@ -140,7 +140,8 @@ enum PluginGate {
             return .malformedMetadata("invalid project schema \"\(info.projectSchema)\"")
         }
         guard info.migratesFrom.allSatisfy({
-            isValidProjectSchema($0, packID: info.id) && $0 != info.projectSchema
+            // The current Music Video pack still declares this source.
+            (isValidProjectSchema($0, packID: info.id) || $0 == "\(info.id)/legacy") && $0 != info.projectSchema
         }), Set(info.migratesFrom).count == info.migratesFrom.count else {
             return .malformedMetadata("invalid project migration declaration")
         }
@@ -187,10 +188,9 @@ enum PluginGate {
         return nil
     }
 
-    private static func isValidProjectSchema(_ schema: String, packID: String) -> Bool {
+    static func isValidProjectSchema(_ schema: String, packID: String) -> Bool {
         let components = schema.split(separator: "/", omittingEmptySubsequences: false)
         guard components.count == 2, components[0] == Substring(packID) else { return false }
-        let revision = String(components[1])
-        return revision == "legacy" || SemanticVersion(revision) != nil
+        return SemanticVersion(String(components[1])) != nil
     }
 }

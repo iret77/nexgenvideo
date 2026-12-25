@@ -22,11 +22,11 @@ struct AgentBlocksTests {
             ["type": "callout", "tone": "info", "text": "Nothing spent yet."],
         ])
         #expect(parsed.count == 5)
-        #expect(parsed[0] == .headline(text: "Where we are", symbol: nil))
+        #expect(parsed[0] == .headline(text: "Where we are"))
         #expect(parsed[4] == .callout(tone: .info, text: "Nothing spent yet."))
         if case .status(let badges) = parsed[2] {
             #expect(badges.count == 2)
-            #expect(badges[1].symbol == nil)
+            #expect(badges[1].value == "€50")
         } else {
             Issue.record("expected status block")
         }
@@ -125,36 +125,6 @@ struct AgentBlocksTests {
                 "rows": [["", "value"]],
             ]])
         }
-    }
-
-    @Test func legacySavedPayloadsRemainRenderableWithoutWeakeningNewCalls() throws {
-        let legacy = Array(repeating: ["type": "text", "body": "Saved result"] as [String: Any], count: 8)
-            + [[
-                "type": "headline",
-                "text": "Legacy trailing headline",
-                "symbol": "film",
-            ] as [String: Any]]
-
-        #expect(throws: ToolError.self) {
-            _ = try blocks(legacy)
-        }
-        let rendered = try #require(AgentBlocks.parseForRendering(["blocks": legacy]))
-        #expect(rendered.count == 9)
-        #expect(rendered.last == .headline(text: "Legacy trailing headline", symbol: "film"))
-
-        #expect(AgentBlocks.parseForRendering([
-            "version": AgentBlocks.currentVersion,
-            "blocks": [["type": "headline", "text": "Unsafe", "symbol": "sparkles"]],
-        ]) == nil)
-        #expect(AgentBlocks.parseForRendering([
-            "blocks": [["type": "unknown", "text": "unsafe"]],
-        ]) == nil)
-        #expect(AgentBlocks.parseForRendering([
-            "blocks": [[
-                "type": "text",
-                "body": String(repeating: "x", count: AgentBlocks.maxBodyLength + 1),
-            ]],
-        ]) == nil)
     }
 
     @Test func currentPayloadsAreVersionedAndRootClosed() {
