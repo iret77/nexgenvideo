@@ -94,7 +94,7 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
                 }
                 if let verdict = try review.deciding(asked.isEmpty ? own : asked) {
                     outputs[index].verdict = verdict.matches ? .match
-                        : .mismatch(line: verdict.mismatch ?? "The check is incomplete.", answered: verdict.answered == true)
+                        : .mismatch(line: verdict.mismatch ?? "The check is incomplete.", answered: verdict.answered)
                 } else if phase == "bible", outputs[index].subject != nil { outputs[index].verdict = .missing }
             }
         }

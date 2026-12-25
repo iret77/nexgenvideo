@@ -108,8 +108,8 @@ approval requires a verified sketch for every Storyboard moment.
 Every generated still that is not a frame gets one recorded look in `image-verdicts.v1.json`, written by
 `record_image_verdict` and bound to the project, the exact file, its request, its target and the approved
 text. A generated Bible sheet or reference image and a generated sketch need a current match before they
-are bound or assigned. Images the user confirmed or chose, spatial geometry, and anchors and sketches
-accepted before this check need none. Frames keep `save_frame_audit`.
+are bound or assigned. Images the user confirmed or chose and spatial geometry need none. Frames keep
+`save_frame_audit`.
 
 Upgrading a Music Video 0.6.0 project keeps the approvals up to and including Script when their evidence
 still verifies and restarts at Storyboard. The former Storyboard, its sketches and all later planning move

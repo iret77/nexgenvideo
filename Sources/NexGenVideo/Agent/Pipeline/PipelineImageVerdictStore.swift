@@ -64,7 +64,7 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     let transmittedSHA256: String
     let recordedAt: String
     /// The user has answered the image question while this mismatch was shown.
-    var answered: Bool? = nil
+    var answered = false
 
     var matches: Bool {
         mismatch == nil && Check.allCases.allSatisfy { check in
@@ -80,25 +80,17 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
 }
 
 struct ImageVerdictDocument: Codable, Equatable, Sendable {
-    /// An anchor of a Bible that was approved before generated images needed a verdict.
-    struct ApprovedAnchor: Codable, Hashable, Sendable {
-        let sha256: String
-        let kind: ImageVerdictV1.Kind
-        let entityID: String
-        let view: String?
-    }
     static let path = "image-verdicts.v1.json"
     static let schemaVersion = "image-verdicts/v1"
 
     let schema: String
     let project: String
     var verdicts: [ImageVerdictV1]
-    var approvedAnchors: [ApprovedAnchor]
 
     static func load(dataRoot: URL) throws -> Self {
         let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
         guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) else {
-            return .init(schema: schemaVersion, project: project, verdicts: [], approvedAnchors: [])
+            return .init(schema: schemaVersion, project: project, verdicts: [])
         }
         let document = try PlanningWriterIO.read(Self.self, at: path, dataRoot: dataRoot)
         guard document.schema == schemaVersion, document.project == project else {
@@ -115,7 +107,7 @@ struct ImageVerdictDocument: Codable, Equatable, Sendable {
         var verdict = new
         let sameImage = verdicts.filter { $0.judges(verdict.sha256, verdict.subject.kind, verdict.subject.entityID) }
         let answered = sameImage.first {
-            $0.answered == true && ($0.faultsImage || $0.subject.view == verdict.subject.view)
+            $0.answered && ($0.faultsImage || $0.subject.view == verdict.subject.view)
                 && $0.expected == verdict.expected && $0.approvedSHA256 == verdict.approvedSHA256
         }
         if let answered {
@@ -218,7 +210,7 @@ struct ImageVerdictReview {
 }
 
 /// Which images of a Bible were generated here, and which of those still need a matching verdict.
-final class BibleImageVerdictGate {
+struct BibleImageVerdictGate {
     struct Anchor {
         let path: String
         let sha256: String
@@ -227,21 +219,11 @@ final class BibleImageVerdictGate {
         let name: String
         /// The sheet view; nil for a reference image.
         let view: String?
-
-        var approved: ImageVerdictDocument.ApprovedAnchor {
-            .init(sha256: sha256, kind: kind, entityID: entityID, view: view)
-        }
     }
 
     private let review: ImageVerdictReview
     private let provenance: Provenance
     private let dataRoot: URL
-    /// The saved Bible's anchors while its approval stands.
-    private lazy var approvedNow: Set<ImageVerdictDocument.ApprovedAnchor> = {
-        guard let gates = try? YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile),
-              gates.get("bible").approved else { return [] }
-        return Self.anchorsWithoutVerdict(document: review.document, provenance: provenance, dataRoot: dataRoot)
-    }()
 
     init(dataRoot: URL) throws {
         let review = try ImageVerdictReview.load(dataRoot: dataRoot)
@@ -252,13 +234,12 @@ final class BibleImageVerdictGate {
 
     /// Why this image cannot be an anchor yet; nil when it can.
     func refusal(_ anchor: Anchor) throws -> String? {
-        guard provenance.covers(anchor), !review.document.approvedAnchors.contains(anchor.approved) else { return nil }
+        guard provenance.covers(anchor) else { return nil }
         let role: ConfirmedIdentityAssetRoleV1? = anchor.kind == .character ? .character : anchor.kind == .location ? .location : nil
         if let role, try ConfirmedIdentityAssetStoreV1.matchesCurrent(anchor.path, role: role, identityID: anchor.entityID,
             identityName: anchor.name, dataRoot: dataRoot) { return nil }
         let own = review.document.verdicts.filter { $0.judges(anchor.sha256, anchor.kind, anchor.entityID) }
         guard let finding = try review.finding(own, view: anchor.view, name: anchor.name) else { return nil }
-        if approvedNow.contains(anchor.approved) { return nil }
         if try isUserSupplied(anchor) { return nil }
         guard let mediaID = provenance.mediaIDs[anchor.sha256] else {
             return anchor.path + " changed after it was staged; copy its image again with copy_project_file"
@@ -277,25 +258,7 @@ final class BibleImageVerdictGate {
             + "is changed or added with the user to what the image shows; then judge it against that.")
     }
 
-    /// Keeps the anchors of an approved Bible that never had a verdict, before its approval ends.
-    static func keepApproved(dataRoot: URL) throws {
-        guard let gates = try? YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile),
-              gates.get("bible").approved else { return }
-        var document = try ImageVerdictDocument.load(dataRoot: dataRoot)
-        let added = anchorsWithoutVerdict(document: document, provenance: try .init(document: document, dataRoot: dataRoot),
-            dataRoot: dataRoot).subtracting(document.approvedAnchors)
-        guard !added.isEmpty else { return }
-        document.approvedAnchors += added.sorted { ($0.entityID, $0.view ?? "", $0.sha256) < ($1.entityID, $1.view ?? "", $1.sha256) }
-        try document.save(dataRoot: dataRoot)
-    }
-
-    static func keepApproved(before: Gates, after: Gates, dataRoot: URL) throws {
-        guard before.get("bible").approved, !after.get("bible").approved else { return }
-        try keepApproved(dataRoot: dataRoot)
-    }
-
-    /// `intactOnly` leaves out images that cannot be read instead of failing for all.
-    static func anchors(_ bible: Bible, dataRoot: URL, intactOnly: Bool = false) throws -> [Anchor] {
+    static func anchors(_ bible: Bible, dataRoot: URL) throws -> [Anchor] {
         var hashes: [String: String] = [:]
         var result: [Anchor] = []
         func add(_ kind: ImageVerdictV1.Kind, _ id: String, _ name: String, sheets: [String: String], references: [String]) throws {
@@ -305,10 +268,7 @@ final class BibleImageVerdictGate {
                 let hash: String
                 if let known = hashes[slot.path] { hash = known }
                 // A missing reference image is reported by the check that reads the file, not by this one.
-                else if intactOnly {
-                    guard let url = try? ProjectLocalFile.resolve(slot.path, dataRoot: dataRoot), let read = try? FileDigest.sha256(of: url) else { continue }
-                    hash = read
-                } else if slot.view == nil, !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(slot.path).path) { continue }
+                else if slot.view == nil, !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(slot.path).path) { continue }
                 else { hash = try FileDigest.sha256(of: ProjectLocalFile.resolve(slot.path, dataRoot: dataRoot)) }
                 hashes[slot.path] = hash
                 result.append(.init(path: slot.path, sha256: hash, kind: kind, entityID: id, name: name, view: slot.view))
@@ -327,14 +287,6 @@ final class BibleImageVerdictGate {
 
     static let panoramaView = "panorama"
 
-    private static func anchorsWithoutVerdict(document: ImageVerdictDocument, provenance: Provenance,
-                                              dataRoot: URL) -> Set<ImageVerdictDocument.ApprovedAnchor> {
-        guard let saved = try? loadBible(dataRoot: dataRoot), let anchors = try? anchors(saved, dataRoot: dataRoot, intactOnly: true) else { return [] }
-        return Set(anchors.filter { anchor in
-            provenance.isUnchanged(anchor) && !document.verdicts.contains { $0.judges(anchor.sha256, anchor.kind, anchor.entityID) }
-        }.map(\.approved))
-    }
-
     /// The images this project generated and staged or judged.
     private struct Provenance {
         /// Media IDs by image hash.
@@ -352,10 +304,6 @@ final class BibleImageVerdictGate {
         }
 
         func covers(_ anchor: Anchor) -> Bool { mediaIDs[anchor.sha256] != nil || staged[anchor.path] != nil }
-
-        func isUnchanged(_ anchor: Anchor) -> Bool {
-            mediaIDs[anchor.sha256] != nil && (staged[anchor.path] ?? anchor.sha256) == anchor.sha256
-        }
     }
 
     /// The user brought these exact bytes in through one of the project's reference questions.

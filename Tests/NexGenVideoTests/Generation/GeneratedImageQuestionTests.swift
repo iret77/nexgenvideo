@@ -117,11 +117,4 @@ struct GeneratedImageQuestionTests {
         #expect(restored.pendingDialog?.generatedImageQuestion?.outputs.map(\.verdict) == judgedQuestion().outputs.map(\.verdict))
         #expect(restored.dialogChoiceSelections == [GeneratedImageQuestion.selectionKey: ["image-1"]])
     }
-
-    @Test func aQuestionSavedBeforeVerdictsStillOpens() throws {
-        let saved = try JSONEncoder().encode(question())
-        #expect(!String(decoding: saved, as: UTF8.self).contains("verdict"))
-        let decoded = try JSONDecoder().decode(GeneratedImageQuestion.self, from: saved)
-        #expect(decoded.outputs.allSatisfy { $0.verdict == nil } && decoded.preselected.isEmpty)
-    }
 }
