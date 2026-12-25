@@ -119,11 +119,12 @@ jobs:
                    dict(id="settings150", scale=1.5)]
           # Minutes: the inner native limit plus teardown, setup and the restore. The restore fetches the 1.68 GB runtime and
           # the 1.94 GB bpy corresponding source; it took up to 1200 s on macrunner (Build 173), so its limit only catches a hang.
-          native_minutes, restore_minutes, setup_minutes = 8, 45, 8
+          native_minutes, restart_minutes, restore_minutes, setup_minutes = 8, 4, 45, 8
           for case in cases:
               case["native_minutes"] = native_minutes
+              case["restart_minutes"] = restart_minutes
               case["restore_minutes"] = restore_minutes
-              case["timeout_minutes"] = restore_minutes + setup_minutes + native_minutes
+              case["timeout_minutes"] = restore_minutes + setup_minutes + native_minutes + restart_minutes
           scope = os.environ["NGV_ACCEPTANCE_SCOPE"]
           if scope not in {"all", *(case["id"] for case in cases)}:
               raise SystemExit("Unknown native Settings acceptance scope")
@@ -224,6 +225,17 @@ jobs:
             --output "$RUNNER_TEMP/settings-evidence" --baseline-pack-zip "$NGV_BASELINE_PACK" \
             --target-pack-zip "$NGV_TARGET_PACK" --refused-pack-zip "$NGV_REFUSED_PACK" --scale "$NGV_SCALE" \
             --target-pack-root "$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" "${identity[@]}"
+      - name: Restart the real app into the installed update
+        timeout-minutes: ${{ matrix.restart_minutes }}
+        env:
+          HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          NGV_BASELINE_BUNDLE: ${{ steps.packs.outputs.baseline_bundle }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME"
+          bash scripts/relaunch_selftest.sh "$RUNNER_TEMP/settings-runtime/NexGenVideo.app" "$NGV_BASELINE_BUNDLE" \
+            "$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" 2>&1 | tee "$RUNNER_TEMP/settings-evidence/restart.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

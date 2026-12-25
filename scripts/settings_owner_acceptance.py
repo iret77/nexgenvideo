@@ -107,19 +107,6 @@ def refusal_evidence(interactions, isolated_home, refused):
     return {"version": refused["version"], "engineContract": refused["engineContract"], "sentence": OLDER_CONTRACT_SENTENCE}
 
 
-def restarted_update(executable, isolated_home, env, target):
-    """A fresh app process, as after the restart, loads the update the previous process installed."""
-    installs = list(isolated_home.rglob(target["version"] + ".ngvpack"))
-    if len(installs) != 1:
-        raise AssertionError("The installed update is missing or ambiguous after the restart")
-    result = subprocess.run([str(executable)], env={**env, "NGV_SELFTEST_PACK": str(installs[0])},
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-    loaded = f"SELFTEST_PACK_OK loaded {target['id']} v{target['version']}"
-    if result.returncode or loaded not in result.stdout.splitlines():
-        raise AssertionError("The restarted app did not load the installed update: " + result.stderr.strip())
-    return loaded
-
-
 def validate_result(output, isolated_home, baseline, target, refused, scale, *, expected_tree=None):
     result = json.loads((output / "settings-owner-result.json").read_text())
     driver = result["driver"]
@@ -216,9 +203,7 @@ def main():
                                        "baseline": baseline, "target": target, "refused": refused}, indent=2))
         safe_keys = {"PATH", "TMPDIR", "LANG", "LC_ALL", "__CF_USER_TEXT_ENCODING", "DISPLAY", "TERM"}
         env = {key: value for key, value in os.environ.items() if key in safe_keys}
-        env.update({"HOME": str(home), "CFFIXED_USER_HOME": str(home)})
-        restart_env = dict(env)
-        env.update({"NGV_SETTINGS_OWNER_ACCEPTANCE": "1",
+        env.update({"HOME": str(home), "CFFIXED_USER_HOME": str(home), "NGV_SETTINGS_OWNER_ACCEPTANCE": "1",
                     "NGV_WORKSPACE_UI_ACCEPTANCE": "1", "NGV_SETTINGS_OWNER_EVIDENCE": str(run),
                     "NGV_SETTINGS_OWNER_SCALE": str(scale), "NGV_SETTINGS_PACK_FIXTURE": str(manifest)})
         before = before_case(args.executable, args.target_pack_root, args.runtime_identity) if args.target_pack_root else None
@@ -236,9 +221,7 @@ def main():
             if process.returncode:
                 raise RuntimeError("The native Settings process failed; inspect " + str(run / "settings.log"))
             expected_tree = before['before']['packTreeSHA256'] if before is not None else None
-            validated = validate_result(run, home, baseline, target, refused, scale, expected_tree=expected_tree)
-            validated["restart"] = restarted_update(executable, home, restart_env, target)
-            results.append(validated)
+            results.append(validate_result(run, home, baseline, target, refused, scale, expected_tree=expected_tree))
         finally:
             if before is not None:
                 after = after_case(args.executable, args.target_pack_root, before, run / "byte-binding-after.json")

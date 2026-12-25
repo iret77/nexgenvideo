@@ -1,4 +1,8 @@
-"""Build the current Music Video pack a second time under a lower version, as the starting point of the Settings update case."""
+"""Assemble the current Music Video pack a second time under a lower version, as the starting point of the Settings update case.
+
+Only the bundle carries the lower version; its compiled code still names the source version. That is enough to install,
+update and restart, but the app would refuse to change a project pinned to this pack.
+"""
 import argparse
 import json
 from pathlib import Path

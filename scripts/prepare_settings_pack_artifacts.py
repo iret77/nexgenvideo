@@ -121,6 +121,7 @@ def main():
         baseline = archive_bundle(args.built_baseline, baseline_zip)
         require_built(baseline, target)
     require_startable(baseline, target)
+    command(["/usr/bin/ditto", "-x", "-k", str(baseline_zip), str(output / "baseline")])
     refused_zip = output / refused_asset["name"]
     evidence = {"schema": "actual-settings-packs/v2", "target": target, "targetArchiveSHA256": digest(target_zip),
                 "baseline": baseline, "baselineOrigin": origin, "baselineArchiveSHA256": digest(baseline_zip),
@@ -128,7 +129,8 @@ def main():
     (output / "pack-pair.json").write_text(json.dumps(evidence, indent=2))
     print(f"Settings baseline: Music Video {baseline['version']}, {origin}. Refused: published {refused['version']}.")
     with args.github_output.open("a") as stream:
-        for name, path in (("baseline", baseline_zip), ("target", target_zip), ("refused", refused_zip)):
+        for name, path in (("baseline", baseline_zip), ("target", target_zip), ("refused", refused_zip),
+                           ("baseline_bundle", output / "baseline/musicvideo.ngvpack")):
             stream.write(f"{name}={path}\n")
 
 

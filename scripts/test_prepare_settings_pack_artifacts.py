@@ -48,7 +48,7 @@ class PublishedPackSelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preparer.older_assets({"tag_name": "other", "assets": []}, "0.7.6")
         with self.assertRaises(ValueError):
-            preparer.select_published([asset("0.7.5")], self.target, 14, lambda _: pack("0.7.4", 14))
+            preparer.select_published([asset("0.7.5")], self.target, 14, lambda _: pack("0.7.4", 13))
 
 
 class BuiltBaselineTests(unittest.TestCase):
@@ -102,7 +102,10 @@ class PreparationTests(unittest.TestCase):
             bundles[str((self.root / name).resolve())] = version
 
         def command(arguments):
-            if arguments[0] == "/usr/bin/ditto":
+            if arguments[:2] == ["/usr/bin/ditto", "-x"]:
+                with zipfile.ZipFile(arguments[3]) as bundle:
+                    bundle.extractall(arguments[4])
+            elif arguments[0] == "/usr/bin/ditto":
                 self.archive(Path(arguments[-1]), bundles[arguments[-2]], self.contract)
             elif arguments[1] == "api":
                 return json.dumps({"id": 7, "tag_name": "plugins", "assets": assets})
@@ -117,6 +120,8 @@ class PreparationTests(unittest.TestCase):
         with patch.object(preparer, "command", command), patch("sys.argv", arguments), patch("builtins.print"):
             preparer.main()
         paths = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
+        started = plistlib.loads((Path(paths.pop("baseline_bundle")) / "Contents/Info.plist").read_bytes())
+        self.assertEqual(started["CFBundleShortVersionString"], preparer.pack_metadata(Path(paths["baseline"]))["version"])
         versions = {name: preparer.pack_metadata(Path(path))["version"] for name, path in paths.items()}
         return json.loads((self.root / "packs/pack-pair.json").read_text()), versions
 

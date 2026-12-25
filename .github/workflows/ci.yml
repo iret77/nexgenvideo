@@ -432,15 +432,11 @@ jobs:
               NGV_SELFTEST_PACK="$INCOMPATIBLE_PACK" \
               .build/NexGenVideo.app/Contents/MacOS/NexGenVideo
           done < <(find "$PREVIOUS_DIR/requires-newer-app" -maxdepth 1 -type d -name '*.ngvpack' | sort)
-          # No predecessor exists right after the engine contract floor was raised, so there is no update to restart into.
-          if [ -n "$PREVIOUS_PACK" ]; then
-            bash scripts/relaunch_selftest.sh \
-              .build/NexGenVideo.app \
-              "$PREVIOUS_PACK" \
-              .build/plugins/musicvideo.ngvpack
-          else
-            echo "::notice::No published Music Video pack meets the current engine contract; the restart check needs one."
-          fi
+          # Right after the engine contract floor was raised no published pack is accepted; the baseline built from this source is.
+          bash scripts/relaunch_selftest.sh \
+            .build/NexGenVideo.app \
+            "${PREVIOUS_PACK:-.build/plugins/acceptance-baseline/musicvideo.ngvpack}" \
+            .build/plugins/musicvideo.ngvpack
 
       - name: Verify bundling did not mutate tracked source
         if: needs.source_gate.outputs.bundle_required == 'true'
