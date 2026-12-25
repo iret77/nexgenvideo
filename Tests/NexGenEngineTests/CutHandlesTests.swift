@@ -4,7 +4,7 @@ import Testing
 @testable import NexGenEngine
 
 /// Cut handles as content (#213) — derivation from planned transitions + global override, gross
-/// duration, the temporal-structure prompt, the handle_discipline check, and backward-compatible decode.
+/// duration, the temporal-structure prompt, and backward-compatible decode.
 @Suite("cut handles (#213)")
 struct CutHandlesTests {
     static func shot(
@@ -21,13 +21,6 @@ struct CutHandlesTests {
                      song: try Song(title: "t", audioPath: "audio/s.wav", analysisPath: "analysis/s.json",
                                     bpm: 120, tempoMultiplier: 1, durationS: 180),
                      generated: "t", generator: "g", shots: shots)
-    }
-
-    static func brief(cutHandles: CutHandlesMode) throws -> Brief {
-        try Brief(project: "p", generated: "t", mission: .demo, targetPlatform: "web",
-                  aspectRatio: .landscape16x9, projectMode: "beat", conceptType: .abstract,
-                  visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored,
-                  cutHandlesMode: cutHandles)
     }
 
     // MARK: - Derivation
@@ -160,80 +153,6 @@ struct CutHandlesTests {
         let plain = estimate(shotlist: sl, costs: costs, phase: .final, forceHandles: false)
         let forced = estimate(shotlist: sl, costs: costs, phase: .final, forceHandles: true)
         #expect(forced.shotEstimates[0].durationS >= plain.shotEstimates[0].durationS)
-    }
-
-    // MARK: - handle_discipline check
-
-    @Test("flags a handled shot whose motion can't hold at the edge")
-    func handleDisciplineFlagsUnholdable() throws {
-        let ctx = AuditContext(shotlist: try Self.shotlist([
-            try Self.shot("s001", tout: .fade, motion: "a fast whip pan across the room"),
-        ]))
-        let findings = try MusicvideoChecks.handleDisciplineCheck(ctx)
-        #expect(findings.contains { $0.code == "HANDLE_HOLD_IMPLAUSIBLE" && $0.shotId == "s001" })
-    }
-
-    @Test("does not flag a hard-cut shot even with unholdable motion (no handle rendered)")
-    func handleDisciplineIgnoresHardCut() throws {
-        let ctx = AuditContext(shotlist: try Self.shotlist([
-            try Self.shot("s001", motion: "a violent whip pan"),
-        ]))
-        #expect(try MusicvideoChecks.handleDisciplineCheck(ctx).isEmpty)
-    }
-
-    @Test("does not flag a handled shot that can hold")
-    func handleDisciplinePassesHoldable() throws {
-        let ctx = AuditContext(shotlist: try Self.shotlist([
-            try Self.shot("s001", tout: .fade, motion: "a slow drift toward the window"),
-        ]))
-        #expect(try MusicvideoChecks.handleDisciplineCheck(ctx).isEmpty)
-    }
-
-    @Test("flags a one-sided fade/crossfade boundary between adjacent shots")
-    func handleBoundaryMismatch() throws {
-        // s001 fades out, but s002 comes in on a hard cut — the blend is starved on s002's side.
-        let ctx = AuditContext(shotlist: try Self.shotlist([
-            try Self.shot("s001", start: 0, tout: .crossfade),
-            try Self.shot("s002", start: 4),
-        ]))
-        let findings = try MusicvideoChecks.handleDisciplineCheck(ctx)
-        #expect(findings.contains { $0.code == "HANDLE_BOUNDARY_MISMATCH" && $0.shotId == "s001" })
-    }
-
-    @Test("a matched crossfade boundary is not flagged")
-    func handleBoundaryMatched() throws {
-        let ctx = AuditContext(shotlist: try Self.shotlist([
-            try Self.shot("s001", start: 0, tout: .crossfade),
-            try Self.shot("s002", start: 4, tin: .crossfade),
-        ]))
-        #expect(!(try MusicvideoChecks.handleDisciplineCheck(ctx)).contains { $0.code == "HANDLE_BOUNDARY_MISMATCH" })
-    }
-
-    @Test("under the global override, a forced hard-cut shot's warning names the override, not a no-op")
-    func forcedHandleMessageNamesOverride() throws {
-        let ctx = AuditContext(
-            shotlist: try Self.shotlist([try Self.shot("s001", motion: "a violent whip pan")]),
-            brief: try Self.brief(cutHandles: .withOverlap))
-        let findings = try MusicvideoChecks.handleDisciplineCheck(ctx)
-        let hold = try #require(findings.first { $0.code == "HANDLE_HOLD_IMPLAUSIBLE" })
-        #expect(hold.message.contains("with_overlap"))
-        // Nothing was planned, so advising a hard cut would be a no-op — it must not appear.
-        #expect(!hold.message.contains("drop the planned transition"))
-    }
-
-    @Test("a shot both forced AND planned names both remedies, not just one")
-    func mixedForcedAndPlannedRemedy() throws {
-        // transition_out is a planned fade (post handle); the override forces the pre handle too.
-        // Advising only the hard cut would leave the forced pre-handle in place.
-        let ctx = AuditContext(
-            shotlist: try Self.shotlist([
-                try Self.shot("s001", tout: .fade, motion: "a violent whip pan"),
-            ]),
-            brief: try Self.brief(cutHandles: .withOverlap))
-        let hold = try #require(
-            try MusicvideoChecks.handleDisciplineCheck(ctx).first { $0.code == "HANDLE_HOLD_IMPLAUSIBLE" })
-        #expect(hold.message.contains("drop the planned transition"))
-        #expect(hold.message.contains("with_overlap"))
     }
 
     // MARK: - Backward compatibility

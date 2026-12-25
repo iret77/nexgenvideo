@@ -12,12 +12,14 @@ public struct Finding: Codable, Sendable, Equatable {
     public var level: Level
     public var code: String
     public var shotId: String?
+    public var relatedShotIds: [String]
     public var message: String
 
-    public init(level: Level, code: String, shotId: String? = nil, message: String) {
+    public init(level: Level, code: String, shotId: String? = nil, relatedShotIds: [String] = [], message: String) {
         self.level = level
         self.code = code
         self.shotId = shotId
+        self.relatedShotIds = relatedShotIds
         self.message = message
     }
 
@@ -25,6 +27,7 @@ public struct Finding: Codable, Sendable, Equatable {
         case level
         case code
         case shotId = "shot_id"
+        case relatedShotIds = "related_shot_ids"
         case message
     }
 }
@@ -80,83 +83,10 @@ public struct SanityArtifact: Codable, Sendable, Equatable {
 }
 
 public enum SanityArtifactStore {
-    public static func save(report: SanityReport, dataRoot: URL) throws -> SanityArtifact {
-        let artifact = SanityArtifact(
-            report: report,
-            inputFingerprint: inputFingerprint(dataRoot: dataRoot)
-        )
-        try JSONArtifactStore(dataRoot: dataRoot).save(
-            artifact,
-            to: PipelineLayout.sanityReportFile
-        )
-        return artifact
-    }
-
     public static func load(dataRoot: URL) throws -> SanityArtifact {
         try JSONArtifactStore(dataRoot: dataRoot).load(
             SanityArtifact.self,
             at: PipelineLayout.sanityReportFile
         )
-    }
-
-    public static func inputFingerprint(dataRoot: URL) -> String {
-        let fixedFiles = [
-            PipelineLayout.briefFile,
-            PipelineLayout.bibleFile,
-            PipelineLayout.confirmedIdentityAssetsFile,
-            PipelineLayout.confirmedIdentityAdoptionsFile,
-            PipelineLayout.bibleIdentityVariantsFile,
-            PipelineLayout.bibleEntityStatesFile,
-            PipelineLayout.assetProofFile(scope: "bible"),
-            PipelineLayout.treatmentCurrentFile,
-            PipelineLayout.storyboardCurrentFile,
-            PipelineLayout.executionShotInputsFile,
-            PipelineLayout.creativeContextFile,
-            PipelineLayout.executionPlanFile,
-            ExecutionPlanV1.publicationArtifactPath,
-            "production_design/production_design.yaml",
-        ]
-        var urls = fixedFiles.map { PipelineLayout.url($0, in: dataRoot) }
-        if let version = latestShotlistVersion(dataRoot: dataRoot) {
-            urls.append(PipelineLayout.url(PipelineLayout.shotlistVersionFile(version), in: dataRoot))
-        }
-        for directory in ["analysis"] {
-            let root = dataRoot.appendingPathComponent(directory, isDirectory: true)
-            let entries = (try? FileManager.default.subpathsOfDirectory(atPath: root.path)) ?? []
-            urls += entries
-                .filter { relative in
-                    let lower = relative.lowercased()
-                    return lower.hasSuffix(".json")
-                }
-                .map { root.appendingPathComponent($0) }
-        }
-
-        let rootPrefix = dataRoot.standardizedFileURL.path + "/"
-        let inputs = urls
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-            .map(\.standardizedFileURL)
-            .reduce(into: [String: URL]()) { result, url in
-                result[url.path] = url
-            }
-            .values
-            .sorted { $0.path < $1.path }
-
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        func absorb(_ bytes: some Sequence<UInt8>) {
-            for byte in bytes {
-                hash ^= UInt64(byte)
-                hash &*= 1_099_511_628_211
-            }
-        }
-        for url in inputs {
-            let relative = url.path.replacingOccurrences(of: rootPrefix, with: "")
-            absorb(relative.utf8)
-            absorb([UInt8(0)])
-            if let data = try? Data(contentsOf: url) {
-                absorb(data)
-            }
-            absorb([UInt8(0xff)])
-        }
-        return String(format: "%016llx", hash)
     }
 }

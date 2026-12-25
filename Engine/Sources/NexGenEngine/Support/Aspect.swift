@@ -61,23 +61,28 @@ public enum Aspect {
     /// text. Port of `_OTHER_ASPECT_RE`. `nonisolated(unsafe)`: NSRegularExpression
     /// matching is thread-safe (matches the codebase's shared-static idiom).
     nonisolated(unsafe) private static let otherAspectRegex = try! NSRegularExpression(
-        pattern: #"\b(\d{1,4})\s*[:x/×]\s*(\d{1,4})\b"#
+        pattern: #"(?<![\w.])(?<!\d,)(\d{1,4}(?:[.,]\d{1,3})?)\s*[:x/×]\s*(\d{1,4}(?:[.,]\d{1,3})?)\b"#
     )
 
     /// "3:4 (960x1280)" → "3:4". Pixel pairs (960x1280) are reduced to their
-    /// semantic ratio via GCD. Nil when nothing usable. Port of `parse_aspect_freeform`.
+    /// semantic ratio via GCD, and "2.39:1" becomes "239:100". Nil when nothing usable. Port of `parse_aspect_freeform`.
     public static func parseFreeform(_ text: String) -> String? {
         guard !text.isEmpty else { return nil }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         guard let match = otherAspectRegex.firstMatch(in: text, range: range),
               let wRange = Range(match.range(at: 1), in: text),
               let hRange = Range(match.range(at: 2), in: text),
-              let w = Int(text[wRange]), let h = Int(text[hRange]),
-              w > 0, h > 0
+              let width = Double(text[wRange].replacingOccurrences(of: ",", with: ".")),
+              let height = Double(text[hRange].replacingOccurrences(of: ",", with: ".")),
+              width > 0, height > 0
         else { return nil }
+        let w = Int((width * 1000).rounded()), h = Int((height * 1000).rounded())
         let g = gcd(w, h)
         return "\(w / g):\(h / g)"
     }
+
+    /// The width-to-height value of a ratio written as `16:9`, `1280:720` or `2.39:1`; nil when it has none.
+    static func freeformValue(_ text: String) -> Double? { parseFreeform(text).flatMap(ratioStringToFloat) }
 
     /// Raised when a brief's aspect can't be resolved to a concrete W:H. Port of
     /// `AspectUnresolvable`.

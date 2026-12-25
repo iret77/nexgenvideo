@@ -164,28 +164,13 @@ extension ToolExecutor {
 
     func runSanityTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        let report: SanityReport
-        let artifact: SanityArtifact
-        if let workflow = try resolvedWorkflow(dataRoot: root, editor: editor), workflow.isProductionV2 {
-            let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-            artifact = try ProductionPlanAuditV1.save(projection: projection, dataRoot: root)
-            report = SanityReport(project: artifact.project, findings: artifact.findings)
-        } else {
-            guard let existing = NativeCockpitReader.sanityReport(dataRoot: root,
-                activePack: activePluginFor(dataRoot: root)) else {
-                throw ToolError("No shot list exists. Write and approve the shot list before running sanity.")
-            }
-            report = existing
-            do {
-                artifact = try SanityArtifactStore.save(report: report, dataRoot: root)
-            } catch {
-                throw ToolError("Couldn't persist the sanity report: \(error.localizedDescription)")
-            }
+        guard let workflow = try resolvedWorkflow(dataRoot: root, editor: editor), workflow.isProductionV2 else {
+            throw ToolError("No production plan exists. Write and approve the shot list before running sanity.")
         }
-        let data = try NativeCockpitReader.sanityJSON(report)
-        guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ToolError("The sanity report could not be encoded.")
-        }
+        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        let artifact = try ProductionPlanAuditV1.save(projection: projection, dataRoot: root)
+        var object = NativeCockpitReader.sanityDictionary(
+            SanityReport(project: artifact.project, findings: artifact.findings), plan: projection)
         object["schema"] = artifact.schema
         object["generated"] = artifact.generated
         object["input_fingerprint"] = artifact.inputFingerprint
