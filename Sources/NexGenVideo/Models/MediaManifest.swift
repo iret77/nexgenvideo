@@ -9,8 +9,8 @@ struct MediaManifest: Codable, Sendable, Equatable {
     var folders: [MediaFolder] = []
     var songAnchorAssetId: String?
     var songAnchorOwnsAsset = false
-    /// The timeline clip the app placed for the song. Every other clip belongs to the user.
-    var songAnchorClipId: String?
+    /// The song clip exactly as the app placed it. Every other clip belongs to the user.
+    var songAnchorClip: Clip?
     var intakeRoleByAssetID: [String: String] = [:]
 
     init(from decoder: Decoder) throws {
@@ -23,7 +23,7 @@ struct MediaManifest: Codable, Sendable, Equatable {
             Bool.self,
             forKey: .songAnchorOwnsAsset
         ) ?? false
-        songAnchorClipId = try c.decodeIfPresent(String.self, forKey: .songAnchorClipId)
+        songAnchorClip = try c.decodeIfPresent(Clip.self, forKey: .songAnchorClip)
         intakeRoleByAssetID = try c.decodeIfPresent(
             [String: String].self,
             forKey: .intakeRoleByAssetID
@@ -42,12 +42,25 @@ struct MediaManifest: Codable, Sendable, Equatable {
         try c.encode(folders, forKey: .folders)
         try c.encodeIfPresent(songAnchorAssetId, forKey: .songAnchorAssetId)
         try c.encode(songAnchorOwnsAsset, forKey: .songAnchorOwnsAsset)
-        try c.encodeIfPresent(songAnchorClipId, forKey: .songAnchorClipId)
+        try c.encodeIfPresent(songAnchorClip, forKey: .songAnchorClip)
         try c.encode(intakeRoleByAssetID, forKey: .intakeRoleByAssetID)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, entries, folders, songAnchorAssetId, songAnchorOwnsAsset, songAnchorClipId, intakeRoleByAssetID
+        case version, entries, folders, songAnchorAssetId, songAnchorOwnsAsset, songAnchorClip, intakeRoleByAssetID
+    }
+}
+
+extension MediaManifest {
+    /// Whether the app may replace this song clip. Any difference from what it placed makes the clip the user's.
+    /// With `adoptingAt`, a clip the user placed counts too while it equals what the app would place at that frame rate.
+    func ownsSongClip(_ clip: Clip, adoptingAt fps: Int? = nil) -> Bool {
+        if clip == songAnchorClip { return true }
+        guard let fps, let song = entries.first(where: { $0.id == songAnchorAssetId }) else { return false }
+        let whole = Clip(id: clip.id, mediaRef: song.id, mediaType: .audio, sourceClipType: .audio,
+            startFrame: 0, durationFrames: clip.durationFrames)
+        // Placing and changing the frame rate may round the length by one frame.
+        return clip == whole && abs(clip.durationFrames - max(1, secondsToFrame(seconds: song.duration, fps: fps))) <= 1
     }
 }
 
@@ -178,8 +191,6 @@ struct GenerationCompileRecipe: Codable, Sendable, Equatable {
     var medium: String? = nil
     /// Steered model-owned axes with their recorded reasons (knowledge 3.6.0); nil keeps older bytes.
     var steering: [PromptSteeringV1]? = nil
-    /// Set when the prompt was compiled as a technique candidate for the director's draft-batch test.
-    var techniqueCandidate: ProductionTechniqueV1? = nil
 }
 
 struct ProductionGenerationRoutingBindingV1: Codable, Sendable, Equatable {

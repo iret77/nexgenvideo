@@ -232,11 +232,28 @@ final class EditorViewModel {
         }
     }
 
+    /// What Production inspects, also while another workspace is open.
+    private var productionInspectedObject: InspectedObject? {
+        get { workspaceFocus == .production ? inspectedObject : workspacePresentationStates[.production]?.inspectedObject }
+        set {
+            if workspaceFocus == .production { inspectedObject = newValue }
+            else { workspacePresentationStates[.production]?.inspectedObject = newValue }
+        }
+    }
+
     /// Selecting a shot returns the inspector to it.
     func inspectProductionShot() {
-        switch inspectedObject {
-        case .mediaAsset?, .projectReference?: inspectedObject = nil
+        switch productionInspectedObject {
+        case .mediaAsset?, .projectReference?: productionInspectedObject = nil
         default: break
+        }
+    }
+
+    /// An object of the phase left behind closes; a media item belongs to no phase and stays.
+    func closeProductionPhaseObject() {
+        switch productionInspectedObject {
+        case .mediaAsset?, .projectReference?: break
+        default: productionInspectedObject = nil
         }
     }
 
@@ -278,7 +295,7 @@ final class EditorViewModel {
             return "the project's Look guide"
         case .shot(let id):
             if let shot = shotlist?.shots.first(where: { $0.id == id }) {
-                let summary = shot.summaryText
+                let summary = shot.description
                 return summary.isEmpty
                     ? "shot \(id) from the shotlist"
                     : "shot \(id) from the shotlist (\(String(summary.prefix(80))))"
@@ -943,9 +960,7 @@ final class EditorViewModel {
                             expectedPack: declaration.binding, expectedProductionContract: productionContract) else {
                             throw GateBlocked("The new production workflow could not be read.")
                         }
-                        if workflow.isProductionV2 {
-                            try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: staging, workflow: workflow)
-                        }
+                        try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: staging, workflow: workflow)
                         return true
                     }
                     do { try fence.requireUnchanged(); return (transaction, fence) }

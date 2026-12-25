@@ -213,22 +213,32 @@ public struct FrameAudit: Codable, Sendable, Equatable {
     }
 }
 
-/// What is kept about one exact image a shot shows at a boundary. An audit belongs to the image: judging another candidate
-/// leaves it and the user's acceptance untouched.
+/// What is kept about one candidate a shot shows at a boundary. Its file and its bytes together identify it: judging another
+/// candidate, or the same picture in another file, leaves an audit and the user's acceptance untouched.
 public enum FrameAuditFile: String, Sendable, CaseIterable {
     case audit = "audit.yaml"
     case acceptance = "acceptance.json"
 
     /// Relative to the data root.
-    public func path(shotId: String, role: String, sha256: String) -> String {
-        PipelineLayout.framesDir + "/\(shotId)-\(role)-\(sha256).\(rawValue)"
+    public func path(shotId: String, role: String, image: URL, sha256: String, dataRoot: URL) -> String {
+        let root = dataRoot.standardizedFileURL.resolvingSymlinksInPath(), file = image.standardizedFileURL.resolvingSymlinksInPath()
+        let candidate = file.path.hasPrefix(root.path + "/") ? FrameInventory.relativePath(of: file, to: root)
+            : "../" + FrameInventory.relativePath(of: file, to: FrameInventory.projectHome(of: root))
+        let identity = FileDigest.sha256(of: Data((candidate + "\n" + sha256).utf8))
+        return PipelineLayout.framesDir + "/\(shotId)-\(role)-\(identity).\(rawValue)"
+    }
+
+    /// For the image this audit judged.
+    public func path(of audit: FrameAudit, dataRoot: URL) throws -> String {
+        try path(shotId: audit.shotId, role: audit.role, image: ProjectLocalFile.resolve(audit.renderPath, dataRoot: dataRoot),
+            sha256: audit.renderSha256, dataRoot: dataRoot)
     }
 }
 
-/// The audit of the image with these bytes, or nil when it has none. Throws on a corrupt / schema-invalid file
+/// The audit of this image file with these bytes, or nil when it has none. Throws on a corrupt / schema-invalid file
 /// (the bridge surfaces that as a warning). Port of `audit_schema.py::load`.
-public func loadFrameAudit(dataRoot: URL, shotId: String, role: String, sha256: String) throws -> FrameAudit? {
-    let url = dataRoot.appendingPathComponent(FrameAuditFile.audit.path(shotId: shotId, role: role, sha256: sha256))
+public func loadFrameAudit(dataRoot: URL, shotId: String, role: String, image: URL, sha256: String) throws -> FrameAudit? {
+    let url = dataRoot.appendingPathComponent(FrameAuditFile.audit.path(shotId: shotId, role: role, image: image, sha256: sha256, dataRoot: dataRoot))
     guard FileManager.default.fileExists(atPath: url.path) else { return nil }
     let text = try String(contentsOf: url, encoding: .utf8)
     return try YAMLCoding.decode(FrameAudit.self, from: text)
@@ -236,14 +246,14 @@ public func loadFrameAudit(dataRoot: URL, shotId: String, role: String, sha256: 
 
 /// The audit of the image this frame shows now.
 public func loadFrameAudit(dataRoot: URL, shotId: String, frame: FrameEntry) throws -> FrameAudit? {
-    let sha256 = try FileDigest.sha256(of: ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot))
-    return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: frame.role, sha256: sha256)
+    let image = try ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot)
+    return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: frame.role, image: image, sha256: FileDigest.sha256(of: image))
 }
 
 /// Persist a frame audit under its image (atomic, parent-dir created). Port of `audit_schema.py::save`.
 @discardableResult
 public func saveFrameAudit(_ audit: FrameAudit, dataRoot: URL) throws -> URL {
-    let url = dataRoot.appendingPathComponent(FrameAuditFile.audit.path(shotId: audit.shotId, role: audit.role, sha256: audit.renderSha256))
+    let url = try dataRoot.appendingPathComponent(FrameAuditFile.audit.path(of: audit, dataRoot: dataRoot))
     try FileManager.default.createDirectory(
         at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let yaml = try YAMLCoding.encode(audit)

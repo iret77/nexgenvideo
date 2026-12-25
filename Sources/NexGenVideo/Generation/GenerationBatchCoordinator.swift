@@ -571,6 +571,7 @@ final class GenerationBatchCoordinator {
                       editor.projectId == projectID, editor.openWorkingCopyGeneration == generation,
                       self.readID == requestID, self.jobs.isEmpty else { return }
                 try GenerationBatchStore.reconcileRuntime(snapshots, editor: editor)
+                GenerationPendingDownload.restore(snapshots, editor: editor)
                 self.snapshots = snapshots
                 self.error = nil
                 let candidates = snapshots.filter { snapshot in snapshot.authorityAvailable

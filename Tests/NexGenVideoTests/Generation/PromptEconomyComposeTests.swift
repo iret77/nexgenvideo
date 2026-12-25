@@ -8,29 +8,26 @@ import NexGenEngine
 @Suite("prompt compose: knowledge 3.6.0 economy")
 @MainActor
 struct PromptEconomyComposeTests {
-    private static func shot() throws -> Shot {
-        let plan = try ShotProductionPlan(
-            primaryAction: "the performer raises one hand",
-            cameraMovement: .dollyIn,
-            narrativeBeat: .reaction,
-            renderability: .green,
-            matchActionCue: "raised hand reaches eye level",
-            continuityLocks: ["red jacket remains zipped"]
-        )
-        return try PromptComposerShotTests.shot(height: .eyeLevel, framing: .full, productionPlan: plan)
+    private static func shot() throws -> PromptComposer.ShotProjection {
+        try PromptComposerShotTests.projection(action: "the performer raises one hand", movement: .dollyIn)
     }
 
-    private static func project(
-        technique: ProductionTechniqueV1?,
-        status: ProductionTechniqueStatusV1 = .confirmed
-    ) throws -> URL {
+    /// The plan's own locks and transition, stated only when steered.
+    private static func planContext() throws -> PromptComposer.VideoContext {
+        .init(modeID: "text-to-video",
+              dialect: try PromptDialectRegistry.requireVideoDialect(modelID: "fal/seedance-2.0", modeID: "text-to-video"),
+              references: [], startState: "", endState: "", blocking: [], timedActionBeats: [],
+              continuityLocks: ["red jacket remains zipped"], transitionIntent: "cut on the raised hand")
+    }
+
+    private static func project(technique: ProductionTechniqueV1?) throws -> URL {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("prompt-economy-\(UUID().uuidString)", isDirectory: true)
         let root = try ProjectScaffold.initProject(home: home, name: "economy-test")
         if let technique {
             try ProductionTechniqueStoreV1.record(
                 technique: technique,
-                status: status,
+                status: .confirmed,
                 recommended: technique,
                 reason: "One steered axis at most.",
                 phase: "brief",
@@ -48,20 +45,20 @@ struct PromptEconomyComposeTests {
     }
 
     private static func compose(
-        _ shot: Shot,
+        _ shot: PromptComposer.ShotProjection,
         home: URL,
         modelId: String = "fal/seedance-2.0",
         steering: [PromptSteeringV1] = [],
-        techniqueCandidate: ProductionTechniqueV1? = nil
+        videoContext: PromptComposer.VideoContext? = nil
     ) async throws -> PromptComposer.Composition {
         try await PromptComposer.compose(
             intent: "the performer runs away while the camera pans right",
             modality: .video,
             modelId: modelId,
             projectDir: home,
-            shot: PromptComposer.ShotProjection(shot),
-            steering: steering,
-            techniqueCandidate: techniqueCandidate
+            shot: shot,
+            videoContext: videoContext,
+            steering: steering
         )
     }
 
@@ -93,22 +90,17 @@ struct PromptEconomyComposeTests {
         let home = try Self.project(technique: .captionSpine)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let composition = try await Self.compose(shot, home: home)
+        let composition = try await Self.compose(shot, home: home, videoContext: try Self.planContext())
         let text = composition.text
 
-        #expect(text.contains("Single approved subject action: the performer raises one hand"))
+        #expect(text.contains("the performer raises one hand"))
         #expect(!text.contains("single controlled dolly-in"))
-        #expect(!text.contains("Match-action cue"))
-        #expect(!text.contains("Continuity lock: red jacket remains zipped"))
+        #expect(!text.contains("red jacket remains zipped"))
         #expect(!text.contains("OUTPUT:"))
         let projection = try #require(composition.projection)
         #expect(projection.revision == ProductionKnowledgeRevisionV1.v3_6_0)
         #expect(projection.technique == ProductionTechniqueV1.captionSpine)
         #expect(projection.steering.isEmpty)
-        #expect(ComplianceLinter.lintLockedDirectives(
-            text,
-            lockedDirectives: shot.videoProductionPromptRequirements(projection: .unsteered(.v3_6_0))
-        ).isEmpty)
         #expect(ProductionPromptPolicy.videoPromptViolations(
             text,
             expectedMovement: .dollyIn,
@@ -123,21 +115,31 @@ struct PromptEconomyComposeTests {
         let home = try Self.project(technique: .blockStructure)
         defer { try? FileManager.default.removeItem(at: home) }
         let steering = [
-            PromptSteeringV1(axis: .matchActionCue, reason: .canon, basis: "The edit cuts on the raised hand."),
+            PromptSteeringV1(axis: .continuityLocks, reason: .canon, basis: "The treatment locks the jacket."),
             PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "The push-in carries the reveal."),
         ]
 
-        let composition = try await Self.compose(shot, home: home, steering: steering)
+        let composition = try await Self.compose(shot, home: home, steering: steering, videoContext: try Self.planContext())
         let projection = try #require(composition.projection)
 
         #expect(composition.text.contains("single controlled dolly-in"))
-        #expect(composition.text.contains("Match-action cue: raised hand reaches eye level"))
-        #expect(!composition.text.contains("Continuity lock: red jacket remains zipped"))
-        #expect(projection.steering.map(\.axis) == [.camera, .matchActionCue])
-        #expect(ComplianceLinter.lintLockedDirectives(
-            composition.text,
-            lockedDirectives: shot.videoProductionPromptRequirements(projection: projection)
-        ).isEmpty)
+        #expect(composition.text.contains("red jacket remains zipped"))
+        #expect(projection.steering.map(\.axis) == [.camera, .continuityLocks])
+    }
+
+    @Test("the planned transition enters the prompt exactly when the match-action cue is steered",
+          arguments: [ProductionTechniqueV1.captionSpine, .blockStructure])
+    func transitionNeedsItsSteering(technique: ProductionTechniqueV1) async throws {
+        let shot = try Self.shot(), context = try Self.planContext()
+        let home = try Self.project(technique: technique)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let cue = PromptSteeringV1(axis: .matchActionCue, reason: .canon, basis: "The edit joins both shots on this gesture.")
+
+        let without = try await Self.compose(shot, home: home, videoContext: context)
+        let with = try await Self.compose(shot, home: home, steering: [cue], videoContext: context)
+
+        #expect(!without.text.contains("cut on the raised hand"))
+        #expect(with.text.contains("cut on the raised hand"))
     }
 
     @Test("a project without its technique compiles no video prompt")
@@ -154,97 +156,27 @@ struct PromptEconomyComposeTests {
             phase: "treatment", dataRoot: root, input: nil)
         let first = try await Self.compose(shot, home: undecided)
         #expect(first.projection?.technique == .captionSpine)
-        #expect(first.projection?.techniqueCandidate == false)
-        await #expect(throws: PromptComposer.ComposeError.self) {
-            _ = try await Self.compose(shot, home: undecided, techniqueCandidate: .blockStructure)
-        }
     }
 
-    @Test("a technique candidate compiles only while the technique is ASSUMED and never counts as a production compile")
-    func techniqueCandidate() async throws {
+    @Test("the technique lays the prompt out and binds its record; an image prompt has no projection")
+    func techniqueBindsTheRecord() async throws {
         let shot = try Self.shot()
-        let home = try Self.project(technique: .blockStructure, status: .assumed)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let root = try #require(DataRootResolver.dataRoot(of: home))
-
-        let production = try await Self.compose(shot, home: home)
-        let candidate = try await Self.compose(shot, home: home, techniqueCandidate: .captionSpine)
-        let productionProjection = try #require(production.projection)
-        let candidateProjection = try #require(candidate.projection)
-        #expect(productionProjection.technique == ProductionTechniqueV1.blockStructure)
-        #expect(!productionProjection.techniqueCandidate)
-        #expect(candidateProjection.technique == ProductionTechniqueV1.captionSpine)
-        #expect(candidateProjection.techniqueCandidate)
-        #expect(production.text.contains("ACTION: "))
-        #expect(!candidate.text.contains("ACTION: "))
-        #expect(candidate.text.contains("Single approved subject action: the performer raises one hand"))
-
-        // The candidate is recorded first; it carries its origin and takes no production P number.
-        let candidateRecord = try Self.recordAndLoad(candidate, root: root)
-        let productionRecord = try Self.recordAndLoad(production, root: root)
-        #expect(candidateRecord.techniqueCandidate == true)
-        #expect(candidateRecord.technique == ProductionTechniqueV1.captionSpine)
-        #expect(productionRecord.techniqueCandidate == nil)
-        #expect(productionRecord.technique == ProductionTechniqueV1.blockStructure)
-        #expect(productionRecord.promptRevision == 1)
-
-        // A confirmed technique admits no candidate.
-        let confirmed = try Self.project(technique: .blockStructure)
-        defer { try? FileManager.default.removeItem(at: confirmed) }
-        do {
-            _ = try await Self.compose(shot, home: confirmed, techniqueCandidate: .captionSpine)
-            Issue.record("a candidate compiled against a confirmed technique")
-        } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
-            #expect(code == "TECHNIQUE_CANDIDATE_NOT_ASSUMED")
+        var bindings: [String] = []
+        for technique in [ProductionTechniqueV1.blockStructure, .captionSpine] {
+            let home = try Self.project(technique: technique)
+            defer { try? FileManager.default.removeItem(at: home) }
+            let compiled = try await Self.compose(shot, home: home)
+            #expect(compiled.text.contains("ACTION: ") == (technique == .blockStructure))
+            let record = try Self.recordAndLoad(compiled, root: try #require(DataRootResolver.dataRoot(of: home)))
+            #expect(record.technique == technique)
+            #expect(record.promptRevision == 1)
+            bindings.append(try #require(record.binding.projectionSHA256))
         }
-    }
+        #expect(Set(bindings).count == 2)
 
-    @Test("a candidate compile of the assumed technique and the production compile after confirming it are two records")
-    func candidateThenConfirmedTechnique() async throws {
-        let shot = try Self.shot()
-        let home = try Self.project(technique: .blockStructure, status: .assumed)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let root = try #require(DataRootResolver.dataRoot(of: home))
-
-        // B is ASSUMED; the director's draft-batch test compiles B as the candidate.
-        let candidate = try await Self.compose(shot, home: home, techniqueCandidate: .blockStructure)
-        let candidateRecord = try Self.recordAndLoad(candidate, root: root)
-        #expect(candidateRecord.techniqueCandidate == true)
-
-        // The director confirms B; the production compile states the same text.
-        try ProductionTechniqueStoreV1.record(
-            technique: .blockStructure, status: .confirmed, recommended: .blockStructure,
-            reason: "One steered axis at most.", phase: "brief",
-            answer: .init(sectionID: "production_technique", question: "Which prompting technique?",
-                          optionIDs: ["A", "B", "C"], selectedOptionIDs: ["B"],
-                          answer: ProductionTechniqueV1.blockStructure.title),
-            dataRoot: root
-        )
-        let production = try await Self.compose(shot, home: home)
-        #expect(production.text == candidate.text)
-        let productionRecord = try Self.recordAndLoad(production, root: root)
-        #expect(productionRecord.techniqueCandidate == nil)
-        #expect(productionRecord.promptRevision == 1)
-        #expect(productionRecord.binding.projectionSHA256 != candidateRecord.binding.projectionSHA256)
-
-        // Address and token are bound to the projection: two files, two tokens, the candidate intact.
-        let candidatePath = try ProductionCompiledPromptStore.path(
-            binding: candidateRecord.binding, modelID: candidateRecord.modelID, text: candidateRecord.text)
-        let productionPath = try ProductionCompiledPromptStore.path(
-            binding: productionRecord.binding, modelID: productionRecord.modelID, text: productionRecord.text)
-        #expect(candidatePath != productionPath)
-        let candidateToken = PromptCompiler.token(for: candidate.text, modelId: "fal/seedance-2.0", binding: candidateRecord.binding)
-        let productionToken = PromptCompiler.token(for: production.text, modelId: "fal/seedance-2.0", binding: productionRecord.binding)
-        #expect(candidateToken != productionToken)
-        let reloaded = try ProductionCompiledPromptStore.recorded(
-            binding: candidateRecord.binding, modelID: candidateRecord.modelID, text: candidateRecord.text, dataRoot: root)
-        #expect(reloaded == candidateRecord)
-
-        // An image prompt has no projection: its binding carries no projection field.
         #expect(try ProductionCompiledPromptStore.projectionSHA256(nil) == nil)
         let image = PromptBinding(projectKey: "economy-test", shotId: "none", shotFingerprint: "none")
-        let imageData = try JSONEncoder().encode(image)
-        #expect(!String(decoding: imageData, as: UTF8.self).contains("projectionSHA256"))
+        #expect(!String(decoding: try JSONEncoder().encode(image), as: UTF8.self).contains("projectionSHA256"))
     }
 
     @Test("Veo states the approved camera line in every 3.6.0 prompt and never invents one")
@@ -259,16 +191,16 @@ struct PromptEconomyComposeTests {
         #expect(projection.steering.isEmpty)
         #expect(veo.text.hasPrefix("OPTICS / CAMERA: "))
         #expect(veo.text.components(separatedBy: "single controlled dolly-in").count == 2)
-        let required = shot.videoProductionPromptRequirements(projection: .unsteered(.v3_6_0, cameraDuty: true))
-        #expect(required.contains("single controlled dolly-in"))
-        #expect(ComplianceLinter.lintLockedDirectives(veo.text, lockedDirectives: required).isEmpty)
         #expect(ProductionPromptPolicy.videoPromptViolations(
             veo.text, expectedMovement: .dollyIn, expectedMovementDetail: nil,
             projectsCamera: true
         ).isEmpty)
         // The same prompt without its camera line fails the gate's camera-duty check.
         let withoutCamera = veo.text.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
-        #expect(!ComplianceLinter.lintLockedDirectives(withoutCamera, lockedDirectives: required).isEmpty)
+        #expect(!ProductionPromptPolicy.videoPromptViolations(
+            withoutCamera, expectedMovement: .dollyIn, expectedMovementDetail: nil,
+            projectsCamera: true
+        ).isEmpty)
 
         // Seedance under the same project leaves the camera to the model.
         let seedance = try await Self.compose(shot, home: home)

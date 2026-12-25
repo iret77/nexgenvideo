@@ -24,9 +24,7 @@ enum FilmFlowImportPresenter {
     static func unavailableReason(editor: EditorViewModel) -> String? {
         guard editor.workingRoot != nil, editor.openWorkingCopyKey != nil else { return "Open a project before importing FilmFlow material." }
         let core = editor.declaredProductionContract == .current
-        let musicvideo = editor.declaredPluginBinding.map {
-            $0.id == "musicvideo" && HostWorkflowKey.isMusicvideoV2(version: $0.version) && $0.projectSchema == HostWorkflowKey.musicvideoV2Schema
-        } ?? false
+        let musicvideo = editor.declaredPluginBinding?.id == "musicvideo"
         guard core || musicvideo else { return "FilmFlow import requires the current Core or Music Video production workflow." }
         guard let state = editor.projectState else { return "Wait for the project workflow to load." }
         guard !musicvideo || (!(["project_init", "analysis"].contains(state.nextPhaseName ?? "")) && (state.nextPhaseName != nil || state.isComplete)) else {

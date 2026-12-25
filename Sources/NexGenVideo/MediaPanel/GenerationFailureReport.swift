@@ -54,11 +54,11 @@ extension EditorViewModel {
     var currentGenerationFailure: GenerationFailureReport? {
         guard var report = generationFailure?.current(projectGeneration: openWorkingCopyGeneration,
             failedIDs: Set(mediaAssets.filter { $0.generationStatus.isFailed }.map(\.id))) else { return nil }
-        for index in report.items.indices where report.items[index].loss != nil {
-            // A result that arrived since then may stand for the shot.
-            if let asset = mediaAssets.first(where: { $0.id == report.items[index].assetID }), isShotFilled(without: asset) {
-                report.items[index].loss = nil
-            }
+        guard report.items.contains(where: { $0.loss != nil }) else { return report }
+        // A result that arrived since then may stand for the shot.
+        let available = availableShotResults()
+        for index in report.items.indices {
+            if let place = report.items[index].loss?.place, available.contains(place) { report.items[index].loss = nil }
         }
         return report
     }

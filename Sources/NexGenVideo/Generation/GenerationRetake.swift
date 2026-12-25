@@ -32,25 +32,23 @@ enum GenerationRetakeTarget: Sendable, Equatable {
     case frame(shotID: String, role: String)
     case take(shotID: String)
     case reference(Reference)
+    /// An image that fulfils no obligation: a look of Production Design, or one derived in Bible from the approved image `source`.
+    /// Its name is the agent's own word and only labels it.
+    case look(name: String, source: String?)
 
     /// One view of one subject; the approved obligation it fulfils decides, whatever the request calls the subject.
-    /// A look of Production Design is its name alone and has no view.
     struct Reference: Sendable, Equatable {
         let kind: String
         let name: String
         let state: String
         let view: String
-        let obligation: String?
+        let obligation: String
 
-        init?(_ story: StoryImageRequestV1?) {
-            if let look = story?.look {
-                kind = StoryImageRequestInput.Kind.look.rawValue; name = StoryNameMatcher.lookKey(look); view = ""; state = ""; obligation = nil
-                return
-            }
-            guard let story, story.isReference else { return nil }
+        init?(_ story: StoryImageRequestV1) {
+            guard let id = story.obligationID else { return nil }
             kind = story.kind ?? ""; name = Self.normalized(story.name ?? story.subject ?? ""); view = Self.view(story.view ?? "")
             state = Self.normalized(story.stateID ?? "")
-            obligation = story.obligationID.map { (story.referenceShotID ?? "") + ":" + $0 }
+            obligation = (story.referenceShotID ?? "") + ":" + id
         }
 
         /// "Front view" and "frontal" are one view; "three-quarter front view" is another.
@@ -74,8 +72,14 @@ enum GenerationRetakeTarget: Sendable, Equatable {
                 self = .moment(shotID: selection.shotID, momentID: selection.momentID)
             } else if let shotID {
                 self = .frame(shotID: shotID, role: frameRole() ?? "start")
-            } else if let reference = Reference(story()) {
-                self = .reference(reference)
+            } else if let request = story() {
+                if let look = request.look {
+                    self = .look(name: look, source: nil)
+                } else if let source = request.designReference {
+                    self = .look(name: request.name ?? "", source: source)
+                } else if let reference = Reference(request) {
+                    self = .reference(reference)
+                } else { return nil }
             } else { return nil }
         case .video:
             guard let shotID else { return nil }
@@ -91,6 +95,7 @@ enum GenerationRetakeTarget: Sendable, Equatable {
         case .frame(let shotID, let role): "the \(role) frame of shot \(shotID)"
         case .take(let shotID): "the video of shot \(shotID)"
         case .reference(let value): "the \(value.kind) reference \(value.name)" + (value.view.isEmpty ? "" : ", view \(value.view)")
+        case .look(let name, _): "the look image \(name)"
         }
     }
 
@@ -115,18 +120,39 @@ enum GenerationRetakeTarget: Sendable, Equatable {
             let names = (try? ProductionReferenceNames.bible(dataRoot: dataRoot)) ?? .init()
             return [.init(label: "Reference", values: [names.subject(value.name)])]
                 + (value.view.isEmpty ? [] : [.init(label: "View", values: [FramingDisplay.value(value.view)])])
+        case .look(let name, _):
+            return [.init(label: "Look", values: [name])]
         }
     }
 
-    /// Two shots can ask for the same view of the same subject.
+    /// Two shots can ask for the same subject. A view is the agent's own word, so it does not tell two references apart.
     func isSame(as other: Self) -> Bool {
-        guard case .reference(let mine) = self, case .reference(let theirs) = other else { return self == other }
-        return mine.view == theirs.view && (mine.obligation != nil && mine.obligation == theirs.obligation
-            || mine.kind == theirs.kind && mine.name == theirs.name && mine.state == theirs.state)
+        switch (self, other) {
+        case (.reference(let mine), .reference(let theirs)):
+            mine.obligation == theirs.obligation
+                || mine.kind == theirs.kind && mine.name == theirs.name && mine.state == theirs.state
+        case (.look(_, let mine), .look(_, let theirs)): mine == theirs
+        default: self == other
+        }
+    }
+
+    /// Whether both are the same view of one reference; a look has no view.
+    func sharesView(with other: Self) -> Bool {
+        guard case .reference(let mine) = self, case .reference(let theirs) = other else { return false }
+        return isSame(as: other) && mine.view == theirs.view
+    }
+
+    /// Made under no shot, so no plan revision starts its count again.
+    var isReference: Bool {
+        switch self {
+        case .reference, .look: true
+        case .moment, .frame, .take: false
+        }
     }
 }
 
-/// The recorded generation runs of the open project.
+/// The provider runs this project started, read from their spend receipts. The media library only says which results can still
+/// be looked at: a result that leaves it stays a run.
 struct GenerationRunHistory: Sendable {
     struct Output: Sendable { let assetID: String; let url: URL }
     struct Run: Sendable {
@@ -137,8 +163,9 @@ struct GenerationRunHistory: Sendable {
         let input: GenerationInput
         let package: GenerationPackageV1?
         var batchItem: GenerationBatchAuthorization? = nil
-        /// The request reached the provider, whatever became of it.
-        let started: Bool
+        /// A result arrived in the project, whether or not the library still holds it.
+        let delivered: Bool
+        /// The results in the library.
         let outputs: [Output]
 
         func target(home: URL, dataRoot: URL) -> GenerationRetakeTarget? {
@@ -150,58 +177,114 @@ struct GenerationRunHistory: Sendable {
         }
     }
 
+    /// What the receipts of one started run name, before its request is read.
+    private struct Receipt: Sendable {
+        let order: String
+        let createdAt: Date
+        let batchItem: GenerationBatchAuthorization?
+        let packageID: String?
+        let package: GenerationPackageV1?
+        let type: ClipType?
+        let input: GenerationInput?
+        let delivered: Bool
+        let outputs: [Output]
+
+        /// Nil when the request of a run that left the library cannot be read.
+        func run(home: URL) -> Run? {
+            if let type, let input {
+                return Run(order: order, createdAt: createdAt, type: type, input: input, package: package, batchItem: batchItem,
+                    delivered: delivered, outputs: outputs)
+            }
+            guard let package = package ?? packageID.flatMap({ try? GenerationPackageV1.load(id: $0, home: home) }),
+                  let type = ClipType(rawValue: package.payload.modality) else { return nil }
+            return Run(order: order, createdAt: createdAt, type: type, input: package.payload.generationInput, package: package,
+                batchItem: batchItem, delivered: delivered, outputs: outputs)
+        }
+    }
+
     let home: URL
     let dataRoot: URL
+    /// False when the request of a started run cannot be read, so nothing here proves how often something ran.
+    let isComplete: Bool
     private let recorded: [Run]
 
-    init(home: URL, dataRoot: URL, runs: [Run]) { self.home = home; self.dataRoot = dataRoot; recorded = runs }
+    init(home: URL, dataRoot: URL, runs: [Run], isComplete: Bool = true) {
+        self.home = home; self.dataRoot = dataRoot; self.isComplete = isComplete; recorded = runs
+    }
 
     /// Nil without an open pipeline project. The results of `batchID` are variants of the same order, not earlier results.
     @MainActor
-    init?(editor: EditorViewModel, excluding batchID: String? = nil) {
+    static func load(editor: EditorViewModel, excluding batchID: String? = nil) async -> Self? {
         guard let home = editor.workingRoot, let dataRoot = DataRootResolver.dataRoot(of: home) else { return nil }
-        var items: [String: (batchID: String, item: GenerationBatch.Item, approvedAt: Date)] = [:]
+        var items: [String: (batchID: String, item: GenerationBatch.Item, isComplete: Bool)] = [:]
         for snapshot in editor.generationBatchCoordinator.snapshots {
             for execution in snapshot.journal.executions {
                 guard let transaction = execution.transactionID,
                       let item = snapshot.batch.payload.items.first(where: { $0.id == execution.itemID }) else { continue }
-                items[transaction] = (snapshot.batch.id, item, snapshot.journal.approvedAt)
+                items[transaction] = (snapshot.batch.id, item, execution.state == .complete)
             }
         }
-        let submitted = Set(editor.generationLog.spendEvents.filter { [.submitted, .charged, .settled].contains($0.kind) }.map { $0.transactionId })
-        var runs: [Run] = []
-        var seen: Set<String> = []
-        for (transaction, assets) in Dictionary(grouping: editor.mediaAssets.filter { $0.isGenerated },
-                                                by: { $0.generationInput?.spendTransactionId ?? $0.id }) {
-            seen.insert(transaction)
-            let ordered = items[transaction]
-            guard let first = assets.first, let input = first.generationInput, ordered == nil || ordered?.batchID != batchID else { continue }
-            let outputs = assets.filter { $0.generationStatus == .none }.map { Output(assetID: $0.id, url: $0.url) }
-            runs.append(Run(order: ordered?.batchID ?? transaction, createdAt: input.createdAt ?? ordered?.approvedAt ?? .distantPast,
-                type: first.type, input: input, package: ordered?.item.package,
-                batchItem: ordered.map { .init(batchID: $0.batchID, itemID: $0.item.id) },
-                started: !outputs.isEmpty || submitted.contains(transaction), outputs: outputs))
+        let delivered = Set(editor.generationLog.entries.compactMap(\.spendTransactionId))
+        let library = Dictionary(grouping: editor.mediaAssets.filter { $0.isGenerated }, by: { $0.generationInput?.spendTransactionId ?? "" })
+        var receipts: [Receipt] = []
+        for (transaction, events) in Dictionary(grouping: editor.generationLog.spendEvents, by: \.transactionId) {
+            guard let submitted = events.first(where: { $0.kind == .submitted }) else { continue }
+            let ordered = items[transaction], assets = library[transaction] ?? []
+            // Provider tools and plain upscales run without a package and stand for nothing in the production.
+            guard let packageID = ordered?.item.package.id ?? submitted.generationPackageID,
+                  ordered == nil || ordered?.batchID != batchID else { continue }
+            receipts.append(Receipt(order: ordered?.batchID ?? transaction, createdAt: events[0].createdAt,
+                batchItem: ordered.map { .init(batchID: $0.batchID, itemID: $0.item.id) }, packageID: packageID, package: ordered?.item.package,
+                type: assets.first?.type, input: assets.first?.generationInput,
+                delivered: delivered.contains(transaction) || ordered?.isComplete == true,
+                outputs: assets.filter { $0.generationStatus == .none }.map { Output(assetID: $0.id, url: $0.url) }))
         }
-        // A run whose files the library no longer holds still happened.
-        for (transaction, ordered) in items where !seen.contains(transaction) && ordered.batchID != batchID && submitted.contains(transaction) {
-            guard let type = ClipType(rawValue: ordered.item.package.payload.modality) else { continue }
-            runs.append(Run(order: ordered.batchID, createdAt: ordered.approvedAt, type: type,
-                input: ordered.item.package.payload.generationInput, package: ordered.item.package,
-                batchItem: .init(batchID: ordered.batchID, itemID: ordered.item.id),
-                started: true, outputs: []))
-        }
-        self.init(home: home, dataRoot: dataRoot, runs: runs)
+        let started = receipts
+        return await Task.detached(priority: .utility) {
+            let runs = started.compactMap { $0.run(home: home) }
+            return Self(home: home, dataRoot: dataRoot, runs: runs, isComplete: runs.count == started.count)
+        }.value
     }
 
-    private func runs(for target: GenerationRetakeTarget) -> [Run] {
-        recorded.filter { run in
+    /// A run of the target. An open one is a look or reference that the next request repeats, whatever its name or view is.
+    private struct Made {
+        let run: Run
+        let target: GenerationRetakeTarget
+        var isOpen = false
+    }
+
+    /// Open are the looks or references since the last decided one, with the undecided ones of its batch. An image is decided once
+    /// its check found a match or the user answered the image question about it.
+    private func made(for target: GenerationRetakeTarget) -> [Made] {
+        var made = recorded.compactMap { run -> Made? in
             switch target {
-            case .frame(let shotID, _), .take(let shotID): guard run.input.promptShotId == shotID else { return false }
-            case .moment: guard run.input.storyboardCompileReceipt != nil else { return false }
-            case .reference: break
+            case .frame(let shotID, _), .take(let shotID): guard run.input.promptShotId == shotID else { return nil }
+            case .moment: guard run.input.storyboardCompileReceipt != nil else { return nil }
+            case .reference, .look: break
             }
-            return run.target(home: home, dataRoot: dataRoot)?.isSame(as: target) == true
+            guard let own = run.target(home: home, dataRoot: dataRoot), own.isSame(as: target) else { return nil }
+            return Made(run: run, target: own)
         }
+        guard target.isReference else { return made }
+        let review = try? ImageVerdictReview.load(dataRoot: dataRoot)
+        func isDecided(_ output: Output) -> Bool {
+            guard let own = review?.document.verdicts.filter({ $0.mediaID == output.assetID }), !own.isEmpty,
+                  let sha256 = try? FileDigest.sha256(of: output.url),
+                  let verdict = try? review?.deciding(own.filter { $0.sha256 == sha256 }) else { return false }
+            return verdict.matches || verdict.answered
+        }
+        let decided = made.map { $0.run.outputs.contains(where: isDecided) }
+        let last = zip(made, decided).filter { $0.1 }.map { $0.0.run }.max { $0.createdAt < $1.createdAt }
+        for index in made.indices where !decided[index] {
+            let run = made[index].run
+            made[index].isOpen = last.map { run.createdAt > $0.createdAt || run.order == $0.order } ?? true
+        }
+        return made
+    }
+
+    /// The runs that a request for this target repeats: for a look or reference the open ones and those of its own view.
+    private func runs(for target: GenerationRetakeTarget) -> [Run] {
+        made(for: target).filter { !target.isReference || $0.isOpen || $0.target.sharesView(with: target) }.map { $0.run }
     }
 
     /// What this result stands for in the production; nil for free library media.
@@ -209,27 +292,50 @@ struct GenerationRunHistory: Sendable {
         recorded.first { $0.outputs.contains { $0.assetID == id } }?.target(home: home, dataRoot: dataRoot)
     }
 
-    /// Every usable output of the newest order for this target; empty before the first result.
-    func newestResults(for target: GenerationRetakeTarget) -> [(run: Run, output: Output)] {
-        let finished = runs(for: target).flatMap { run in
-            run.outputs.filter { FileManager.default.fileExists(atPath: $0.url.path) }.map { (run: run, output: $0) }
+    /// What can still be looked at of the newest order that delivered a result for this target: empty when all of it is gone, nil
+    /// before the first result. For a look or reference these are all open ones, and the one `checked` that a request repeats on
+    /// purpose. A newer result of the same view replaces the older one, and a view without an open result is repeated itself.
+    func newestResults(for target: GenerationRetakeTarget, checked: String? = nil) -> [(run: Run, output: Output)]? {
+        func viewable(_ made: [Made]) -> [(run: Run, output: Output)] {
+            made.flatMap { item in
+                item.run.outputs.filter { FileManager.default.fileExists(atPath: $0.url.path) }.map { (run: item.run, output: $0) }
+            }
         }
-        guard let newest = finished.max(by: { $0.run.createdAt < $1.run.createdAt }) else { return [] }
-        return finished.filter { $0.run.order == newest.run.order }
+        func newest(_ made: [Made]) -> [Made] {
+            let last = made.max { $0.run.createdAt < $1.run.createdAt }
+            return made.filter { $0.run.order == last?.run.order }
+        }
+        let delivered = made(for: target).filter { $0.run.delivered }
+        guard target.isReference else { return delivered.isEmpty ? nil : viewable(newest(delivered)) }
+        let current = delivered.filter { item in
+            !delivered.contains {
+                $0.target.sharesView(with: item.target) && $0.run.order != item.run.order && $0.run.createdAt > item.run.createdAt
+            }
+        }
+        let sameView = current.filter { $0.target.sharesView(with: target) }, open = current.filter { $0.isOpen }
+        if !sameView.isEmpty, viewable(sameView).isEmpty || !sameView.contains(where: { $0.isOpen }) { return viewable(sameView) }
+        if !open.isEmpty, viewable(newest(open)).isEmpty { return [] }
+        let named = current.filter { item in item.run.outputs.contains { $0.assetID == checked } }
+        let results = viewable(named + open)
+        return results.isEmpty ? nil : results
     }
 
-    /// The repeats under the plan the result with these bytes was made for.
-    func startedRepeats(of target: GenerationRetakeTarget, sha256: String) -> Int {
-        let made = runs(for: target).first { run in run.outputs.contains { (try? FileDigest.sha256(of: $0.url)) == sha256 } }
-        return made.map { startedRepeats(of: target, plan: $0.input.promptShotFingerprint) } ?? 0
+    /// The repeats of a frame under the plan its image with these bytes was made for.
+    func startedRepeats(ofFrame role: String, shotID: String, sha256: String) -> Int {
+        let target = GenerationRetakeTarget.frame(shotID: shotID, role: role)
+        let recorded = try? PipelineProductionFrameCandidates.showing(sha256, shotID: shotID, role: role, dataRoot: dataRoot).first
+        let made = recorded?.receipt.generation.input ?? runs(for: target).first { run in
+            run.outputs.contains { (try? FileDigest.sha256(of: $0.url)) == sha256 }
+        }?.input
+        return made.map { startedRepeats(of: target, plan: $0.promptShotFingerprint) } ?? 0
     }
 
     /// Provider runs started after the first result of this target, for a shot under the same plan.
     func startedRepeats(of target: GenerationRetakeTarget, plan: String?) -> Int {
         var attempts = runs(for: target)
-        if case .reference = target {} else { attempts.removeAll { $0.input.promptShotFingerprint != plan } }
-        guard let first = attempts.filter({ !$0.outputs.isEmpty }).min(by: { $0.createdAt < $1.createdAt }) else { return 0 }
-        return attempts.filter { $0.started && $0.order != first.order && $0.createdAt > first.createdAt }.count
+        if !target.isReference { attempts.removeAll { $0.input.promptShotFingerprint != plan } }
+        guard let first = attempts.filter(\.delivered).min(by: { $0.createdAt < $1.createdAt }) else { return 0 }
+        return attempts.filter { $0.order != first.order && $0.createdAt > first.createdAt }.count
     }
 }
 
@@ -243,12 +349,16 @@ enum GenerationEdit: Sendable {
     func corrects(mediaID: String, sha256: String) -> Bool {
         switch self {
         case .compiled(let obligation, let history):
-            guard let made = history.target(ofAsset: mediaID), case .reference(let reference) = made,
-                  reference.obligation == obligation else { return false }
-            return history.newestResults(for: made).contains { $0.output.assetID == mediaID }
+            guard let made = history.target(ofAsset: mediaID) else { return false }
+            switch made {
+            case .reference(let reference): guard reference.obligation == obligation else { return false }
+            case .look: guard obligation == nil else { return false }
+            case .moment, .frame, .take: return false
+            }
+            return history.newestResults(for: made, checked: mediaID)?.contains { $0.output.assetID == mediaID } == true
         case .requested(let retake, let target, let history):
-            guard case .reference = target, retake.previousSHA256 == sha256 else { return false }
-            return history.newestResults(for: target).contains { $0.output.assetID == retake.previousAssetID }
+            guard target.isReference, retake.previousSHA256 == sha256 else { return false }
+            return history.newestResults(for: target, checked: retake.previousAssetID)?.contains { $0.output.assetID == retake.previousAssetID } == true
         }
     }
 }
@@ -256,10 +366,12 @@ enum GenerationEdit: Sendable {
 /// The check before a repeated run. `TakeRepairPlan.requireForGeneration` is its only caller before a request is sent.
 extension GenerationRetake {
     static func requireChecked(target: GenerationRetakeTarget, input: GenerationInput, history: GenerationRunHistory) throws {
-        let previous = history.newestResults(for: target)
-        guard !previous.isEmpty else {
+        let newest = history.newestResults(for: target, checked: input.retake?.previousAssetID)
+        guard let previous = newest, !previous.isEmpty else {
             guard input.retake == nil else {
-                throw refused("There is no earlier result of \(target.label), so this is not a repeat. Leave retake out.")
+                throw refused(newest == nil ? "There is no earlier result of \(target.label), so this is not a repeat. Leave retake out."
+                    : "The newest result of \(target.label) is no longer in the media library, so there is nothing to check. "
+                        + "Leave retake out; the user decides about this request.")
             }
             return
         }
@@ -267,7 +379,13 @@ extension GenerationRetake {
            try rendersApprovedDraft(input, shotID: shotID, previous: previous.map { $0.output.assetID }, dataRoot: history.dataRoot) { return }
         let results = previous.map { "\($0.output.assetID) (\(FrameInventory.relativePath(of: $0.output.url, to: history.home)))" }.joined(separator: ", ")
         guard let retake = input.retake else {
-            throw refused("This repeats \(target.label). Its newest result is media \(results). " + instruction + " " + lookInstruction(target))
+            let repeated = switch target {
+            case .look: "No look was accepted since media \(results), so the next look image counts as its repeat, whatever its name is. "
+            case .reference: "This request for \(target.label) counts as a repeat of media \(results): after an image that was rejected or never "
+                + "checked, the next request for the same subject repeats it, whatever its view is; an accepted view is repeated when it is ordered again. "
+            case .moment, .frame, .take: "This repeats \(target.label). Its newest result is media \(results). "
+            }
+            throw refused(repeated + instruction + " " + lookInstruction(target))
         }
         guard let checked = previous.first(where: { $0.output.assetID == retake.previousAssetID }) else {
             throw refused("The check is about media \(retake.previousAssetID), but the newest result of \(target.label) is media \(results). "
@@ -276,7 +394,7 @@ extension GenerationRetake {
         guard try FileDigest.sha256(of: checked.output.url) == retake.previousSHA256 else {
             throw refused("Media \(retake.previousAssetID) changed after it was checked. Look at it again. " + lookInstruction(target))
         }
-        try requireLook(retake, target: target, dataRoot: history.dataRoot)
+        try requireLook(retake, file: checked.output.url, target: target, dataRoot: history.dataRoot)
         guard !retake.routeChosenByUser else { return }
         let changes = TakeRepairPlan.changes(from: checked.run.input, to: input)
         let actual = [(changes.wording, "wording"), (changes.references != 0, "references"), (changes.model, "model")].filter { $0.0 }.map { $0.1 }
@@ -294,10 +412,11 @@ extension GenerationRetake {
     }
 
     /// Whether an approval that covers a whole phase or an amount is not enough: the user decides about each of these requests.
-    /// Two repeats of a frame or reference whose checked result has an open finding may start on their own; a sketch is never repeated without the user.
+    /// Two repeats of a frame, look or reference whose checked result has an open finding may start on their own; a sketch is never
+    /// repeated without the user, and nothing is whose previous result can no longer be looked at.
     @MainActor
     static func needUserDecision(_ requests: [(package: GenerationPackageV1, batch: GenerationBatchAuthorization?)], editor: EditorViewModel) async -> Bool {
-        guard let history = GenerationRunHistory(editor: editor) else { return false }
+        guard let history = await GenerationRunHistory.load(editor: editor) else { return false }
         return await Task.detached(priority: .utility) {
             let planned = requests.compactMap { request -> (target: GenerationRetakeTarget, plan: String?, retake: GenerationRetake?)? in
                 let payload = request.package.payload, input = payload.generationInput
@@ -313,27 +432,42 @@ extension GenerationRetake {
 
     static func needUserDecision(_ requests: [(target: GenerationRetakeTarget, plan: String?, retake: GenerationRetake?)], history: GenerationRunHistory) -> Bool {
         var planned: [GenerationRetakeTarget] = []
-        for request in requests where !history.newestResults(for: request.target).isEmpty {
+        for request in requests {
+            guard history.isComplete else { return true }
+            guard let previous = history.newestResults(for: request.target, checked: request.retake?.previousAssetID) else { continue }
+            guard !previous.isEmpty else { return true }
             if case .take = request.target { continue }
             let repeats = history.startedRepeats(of: request.target, plan: request.plan) + planned.filter { $0.isSame(as: request.target) }.count
             guard repeats < maxAutoRerenderAttempts, let retake = request.retake,
-                  (try? hasOpenFinding(retake, target: request.target, dataRoot: history.dataRoot)) == true else { return true }
+                  let checked = previous.first(where: { $0.output.assetID == retake.previousAssetID }),
+                  (try? hasOpenFinding(retake, file: checked.output.url, target: request.target, dataRoot: history.dataRoot)) == true
+            else { return true }
             planned.append(request.target)
         }
         return false
     }
 
     /// Whether the checked result has a finding that the agent may repair without asking.
-    private static func hasOpenFinding(_ retake: GenerationRetake, target: GenerationRetakeTarget, dataRoot: URL) throws -> Bool {
+    private static func hasOpenFinding(_ retake: GenerationRetake, file: URL, target: GenerationRetakeTarget, dataRoot: URL) throws -> Bool {
         switch target {
         case .moment, .take: return false
         case .frame(let shotID, let role):
-            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role, sha256: retake.previousSHA256)?.hasBlocking == true
-                && !isAccepted(shotID: shotID, role: role, dataRoot: dataRoot)
-        case .reference:
+            let looks = try audits(of: retake, file: file, shotID: shotID, role: role, dataRoot: dataRoot)
+            return !looks.isEmpty && looks.allSatisfy(\.hasBlocking) && !isAccepted(shotID: shotID, role: role, dataRoot: dataRoot)
+        case .reference, .look:
             let review = try ImageVerdictReview.load(dataRoot: dataRoot)
             let own = review.document.verdicts.filter { $0.mediaID == retake.previousAssetID && $0.sha256 == retake.previousSHA256 }
             return try review.deciding(own)?.matches == false
+        }
+    }
+
+    /// The audits of the checked result: of its own file and of every frame recorded from it.
+    private static func audits(of retake: GenerationRetake, file: URL, shotID: String, role: String, dataRoot: URL) throws -> [FrameAudit] {
+        let recorded = (try? PipelineProductionFrameCandidates.showing(retake.previousSHA256, shotID: shotID, role: role, dataRoot: dataRoot)) ?? []
+        let frames = try recorded.filter { $0.receipt.generation.assetID == retake.previousAssetID }
+            .map { try ProjectLocalFile.resolve($0.receipt.frame.path, dataRoot: dataRoot) }
+        return try ([file] + frames).compactMap {
+            try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role, image: $0, sha256: retake.previousSHA256)
         }
     }
 
@@ -341,25 +475,25 @@ extension GenerationRetake {
     /// Auditing that image again reopens its approval, not the question whether it may be repeated unasked.
     private static func isAccepted(shotID: String, role: String, dataRoot: URL) -> Bool {
         if let frame = (try? loadFramesManifest(dataRoot: dataRoot))?.shot(shotID)?.frames.first(where: { $0.role == role }),
-           let image = try? FileDigest.sha256(of: ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot)),
-           FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(
-               FrameAuditFile.acceptance.path(shotId: shotID, role: role, sha256: image)).path) { return true }
+           let image = try? ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot), let sha256 = try? FileDigest.sha256(of: image),
+           FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(FrameAuditFile.acceptance.path(
+               shotId: shotID, role: role, image: image, sha256: sha256, dataRoot: dataRoot)).path) { return true }
         guard let project = try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot).header.projectID else { return false }
         guard let index = try? PipelineProductionFrameCandidates.load(shotID: shotID, role: role, project: project, dataRoot: dataRoot) else { return true }
         return index.active != nil && index.decisions.last?.candidateID == index.active
     }
 
-    private static func requireLook(_ retake: GenerationRetake, target: GenerationRetakeTarget, dataRoot: URL) throws {
+    private static func requireLook(_ retake: GenerationRetake, file: URL, target: GenerationRetakeTarget, dataRoot: URL) throws {
         let unseen = "The look at media \(retake.previousAssetID) is not recorded. " + lookInstruction(target)
         switch target {
-        case .moment, .reference:
+        case .moment, .reference, .look:
             guard try ImageVerdictDocument.load(dataRoot: dataRoot).verdicts.contains(where: {
                 $0.mediaID == retake.previousAssetID && $0.sha256 == retake.previousSHA256
             }) else {
                 throw refused(unseen)
             }
         case .frame(let shotID, let role):
-            guard try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role, sha256: retake.previousSHA256) != nil else {
+            guard try !audits(of: retake, file: file, shotID: shotID, role: role, dataRoot: dataRoot).isEmpty else {
                 throw refused(unseen)
             }
         case .take(let shotID):
@@ -383,7 +517,7 @@ extension GenerationRetake {
 
     private static func lookInstruction(_ target: GenerationRetakeTarget) -> String {
         switch target {
-        case .moment, .reference: "Look at it with inspect_media and record the result with record_image_verdict."
+        case .moment, .reference, .look: "Look at it with inspect_media and record the result with record_image_verdict."
         case .frame: "Look at it with inspect_media and record the result with save_frame_audit, with path set to this file."
         case .take: "Look at it with inspect_media and pass its observationReceipt; if the user reviewed the take, quote the rejected finding from get_render_manifest. "
             + "One or two failures of a video are chance: then keep prompt, references and model unchanged."

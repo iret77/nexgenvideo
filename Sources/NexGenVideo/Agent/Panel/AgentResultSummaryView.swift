@@ -77,6 +77,7 @@ struct AgentResultFactColumns: Equatable {
 }
 
 /// One checked result row: state glyph, label and value (with optional note); stacked when narrow.
+/// A fact without a value, such as a direction the user wrote, is its label alone and leaves no empty line.
 struct AgentResultFactRow: View {
     @Environment(\.interfaceScale) private var interfaceScale
     let fact: AgentResultSummary.Fact
@@ -100,7 +101,7 @@ struct AgentResultFactRow: View {
             if usesStackedLayout {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                     label
-                    valueColumn
+                    if hasValueColumn { valueColumn }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -113,7 +114,7 @@ struct AgentResultFactRow: View {
         .interfaceFont(size: AppTheme.FontSize.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
-        .help([fact.label, fact.value, fact.note].compactMap { $0 }.joined(separator: " · "))
+        .help([fact.label, fact.value, fact.note ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
         .reviewAcceptanceProbe(probe, text: fact.displayLabel)
         .accessibilityElement(children: .combine)
     }
@@ -127,10 +128,14 @@ struct AgentResultFactRow: View {
             .reviewAcceptanceProbe("\(probe).label", text: fact.displayLabel)
     }
 
+    private var hasValueColumn: Bool { !fact.displayValue.isEmpty || fact.displayNote != nil }
+
     private var valueColumn: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-            value
-                .reviewAcceptanceProbe("\(probe).value", text: fact.displayValue)
+            if !fact.displayValue.isEmpty {
+                value
+                    .reviewAcceptanceProbe("\(probe).value", text: fact.displayValue)
+            }
             if let note = fact.displayNote {
                 Text(note)
                     .interfaceFont(size: AppTheme.Typography.metadata)

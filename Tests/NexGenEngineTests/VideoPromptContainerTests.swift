@@ -230,12 +230,6 @@ struct VideoPromptContainerTests {
         #expect(!duty.projects(.continuityLocks))
         let unsteered = try VideoPromptProjectionV1(revision: .v3_6_0)
         #expect(!unsteered.projects(.camera))
-
-        #expect(throws: PromptEconomyErrorV1.candidateWithoutTechnique) {
-            _ = try VideoPromptProjectionV1(revision: .v3_6_0, techniqueCandidate: true)
-        }
-        let candidate = try VideoPromptProjectionV1(revision: .v3_6_0, technique: .captionSpine, techniqueCandidate: true)
-        #expect(candidate.techniqueCandidate)
     }
 
     // MARK: - Seedance audio notation

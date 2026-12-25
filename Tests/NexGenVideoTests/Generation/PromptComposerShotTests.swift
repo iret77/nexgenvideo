@@ -9,31 +9,25 @@ import NexGenEngine
 @Suite("prompt compose: shot projection + drift (#197)")
 @MainActor
 struct PromptComposerShotTests {
-    /// Every model-owned axis steered, so the prompt states the whole plan.
-    static let everyAxis = PromptSteeringAxisV1.allCases.map {
-        PromptSteeringV1(axis: $0, reason: .canon, basis: "The fixture's plan states it.")
+    /// One planned shot as the composer receives it.
+    static func projection(
+        action: String = "the performer waits", movement: CameraMovement = .static, movementDetail: String? = nil,
+        scale: String = "full", composition: String = "full framing", cameraView: String = "eye level, frontal",
+        sourceMode: ExecutionSourceModeV1 = .generated, blocking: [String] = [], bible: Bible? = nil, entityIDs: [String] = [],
+        id: String = "shot-00000000-0000-0000-0000-000000000001"
+    ) throws -> PromptComposer.ShotProjection {
+        PromptComposer.ShotProjection(
+            execution: .init(id: id, sourceMode: sourceMode, startState: .init(summary: "The performer stands ready"),
+                endState: .init(summary: "The performer rests"), primaryAction: action,
+                camera: .init(movementID: movement.rawValue, placement: "tripod at the stage edge"), renderability: .green),
+            intent: .init(shotID: id, sourceMode: .generated,
+                camera: .init(framing: .init(scale: scale, composition: composition, cameraView: cameraView),
+                    movement: movement, movementDetail: movementDetail, blocking: blocking), obligations: []),
+            bible: try bible ?? Bible(project: "prompt-test", generated: "2026-09-09", generator: "test"),
+            entityIDs: entityIDs)
     }
 
-    static func shot(
-        height: CameraHeight,
-        framing: Framing,
-        productionPlan: ShotProductionPlan? = nil,
-        characterBlocking: [CharacterBlocking] = []
-    ) throws -> Shot {
-        try Shot(id: "s001", section: "verse", timeStart: 0, timeEnd: 4, durationS: 4,
-                 type: .performance, description: "d", visualPrompt: "p", mood: "m",
-                 characterRefs: characterBlocking.map(\.characterRef),
-                 keyframeStrategy: .start, framing: framing,
-                 cameraSetup: CameraSetup(height: height, angle: .frontal),
-                 characterBlocking: characterBlocking,
-                 productionPlan: productionPlan)
-    }
-
-    static func project(
-        shots: [Shot],
-        ledger: Ledger,
-        brief: Brief? = nil
-    ) throws -> URL {
+    static func project(ledger: Ledger, brief: Brief? = nil) throws -> URL {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("prompt-compiler-\(UUID().uuidString)", isDirectory: true)
         let dataRoot = try ProjectScaffold.initProject(
@@ -46,26 +40,6 @@ struct PromptComposerShotTests {
         if let brief {
             try store.save(brief, to: PipelineLayout.briefFile)
         }
-        let duration = shots.map(\.timeEnd).max() ?? 4
-        let song = try Song(
-            title: "Prompt test",
-            audioPath: "audio/song.wav",
-            analysisPath: "analysis/song.json",
-            bpm: 120,
-            durationS: duration
-        )
-        _ = try saveShotlist(
-            Shotlist(
-                schema_: shotlistSchemaVersion,
-                mode: .section,
-                project: "prompt-test",
-                song: song,
-                generated: "2026-09-09",
-                generator: "test",
-                shots: shots
-            ),
-            to: dataRoot
-        )
         try Fixtures.prepareProjectPackage(at: home)
         return home
     }
@@ -80,47 +54,38 @@ struct PromptComposerShotTests {
 
     @Test("the steered shot camera and the framing are projected into the compiled prompt from the spec")
     func projectsCamera() async throws {
-        let shot = try Self.shot(height: .high, framing: .wide)
+        let shot = try Self.projection(scale: "wide", composition: "wide framing", cameraView: "high angle")
         let c = try await PromptComposer.compose(
             intent: "a lone figure stands at the edge of a rooftop overlooking the city",
             modality: .video, modelId: "fal/seedance-2.0", projectDir: nil,
-            shot: PromptComposer.ShotProjection(shot),
+            shot: shot,
             steering: [PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "The high angle isolates the figure.")])
-        #expect(c.text.contains("high camera height"))
+        #expect(c.text.contains("high angle"))
         #expect(c.text.contains("wide framing"))
     }
 
-    @Test("drift linter fires in compose when the prompt contradicts the shot's camera height")
+    @Test("drift linter fires in compose when the prompt contradicts the shot's framing")
     func driftFires() async throws {
-        let shot = try Self.shot(height: .eyeLevel, framing: .ms)
         let c = try await PromptComposer.compose(
-            intent: "a lone figure on a rooftop, aerial view of the rooftop far below",
-            modality: .video, modelId: "fal/seedance-2.0", projectDir: nil,
-            shot: PromptComposer.ShotProjection(shot))
-        #expect(c.notes.contains { $0.contains("CAMERA_HEIGHT_MISMATCH") })
+            intent: "a close-up of a lone figure on a rooftop",
+            modality: .image, modelId: "openai/gpt-image-2", projectDir: nil,
+            shot: try Self.projection(scale: "wide", composition: "wide framing"))
+        #expect(c.notes.contains { $0.contains("FRAMING_MISMATCH") })
     }
 
-    @Test("without a shot, no camera is injected and no drift note is raised")
+    @Test("without a shot, no drift note is raised")
     func noShotNoProjection() async throws {
         let c = try await PromptComposer.compose(
-            intent: "a lone figure on a rooftop, aerial view of the rooftop far below",
-            modality: .video, modelId: "fal/seedance-2.0", projectDir: nil)
-        #expect(!c.notes.contains { $0.contains("CAMERA_HEIGHT_MISMATCH") })
+            intent: "a close-up of a lone figure on a rooftop",
+            modality: .image, modelId: "openai/gpt-image-2", projectDir: nil)
+        #expect(!c.notes.contains { $0.contains("FRAMING_MISMATCH") })
     }
 
-    @Test("production plan projects motion only into video and continuity into both modalities")
+    @Test("production plan projects motion only into video and blocking into both modalities")
     func projectsProductionPlan() async throws {
-        let plan = try ShotProductionPlan(
-            primaryAction: "the performer raises one hand",
-            cameraMovement: .dollyIn,
-            cameraMovementDetail: "35mm follow from full shot to medium close-up",
-            narrativeBeat: .reaction,
-            renderability: .green,
-            matchActionCue: "raised hand reaches eye level",
-            continuityLocks: ["red jacket remains zipped"]
-        )
-        let shot = try Self.shot(height: .eyeLevel, framing: .full, productionPlan: plan)
-        let projection = PromptComposer.ShotProjection(shot)
+        let detail = "35mm follow from full shot to medium close-up"
+        let projection = try Self.projection(action: "the performer raises one hand", movement: .dollyIn,
+            movementDetail: detail, blocking: ["performer: left third, beside the hall doorway"])
         let video = try await PromptComposer.compose(
             intent: "the performer runs away while the camera pans right",
             modality: .video, modelId: "fal/seedance-2.0", projectDir: nil,
@@ -128,7 +93,7 @@ struct PromptComposerShotTests {
             lighting: "soft window light from camera left",
             style: "restrained hand-drawn animation",
             shot: projection,
-            steering: Self.everyAxis
+            steering: [PromptSteeringV1(axis: .camera, reason: .canon, basis: "The fixture's plan states it.")]
         )
         let image = try await PromptComposer.compose(
             intent: "the performer holds the marked t=0 pose",
@@ -140,11 +105,9 @@ struct PromptComposerShotTests {
         )
 
         #expect(video.text.contains("the performer raises one hand"))
-        #expect(video.text.contains("Match-action cue: raised hand reaches eye level"))
         #expect(!image.text.contains("the performer raises one hand"))
-        #expect(!image.text.contains("Match-action cue: raised hand reaches eye level"))
-        #expect(video.text.contains("Continuity lock: red jacket remains zipped"))
-        #expect(image.text.contains("Continuity lock: red jacket remains zipped"))
+        #expect(video.text.contains("beside the hall doorway"))
+        #expect(image.text.contains("beside the hall doorway"))
         #expect(video.text.contains("single controlled dolly-in"))
         #expect(!video.text.contains("runs away"))
         #expect(!video.text.contains("pans right"))
@@ -158,32 +121,15 @@ struct PromptComposerShotTests {
         #expect(!image.text.contains("caller supplied oil paint"))
         #expect(ProductionPromptPolicy.videoPromptViolations(
             video.text,
-            expectedMovement: plan.cameraMovement,
-            expectedMovementDetail: plan.cameraMovementDetail
+            expectedMovement: .dollyIn,
+            expectedMovementDetail: detail
         ).isEmpty)
         #expect(ProductionPromptPolicy.stillPromptViolations(image.text).isEmpty)
-        #expect(ComplianceLinter.lintLockedDirectives(
-            video.text,
-            lockedDirectives: shot.videoProductionPromptRequirements(projection: try #require(video.projection))
-        ).isEmpty)
-        #expect(ComplianceLinter.lintLockedDirectives(
-            image.text,
-            lockedDirectives: shot.stillProductionPromptRequirements
-        ).isEmpty)
     }
 
     @Test("planned still compilation blocks synonym camera motion in caller intent")
     func blocksStillCameraMotion() async throws {
-        let plan = try ShotProductionPlan(
-            primaryAction: "the performer raises one hand",
-            cameraMovement: .dollyIn,
-            renderability: .green
-        )
-        let shot = try Self.shot(
-            height: .eyeLevel,
-            framing: .full,
-            productionPlan: plan
-        )
+        let shot = try Self.projection(action: "the performer raises one hand", movement: .dollyIn)
 
         await #expect(throws: PromptComposer.ComposeError.self) {
             try await PromptComposer.compose(
@@ -191,7 +137,7 @@ struct PromptComposerShotTests {
                 modality: .image,
                 modelId: "openai/gpt-image-2",
                 projectDir: nil,
-                shot: PromptComposer.ShotProjection(shot)
+                shot: shot
             )
         }
     }
@@ -251,104 +197,14 @@ struct PromptComposerShotTests {
         ).isEmpty)
     }
 
-    @Test("risky plans project their exact rescue cut into render requirements")
-    func projectsRescueCut() throws {
-        let plan = try ShotProductionPlan(
-            primaryAction: "the performer turns toward the doorway",
-            cameraMovement: .static,
-            renderability: .yellow,
-            risks: [.complexInteraction],
-            rescueCut: "cut to a close reaction at the doorway"
-        )
-        let shot = try Self.shot(
-            height: .eyeLevel,
-            framing: .full,
-            productionPlan: plan
-        )
-
-        #expect(shot.videoProductionPromptRequirements(
-            projection: try VideoPromptProjectionV1(revision: .current, steering: Self.everyAxis)
-        ).contains(
-            "Approved rescue-cut fallback: cut to a close reaction at the doorway"
-        ))
-    }
-
-    @Test("named blocking anchors project into video and still prompts")
-    func projectsBlockingAnchor() async throws {
-        let blocking = try CharacterBlocking(
-            characterRef: "performer",
-            position: "left third",
-            pose: "standing",
-            gaze: "toward the yard",
-            relationToSet: "beside the doorway"
-        )
-        let plan = try ShotProductionPlan(
-            primaryAction: "the performer waits",
-            cameraMovement: .static,
-            renderability: .green,
-            blockingAnchors: [
-                ProductionBlockingAnchor(
-                    characterRef: "performer",
-                    setAnchor: "hall doorway"
-                ),
-            ]
-        )
-        let shot = try Self.shot(
-            height: .eyeLevel,
-            framing: .full,
-            productionPlan: plan,
-            characterBlocking: [blocking]
-        )
-        let projection = PromptComposer.ShotProjection(shot)
-        let video = try await PromptComposer.compose(
-            intent: "the performer waits",
-            modality: .video,
-            modelId: "fal/seedance-2.0",
-            projectDir: nil,
-            shot: projection
-        )
-        let image = try await PromptComposer.compose(
-            intent: "the performer waits",
-            modality: .image,
-            modelId: "openai/gpt-image-2",
-            projectDir: nil,
-            shot: projection
-        )
-
-        #expect(video.text.contains("hall doorway"))
-        #expect(image.text.contains("hall doorway"))
-    }
-
-    @Test("host compiler scopes ledger objects to each shot")
-    func compilerScopesLedgerObjects() async throws {
-        let first = try Shot(
-            id: "s001",
-            section: "verse",
-            timeStart: 0,
-            timeEnd: 4,
-            durationS: 4,
-            type: .establishing,
-            description: "Ari enters the observatory.",
-            visualPrompt: "Ari enters the observatory.",
-            mood: "quiet",
-            characterRefs: ["ari"],
-            locationRef: "observatory",
-            propRefs: ["telescope"]
-        )
-        let second = try Shot(
-            id: "s002",
-            section: "chorus",
-            timeStart: 4,
-            timeEnd: 8,
-            durationS: 4,
-            type: .establishing,
-            description: "Bea enters the greenhouse.",
-            visualPrompt: "Bea enters the greenhouse.",
-            mood: "bright",
-            characterRefs: ["bea"],
-            locationRef: "greenhouse",
-            propRefs: ["watering-can"]
-        )
+    @Test("composer scopes ledger objects to each shot")
+    func composerScopesLedgerObjects() async throws {
+        let bible = try Bible(project: "prompt-test", generated: "2026-09-09", generator: "test",
+            characters: [Character(id: "ari", name: "Ari", visualPrompt: "a"), Character(id: "bea", name: "Bea", visualPrompt: "b")],
+            props: [Prop(id: "telescope", name: "Telescope", visualPrompt: "t"), Prop(id: "watering_can", name: "Watering can", visualPrompt: "w")],
+            locations: [Location(id: "observatory", name: "Observatory", visualPrompt: "o"), Location(id: "greenhouse", name: "Greenhouse", visualPrompt: "g")])
+        let first = try Self.projection(bible: bible, entityIDs: ["ari", "observatory", "telescope"], id: "shot-first")
+        let second = try Self.projection(bible: bible, entityIDs: ["bea", "greenhouse", "watering_can"], id: "shot-second")
         let ledger = Ledger(objects: [
             "film": ["grain": Attribute(tag: "fine film grain", locked: true)],
             "look": ["palette": Attribute(tag: "restrained amber palette", locked: true)],
@@ -357,31 +213,19 @@ struct PromptComposerShotTests {
             "location:observatory": ["set": Attribute(tag: "brass observatory interior", locked: true)],
             "location:greenhouse": ["set": Attribute(tag: "glass greenhouse interior", locked: true)],
             "prop:telescope": ["finish": Attribute(tag: "weathered brass telescope", locked: true)],
-            "prop:watering-can": ["finish": Attribute(tag: "red enamel watering can", locked: true)],
-            "shot:s001": ["weather": Attribute(tag: "rain traces on the window", locked: true)],
-            "shot:s002": ["weather": Attribute(tag: "sunlight through wet leaves", locked: true)],
+            "prop:watering_can": ["finish": Attribute(tag: "red enamel watering can", locked: true)],
+            "shot:shot-first": ["weather": Attribute(tag: "rain traces on the window", locked: true)],
+            "shot:shot-second": ["weather": Attribute(tag: "sunlight through wet leaves", locked: true)],
         ])
-        let project = try Self.project(shots: [first, second], ledger: ledger)
-        let editor = EditorViewModel()
-        editor.projectURL = project
-        defer { Self.removeProject(project, editor: editor) }
+        let project = try Self.project(ledger: ledger)
+        defer { try? FileManager.default.removeItem(at: project) }
 
-        let firstPrompt = try await PromptCompiler.compile(
-            intent: first.visualPrompt,
-            modelId: "openai/gpt-image-2",
-            modality: .image,
-            editor: editor,
-            shotId: first.id,
-            shot: PromptComposer.ShotProjection(first)
-        ).text
-        let secondPrompt = try await PromptCompiler.compile(
-            intent: second.visualPrompt,
-            modelId: "openai/gpt-image-2",
-            modality: .image,
-            editor: editor,
-            shotId: second.id,
-            shot: PromptComposer.ShotProjection(second)
-        ).text
+        let firstPrompt = try await PromptComposer.compose(
+            intent: "Ari enters the observatory.", modality: .image, modelId: "openai/gpt-image-2",
+            projectDir: project, shot: first).text
+        let secondPrompt = try await PromptComposer.compose(
+            intent: "Bea enters the greenhouse.", modality: .image, modelId: "openai/gpt-image-2",
+            projectDir: project, shot: second).text
 
         for expected in ["fine film grain", "restrained amber palette"] {
             #expect(firstPrompt.contains(expected))
@@ -405,12 +249,11 @@ struct PromptComposerShotTests {
 
     @Test("audio compilation excludes visual ledger directives")
     func audioExcludesVisualLedger() async throws {
-        let shot = try Self.shot(height: .eyeLevel, framing: .full)
         let ledger = Ledger(objects: [
             "look": ["palette": Attribute(tag: "restrained amber palette", locked: true)],
             "character:performer": ["wardrobe": Attribute(tag: "blue wool coat", locked: true)],
         ])
-        let project = try Self.project(shots: [shot], ledger: ledger)
+        let project = try Self.project(ledger: ledger)
         let editor = EditorViewModel()
         editor.projectURL = project
         defer { Self.removeProject(project, editor: editor) }
@@ -427,11 +270,8 @@ struct PromptComposerShotTests {
         #expect(!prompt.contains("blue wool coat"))
     }
 
-    @Test("generic host compiler applies approved style without overriding the shot camera")
+    @Test("composer applies approved style without overriding the shot camera")
     func approvedStyleDoesNotOverrideShotCamera() async throws {
-        let modelCatalog = ModelCatalog()
-        modelCatalog.load(entries: ModelCatalog.launchEntries)
-        let shot = try Self.shot(height: .eyeLevel, framing: .full)
         let brief = try Brief(
             project: "prompt-test",
             generated: "2026-09-09",
@@ -446,11 +286,8 @@ struct PromptComposerShotTests {
             lyricsIntegration: .metaphorical,
             directorPattern: "one-shot-ok-go-precision"
         )
-        let project = try Self.project(
-            shots: [shot],
-            ledger: Ledger(),
-            brief: brief
-        )
+        let project = try Self.project(ledger: Ledger(), brief: brief)
+        defer { try? FileManager.default.removeItem(at: project) }
         let root = try #require(DataRootResolver.dataRoot(of: project))
         let design = try ProductionDesign(project: "prompt-test", generated: "2026-09-09", generator: "test",
             visualMedium: .liveActionStylized, colorScript: ["verse": "daylight and practicals"])
@@ -470,31 +307,20 @@ struct PromptComposerShotTests {
             ]), clearStyle: false, dataRoot: root)
         try YAMLArtifactStore(dataRoot: root).save(
             Gates(project: "prompt-test", gates: ["production_design": Gate(approved: true)]), to: PipelineLayout.gatesFile)
-        let editor = EditorViewModel()
-        editor.projectURL = project
-        defer { Self.removeProject(project, editor: editor) }
 
-        let working = try #require(editor.workingRoot)
-        let declared = ProjectPluginSettings.bindingResolution(projectURL: working)
-        #expect(declared == .absent)
-        let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
-        #expect(workflow == nil)
-
-        let prompt = try await PromptCompiler.compile(
+        let prompt = try await PromptComposer.compose(
             intent: "The performer holds a precise opening pose.",
-            modelId: "fal-ai/gpt-image-2.5/flare/text-to-image",
             modality: .image,
-            editor: editor,
-            shotId: shot.id,
-            shot: PromptComposer.ShotProjection(shot),
-            modelCatalog: modelCatalog
+            modelId: "fal-ai/gpt-image-2.5/flare/text-to-image",
+            projectDir: project,
+            shot: try Self.projection()
         ).text
 
         #expect(prompt.contains("fully pre-lit set with constant exposure"))
         #expect(prompt.contains("stable daylight/practical mix"))
         #expect(prompt.contains("fixed light field"))
         #expect(prompt.contains("full framing"))
-        #expect(prompt.contains("eye_level camera height"))
+        #expect(prompt.contains("eye level, frontal"))
         #expect(!prompt.contains("extreme close-up"))
         #expect(!prompt.contains("continuous tracking shot"))
         #expect(!prompt.contains("Steadicam / gimbal long take"))
@@ -504,7 +330,6 @@ struct PromptComposerShotTests {
 
     @Test("host composer compiles the exact typed reference order")
     func compilerUsesTypedReferencePlan() async throws {
-        let shot = try Self.shot(height: .eyeLevel, framing: .ms)
         let context = PromptComposer.VideoContext(
             modeID: "reference-to-video",
             dialect: VideoPromptDialectV1(
@@ -548,7 +373,7 @@ struct PromptComposerShotTests {
             modality: .video,
             modelId: "bytedance/seedance-2.5/reference-to-video",
             projectDir: nil,
-            shot: PromptComposer.ShotProjection(shot),
+            shot: try Self.projection(action: "Bea turns toward camera", scale: "medium", composition: "medium framing"),
             videoContext: context
         ).text
 

@@ -222,23 +222,54 @@ struct StoryImageRequestCheck: Sendable {
         switch answer(.picture, open: open, valueKey: key) {
         case .keep: return nil
         case .leaveOut: throw ToolError("The user refused \"\(depicts)\" as the picture on \"\(obligation.subject)\". Ask what it shows instead.")
-        case nil: return depicts
+        case nil:
+            let isApproved = isApprovedInAnotherWay(key, open: open) && Self.keepsView(words, of: present, in: facts(for: open) + said)
+            return isApproved ? nil : depicts
+        }
+    }
+
+    /// The user approved the same content, and only one of the two texts says from where it is seen.
+    private func isApprovedInAnotherWay(_ key: String, open: StoryContext.Open) -> Bool {
+        func parts(_ key: String) -> (content: Set<String>, hasDirection: Bool) {
+            let words = key.split(separator: " ").map(String.init)
+            return (Set(words.filter { !StoryNameMatcher.isDirection($0) }), words.contains(where: StoryNameMatcher.isDirection))
+        }
+        let wanted = parts(key)
+        return decisions.contains { decision in
+            guard decision.topic == .picture, decision.subjectKey == open.key, decision.answer == .keep,
+                  let approved = decision.valueKey.map(parts) else { return false }
+            return approved.content == wanted.content && !(approved.hasDirection && wanted.hasDirection)
         }
     }
 
     /// The picture names only what the texts already name. A count, a posture the texts leave open or the same view is nothing new.
     private static func addsNothing(_ words: [String], of depicts: String, to texts: [String]) -> Bool {
         func isNamed(_ word: String) -> Bool { texts.contains { StoryNameMatcher.contains(word: word, in: $0) } }
-        let figures = words.filter { !StoryPictureSurface.isCarried(by: $0) && !StoryNameMatcher.isPosture($0) }
-        guard figures.allSatisfy(isNamed) else { return false }
-        let passages = texts.flatMap { $0.components(separatedBy: CharacterSet(charactersIn: ".;!?\n")) }
-            .compactMap { StoryNameMatcher.tail(of: $0, from: figures) }
-        if words.contains(where: { StoryNameMatcher.isPosture($0) && !isNamed($0) }), passages.contains(where: StoryNameMatcher.statesAction) {
-            return false
+        guard figures(in: words).allSatisfy(isNamed) else { return false }
+        let statements = Self.statements(about: words, in: texts)
+        let isNewPosture = words.contains { word in
+            StoryNameMatcher.isPosture(word) && !statements.contains { StoryNameMatcher.statesPosture(word, in: $0) }
         }
+        if isNewPosture, statements.contains(where: StoryNameMatcher.statesAction) { return false }
+        return keepsView(words, of: depicts, in: texts)
+    }
+
+    /// No text states only another view of what the picture shows.
+    private static func keepsView(_ words: [String], of depicts: String, in texts: [String]) -> Bool {
         guard let view = Viewpoint.pictured(in: depicts) else { return true }
-        let planned = passages.compactMap(Viewpoint.pictured)
+        let planned = statements(about: words, in: texts).compactMap(Viewpoint.pictured)
         return planned.isEmpty || planned.contains(view)
+    }
+
+    private static func figures(in words: [String]) -> [String] {
+        words.filter { !StoryPictureSurface.isCarried(by: $0) && !StoryNameMatcher.isPosture($0) }
+    }
+
+    /// What each sentence says about the figures of a picture.
+    private static func statements(about words: [String], in texts: [String]) -> [String] {
+        let figures = Self.figures(in: words)
+        return texts.flatMap { $0.components(separatedBy: CharacterSet(charactersIn: ".;!?\n")) }
+            .compactMap { StoryNameMatcher.statement(in: $0, about: figures) }
     }
 
     /// What the user last chose or wrote about the picture on this subject, without what they ruled out in that answer.
@@ -270,9 +301,12 @@ struct StoryImageRequestCheck: Sendable {
             + context.passages.filter { $0.source.shotID.map(ids.contains) == true }.map(\.text)
     }
 
+    /// The view belongs to the picture. With several directions the order says which figure each one belongs to.
     private static func pictureKey(_ depicts: String) -> String {
-        let words = StoryNameMatcher.contentWords(depicts).map(StoryNameMatcher.normalized)
-        return words.isEmpty ? StoryNameMatcher.normalized(depicts) : Set(words).sorted().joined(separator: " ")
+        let words = StoryNameMatcher.pictureWords(present(in: depicts).joined(separator: ", "))
+        guard !words.isEmpty else { return StoryNameMatcher.normalized(depicts) }
+        let hasSeveralDirections = Set(words.filter(StoryNameMatcher.isDirection)).count > 1
+        return (hasSeveralDirections ? words : Set(words).sorted()).joined(separator: " ")
     }
 
     // MARK: - Before submission
@@ -282,8 +316,8 @@ struct StoryImageRequestCheck: Sendable {
     static func requireCurrent(_ generation: GenerationController.PreparedGeneration, editor: EditorViewModel) async throws {
         guard let package = generation.reviewedPackage, ["image", "video"].contains(package.payload.modality), let home = generation.home,
               let root = DataRootResolver.dataRoot(of: home),
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else { return }
-        try await GeneratedImageGate.requireOrder(generation, package: package, workflow: workflow, dataRoot: root, editor: editor)
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor) else { return }
+        try await GeneratedImageGate.requireOrder(generation, package: package, dataRoot: root, editor: editor)
         guard package.payload.modality == "image" else { return }
         let single = generation.storyRequest, item = generation.batchItem
         try await Task.detached(priority: .userInitiated) {

@@ -14,7 +14,7 @@ Before implementation, answer these ownership questions:
 
 Declare the complete ordered graph in `pipeline-contract.json`. Every phase needs packaged runtime instructions, one schema-validated writer, one structural approval gate, and exact cumulative lineage. Every writer is a host writer; a pack adds no writer and no artifact schema of its own.
 
-On the host's production workflow the agent reads the common phase text from `Sources/NexGenVideo/Resources/ProductionWorkflow`, followed by the pack's text for that phase. A pack text holds only what is special to its format; a rule that holds for every production goes into the common text.
+The host has one production workflow; a pack extends it and brings none of its own. In each phase the agent reads the common phase text from `Sources/NexGenVideo/Resources/ProductionWorkflow`, followed by the pack's text for that phase. A pack text holds only what is special to its format; a rule that holds for every production goes into the common text.
 
 Pack versions install side by side. `ngv.json` pins pack ID, pack version, and project schema. Never edit an existing project under a different pack version without an explicit transactional upgrade. A first version has no invented migration.
 

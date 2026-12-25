@@ -6,13 +6,17 @@ import Testing
 @MainActor
 @Suite("Production phase transitions")
 struct ProductionPhaseTransitionTests {
-    @Test("Native approval follows the current artifact without changing the workspace", arguments: [EditorViewModel.WorkspaceFocus.production, .edit])
+    @Test("Native approval follows the current artifact without changing the workspace or its inspected media item", arguments: [EditorViewModel.WorkspaceFocus.production, .edit])
     func nativeApprovalAdvancesSelection(focus: EditorViewModel.WorkspaceFocus) async throws {
         let (editor, home) = try fixture()
         defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
         await editor.refreshEngineState()
         editor.selectProductionPhase("project_init")
+        editor.inspectedObject = .look
         editor.setWorkspaceFocus(focus)
+        let asset = mediaAsset()
+        editor.mediaAssets.append(asset)
+        editor.selectMediaAsset(asset)
         let root = try #require(editor.workingRoot)
 
         try await NativeGateWriter.approve(projectDir: root, phase: "project_init",
@@ -24,6 +28,27 @@ struct ProductionPhaseTransitionTests {
         #expect(editor.productionSelectedPhase == "brief")
         #expect(editor.cockpitTab == .story)
         #expect(editor.workspaceFocus == focus)
+        #expect(editor.inspectedObject == .mediaAsset(asset.id))
+        if focus != .production {
+            editor.setWorkspaceFocus(.production)
+            #expect(editor.inspectedObject == nil)
+        }
+    }
+
+    @Test("Opening a phase returns Production to it and keeps what another workspace inspects")
+    func openingAPhaseKeepsOtherWorkspaces() {
+        let editor = EditorViewModel()
+        let asset = mediaAsset()
+        editor.mediaAssets.append(asset)
+        editor.setWorkspaceFocus(.edit)
+        editor.selectMediaAsset(asset)
+        editor.revealReviewSurface(for: "treatment")
+        #expect(editor.workspaceFocus == .production)
+        editor.selectMediaAsset(asset)
+        editor.revealReviewSurface(for: "script")
+        #expect(editor.inspectedObject == nil)
+        editor.setWorkspaceFocus(.edit)
+        #expect(editor.inspectedObject == .mediaAsset(asset.id))
     }
 
     @Test("Agent gate approval advances the selected phase through the shared refresh")
@@ -75,6 +100,10 @@ struct ProductionPhaseTransitionTests {
         #expect(editor.projectState?.nextPhaseName == "brief")
         #expect(editor.productionSelectedPhase == "bible")
         #expect(editor.cockpitTab == .bible)
+    }
+
+    private func mediaAsset() -> MediaAsset {
+        MediaAsset(id: "result", url: URL(fileURLWithPath: "/tmp/result.png"), type: .image, name: "Result")
     }
 
     private func fixture() throws -> (EditorViewModel, URL) {

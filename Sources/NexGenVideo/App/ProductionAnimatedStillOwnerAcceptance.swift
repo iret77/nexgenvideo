@@ -124,7 +124,9 @@ enum ProductionAnimatedStillOwnerAcceptance {
     nonisolated private static func exportEvidence(root: URL, shotID: String,
         candidate: PipelineProductionFrameCandidates.Item, projection: ProductionPlanProjectionV1, output: URL) throws -> [String: String] {
         var files: [String: String] = [:]
-        let image = candidate.candidate.usage.outputSHA256
+        guard let audit = try loadFrameAudit(dataRoot: root, shotId: shotID, frame: candidate.candidate.receipt.frame) else {
+            throw GateBlocked("The selected still has no actual saved frame audit.")
+        }
         let paths = [
             (ProductionPlanProjectionV1.versionPath(projection.header.revision), "actual-projection.v5.yaml"),
             (ShotPlanningPromotionV1.versionPath(projection.header.revision), "actual-promotion.json"),
@@ -135,14 +137,13 @@ enum ProductionAnimatedStillOwnerAcceptance {
             (candidate.candidate.receipt.generation.package.path, "actual-image-package.json"),
             (GenerationOutputReceipt.path(assetID: candidate.candidate.receipt.generation.assetID), "actual-image-output.json"),
             (candidate.candidate.receipt.frame.path, "actual-selected-frame.png"),
-            (FrameAuditFile.audit.path(shotId: shotID, role: "start", sha256: image), "actual-frame-audit.yaml"),
-            (FrameAuditFile.acceptance.path(shotId: shotID, role: "start", sha256: image), "actual-frame-acceptance.json")]
+            try (FrameAuditFile.audit.path(of: audit, dataRoot: root), "actual-frame-audit.yaml"),
+            try (FrameAuditFile.acceptance.path(of: audit, dataRoot: root), "actual-frame-acceptance.json")]
         for (path, name) in paths {
             let bytes = try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: root))
             try bytes.write(to: output.appendingPathComponent(name), options: .atomic)
             files[name] = FileDigest.sha256(of: bytes)
         }
-        guard let audit = try loadFrameAudit(dataRoot: root, shotId: shotID, role: "start", sha256: image) else { throw GateBlocked("The selected still has no actual saved frame audit.") }
         let auditBytes = try PlanningWriterIO.json(audit)
         try auditBytes.write(to: output.appendingPathComponent("actual-frame-audit.json"), options: .atomic)
         files["actual-frame-audit.json"] = FileDigest.sha256(of: auditBytes)

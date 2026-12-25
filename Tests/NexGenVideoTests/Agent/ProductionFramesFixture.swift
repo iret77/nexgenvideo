@@ -68,6 +68,8 @@ struct ProductionFramesFixture {
         #expect(plan.bindings.isEmpty)
         var input = GenerationInput(prompt: prompt, model: Self.modelID, duration: 0, aspectRatio: "16:9")
         input.intent = intent
+        input.promptShotId = shotID
+        input.promptShotFingerprint = binding.shotFingerprint
         input.frameReferencePlan = plan
         input.referenceReceipts = []
         return (shotID, try await complete(input, binding: binding, width: width))
@@ -93,7 +95,7 @@ struct ProductionFramesFixture {
             spendTransactionId: transaction))
         for kind in [GenerationSpendEvent.Kind.reserved, .submitted] {
             editor.generationLog.spendEvents.append(.init(transactionId: transaction, kind: kind, model: input.model,
-                provider: target.provider, transport: target.transport, endpoint: target.endpoint))
+                provider: target.provider, transport: target.transport, endpoint: target.endpoint, generationPackageID: package.id))
         }
         try await GenerationOutputReceipt.record(asset: asset, editor: editor)
         return asset

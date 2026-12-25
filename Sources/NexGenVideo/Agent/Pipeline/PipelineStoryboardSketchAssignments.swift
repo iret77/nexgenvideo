@@ -188,7 +188,7 @@ enum PipelineStoryboardSketchAssignments {
     static func publish(shotID: String, momentID: String, asset: StoryboardTimingV1.SketchAsset,
                         files: [(path: String, bytes: Data)], expectedFingerprint: String,
                         access: PipelinePlanningWriteAccess) throws -> StoryboardBundleSnapshot {
-        guard access.phase == "shotlist", !access.workflow.isSupersededMusicvideo else {
+        guard access.phase == "shotlist" else {
             throw GateBlocked("Sketches are assigned during Shot List, after the Bible is approved.")
         }
         let root = access.dataRoot

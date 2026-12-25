@@ -69,7 +69,7 @@ enum ProductionPerformanceRoleAcceptance {
     static func run(output: URL) async throws -> [String: Any] {
         guard WorkspaceUIAcceptance.isRequested,
               let binding = PluginLoader.liveBinding(id: "musicvideo"),
-              HostWorkflowKey.isCurrentMusicvideoV2(version: binding.version), binding.projectSchema == HostWorkflowKey.musicvideoV2Schema else {
+              binding.projectSchema == HostWorkflowKey.musicvideoV2Schema else {
             throw failed("The explicit native case requires the actual Music Video V2 pack.")
         }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)

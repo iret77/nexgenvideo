@@ -44,8 +44,9 @@ public enum ProductionPromptPolicy {
         ),
         MovementPattern(
             category: "handheld",
+            // "a handheld microphone" is a prop, not a camera movement.
             expression: Rx.compile(
-                #"\b(?:controlled\s+handheld\s+movement|handheld(?:\s+(?:camera|movement|drift|sway))?|shaky[- ]?cam)\b"#,
+                #"\b(?:controlled\s+handheld\s+movement|handheld\s+(?:camera(?:work)?|movement|drift|sway|shot)|(?<!\ba\s)(?<!\bthe\s)(?<!\bhis\s)(?<!\bher\s)(?<!\btheir\s)(?<!'s\s)handheld(?!\s+(?:mic(?:rophone)?|phone|lamp|torch|lantern|fan|radio)s?\b)|shaky[- ]?cam)\b"#,
                 caseInsensitive: true
             )
         ),
@@ -159,38 +160,6 @@ public enum ProductionPromptPolicy {
             ]
         }
         return []
-    }
-
-    public static func cameraMovementDetailViolations(
-        _ detail: String,
-        expectedMovement: CameraMovement
-    ) -> [String] {
-        let detected = detectedMovementOccurrences(in: detail)
-        if expectedMovement == .other {
-            let count = detected.reduce(0) { $0 + $1.count }
-            return detected.count <= 1 && count <= 1
-                ? []
-                : ["camera movement detail contains multiple movements"]
-        }
-        let expectedCategory: String?
-        switch expectedMovement {
-        case .static: expectedCategory = nil
-        case .pan: expectedCategory = "pan"
-        case .tilt: expectedCategory = "tilt"
-        case .dollyIn: expectedCategory = "dolly_in"
-        case .dollyOut: expectedCategory = "dolly_out"
-        case .tracking: expectedCategory = "tracking"
-        case .handheld: expectedCategory = "handheld"
-        case .crane: expectedCategory = "crane"
-        case .orbit: expectedCategory = "orbit"
-        case .zoom: expectedCategory = "zoom"
-        case .other: expectedCategory = nil
-        }
-        let unexpected = detected.filter { $0.category != expectedCategory }
-        let repeated = detected.contains { $0.count > 1 }
-        return unexpected.isEmpty && !repeated
-            ? []
-            : ["camera movement detail conflicts with the declared movement"]
     }
 
     private static func detectedMovementOccurrences(

@@ -144,13 +144,8 @@ public final class EngineRegistry: @unchecked Sendable {
 
     public init() {}
 
-    /// Register a pack gate phase and declare where it sits relative to the core
-    /// order. `after` names the phase this one follows (a core phase or an
-    /// earlier pack phase); nil places it after everything. Unlike the Python
-    /// engine, which appended pack phases sorted after all core phases, the Swift
-    /// engine honors declared placement so a pack whose gate must precede a core
-    /// gate (musicvideo `analysis` before `brief`) reads coherently in the plan,
-    /// next_phase, cost, and rewind. See `PhaseOrder.merged`.
+    /// Register a phase the pack runs itself and the phase it follows. The pack's contract owns the order;
+    /// the host refuses a pack whose placements disagree with it.
     public func registerPhase(_ name: String, after: String? = nil, runner: @escaping PhaseRunner) {
         phases[name] = runner
         registerPhasePlacement(name, after: after)
@@ -163,9 +158,7 @@ public final class EngineRegistry: @unchecked Sendable {
         progressPhaseRunners[name] = runner
     }
 
-    /// Declare a gate phase's placement without a code runner (agent-driven pack
-    /// phase). The phase still appears in the merged plan/gates at the requested
-    /// position; `run_phase` reports the no-runner shape for it.
+    /// Declare the phase a gate phase follows, without a code runner.
     public func registerPhasePlacement(_ name: String, after: String? = nil) {
         phasePlacements.removeAll { $0.phase == name }
         phasePlacements.append(PhasePlacement(phase: name, after: after))
@@ -424,9 +417,7 @@ public enum CockpitSurfacePrimitive: Sendable, Equatable {
     case keyValue(title: String?, items: [CockpitValueBinding])
 }
 
-/// A pack gate phase and where it sits relative to the pipeline: right after
-/// `after` (a core phase or an earlier pack phase), or after everything when
-/// `after` is nil.
+/// A pack gate phase and the phase it follows; nil for the first phase.
 public struct PhasePlacement: Sendable, Equatable {
     public let phase: String
     public let after: String?
@@ -437,74 +428,23 @@ public struct PhasePlacement: Sendable, Equatable {
     }
 }
 
-/// The single source of truth for the merged pipeline order (core phases plus a
-/// pack's declared phases). EVERY site that needs the ordered plan — project
-/// state, list_phases, cost/next_phase, rewind — goes through here so the order
-/// can never diverge between surfaces.
-///
-/// This is the historical placement adapter. Declarative pack contracts provide
-/// their complete order directly. The adapter is strict so malformed legacy
-/// registrations cannot silently become a different graph.
+/// Checks a workflow's phase order: every name is usable and appears once.
 public enum PhaseOrder {
     public enum ResolutionError: Swift.Error, Sendable, Equatable {
-        case duplicateCorePhase(String)
-        case duplicatePlacement(String)
-        case shadowsCorePhase(String)
-        case unknownPredecessor(phase: String, predecessor: String)
-        case ambiguousPredecessor(String)
+        case duplicatePhase(String)
         case invalidPhase(String)
     }
 
-    public static func validatedMerged(
-        core: [String] = coreGatePhases,
-        packPlacements: [PhasePlacement]
-    ) throws -> [String] {
-        var seenCore = Set<String>()
-        for phase in core {
+    static func validate(_ order: [String]) throws {
+        var seen = Set<String>()
+        for phase in order {
             guard isValidPhaseID(phase) else {
                 throw ResolutionError.invalidPhase(phase)
             }
-            guard seenCore.insert(phase).inserted else {
-                throw ResolutionError.duplicateCorePhase(phase)
+            guard seen.insert(phase).inserted else {
+                throw ResolutionError.duplicatePhase(phase)
             }
         }
-
-        var seenPlacements = Set<String>()
-        var usedPredecessors = Set<String>()
-        var order = core
-        for placement in packPlacements {
-            guard isValidPhaseID(placement.phase) else {
-                throw ResolutionError.invalidPhase(placement.phase)
-            }
-            guard seenPlacements.insert(placement.phase).inserted else {
-                throw ResolutionError.duplicatePlacement(placement.phase)
-            }
-            guard !seenCore.contains(placement.phase) else {
-                throw ResolutionError.shadowsCorePhase(placement.phase)
-            }
-            if let after = placement.after {
-                guard isValidPhaseID(after), let index = order.firstIndex(of: after) else {
-                    throw ResolutionError.unknownPredecessor(
-                        phase: placement.phase,
-                        predecessor: after
-                    )
-                }
-                guard usedPredecessors.insert(after).inserted else {
-                    throw ResolutionError.ambiguousPredecessor(after)
-                }
-                order.insert(placement.phase, at: index + 1)
-            } else {
-                guard usedPredecessors.insert("<end>").inserted else {
-                    throw ResolutionError.ambiguousPredecessor("<end>")
-                }
-                order.append(placement.phase)
-            }
-        }
-        return order
-    }
-
-    public static func merged(core: [String] = coreGatePhases, packPlacements: [PhasePlacement]) -> [String] {
-        (try? validatedMerged(core: core, packPlacements: packPlacements)) ?? []
     }
 
     private static func isValidPhaseID(_ value: String) -> Bool {

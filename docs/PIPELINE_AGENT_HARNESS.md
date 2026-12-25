@@ -2,34 +2,25 @@
 
 Status: locked release contract.
 
-This document distinguishes the legacy `musicvideo.pipeline.v1` workflow from production V2.
-Legacy project bindings retain their existing order and artifacts. Music Video V2 resolves the exact
-`(musicvideo, 0.7.0, musicvideo/3.0.0, pipeline-contract/v1, musicvideo.pipeline.v2, 13)` tuple;
-the published `0.6.0` / engine contract `12` tuple still opens until its explicit upgrade, under the same host Bible gate;
-native Core production uses the explicit `core.production.v2` / `2.0.0` project declaration without
-a pack. These are source contracts, not completed runtime or release acceptance.
+The host has one production workflow. A production binds it in one of two ways: a format pack such as
+Music Video, resolved by its exact pack, version, project schema and workflow (`musicvideo.pipeline.v2`),
+or the host's own declaration `core.production.v2` / `2.0.0` without a pack. A project that holds
+production data but declares neither is refused at open.
 
 The agent explains and proposes; deterministic host code owns ordering, persistence, invalidation,
 and approval eligibility. Packaged phase prose is guidance inside this state machine, never the
 state machine itself. Common current-phase, exact-byte lineage, consent and source-ownership
-invariants apply to both versions. Existing projects change contracts only through explicit
-Recovery-copy migration.
+invariants apply with and without a pack. An existing project changes its contract only through an
+explicit pack upgrade in the Recovery copy.
 
 ## Canonical phase order
-
-Legacy `musicvideo.pipeline.v1`:
-
-`project_init → analysis → brief → production_design → treatment → storyboard → bible → shotlist → sanity → frames → render`
 
 Music Video `musicvideo.pipeline.v2`:
 
 `project_init → analysis → brief → production_design → treatment → script → storyboard → shot_planning → bible → shotlist → sanity → frames → render_review → render`
 
-Core V2 retains `project_init` and the same later production phases, but omits Music Video
-`analysis` and Track/Lyrics intake. Workflow identity, rather than file presence or pack ID alone,
-selects the order. The visual workbench needs real Script and Shot Planning artifacts; its
-pre-render review needs Frames that already exist. V2 models those stages explicitly while keeping
-the legacy sequence unchanged.
+A production without a pack has the same phases except `analysis`, and no Track or Lyrics intake. The
+workflow identity, never file presence or the pack ID alone, selects the order.
 
 Script, Storyboard and Shot Planning plan in text and structure and generate nothing. The Bible then
 anchors every character, ensemble, location, recurring prop and state that Shot Planning requires.
@@ -100,14 +91,17 @@ Every generated still that is not a frame gets one recorded look in `image-verdi
 text. A generated Production Design reference or lighting anchor, every generated image a Bible binds and a
 generated sketch need a current match before they are bound or assigned. `GeneratedImageGate` decides this
 for the writers and approvals of both phases; it recognizes a generated image by its generation receipt or
-staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. Frames
-keep `save_frame_audit`.
+staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. While
+Frames is open, a generated frame gets its look with `save_frame_audit`.
 
 The same gate covers the free references of an agent's image or video order, single or batch: before the
-prompt is compiled or priced, and again right before the request is sent. In Production Design and Bible a
-generated reference needs a current match; later phases record no such looks and refuse only an image that was
-recorded as a mismatch. One repeat may send a mismatching image: the one that edits it, for the same target and
-with `retake` naming it (`GenerationEdit`); the new image needs its own look. The references of planned
+prompt is compiled or priced, and again right before the request is sent. Where the image comes from decides, not
+the phase: every generated reference needs a current match for some target, or, for a frame, an audit without an
+unaccepted blocking finding. Outside Production Design and Bible `record_image_verdict` takes kind `image` for it, a
+look against the image's own request that binds nothing in the Bible. In Production Design a request sends the
+reference images it names, otherwise those the design draft binds, without looks rejected since; other files under
+`production_design/refs/` are not sent. One repeat may send a mismatching image: the one that edits it, for the same
+target and with `retake` naming it (`GenerationEdit`); the new image needs its own look. The references of planned
 sketches, frames and videos passed their own approval, and what the user sends from the Generation panel is
 the user's choice.
 
@@ -115,24 +109,29 @@ The sketch pass relies on the approved Bible. `ApprovedBibleCheck` runs its full
 actor, and holds until a file it read changes. Every later step of a batch, including the one right before a
 request is sent, only confirms by file stamps that nothing changed; after a change the full check runs again.
 
-From the second run on for the same storyboard moment, shot frame, Production Design look, reference
-obligation and view, or shot video, a request carries `retake`: the newest result, the finding, one cause
-(wording, reference, model or chance) and, except for chance, one line that names what changes. A look is
-its name: every image request in Production Design states it in `look`, and a number or a word such as "new"
-makes no other look. `TakeRepairPlan.requireForGeneration` checks `retake` before the approval, before
+From the second run on for the same storyboard moment, shot frame, reference obligation and view, or shot
+video, a request carries `retake`: the newest result, the finding, one cause (wording, reference, model or
+chance) and, except for chance, one line that names what changes. The name of a look and the view of a
+reference are the agent's own words, so the checks decide: after a look, or a reference image of the same
+obligation or subject, that was rejected or never checked, the next request repeats it, whatever its name or
+view is, until an image matches or the user answers the image question about it. The images of one batch are
+no repeats of each other. An accepted view is repeated only when it is ordered again. Looks derived in Bible
+count per approved Production Design image they come from. `TakeRepairPlan.requireForGeneration` checks `retake` before the approval, before
 submission and before dispatch, for single and batch requests alike. It rests on the image verdict, the
 frame audit, or for a video the user's take review or the `inspect_media` receipt. A sketch is judged
 against the moment it was compiled for. A run without a result and the variants of one order are no repeats.
+An audit and the user's acceptance belong to one image file and its bytes; the audit of a recorded frame also
+counts as the look at the result it was recorded from.
+
+`GenerationRunHistory` reads the runs from their spend receipts, single and batch. The media library only says
+which results can still be looked at: removing one leaves its run in the count.
 
 Under a phase approval or an automatic amount, at most two repeats of a frame, a look or a reference with
 an open finding start on their own, counted by the runs actually started. After that the user decides on the card of
-the next run, as for a frame or reference that passed its check, a frame the user chose or whose deviation
-the user accepted, and every repeat of a Storyboard sketch. "Rerun" on such a result starts an agent task;
+the next run, as for a frame, look or reference that passed its check, a frame the user chose or whose deviation
+the user accepted, every repeat of a Storyboard sketch, and any request, videos included, whose previous result
+is no longer in the library; that one carries no `retake`. "Rerun" on such a result starts an agent task;
 free library media reruns directly.
-
-Upgrading a Music Video 0.6.0 project keeps the approvals up to and including Script when their evidence
-still verifies and restarts at Storyboard. The former Storyboard, its sketches and all later planning move
-to the project history; none of those sketches counts as assigned.
 
 The host owns every sketch request. The compiled prompt names the cast with its Bible appearance, the
 location, the props and the approved look; the ordered references are the characters, the location, the
@@ -174,11 +173,10 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
 - Every media path referenced by the Shot List is part of its exact-byte lineage. Replacing an
   AI-enhancement source or explicit reference at the same path invalidates Shot List and every
   downstream phase.
-- Every newly agent-written generated or AI-enhanced Shot List shot carries a schema-validated
-  `production_plan`; imported shots omit it. Active core production profiles determine which
-  conditional fields and sanity checks apply. Legacy shot lists remain readable without invented
-  values and are explicitly warned until revised. The approval gate enforces plan ownership for the
-  canonical agent writer while preserving that explicit legacy tolerance. Prompt compilation projects the approved action, states,
+- Every generated or AI-enhanced Shot List shot carries its action, states, camera, blocking and
+  acceptance as `ExecutionShotV1` in the production plan (`shotlist/vN.v5.yaml`); imported shots omit
+  the generation requirement. Active core production profiles determine which conditional fields and
+  sanity checks apply. Prompt compilation projects the approved action, states,
   blocking and Production Design look; camera move, continuity locks, match-action cue and rescue
   cut enter a video prompt only through a recorded steering entry with its reason, except where a
   model's container requires them (the Veo camera line).
@@ -217,40 +215,36 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   separate Frames start image. Its proof binds the exact predecessor video and extracted frame.
   Native extension instead binds the exact approved predecessor video, direction, boundary state,
   permitted original references, and a verified executable extension mode. An extracted frame cannot
-  stand in for its video input; the legacy first-frame mechanism is not added implicitly.
+  stand in for its video input, and no first frame is added implicitly.
 - `reference_anchor`, `two_state_interpolation`, and explicitly selected `first_frame` are distinct
   conditioning strategies, not substitutes for chaining. A reference anchor occupies a genuine
   reference slot; interpolation uses the same shot's approved start/end states in their actual input
-  slots. Frames owns the required still approvals. V1 introduces no extra phase for these strategies;
-  V2 Render Review subsequently checks current render inputs without replacing Frames approval. Missing capability,
+  slots. Frames owns the required still approvals; Render Review then checks the current render inputs
+  without replacing the Frames approval. Missing capability,
   changed input bytes, substituted slots, or unapproved states block before spend and at Render
   approval. Imported and AI-enhanced source ownership remains unchanged.
-- Every Bible sheet and Scene3D panorama in V1 binds exact current bytes to one of two host-recorded
+- Every Bible sheet and Scene3D panorama binds exact current bytes to one of two host-recorded
   provenance classes: a completed generation with compiled prompt/model, or an identity image the
   user explicitly confirmed in the host-owned prepared-character/location intake. A confirmed image
   may be adopted as the demanded canonical view without generation; an arbitrary library import may
-  not. Only a demanded view lacking either proof is generated. V2 keeps these requirements for
-  identity/appearance sheets and panoramas. Its spatially derived geometry has separate typed
+  not. Only a demanded view lacking either proof is generated. Spatially derived geometry has separate typed
   exact-byte provenance; neutral Clay is never identity or appearance evidence.
 - A confirmed character or location image may also be staged as a Production Design look reference
   or lighting anchor. `production_design/provenance.json` records that copy under `source_records`
   with source kind `identity_look_reference`, the exact target hash and the intake confirmation.
   The copy never writes the intake record or Bible adoptions, so the image keeps its identity role
   and every approval stays valid.
-- The lighting anchor (a generated look test image or a confirmed identity image) is staged at
-  `production_design/lighting_anchor.png`. A production V2 workflow keeps a per-project output
-  folder instead: `copy_project_file` places the anchor at
-  `production_design/lighting/<namespace>/…` and returns that path, `write_production_design`
-  binds exactly that path, and the Music Video Production Design gate accepts the fixed path or
-  a path inside that folder and nothing else. A project bound to a Music Video version before
-  0.7.3 keeps the older gate, so the host refuses an anchor there and points to
-  `production_design/refs/`.
+- The lighting anchor (a generated look test image or a confirmed identity image) is staged with
+  `copy_project_file`, which places it in the project's own output folder
+  `production_design/lighting/<namespace>/…` and returns that path. `write_production_design` binds
+  exactly that path; the Production Design gate accepts a path inside that folder or
+  `production_design/lighting_anchor.png` and nothing else.
 - A real outfit or persistent identity-state change is a distinct Bible entity plus the versioned
   `bible/identity-variants.v1.json` inheritance artifact. Its changed attributes are exhaustive;
   every undeclared attribute remains byte-identical to the base entity, inherited paths must be
   actual base Canon images, and the derived entity owns distinct proven sheets. Storyboard and Shot
   List select the derived entity id, so the normal reference planner consumes its Canon directly.
-- V2 from Music Video 0.7.0 keeps a continuity ledger. `bible/entity-states.v1.json` holds the states
+- The plan keeps a continuity ledger. `bible/entity-states.v1.json` holds the states
   of recurring props (state, description, condition, holder); a state is the exact Bible entity whose
   approved sheet shows it. Storyboard and Shot Planning bind one row per moment and per shot
   (`continuity-ledger/v1`) naming entity, state and holder. A state or holder change needs its visible
@@ -258,7 +252,7 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   check the row against its predecessor and refuse a named deficit. Rows of generated shots become
   required Shot Planning obligations. Frame plans carry the shown state sheets as required references
   and earlier frames with a resolved audit as optional identity anchors; a required reference beyond
-  the model limit is a deficit, never a silent drop. Artifacts written before the ledger stay readable.
+  the model limit is a deficit, never a silent drop.
 - `source_mode=imported` is deliberately outside provider rendering. Therefore empty Frames/Render
   manifests are valid only when the current shot list requires no provider-generated assets.
 - Timeline assembly completes the Render artifact and covers provider outputs plus every imported

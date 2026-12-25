@@ -66,7 +66,6 @@ public struct PromptSteeringV1: Codable, Sendable, Equatable {
 public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
     case duplicateAxis(String)
     case missingBasis(String)
-    case candidateWithoutTechnique
     case cameraOffAxis(String)
 
     public var errorDescription: String? {
@@ -75,8 +74,6 @@ public enum PromptEconomyErrorV1: Error, Sendable, Equatable, LocalizedError {
             return "Steer the \(axis) axis at most once per prompt."
         case .missingBasis(let axis):
             return "Steering the \(axis) axis needs its basis: the canon line, the look decision or the failed batch."
-        case .candidateWithoutTechnique:
-            return "A technique candidate compile names the candidate technique."
         case .cameraOffAxis(let axis):
             return "A steering entry carries a camera line only on the camera axis, and not empty (entry: \(axis))."
         }
@@ -95,9 +92,6 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
     public let technique: ProductionTechniqueV1?
     /// The model's container states the approved camera in every prompt (Veo); see `VideoPromptCameraDutyV1`.
     public let cameraDuty: Bool
-    /// The prompt compiles a technique candidate for the director's draft-batch test while the
-    /// recorded technique is ASSUMED; such a compile never counts as a production compile.
-    public let techniqueCandidate: Bool
 
     /// The projection of `revision` with nothing steered: the core every compiled prompt states,
     /// plus the camera where the model's container states it in every prompt.
@@ -105,32 +99,26 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
         _ revision: ProductionKnowledgeRevisionV1,
         cameraDuty: Bool = false
     ) -> VideoPromptProjectionV1 {
-        VideoPromptProjectionV1(uncheckedRevision: revision, steering: [], technique: nil,
-                                cameraDuty: cameraDuty, techniqueCandidate: false)
+        VideoPromptProjectionV1(uncheckedRevision: revision, steering: [], technique: nil, cameraDuty: cameraDuty)
     }
 
     public init(
         revision: ProductionKnowledgeRevisionV1,
         steering: [PromptSteeringV1] = [],
         technique: ProductionTechniqueV1? = nil,
-        cameraDuty: Bool = false,
-        techniqueCandidate: Bool = false
+        cameraDuty: Bool = false
     ) throws {
-        guard !techniqueCandidate || technique != nil else {
-            throw PromptEconomyErrorV1.candidateWithoutTechnique
-        }
         self.init(uncheckedRevision: revision, steering: try PromptSteeringV1.canonical(steering),
-                  technique: technique, cameraDuty: cameraDuty, techniqueCandidate: techniqueCandidate)
+                  technique: technique, cameraDuty: cameraDuty)
     }
 
     private init(uncheckedRevision revision: ProductionKnowledgeRevisionV1,
                  steering: [PromptSteeringV1], technique: ProductionTechniqueV1?,
-                 cameraDuty: Bool, techniqueCandidate: Bool) {
+                 cameraDuty: Bool) {
         self.revision = revision
         self.steering = steering
         self.technique = technique
         self.cameraDuty = cameraDuty
-        self.techniqueCandidate = techniqueCandidate
     }
 
     /// True when the prompt states this axis: when steered, and the camera also where the model's
@@ -138,8 +126,6 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
     public func projects(_ axis: PromptSteeringAxisV1) -> Bool {
         (axis == .camera && cameraDuty) || steering.contains { $0.axis == axis }
     }
-
-    public var steeredAxes: Set<PromptSteeringAxisV1> { Set(steering.map(\.axis)) }
 }
 
 /// The dialect duty to state the approved camera (skill rule 4, video-prompting 12g): Veo 3.1 writes

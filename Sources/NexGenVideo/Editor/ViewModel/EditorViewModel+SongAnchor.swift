@@ -66,8 +66,7 @@ extension EditorViewModel {
         dataRoot: URL,
         replace: Bool,
         originalFilename: String? = nil,
-        declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil
+        declaration: ProjectPackGate.MutationDeclaration
     ) async throws -> SongAnchorResult {
         let source = sourceURL.standardizedFileURL.resolvingSymlinksInPath()
         let ext = source.pathExtension.lowercased()
@@ -88,13 +87,12 @@ extension EditorViewModel {
         defer { songAttachInProgress = false }
 
         let projectHome = FrameInventory.projectHome(of: dataRoot)
-        let trustedContract = declaredProductionContract
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: trustedContract
+                declaredPack: declaration.packName,
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
         } catch {
             throw SongAnchorError.formatChanged(error.localizedDescription)
@@ -139,9 +137,9 @@ extension EditorViewModel {
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: trustedContract
+                declaredPack: declaration.packName,
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
         } catch {
             prepared.discard(removeDurableCopy: prepared.durableCopy.created)
@@ -182,9 +180,9 @@ extension EditorViewModel {
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: trustedContract
+                declaredPack: declaration.packName,
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             if existing == nil {
                 mediaAssets.append(song)
@@ -194,7 +192,7 @@ extension EditorViewModel {
             } else {
                 updateManifestMetadata(for: song)
             }
-            mediaManifest.songAnchorClipId = try placeProjectSong(song)
+            mediaManifest.songAnchorClip = try placeProjectSong(song)
             mediaManifest.songAnchorAssetId = song.id
             mediaManifest.songAnchorOwnsAsset = ownsSongAsset
             mediaManifest.intakeRoleByAssetID[song.id] = "song"
@@ -202,9 +200,9 @@ extension EditorViewModel {
             if !pipelineSongReady {
                 _ = try ProjectPackGate.requireLiveMutation(
                     projectURL: projectHome,
-                    declaredPack: declaredPack,
-                    declaredBinding: declaredBinding,
-                    declaredProductionContract: trustedContract
+                    declaredPack: declaration.packName,
+                    declaredBinding: declaration.binding,
+                    declaredProductionContract: declaration.productionContract
                 )
                 _ = try FileManager.default.replaceItemAt(
                     prepared.audioDirectory,
@@ -251,14 +249,17 @@ extension EditorViewModel {
         )
     }
 
-    /// Replaces only the clip the app placed itself and returns its ID, or nil when the user already placed the song.
-    private func placeProjectSong(_ song: MediaAsset) throws -> String? {
+    /// Replaces only the unchanged clip the app placed itself and returns the new one, or nil when the user already placed the song.
+    private func placeProjectSong(_ song: MediaAsset) throws -> Clip? {
         var freedTrack: Int?
-        if let placed = mediaManifest.songAnchorClipId, let location = findClip(id: placed) {
-            if timeline.tracks[location.trackIndex].clips[location.clipIndex].mediaRef == song.id { return placed }
-            timeline.tracks[location.trackIndex].clips.remove(at: location.clipIndex)
-            if timeline.tracks[location.trackIndex].type == .audio, timeline.tracks[location.trackIndex].clips.isEmpty {
-                freedTrack = location.trackIndex
+        if let placed = mediaManifest.songAnchorClip, let location = findClip(id: placed.id) {
+            let clip = timeline.tracks[location.trackIndex].clips[location.clipIndex]
+            if clip.mediaRef == song.id { return placed }
+            if mediaManifest.ownsSongClip(clip) {
+                timeline.tracks[location.trackIndex].clips.remove(at: location.clipIndex)
+                if timeline.tracks[location.trackIndex].type == .audio, timeline.tracks[location.trackIndex].clips.isEmpty {
+                    freedTrack = location.trackIndex
+                }
             }
         }
         let userClips = timeline.tracks.filter { $0.type == .audio }.flatMap(\.clips).filter { $0.mediaRef == song.id }
@@ -277,10 +278,10 @@ extension EditorViewModel {
             durationFrames: frames,
             addLinkedAudio: false
         )
-        guard clipIds.count == 1 else {
+        guard clipIds.count == 1, let clip = clipFor(id: clipIds[0]) else {
             throw SongAnchorError.placementFailed
         }
-        return clipIds[0]
+        return clip
     }
 
     nonisolated private static func prepareProjectSong(

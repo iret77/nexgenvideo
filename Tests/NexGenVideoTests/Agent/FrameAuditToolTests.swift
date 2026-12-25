@@ -34,9 +34,8 @@ struct FrameAuditToolTests {
             "path": path]
         #expect(ToolHarness.textOf(await fixture.call("save_frame_audit", args)).contains("observation_receipt"))
         let other = try fixture.addImage(width: 480, name: "other.png")
-        let seen = try await fixture.object("inspect_media", ["mediaRef": other.id])
-        let unseen = await fixture.call("save_frame_audit",
-            args.merging(["observation_receipt": try #require(seen["observationReceipt"])]) { $1 })
+        let unseen = try await fixture.audit(shotID: shotID, image: other, path: path)
+        #expect(unseen.isError)
         #expect(ToolHarness.textOf(unseen).contains("Inspect this project's current image again"))
         let unknown = try await fixture.audit(shotID: "invented", image: image)
         #expect(unknown.isError)
@@ -55,6 +54,38 @@ struct FrameAuditToolTests {
         for key in standardAuditCheckKeys { #expect(checks[key]?["expected"] as? String == expected[key], "\(key)") }
     }
 
+    @Test("the same picture in two files keeps two audits, and a repeat rests on the one of the frame recorded from its result")
+    func samePictureInTwoFiles() async throws {
+        let fixture = try await ProductionFramesFixture.make()
+        defer { fixture.context.document.close() }
+        let image = try await fixture.generateNextImage(width: 320), root = fixture.root
+        let recorded = try await fixture.object("record_render", ["phase": "frames", "shot_id": image.shotID, "output": image.asset.id])
+        let output = try #require(recorded["output"] as? String)
+        let found = try await fixture.audit(shotID: image.shotID, image: image.asset, path: output, overall: "blocking") {
+            $0["framing"]?["status"] = "blocking"
+        }
+        #expect(!found.isError, "\(ToolHarness.textOf(found))")
+
+        let history = try #require(await GenerationRunHistory.load(editor: fixture.editor))
+        let target = GenerationRetakeTarget.frame(shotID: image.shotID, role: "start")
+        var next = try #require(image.asset.generationInput)
+        next.retake = GenerationRetake(previousAssetID: image.asset.id, previousSHA256: try FileDigest.sha256(of: image.asset.url), cause: .chance,
+            finding: "The framing is too tight.", change: nil)
+        func asks() -> Bool {
+            GenerationRetake.needUserDecision([(target: target, plan: next.promptShotFingerprint, retake: next.retake)], history: history)
+        }
+        try GenerationRetake.requireChecked(target: target, input: next, history: history)
+        #expect(!asks())
+
+        let audit = try #require(try loadFrameAudit(dataRoot: root, shotId: image.shotID, frame: FrameEntry(role: "start", path: output)))
+        try FrameAuditAcceptanceStoreV1.accept(audit: audit, expectedSnapshot: FrameAuditAcceptanceStoreV1.snapshot(audit: audit, dataRoot: root),
+            reason: "The tight framing works.", dataRoot: root)
+        let original = try await fixture.audit(shotID: image.shotID, image: image.asset)
+        #expect(!original.isError, "\(ToolHarness.textOf(original))")
+        #expect(try ProductionPlanFramesV1.requireApprovableFrame(shotID: image.shotID, role: "start", path: output, style: nil, dataRoot: root) == audit)
+        #expect(asks())
+    }
+
     @Test("every started repeat raises the attempt counter, audited or not, and a saved audit outlives an unreadable plan")
     func attemptsAndSavedAudit() async throws {
         let fixture = try await ProductionFramesFixture.make()
@@ -63,8 +94,10 @@ struct FrameAuditToolTests {
         let shotID = try #require(projection.shots.first?.id)
         func render(_ name: String, width: Int, minute: Double) throws -> MediaAsset {
             var input = GenerationInput(prompt: "A marker.", model: "fixture-image", duration: 0, aspectRatio: "16:9")
-            input.promptShotId = shotID; input.promptShotFingerprint = "plan"; input.createdAt = Date(timeIntervalSince1970: minute * 60)
-            return try fixture.addImage(width: width, name: name + ".png", input: input)
+            input.promptShotId = shotID; input.promptShotFingerprint = "plan"
+            let image = try fixture.addImage(width: width, name: name + ".png", input: input)
+            fixture.editor.recordFixtureRun(of: image, minute: minute)
+            return image
         }
         func audit(_ image: MediaAsset) async throws -> [String: Any] {
             let result = try await fixture.audit(shotID: shotID, image: image, overall: "blocking") {

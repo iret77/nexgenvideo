@@ -52,6 +52,28 @@ private let paintedPictures: [(String, String, Bool)] = [
     ("The fox running at the sea", foxPainting, true),
     ("The fox sitting at the sea", "The painting shows the fox running along the sea.", true),
 ]
+
+/// A picture the user approved, and one with the same words that they never saw.
+private let oppositePictures: [(String, String)] = [
+    ("A fox seen from behind", "A fox from the front"),
+    ("A fox behind a tree", "A fox in front of a tree"),
+    ("A fox from behind and a cat from the front", "A fox from the front and a cat from behind"),
+    ("A moon, no ship", "A moon and a ship"),
+]
+
+/// A picture, the approved text that says something ahead of the subject, and whether the user has to decide.
+private let describedAhead: [(String, String, Bool)] = [
+    ("A sitting fox", "The painting shows a running fox.", true),
+    ("Ein sitzender Fuchs", "Das Gemälde zeigt einen rennenden Fuchs.", true),
+    ("A sitting fox", "A small running red fox crosses the picture.", true),
+    ("A sitting fox", "Cleo is sitting at the easel. The painting shows a running fox.", true),
+    ("A standing fox", "The painting shows a seated fox.", true),
+    ("A fox from the front", "Show the painting from the front. The painting shows the rear view of a fox.", true),
+    ("A running fox", "The painting shows a running fox.", false),
+    ("A sitting fox", "The painting shows a seated fox.", false),
+    ("A sitting fox", "Cleo is running past the fox painting.", false),
+    ("A sitting fox", "Cleo, riding a horse, passes the fox.", false),
+]
 private let foxPainting = "Show the finished painting from the front. The painting shows the fox from behind, looking at the sea."
 
 @MainActor
@@ -213,6 +235,38 @@ struct StoryEvidenceTests {
         #expect(try outcome(plan, args).questions.map(\.topic) == (isAsked ? [.picture] : []))
     }
 
+    @Test(arguments: describedAhead) func whatIsSaidAheadOfTheSubjectCounts(depicts: String, requirement: String, isAsked: Bool) throws {
+        try onlyNewPictureContentIsDecided(depicts: depicts, requirement: requirement, isAsked: isAsked)
+    }
+
+    private func easelPicture(_ depicts: String) -> [String: Any] {
+        request("easel", "prop", "Easel", view: "front", expected: "An easel from the front, on it: \(depicts).", extra: ["depicts": depicts])
+    }
+
+    /// The question about a picture on the easel, and the check after the user approved it, for a story that may have changed since.
+    private func approving(_ depicts: String, story: String = "The easel stands ready.") throws
+        -> (question: StoryDecisionPlan.Question, check: StoryImageRequestCheck) {
+        let plan = [obligation("easel", .prop, "Easel", "Show easel")]
+        let open = check(plan, story: "The easel stands ready.")
+        let question = try #require(try outcome(open, easelPicture(depicts)).questions.first)
+        let decisions = try StoryDecisionPlan(context: open.context, phase: "bible", questions: [question]).decisions(from: ["story-0": ["keep"]])
+        return (question, check(plan, story: story, decisions: decisions))
+    }
+
+    @Test(arguments: oppositePictures) func anApprovedPictureCoversNoOther(approved: String, other: String) throws {
+        let answered = try approving(approved)
+        #expect(try passes(answered.check, easelPicture(approved)))
+        #expect(try outcome(answered.check, easelPicture(other)).questions.count == 1)
+        #expect(try !answered.question.isSame(as: approving(other).question))
+    }
+
+    @Test func anApprovedPictureIsNotAskedAboutAgainWithoutItsView() throws {
+        #expect(try passes(approving("A fox seen from behind").check, easelPicture("One fox")))
+        #expect(try passes(approving("One fox").check, easelPicture("A fox seen from behind")))
+        #expect(try outcome(approving("One fox", story: "The easel shows a fox seen from behind.").check,
+            easelPicture("A fox from the front")).questions.count == 1)
+    }
+
     @Test func aQuoteCountsOnlyWordForWord() throws {
         let plan = check([obligation("easel", .prop, "Easel")], story: "Die Malerin stellt die Staffelei ans Fenster.")
         #expect(plan.context.open.map(\.subject) == ["Easel"])
@@ -280,7 +334,7 @@ struct StoryEvidenceTests {
         let selections = Dictionary(uniqueKeysWithValues: zip(plan.initialSelections.keys.sorted(), plan.questions).map { section, question in
             (section, Set([kept.contains(question.subject) ? "keep" : "leaveOut"]))
         })
-        let text = try context.executor.applyStoryDecision(plan, selections: selections, editor: context.editor)
+        let text = try await context.executor.applyStoryDecision(plan, selections: selections, editor: context.editor)
         context.editor.agentService.abandonDialog()
         await context.editor.refreshEngineState()
         return text
@@ -339,7 +393,7 @@ struct StoryEvidenceTests {
         let context = try await planned(agentService: agentService)
         var ready = false
         defer { if !ready { context.document.close() } }
-        try Fixture.keepUnnamedSubjects(in: context)
+        try await Fixture.keepUnnamedSubjects(in: context)
         try await Fixture.approve("shot_planning", in: context)
         ready = true
         return context
@@ -349,18 +403,86 @@ struct StoryEvidenceTests {
         let context = try await Fixture.makeScript(presentation: .editorSession, beforeDesignStart: { context in
             let executor = makeExecutor(context.editor)
             var image: [String: Any] = ["prompt": "Unsent.", "shotId": "none", "expected": "A wet street under lamps."]
-            for look in [nil, "Version 2"] as [String?] {
-                image["look"] = look
-                for (tool, args) in [("generate_image", image), ("prepare_generation_batch", batch([image]))] {
-                    let result = await executor.execute(name: tool, args: args)
-                    #expect(result.isError && ToolHarness.textOf(result).contains("look: name the look"), "\(tool): \(ToolHarness.textOf(result))")
-                }
+            for (tool, args) in [("generate_image", image), ("prepare_generation_batch", batch([image]))] {
+                let result = await executor.execute(name: tool, args: args)
+                #expect(result.isError && ToolHarness.textOf(result).contains("look: name the look"), "\(tool): \(ToolHarness.textOf(result))")
             }
             image["look"] = "Night street light"
-            guard case .ready(let records) = try executor.checkStoryRequests([image], editor: context.editor, origin: .direct) else {
+            guard case .ready(let records) = try await executor.checkStoryRequests([image], editor: context.editor, origin: .direct) else {
                 Issue.record("A named look was not accepted."); return
             }
             #expect(records == [StoryImageRequestV1(expected: "A wet street under lamps.", look: "Night street light")])
+        }, stopBeforeTreatment: true)
+        context.document.close()
+    }
+
+    @Test func aRejectedLookDoesNotBlockTheNextImageOfProductionDesign() async throws {
+        let model = "fal-ai/nano-banana-2/edit", finding = "does not match: The light is wrong."
+        let context = try await Fixture.makeScript(presentation: .editorSession, beforeDesignApproval: { context in
+            let editor = context.editor, root = context.dataRoot, executor = makeExecutor(editor, model: model)
+            let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
+            // A staged look the draft does not bind, looked at and rejected.
+            let staged = "production_design/refs/night.png", url = root.appendingPathComponent(staged)
+            try OwnerFlowData.distinctImage(from: Fixture.imageBytes(index: 1)).write(to: url)
+            let sha256 = try FileDigest.sha256(of: url)
+            var made = GenerationInput(prompt: "A wet street.", model: model, duration: 0, aspectRatio: "16:9")
+            made.generationPackageID = "package-night"
+            try StoryEvidenceStore.save(.init(expected: "A wet street under lamps.", look: "Night street light"), id: "package-night", dataRoot: root)
+            let rejected = MediaAsset(id: "night", url: url, type: .image, name: "Night", generationInput: made)
+            editor.mediaAssets.append(rejected)
+            let log = editor.generationLog
+            editor.recordFixtureRun(of: rejected)
+            defer {
+                editor.mediaAssets.removeAll { $0.id == rejected.id }
+                editor.generationLog = log
+            }
+            try JSONArtifactStore(dataRoot: root).save(PipelineAssetProof(project: project, scope: "production_design", entries: [
+                staged: PipelineAssetProofEntry(path: staged, sha256: sha256, providerPrompt: "A wet street.", generationModel: model,
+                    sourceMediaId: rejected.id)]), to: PipelineLayout.assetProofFile(scope: "production_design"))
+            var document = try ImageVerdictDocument.load(dataRoot: root)
+            try document.record(ImageVerdictFixture.verdict(media: rejected.id, sha256: sha256,
+                subject: .init(kind: .look, entityID: "Night street light", name: "Night street light"), mismatch: "The light is wrong."))
+            try document.save(dataRoot: root)
+
+            @MainActor func compile(_ references: [String: Any]) async -> ToolResult {
+                var args = references
+                args["intent"] = "A wet street under lamps at night."
+                args["shotId"] = "none"
+                args["model"] = model
+                return await executor.execute(name: "compile_prompt", args: args)
+            }
+            @MainActor func compiled(_ result: ToolResult) throws -> (prompt: String, token: String, references: [String]) {
+                try #require(!result.isError, "\(ToolHarness.textOf(result))")
+                let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(result).utf8)) as? [String: Any])
+                let prompt = try #require(value["compiledPrompt"] as? String), token = try #require(value["compileToken"] as? String)
+                let binding = try #require(PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: model))
+                return (prompt, token, binding.requestInputs?.references.map(\.id) ?? [])
+            }
+            // Without a named reference the draft's own one goes along, not every staged file.
+            let unnamed = try compiled(await compile([:]))
+            #expect(unnamed.references == ["pipeline-reference:production_design/refs/lighting.png"])
+            let named = await compile(["referenceProjectPaths": [staged, "production_design/refs/lighting.png"]])
+            #expect(named.isError && ToolHarness.textOf(named).contains("The light is wrong."), "\(ToolHarness.textOf(named))")
+            let broken = "production_design/refs/broken.jpg"
+            try Data([0]).write(to: root.appendingPathComponent(broken))
+            let unreadable = await compile(["referenceProjectPaths": [broken]])
+            #expect(unreadable.isError && ToolHarness.textOf(unreadable).contains(broken), "\(ToolHarness.textOf(unreadable))")
+            try FileManager.default.removeItem(at: root.appendingPathComponent(broken))
+
+            // The rejected look itself is sent only by the repeat that corrects it, whatever that is called.
+            let edit = try compiled(await compile(["referenceMediaRefs": [rejected.id]]))
+            #expect(edit.references == [rejected.id])
+            for isChecked in [false, true] {
+                var args: [String: Any] = ["prompt": edit.prompt, "compileToken": edit.token,
+                    "shotId": "none", "model": model, "aspectRatio": "16:9", "numImages": 1, "expected": "A wet street under lamps.",
+                    "look": "Night street light, fourth try", "referenceMediaRefs": [rejected.id]]
+                if isChecked {
+                    args["retake"] = ["media": rejected.id, "cause": "wording", "finding": "The light is wrong.", "change": "Warmer light"]
+                }
+                let result = await executor.execute(name: "generate_image", args: args)
+                #expect(ToolHarness.textOf(result).contains(finding) != isChecked, "\(ToolHarness.textOf(result))")
+                if editor.agentService.pendingSpendApproval != nil { editor.agentService.declineSpend() }
+            }
         }, stopBeforeTreatment: true)
         context.document.close()
     }
@@ -399,7 +521,7 @@ struct StoryEvidenceTests {
 
         // One answer; the question does not come back and the approved work is untouched.
         _ = try await decide(#require(plan), keeping: ["Easel"], in: context)
-        guard case .ready(let records) = try executor.checkStoryRequests([easel], editor: editor, origin: .direct) else {
+        guard case .ready(let records) = try await executor.checkStoryRequests([easel], editor: editor, origin: .direct) else {
             Issue.record("The decided name was asked about again."); return
         }
         #expect(records.first??.obligationID == "easel")
@@ -413,11 +535,11 @@ struct StoryEvidenceTests {
         let editor = context.editor, executor = makeExecutor(editor)
         let story = try StoryContext.load(dataRoot: context.dataRoot), shot = story.draft.shots[1].shotID
 
-        func isAsked(_ depicts: String) throws -> Bool {
+        func isAsked(_ depicts: String) async throws -> Bool {
             var easel = request("easel", "prop", "Easel", view: "front", expected: "An easel from the front, on it: \(depicts).", extra: ["depicts": depicts])
             easel["referenceShotID"] = shot
             defer { service.abandonDialog() }
-            guard case .asked = try executor.checkStoryRequests([easel], editor: editor, origin: .direct) else { return false }
+            guard case .asked = try await executor.checkStoryRequests([easel], editor: editor, origin: .direct) else { return false }
             return true
         }
         func present(obligationID: String = "easel") async -> ToolResult {
@@ -431,6 +553,7 @@ struct StoryEvidenceTests {
             #expect(shown.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(shown))")
             service.submitDialog(try #require(service.pendingDialog), result: .init(selectedLabels: [:], toggles: [:], direction: "",
                 customValues: written.map { ["picture": $0] } ?? [:], selectedOptionIDs: chosen.isEmpty ? [:] : ["picture": chosen]))
+            try await savedInTheBackground(service)
             #expect(service.dialogSubmissionError == nil)
             #expect(service.pendingDialog == nil)
         }
@@ -439,19 +562,57 @@ struct StoryEvidenceTests {
         // A question the user has not answered decides nothing.
         _ = await present()
         service.abandonDialog()
-        #expect(try isAsked("A red moon over the sea"))
+        #expect(try await isAsked("A red moon over the sea"))
 
         try await answer(written: "A red moon over the sea, but no ship")
-        #expect(try !isAsked("A red moon over the sea, without any text"))
-        #expect(try isAsked("A ship on the sea"))
+        #expect(try await !isAsked("A red moon over the sea, without any text"))
+        #expect(try await isAsked("A ship on the sea"))
 
         // The next answer about the same picture replaces the first one.
         try await answer(chosen: ["fox"])
-        #expect(try !isAsked("One fox seen from behind, its face not visible"))
-        #expect(try isAsked("One fox seen from the front"))
-        #expect(try isAsked("A red moon over the sea"))
+        #expect(try await !isAsked("One fox seen from behind, its face not visible"))
+        #expect(try await isAsked("One fox seen from the front"))
+        #expect(try await isAsked("A red moon over the sea"))
         let decisions = try StoryEvidenceStore.load(projectID: story.projectID, dataRoot: context.dataRoot)?.decisions ?? []
         #expect(decisions.filter { $0.topic == .picture }.map(\.value) == ["A fox seen from behind"])
+    }
+
+    /// The app stays usable while the story is read and the answer is saved.
+    private func savedInTheBackground(_ service: AgentService) async throws {
+        #expect(service.submittingDialogID != nil)
+        let deadline = ContinuousClock.now + .seconds(30)
+        while service.submittingDialogID != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(service.submittingDialogID == nil)
+    }
+
+    @Test func theAnswerToTheHostsQuestionIsSavedInTheBackground() async throws {
+        let service = AgentService(refreshBackendStatusOnInit: false, runtimeReadinessOverride: { .upstream("No agent in this test.") })
+        let context = try await approved(agentService: service)
+        defer { context.document.close() }
+        let editor = context.editor, executor = makeExecutor(editor)
+        var easel = easelPicture("A fox seen from behind")
+        easel["referenceShotID"] = try StoryContext.load(dataRoot: context.dataRoot).draft.shots[1].shotID
+        _ = try await executor.checkStoryRequests([easel], editor: editor, origin: .direct)
+        service.submitDialog(try #require(service.pendingDialog), result: .init(selectedLabels: [:], toggles: [:], direction: "",
+            selectedOptionIDs: ["story-0": ["keep"]]))
+        try await savedInTheBackground(service)
+        #expect(service.dialogSubmissionError == nil)
+        #expect(service.pendingDialog == nil)
+        guard case .ready = try await executor.checkStoryRequests([easel], editor: editor, origin: .direct) else {
+            Issue.record("The answer was not saved."); return
+        }
+    }
+
+    @Test func anAnswerIsNotSavedForAPlanThatChangedMeanwhile() async throws {
+        let context = try await planned()
+        defer { context.document.close() }
+        let earlier = try StoryContext.load(dataRoot: context.dataRoot)
+        try await writeDraft(removing: ["Gramophone"], origin: "agentRevision", in: context)
+        let access = try PipelinePlanningWriteAccess(dataRoot: context.dataRoot,
+            declaration: context.executor.mutationPackDeclaration(context.editor, dataRoot: context.dataRoot), phase: "shot_planning")
+        let saved = try StoryEvidenceStore.load(projectID: earlier.projectID, dataRoot: context.dataRoot)
+        #expect(throws: StoryPlanChanged.self) { try StoryEvidenceStore.record(earlier, access: access) }
+        #expect(try StoryEvidenceStore.load(projectID: earlier.projectID, dataRoot: context.dataRoot) == saved)
     }
 
     @Test func aBatchKeepsItsExpectedLineBesideItAndAnOutdatedRequestIsNotSent() async throws {
@@ -523,11 +684,11 @@ struct StoryEvidenceTests {
             try bytes.write(to: url)
             var made = GenerationInput(prompt: "A sealed letter.", model: model, duration: 0, aspectRatio: "16:9")
             made.generationPackageID = "package-" + id
-            made.createdAt = Date(timeIntervalSince1970: minute * 60)
             try StoryEvidenceStore.save(.init(expected: "The sealed letter from the front.", referenceShotID: shots[0], obligationID: "letter",
                 subject: "Sealed letter", name: "Sealed letter", kind: "prop", view: "front"), id: "package-" + id, dataRoot: root)
             let asset = MediaAsset(id: id, url: url, type: .image, name: "Letter", generationInput: made)
             editor.mediaAssets.append(asset)
+            editor.recordFixtureRun(of: asset, minute: minute)
             return asset
         }
         let bytes = try OwnerFlowData.distinctImage(from: Fixture.imageBytes(index: 0)), sha256 = FileDigest.sha256(of: bytes)
@@ -551,24 +712,22 @@ struct StoryEvidenceTests {
         #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
         let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
         let prompt = try #require(value["compiledPrompt"] as? String), token = try #require(value["compileToken"] as? String)
-        func order(view: String, checked: Bool = true) -> [String: Any] {
+        func order(checked: Bool) -> [String: Any] {
             var extra: [String: Any] = ["model": model, "aspectRatio": "16:9", "numImages": 1, "referenceMediaRefs": [rejected.id],
                 "prompt": prompt, "compileToken": token, "referenceShotID": shots[0]]
             if checked {
                 extra["retake"] = ["media": rejected.id, "cause": "wording", "finding": "The seal is broken.", "change": "Intact seal"]
             }
-            return request("letter", "prop", "Sealed letter", view: view, expected: "The sealed letter from the \(view).", extra: extra)
+            return request("letter", "prop", "Sealed letter", view: "front", expected: "The sealed letter from the front.", extra: extra)
         }
 
-        // Without the check, or for another view, the image is a reference like any other.
-        for refused in [order(view: "front", checked: false), order(view: "back")] {
-            for (tool, args) in [("generate_image", refused), ("prepare_generation_batch", batch([refused]))] {
-                let result = await executor.execute(name: tool, args: args)
-                #expect(result.isError && ToolHarness.textOf(result).contains(finding), "\(tool): \(ToolHarness.textOf(result))")
-                #expect(service.pendingSpendApproval == nil && editor.generationBatchCoordinator.pending == nil)
-            }
+        // Without the check, the image is a reference like any other.
+        let unchecked = order(checked: false), edit = order(checked: true)
+        for (tool, args) in [("generate_image", unchecked), ("prepare_generation_batch", batch([unchecked]))] {
+            let result = await executor.execute(name: tool, args: args)
+            #expect(result.isError && ToolHarness.textOf(result).contains(finding), "\(tool): \(ToolHarness.textOf(result))")
+            #expect(service.pendingSpendApproval == nil && editor.generationBatchCoordinator.pending == nil)
         }
-        let edit = order(view: "front")
         let single = await executor.execute(name: "generate_image", args: edit)
         #expect(single.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(single))")
         #expect(service.pendingSpendApproval != nil)
@@ -581,7 +740,7 @@ struct StoryEvidenceTests {
         // Both ways repeat the check right before the request is sent.
         _ = try await GenerationBatchStore.approve(pending, editor: editor)
         let restored = try await GenerationController.restoreApprovedBatchItem(.init(batchID: pending.id, itemID: item.id), editor: editor)
-        guard case .ready(let records) = try executor.checkStoryRequests([edit], editor: editor, origin: .direct),
+        guard case .ready(let records) = try await executor.checkStoryRequests([edit], editor: editor, origin: .direct),
               let record = records.first ?? nil else { Issue.record("The edit was asked about."); return }
         let retake = try #require(item.package.payload.generationInput.retake)
         let direct = try await GenerationController.prepare(.init(modality: .image, modelId: model, intent: "", aspectRatio: "16:9",
@@ -604,6 +763,6 @@ struct StoryEvidenceTests {
                 Issue.record("An older rejected image was sent.")
             } catch { #expect(error.localizedDescription.contains(finding)) }
         }
-        #expect(editor.generationLog.spendEvents.isEmpty)
+        #expect(Set(editor.generationLog.spendEvents.map(\.transactionId)) == ["run-letter-one", "run-letter-two"])
     }
 }

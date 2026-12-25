@@ -39,8 +39,8 @@ class ProjectStructureTests(unittest.TestCase):
         (self.chat / (private + ".json")).write_text(json.dumps({"title": private, "messages": messages}))
         for number in (1, 2):
             (self.treatment / f"v{number}.md").write_text(private)
-        (self.plans / "v1.json").write_text(json.dumps({"draft": {"changeReview": {"checks": [
-            {"verdict": "concern", "explanation": private}]}, "unresolvedDecisions": [{"question": private}]}}))
+        (self.plans / "v1.v2.json").write_text(json.dumps({"changeReview": {"checks": [
+            {"verdict": "concern", "explanation": private}]}, "unresolvedDecisions": [{"question": private}]}))
         result = self.report()
         self.assertEqual(result.returncode, 0)
         self.assertNotIn(private, result.stdout + result.stderr)

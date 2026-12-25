@@ -37,10 +37,9 @@ enum PipelineShotPlanningWriter {
         let previousRows = revision == 1 ? nil : try PipelineContinuityStore.shotRows(
             PlanningWriterIO.read(ShotPlanningDraftV1.self, at: ShotPlanningDraftV1.currentPath, dataRoot: root), dataRoot: root)
         let ledger = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: continuity, previous: previousRows,
-            targetIDs: proposed.map(\.shotID), projectID: storyboard.storyboard.header.projectID, revision: revision,
-            workflowKeepsLedger: access.workflow.requiresContinuityLedger)
-        let shots = ledger.map { PipelineContinuityStore.surfacingObligations(proposed, rows: $0.rows) } ?? proposed
-        let inputs = try currentInputs(shots: shots, storyboard: storyboard, dataRoot: root) + (ledger.map { [$0.reference] } ?? [])
+            targetIDs: proposed.map(\.shotID), projectID: storyboard.storyboard.header.projectID, revision: revision)
+        let shots = PipelineContinuityStore.surfacingObligations(proposed, rows: ledger.rows)
+        let inputs = try currentInputs(shots: shots, storyboard: storyboard, dataRoot: root) + [ledger.reference]
         let draft = ShotPlanningDraftV1(header: .init(projectID: storyboard.storyboard.header.projectID,
             revision: revision, origin: origin, inputs: inputs),
             storyboardRevision: storyboard.storyboard.header.revision, shots: shots)
@@ -51,8 +50,8 @@ enum PipelineShotPlanningWriter {
             }
         }
         let bytes = try PlanningWriterIO.json(draft)
-        let files = [(path: ShotPlanningDraftV1.versionPath(revision), bytes: bytes), (path: ShotPlanningDraftV1.currentPath, bytes: bytes)]
-            + (ledger.map { [$0.file] } ?? [])
+        let files = [(path: ShotPlanningDraftV1.versionPath(revision), bytes: bytes), (path: ShotPlanningDraftV1.currentPath, bytes: bytes),
+            ledger.file]
         try access.publish(files) {
             let saved = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: storyboard)
             try requireSpatialInputs(saved, dataRoot: root)

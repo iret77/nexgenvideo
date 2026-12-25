@@ -177,32 +177,20 @@ enum ToolName: String, CaseIterable, Sendable {
         }
     }
 
-    func writesPhaseArtifact(args: [String: Any], dataRoot: URL) -> Bool {
-        guard isDurableWrite else { return false }
+    var writesPhaseArtifact: Bool {
         switch self {
-        case .runPhase:
-            guard let phase = advancingPhase(args: args) else { return false }
-            let registry = PackCatalog.registry(
-                activePack: ProjectPluginSettings.activePlugin(
-                    projectURL: FrameInventory.projectHome(of: dataRoot)
-                )
-            )
-            return registry.phases[phase] != nil
-                || !registry.deterministicSteps(forPhase: phase).isEmpty
         case .recordRender, .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment,
              .writeBible, .writeShotlist, .writeScript, .writeStoryboardBundle,
              .writeShotPlanningDraft, .runSanity, .saveFrameAudit:
-            return true
+            true
         default:
-            return false
+            false
         }
     }
 
-    func invalidatesPhaseState(args: [String: Any], dataRoot: URL) -> Bool {
-        self == .attachSong
-            || self == .recordAffect
-            || writesPhaseArtifact(args: args, dataRoot: dataRoot)
+    var invalidatesPhaseState: Bool {
+        self == .attachSong || self == .recordAffect || writesPhaseArtifact
     }
 }
 
@@ -241,13 +229,13 @@ enum ToolDefinitions {
     /// The check of the previous result a repeated image or video carries.
     private static var retakeSchema: [String: Any] {
         var schema = objectSchema(properties: [
-            "media": ["type": "string", "description": "Asset ID of the newest result of this target. A check of an older result does not count."],
+            "media": ["type": "string", "description": "Asset ID of the newest result of this target. A check of an older result does not count. For a look or reference image: the rejected or never checked image this run replaces, whatever its name or view is."],
             "cause": ["type": "string", "enum": GenerationRetake.Cause.allCases.map(\.rawValue), "description": "Why that result does not fit: wording, reference, model, or chance. For a video one or two failures are chance. For chance send the same prompt, references and model; otherwise change what caused it."],
             "finding": ["type": "string", "minLength": 1, "maxLength": GenerationRetake.maximumFindingLength, "description": "One sentence: what the previous result shows compared with what it should show and the user's reason. If the user reviewed the take, quote the rejected finding word for word."],
             "change": ["type": "string", "minLength": 1, "maxLength": GenerationRetake.maximumChangeLength, "description": "One short line in the interface language that tells the user everything that changes in this run. Leave out for chance."],
             "observationReceipt": ["type": "string", "description": "Video only, when the user has not reviewed that take: the receipt inspect_media returned for it."],
         ], required: ["media", "cause", "finding"])
-        schema["description"] = "Required from the second run on for the same storyboard moment, shot frame, reference sheet or shot video, also in a batch. First look at the newest result and record it: record_image_verdict for sketches and references, save_frame_audit for frames, inspect_media for videos. If the cause is in approved Storyboard, Shot Planning or Shot List text, do not generate; tell the user and offer the step back. Omit only while this target has no usable result at all, and for free library media. After a failed run, check the newest earlier result that exists."
+        schema["description"] = "Required from the second run on for the same storyboard moment, shot frame, reference view or shot video, and for every look image, and every reference image of the same obligation, after one that was rejected or never checked, also in a batch. First look at the newest result and record it: record_image_verdict for sketches and references, save_frame_audit for frames, inspect_media for videos. If the cause is in approved Storyboard, Shot Planning or Shot List text, do not generate; tell the user and offer the step back. Omit only while this target has no usable result at all, and for free library media. After a failed run, check the newest earlier result that exists."
         return schema
     }
 
@@ -396,7 +384,7 @@ enum ToolDefinitions {
                                     "required": ["startFrame", "endFrame"],
                                 ],
                             ],
-                            "reviewShot": ["type": "string", "description": "Shot id (e.g. 's012') to open in the Review gallery while this dialog is pending."],
+                            "reviewShot": ["type": "string", "description": "Shot id from the production plan to open in the Review gallery while this dialog is pending."],
                         ],
                     ],
                 ],
@@ -451,7 +439,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .recordImageVerdict,
-            description: "Record what you see in generated images before they become references: look images in Production Design and Bible, character, ensemble, prop and location images in Bible, Storyboard sketches in Shot List. WRITES. Generated frames use save_frame_audit instead. First look at each exact image with inspect_media; for a generated image it also returns expected and, when stored, referenceShotID and obligationID. Compare the picture with expected and with the requirement of the approved Shot Planning obligation, not with the prompt or the file name. Check every panel, above all details that belong to one side of the body. Send all looked-at images in one call. One verdict covers one image for one target: a Bible entity and view, a look, or the moment of a sketch; an image used for several views or entities needs one verdict each. write_production_design, write_bible and the approval of both phases refuse a generated image without a current match, and assign_storyboard_sketch refuses such a sketch. compile_prompt, generate_image, generate_video and prepare_generation_batch refuse it as a reference of a free request, except to correct a mismatching image of References by editing it: a repeat for the same obligation and view that sends it as a reference image and names it in retake. A mismatch is preselected for Regenerate in the image question, so record verdicts before show_dialog with imageBatchID. Never regenerate a paid image without the user's decision. Refused entries come back with their reason; the others are saved.",
+            description: "Record what you see in generated images before they become references: look images in Production Design and Bible, character, ensemble, prop and location images in Bible, Storyboard sketches in Shot List, and in every other phase any generated image you want to send as a reference (kind image). WRITES. While Frames is open, a generated frame uses save_frame_audit instead. First look at each exact image with inspect_media; for a generated image it also returns expected and, when stored, referenceShotID and obligationID. Compare the picture with expected and with the requirement of the approved Shot Planning obligation, not with the prompt or the file name. Check every panel, above all details that belong to one side of the body. Send all looked-at images in one call. One verdict covers one image for one target: a Bible entity and view, a look, the moment of a sketch, or the image's own request; an image used for several views or entities needs one verdict each. write_production_design, write_bible and the approval of both phases refuse a generated image without a current match, and assign_storyboard_sketch refuses such a sketch. compile_prompt, generate_image, generate_video and prepare_generation_batch refuse it as a reference of a free request in every phase, except to correct a mismatching image of Production Design or References by editing it: its repeat, for a reference with the same obligation, sends it as a reference image and names it in retake. A mismatch is preselected for Regenerate in the image question, so record verdicts before show_dialog with imageBatchID. Never regenerate a paid image without the user's decision. Refused entries come back with their reason; the others are saved.",
             inputSchema: objectSchema(properties: [
                 "project_dir": projectDirProperty,
                 "verdicts": ["type": "array", "minItems": 1, "maxItems": 50, "items": imageVerdictSchema],
@@ -487,7 +475,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .compilePrompt,
-            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, one camera movement, structured camera/blocking, continuity, and project truth. For Frames, start and end alike, intent is the unchanged visual_prompt and frameRole the role from next_render_shot; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes, readingTasks }. readingTasks are open checks: read the prompt against each one before generating; when one does not hold, correct the prompt and compile it again. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. The token also binds lyrics, style instructions and the references of a request without a shot: pass them here with the same field names as in the generate call, and compile again when one changes. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
+            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, framing, blocking, states, and project truth; camera movement, continuity locks, match-action cue, and rescue cut enter only through the steering of its Render Review. For Frames, start and end alike, intent is the unchanged visual_prompt and frameRole the role from next_render_shot; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes, readingTasks }. readingTasks are open checks: read the prompt against each one before generating; when one does not hold, correct the prompt and compile it again. Read every video prompt for a second camera movement too: a shot has one, and a planned shot is corrected in its movementDetail in Shot Planning. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. The token also binds lyrics, style instructions and the references of a request without a shot: pass them here with the same field names as in the generate call, and compile again when one changes. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
             inputSchema: objectSchema(
                 properties: [
                     "intent": ["type": "string", "description": "English free intent for shotId=\"none\"; for Frames the unchanged visual_prompt from next_render_shot. Planned video action/camera wording is ignored and replaced by the current structured production plan."],
@@ -497,7 +485,7 @@ enum ToolDefinitions {
                     "style": ["type": "string", "description": "Optional English visual-style context for shotId=\"none\"; ignored for a planned shot."],
                     "lyrics": ["type": "string", "description": "Lyrics the audio request will send, in any language. Bound literally, never translated or reworded; pass the same text to generate_audio."],
                     "styleInstructions": ["type": "string", "description": "Delivery instructions the audio request will send. Bound literally; pass the same text to generate_audio."],
-                    "startFrameMediaRef": ["type": "string", "description": "shotId=\"none\" only, like every reference field here: bind each reference the generate call will send, with the same field, value and order. Production Design references are bound by the host."],
+                    "startFrameMediaRef": ["type": "string", "description": "shotId=\"none\" only, like every reference field here: bind each reference the generate call will send, with the same field, value and order. In Production Design the host binds the references of the design draft when you name none."],
                     "endFrameMediaRef": ["type": "string", "description": "Bound last frame of a free video."],
                     "sourceVideoMediaRef": ["type": "string", "description": "Bound source video of a free video."],
                     "sourceClipId": ["type": "string", "description": "Clip whose trimmed range of sourceVideoMediaRef is bound."],
@@ -513,16 +501,11 @@ enum ToolDefinitions {
                     "videoSourceStartFrame": ["type": "integer", "minimum": 0, "maximum": ToolIntegerArgument.maximumFrame, "description": "Bound start frame of the timeline span an audio request scores."],
                     "videoSourceEndFrame": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame, "description": "Bound end frame of that span."],
                     "model": ["type": "string", "description": "Target model id from list_models — limits and dialect are model-specific."],
-                    "shotId": ["type": "string", "description": "REQUIRED. The shotlist shot being rendered (e.g. 's003'), or \"none\" when this prompt belongs to no shot. A shot id projects the shot's structured camera + framing into the prompt from the spec and runs the compliance drift linter; \"none\" does neither."],
+                    "shotId": ["type": "string", "description": "REQUIRED. The id of the planned shot being rendered, or \"none\" when this prompt belongs to no shot. A shot id projects the shot's planned framing and blocking into the prompt and runs the compliance drift linter; \"none\" does neither."],
                     "steering": promptSteering(
                         description: "Video prompts of shotId \"none\" only: the camera, stated only when listed here with a recorded reason and its camera line in `camera`. Veo writes a camera line in every prompt, so a free Veo compile inside a production needs this entry. Omit it for a planned shot: its prompt states the approved action, scene, blocking and end state plus the steering its Render Review was compiled with. To steer a planned shot differently, renew its Render Review with get_render_review_inputs.",
                         cameraLine: true),
                     "rewriteOf": ["type": "string", "description": "Only after compile_prompt refused a prompt: the refusal id it returned, sent with the one rewrite. If the rewrite is still ambiguous, the host asks the user which reading is meant. There is no second rewrite."],
-                    "techniqueCandidate": [
-                        "type": "string",
-                        "enum": ProductionTechniqueV1.allCases.map(\.rawValue),
-                        "description": "Only for a comparison already requested in an older project. Omit for production or automatic decisions. Never offer a technique comparison.",
-                    ],
                 ],
                 required: ["intent", "model", "shotId"]
             )
@@ -1021,7 +1004,7 @@ enum ToolDefinitions {
                         "view": ["type": "string", "minLength": 1, "maxLength": 80, "description": "The one view, crop or panorama this image shows."],
                         "stateID": ["type": "string", "minLength": 1, "description": "Required for a state obligation: the exact entity ID of that state."],
                     ], required: ["kind", "name", "view"]),
-                    "look": ["type": "string", "minLength": 1, "maxLength": StoryImageRequestInput.maximumLookLength, "description": "Production Design only, required there: the short name of the look this image sets, for example Night street light. Use the name of the lighting anchor or style reference the design already has for it. Another try for the same look keeps its name."],
+                    "look": ["type": "string", "minLength": 1, "maxLength": StoryImageRequestInput.maximumLookLength, "description": "Production Design only, required there: the short name of the look this image sets, for example Night street light. The name only labels the image for the user."],
                     "depicts": ["type": "string", "minLength": 1, "maxLength": 160, "description": "Required when the object carries a picture (canvas, painting, poster, photo): what that picture shows, or 'blank'."],
                     "compileToken": ["type": "string", "description": "Unchanged token from compile_prompt or, for Storyboard v2, compile_storyboard_sketch proving 'prompt' is the compiled prompt. Required unless rawPrompt=true."],
                     "rawPrompt": ["type": "boolean", "description": "Pro escape hatch: send the prompt uncompiled. Only works when the user enabled Raw prompts in Settings."],
@@ -1039,7 +1022,7 @@ enum ToolDefinitions {
                     "maskMediaRef": ["type": "string", "description": "Free images only. Mask asset for an edit model that reports supportsMask=true."],
                     "referenceMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs to use as reference images for free generation. Omit for format-pack Frames shots and Storyboard sketches; the host supplies their plan."],
                     "storyboardCompileReceipt": ["type": "string", "description": "Required for every image in Shot List: this request's exact host receipt path returned by compile_storyboard_sketch. Pass its compiledPrompt as prompt, compileToken and shotId unchanged, use the same model, and set numImages=1."],
-                    "referenceProjectPaths": ["type": "array", "items": ["type": "string"], "description": "Project-local image paths under pipeline/ for free or design-sheet generation. A look image in References without a look obligation needs the approved Production Design image here. Production Design and format-pack Frames shots attach their host-owned sets automatically; omit this field there."],
+                    "referenceProjectPaths": ["type": "array", "items": ["type": "string"], "description": "Project-local image paths under pipeline/ for free or design-sheet generation. A look image in References without a look obligation needs the approved Production Design image here. In Production Design only the reference images you name here or in referenceMediaRefs are sent; when you name none, those the design draft binds, without rejected ones. Format-pack Frames shots attach their host-owned set automatically; omit this field there."],
                     "folderId": ["type": "string", "description": "Optional. Folder id (from list_folders or create_folder) to place the result in. Omit for the project root."],
                     "retake": retakeSchema,
                 ],
@@ -1761,7 +1744,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .getFrameAudit,
-            description: "The stored vision-audit of one image for a keyframe and its routing verdict: the recorded frame, or the image at `path`. Read-only.\n\nReturns `{exists, shot_id, role, overall, verdict, has_blocking, has_minor, auto_rerender_attempt, attempts_left, auditor, render_sha256, render_path, auto_rerender_patch, checks}` — or `{exists:false}` when no audit was saved for that image. Read the verdict here rather than recomputing routing policy. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "The stored vision-audit of one image for a keyframe and its routing verdict: the recorded frame, or the image at `path`. Read-only.\n\nReturns `{exists, shot_id, role, overall, verdict, has_blocking, has_minor, auto_rerender_attempt, attempts_left, auditor, render_sha256, render_path, auto_rerender_patch, checks}` — or `{exists:false}` when no audit was saved for that image file. Read the verdict here rather than recomputing routing policy. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -2176,9 +2159,9 @@ enum ToolDefinitions {
             "media": ["type": "string", "description": "Asset ID of the generated image."],
             "observationReceipt": ["type": "string", "description": "Receipt returned by inspect_media for this exact image."],
             "kind": ["type": "string", "enum": ImageVerdictV1.Kind.allCases.map(\.rawValue)],
-            "entityID": ["type": "string", "minLength": 1, "maxLength": 160, "description": "Character, ensemble, prop or location: the Bible entity ID you bind it to in write_bible. A state is its own entity. Omit for a look or sketch."],
-            "name": ["type": "string", "minLength": 1, "maxLength": 160, "description": "The entity's Bible name, or what a look image sets, for example Night street light. Omit for a sketch; the host knows its moment."],
-            "view": ["type": "string", "minLength": 1, "maxLength": 80, "description": "Character, ensemble, prop or location: the sheet view key you bind it to in write_bible, panorama for a location panorama, or the view a plain reference image shows. Omit for a look or sketch."],
+            "entityID": ["type": "string", "minLength": 1, "maxLength": 160, "description": "Character, ensemble, prop or location: the Bible entity ID you bind it to in write_bible. A state is its own entity. Omit for a look, sketch or image."],
+            "name": ["type": "string", "minLength": 1, "maxLength": 160, "description": "The entity's Bible name, or what a look image sets, for example Night street light. Omit for a sketch or image."],
+            "view": ["type": "string", "minLength": 1, "maxLength": 80, "description": "Character, ensemble, prop or location: the sheet view key you bind it to in write_bible, panorama for a location panorama, or the view a plain reference image shows. Omit for a look, sketch or image."],
             "referenceShotID": ["type": "string", "description": "Shot whose approved obligation this image serves. Omit only when no obligation names the entity."],
             "obligationID": ["type": "string", "description": "That shot's obligation ID."],
             "checks": objectSchema(properties: checks, required: ImageVerdictV1.Check.allCases.map(\.rawValue)),

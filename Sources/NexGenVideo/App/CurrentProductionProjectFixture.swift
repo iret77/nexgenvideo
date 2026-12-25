@@ -13,7 +13,7 @@ enum CurrentProductionProjectFixture {
         let dataRoot = try ProjectScaffold.initProject(home: package, name: name, mode: .generic,
             extraDirs: PackCatalog.projectDirs(activePack: nil))
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: nil,
-            expectedProductionContract: .current), workflow.isProductionV2 else {
+            expectedProductionContract: .current) else {
             throw GateBlocked("The fixture did not resolve the current production workflow.")
         }
         try PhaseContractRuntime.initializeWorkflowStateIfNeeded(dataRoot: dataRoot, workflow: workflow)

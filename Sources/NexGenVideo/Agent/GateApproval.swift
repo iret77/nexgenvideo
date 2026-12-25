@@ -9,13 +9,8 @@ struct GateArtifactFingerprint: Equatable, Sendable {
 
     func matches(dataRoot: URL) -> Bool {
         if phase == "shotlist" {
-            if path.hasSuffix(".v5.yaml") {
-                guard let plan = try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot),
-                      path == ProductionPlanProjectionV1.versionPath(plan.header.revision) else { return false }
-            } else {
-                guard let version = latestShotlistVersion(dataRoot: dataRoot),
-                      path == PipelineLayout.shotlistVersionFile(version) else { return false }
-            }
+            guard let plan = try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot),
+                  path == ProductionPlanProjectionV1.versionPath(plan.header.revision) else { return false }
         }
         guard let url = try? ProjectLocalFile.resolve(path, dataRoot: dataRoot),
               (try? FileDigest.sha256(of: url)) == sha256 else { return false }
@@ -330,10 +325,8 @@ enum PhaseArtifactVersion {
         switch phase {
         case "treatment": versionedPath(PipelineLayout.treatmentCurrentFile, dataRoot: dataRoot).flatMap(number(inPath:))
         case "script": versionedPath(ScriptV1.currentPath, dataRoot: dataRoot).flatMap(number(inPath:))
-        case "storyboard":
-            versionedPath(StoryboardV2.currentPath, dataRoot: dataRoot).flatMap(number(inPath:))
-                ?? versionedPath(PipelineLayout.storyboardCurrentFile, dataRoot: dataRoot).flatMap(number(inPath:))
-        case "shotlist": (try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot).header.revision) ?? latestShotlistVersion(dataRoot: dataRoot)
+        case "storyboard": versionedPath(StoryboardV2.currentPath, dataRoot: dataRoot).flatMap(number(inPath:))
+        case "shotlist": try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot).header.revision
         default: nil
         }
     }

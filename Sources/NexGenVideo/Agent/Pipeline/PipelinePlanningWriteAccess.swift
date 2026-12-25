@@ -9,8 +9,7 @@ struct PipelinePlanningWriteAccess: Sendable {
 
     init(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration, phase: String) throws {
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
-            expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract),
-              workflow.isProductionV2 else {
+            expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract) else {
             throw GateBlocked("This action requires an explicitly selected production workflow.")
         }
         self.dataRoot = dataRoot
@@ -125,10 +124,6 @@ enum PlanningWriterIO {
             evidenceReferences: PipelineStoryboardSketchEvidence.references)
         if case .bound(let binding) = ProjectPluginSettings.bindingResolution(projectURL: FrameInventory.projectHome(of: dataRoot)),
            binding.id == "musicvideo" {
-            guard HostWorkflowKey.isMusicvideoV2(version: binding.version),
-                  binding.projectSchema == HostWorkflowKey.musicvideoV2Schema else {
-                throw GateBlocked("This Storyboard requires its exact Music Video production workflow.")
-            }
             try PipelinePlaybackRangeWriter.requireStoryboardBinding(result.timing, dataRoot: dataRoot,
                 workflowID: HostWorkflowKey.musicvideoV2Contract)
         }

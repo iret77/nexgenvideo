@@ -101,10 +101,7 @@ enum ProductionPlanningPresentation {
 
 extension EditorViewModel {
     var usesProductionPlanningV2: Bool {
-        if declaredProductionContract == .current { return declaredPluginBinding == nil }
-        guard let binding = declaredPluginBinding else { return false }
-        return binding.id == "musicvideo" && HostWorkflowKey.isMusicvideoV2(version: binding.version)
-            && binding.projectSchema == HostWorkflowKey.musicvideoV2Schema
+        (declaredProductionContract == nil) != (declaredPluginBinding == nil)
     }
 }
 

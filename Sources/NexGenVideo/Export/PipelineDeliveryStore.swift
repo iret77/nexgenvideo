@@ -940,7 +940,7 @@ enum PipelineDeliveryStore {
         let exists = FileManager.default.fileExists(atPath: url.path)
             || (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil
         if !exists {
-            guard try !PipelineProductionRouting.isProductionV2(dataRoot: dataRoot) else {
+            guard try !PipelineProductionRouting.hasProduction(dataRoot: dataRoot) else {
                 throw ToolError("Review the actual production film before preparing delivery.")
             }
             return nil

@@ -53,7 +53,7 @@ struct ProductionKnowledgeArchiveTests {
     @Test("technique C reads one medium, its own example only, and the complete Master Style form")
     func masterStylePlanCarriesOneMediumAndCompleteForm() throws {
         let archive = try archive()
-        let media = archive.mediumRows
+        let media = archive.records.filter { $0.kind == "medium-row" }
         let sumi = try #require(media.first { $0.title == "Sumi-e ink wash" })
         let reads = try archive.readTechnique("C", mediumID: sumi.id)
         #expect(reads.filter { $0.record.kind == "medium-row" }.map(\.record.id) == [sumi.id])

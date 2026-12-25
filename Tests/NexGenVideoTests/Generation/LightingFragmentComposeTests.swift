@@ -10,14 +10,8 @@ import NexGenEngine
 struct LightingFragmentComposeTests {
     private static let fragment = "low warm key from the left, cool rim light from behind, the right side in shadow"
 
-    private static func shot() throws -> Shot {
-        let plan = try ShotProductionPlan(
-            primaryAction: "the performer raises one hand",
-            cameraMovement: .dollyIn,
-            narrativeBeat: .reaction,
-            renderability: .green
-        )
-        return try PromptComposerShotTests.shot(height: .eyeLevel, framing: .full, productionPlan: plan)
+    private static func shot() throws -> PromptComposer.ShotProjection {
+        try PromptComposerShotTests.projection(action: "the performer raises one hand", movement: .dollyIn)
     }
 
     /// A project home with a decided technique and an optional Bible lighting text.
@@ -48,14 +42,14 @@ struct LightingFragmentComposeTests {
         return home
     }
 
-    private static func compose(_ home: URL, shot: Shot?, lighting: String = "") async throws -> PromptComposer.Composition {
+    private static func compose(_ home: URL, shot: PromptComposer.ShotProjection?, lighting: String = "") async throws -> PromptComposer.Composition {
         try await PromptComposer.compose(
             intent: "the performer raises one hand",
             modality: .video,
             modelId: "fal/seedance-2.0",
             projectDir: home,
             lighting: lighting,
-            shot: shot.map { PromptComposer.ShotProjection($0) }
+            shot: shot
         )
     }
 

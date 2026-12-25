@@ -504,7 +504,7 @@ public struct Bible: Codable, Sendable, Equatable {
     /// Port of `Bible._schema_const`, `_ids_unique_globally`,
     /// `_every_visual_entity_has_anchor`.
     public func validate() throws {
-        guard schema == bibleSchemaVersion || schema == "bible/v4" else {
+        guard schema == bibleSchemaVersion else {
             throw ValidationError.unknownSchema(schema)
         }
 

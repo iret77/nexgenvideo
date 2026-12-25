@@ -33,7 +33,7 @@ struct ArtifactDocumentTests {
         #expect(TreatmentDocumentReader.timedHeading("## Intro (0:90–1:32)") == nil)
     }
 
-    @Test func legacyProseRemainsSeparateFromVersionBoundV1Report() throws {
+    @Test func proseStaysReadableWithoutTheReportOfItsVersion() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let body = "# Original\n\n## Arrival\n\nThe cat arrives.\n\n## Ending\n\nThe mouse leaves.\n\n## Coda (0:12–0:16)\n\nA bell rings."
@@ -51,23 +51,30 @@ struct ArtifactDocumentTests {
             return ["question": question.rawValue, "verdict": concerns[question] == nil ? "satisfied" : "concern",
                     "explanation": concerns[question] ?? "Independent composition."]
         }
-        let draft: [String: Any] = ["mode": "abstract", "applicationReason": "Independent compositions.", "beats": beat,
-            "chronology": ["arrival", "ending"], "edges": [], "elements": [], "stateChanges": [], "unresolvedDecisions": [],
-            "changeReview": ["reviewer": "Fixture", "upstreamCause": "The Brief chooses abstract images.",
-                "downstreamConsequence": "No causal event is invented.", "affectedBeatIDs": ["arrival", "ending"], "checks": checks]]
-        var plan: [String: Any] = ["schema": "story-causality/v1", "project": "Document", "treatmentVersion": 1,
-            "treatmentSHA256": FileDigest.sha256(of: try Data(contentsOf: root.appendingPathComponent("treatment/v1.md"))),
-            "briefSHA256": String(repeating: "a", count: 64), "draft": draft, "affectedBeatIDs": ["arrival", "ending"]]
-        let path = root.appendingPathComponent(StoryCausalityStoreV1.versionPath(1))
+        func reference(_ id: String, _ path: String, _ sha256: String) -> [String: String] {
+            ["id": id, "role": "core.fixture", "path": path, "sha256": sha256]
+        }
+        func plan(treatmentSHA256: String) throws -> Data {
+            let treatment = reference("treatment", PipelineLayout.treatmentVersionFile(1), treatmentSHA256)
+            let brief = reference("brief", PipelineLayout.briefFile, String(repeating: "a", count: 64))
+            let source = reference("source", StorySourceV1.currentPath, String(repeating: "a", count: 64))
+            return try JSONSerialization.data(withJSONObject: ["schema": TreatmentCausalityV2.schemaVersion,
+                "header": ["projectID": "Document", "revision": 1, "origin": "agentProposal", "inputs": [treatment, brief, source]] as [String: Any],
+                "treatmentReference": treatment, "briefReference": brief, "storySourceReference": source,
+                "mode": "abstract", "applicationReason": "Independent compositions.", "beats": beat, "edges": [], "temporalRelations": [],
+                "elements": [], "stateChanges": [], "unresolvedDecisions": [],
+                "changeReview": ["reviewer": "Fixture", "upstreamCause": "The Brief chooses abstract images.",
+                    "downstreamConsequence": "No causal event is invented.", "affectedBeatIDs": ["arrival", "ending"], "checks": checks] as [String: Any]] as [String: Any])
+        }
+        let path = root.appendingPathComponent(TreatmentCausalityV2.versionPath(1))
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: plan).write(to: path)
+        try plan(treatmentSHA256: FileDigest.sha256(of: Data(contentsOf: root.appendingPathComponent(PipelineLayout.treatmentVersionFile(1))))).write(to: path)
         decoded = try JSONDecoder().decode(TreatmentData.self, from: NativeCockpitReader.treatmentJSON(dataRoot: root))
         #expect(decoded.bodyMarkdown == body)
         #expect(decoded.review?.findings.map(\.text) == ["Give the arrival a cause.", "The ending needs a visible turn."])
         #expect(decoded.review?.findings.first?.passages.map(\.title) == ["Arrival", "Ending"])
         #expect(decoded.review?.sections.isEmpty == true)
-        plan["treatmentSHA256"] = String(repeating: "b", count: 64)
-        try JSONSerialization.data(withJSONObject: plan).write(to: path)
+        try plan(treatmentSHA256: String(repeating: "b", count: 64)).write(to: path)
         decoded = try JSONDecoder().decode(TreatmentData.self, from: NativeCockpitReader.treatmentJSON(dataRoot: root))
         #expect(decoded.bodyMarkdown == body)
         #expect(decoded.review == nil)

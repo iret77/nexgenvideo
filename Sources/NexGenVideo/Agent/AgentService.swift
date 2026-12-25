@@ -722,16 +722,28 @@ final class AgentService {
             dialogSubmissionError = "Choose one story source: a file or pasted text."
             return
         }
-        guard let question = dialog.generatedImageQuestion, let editor else {
+        let decidesPicture = dialog.purpose == .chatClarification && dialog.sections.contains { $0.picture != nil }
+        guard dialog.generatedImageQuestion != nil || decidesPicture, let editor else {
             submitVerifiedDialog(dialog, result: result)
             return
         }
+        let toolExecutor = self.toolExecutor
+        let chosen = result.selectedOptionIDs.isEmpty ? dialogChoiceSelections : result.selectedOptionIDs
         submittingDialogID = dialog.id
         let context = IdentityIntakeContext(editor: editor, service: self)
         Task { [weak self] in
             var failure: String?
-            do { try await question.validate(editor: editor, selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []) }
-            catch { failure = error.localizedDescription }
+            do {
+                try await dialog.generatedImageQuestion?.validate(editor: editor,
+                    selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? [])
+                if decidesPicture {
+                    guard let toolExecutor else { throw ToolError(String(localized: "Reopen the project, then answer again.")) }
+                    try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
+                    var answered = result
+                    answered.selectedOptionIDs = chosen
+                    try await toolExecutor.recordPictureAnswers(dialog, result: answered, editor: editor)
+                }
+            } catch { failure = error.localizedDescription }
             guard let self, self.submittingDialogID == dialog.id else { return }
             let isCurrent = context.matches(self)
             self.submittingDialogID = nil
@@ -811,12 +823,21 @@ final class AgentService {
         }
         if dialog.purpose == .storyDecision {
             guard let plan = dialog.storyDecision, let editor, let toolExecutor else { return }
-            do {
-                let context = try toolExecutor.applyStoryDecision(plan, selections: result.selectedOptionIDs, editor: editor)
-                dialogSubmissionError = nil
-                pendingDialog = nil
-                sendDialogResponse(dialog, result: result, agentContext: context)
-            } catch { dialogSubmissionError = error.localizedDescription }
+            submittingDialogID = dialog.id
+            dialogSubmissionError = nil
+            let context = IdentityIntakeContext(editor: editor, service: self)
+            Task { [weak self] in
+                var saved: String?, failure: String?
+                do { saved = try await toolExecutor.applyStoryDecision(plan, selections: result.selectedOptionIDs, editor: editor) }
+                catch { failure = error.localizedDescription }
+                guard let self, self.submittingDialogID == dialog.id else { return }
+                let isCurrent = context.matches(self)
+                self.submittingDialogID = nil
+                guard isCurrent else { return }
+                if let failure { self.dialogSubmissionError = failure; return }
+                self.pendingDialog = nil
+                self.sendDialogResponse(dialog, result: result, agentContext: saved)
+            }
             return
         }
         if dialog.purpose == .workflowIntake,
@@ -850,10 +871,6 @@ final class AgentService {
                 )
                 var answered = result
                 answered.selectedOptionIDs = selectedOptionIDs
-                if dialog.sections.contains(where: { $0.picture != nil }) {
-                    guard let toolExecutor else { return }
-                    try toolExecutor.recordPictureAnswers(dialog, result: answered, editor: editor)
-                }
                 try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
                 if let question = dialog.generatedImageQuestion,
                    let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
@@ -1176,8 +1193,8 @@ final class AgentService {
                 dataRoot: dataRoot,
                 replace: true,
                 originalFilename: filename,
-                declaredPack: editor.declaredPluginName,
-                declaredBinding: editor.declaredPluginBinding
+                declaration: .init(packName: editor.declaredPluginName, binding: editor.declaredPluginBinding,
+                    productionContract: editor.declaredProductionContract)
             )
             let routing: String
             if let next = editor.projectState?.nextPhaseName, next != "analysis" {
@@ -2993,7 +3010,7 @@ final class AgentService {
 
     func nativeGateDecision(phase: String, action: GateApproval.Action = .approve) -> GateApproval? {
         guard let editor, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
-        let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: root, declaredPack: editor.declaredPluginName)
+        let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: root)
         let path = url.flatMap { $0.path.hasPrefix(root.path + "/") ? String($0.path.dropFirst(root.path.count + 1)) : nil }
         let fingerprint = path.flatMap { path -> GateArtifactFingerprint? in
             guard let url, let hash = try? FileDigest.sha256(of: url) else { return nil }
@@ -3008,7 +3025,7 @@ final class AgentService {
     }
 
     func decisionBase(phase: String, dataRoot: URL) -> String {
-        guard let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: dataRoot, declaredPack: editor?.declaredPluginName) else { return "" }
+        guard let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: dataRoot) else { return "" }
         return (try? FileDigest.sha256(of: url)) ?? ""
     }
 
@@ -4268,8 +4285,7 @@ final class AgentService {
             let resolver = editor.mediaResolver.snapshot()
             let videoModel = editor.projectModelPreferences.shotVideoModelID
             let prepared: PipelineProductionRuntimeContext.Prepared?
-            if editor.declaredProductionContract != nil
-                || editor.declaredPluginBinding?.projectSchema == HostWorkflowKey.musicvideoV2Schema {
+            if editor.usesProductionPlanningV2 {
                 let sessionID = currentSessionId
                 let context: PipelineProductionAssemblyWriter.Context
                 do { context = try PipelineProductionAssemblyWriter.Context(editor: editor) }
@@ -4729,12 +4745,6 @@ final class AgentService {
 
     private func assistantMessageIndex(id: UUID) -> Int? {
         messages.firstIndex { $0.id == id && $0.role == .assistant }
-    }
-
-    private func dropEmptyAssistantTurn(id: UUID) {
-        guard let index = assistantMessageIndex(id: id),
-              messages[index].blocks.isEmpty else { return }
-        messages.remove(at: index)
     }
 
     private func appendTextDelta(_ chunk: String, toAssistant id: UUID) {
@@ -5227,7 +5237,7 @@ final class AgentService {
               let root = DataRootResolver.dataRoot(of: home),
               let projectID = editor.projectId, let key = editor.openWorkingCopyKey,
               let generation = editor.openWorkingCopyGeneration,
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2,
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor),
               editor.pipelinePhaseRunCoordinator.holdsMutation(projectRoot: root, id: leaseID) else {
             throw ToolError("The review has no current production project or owned phase job.")
         }
@@ -5251,7 +5261,7 @@ final class AgentService {
 
     func reviewChildHostContext(tools: [AgentRuntimeToolSchema]) async throws -> AgentRuntimeHostContext {
         guard let editor, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else {
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor) else {
             throw ToolError("Open the current production project before starting the review.")
         }
         let projectGeneration = projectGenerationID

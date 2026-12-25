@@ -42,7 +42,7 @@ enum PipelinePlaybackRangeWriter {
         let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
             binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract), workflow.isProductionV2, workflow.packID == "musicvideo" else {
+            expectedProductionContract: declaration.productionContract), workflow.packID == "musicvideo" else {
             throw GateBlocked("Playback range selection requires the current Music Video workflow.")
         }
         let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "brief")

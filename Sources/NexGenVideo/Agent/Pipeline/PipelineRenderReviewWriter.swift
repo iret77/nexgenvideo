@@ -89,7 +89,7 @@ enum PipelineRenderReviewWriter {
         try Task.checkCancellation()
         try revalidate?()
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 else {
+              let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor) else {
             captureDiagnostic("capture.workflow.refused")
             throw GateBlocked("Open a production project first.")
         }
@@ -690,9 +690,6 @@ enum PipelineRenderReviewWriter {
         for shot in value.shots {
             if let ref = shot.review.compiledPrompt {
                 let record = try ProductionCompiledPromptStore.load(ref, dataRoot: root)
-                guard record.techniqueCandidate != true else {
-                    throw GateBlocked("A prompting-technique candidate compile is the director's test, not a production compile.")
-                }
                 guard record.projectID == value.projection.header.projectID, record.shotID == shot.shotID,
                       ProjectIdentity.recognizesEvidence(of: record.binding.projectKey, in: FrameInventory.projectHome(of: root)),
                       record.modelID == shot.modelID,

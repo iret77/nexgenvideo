@@ -28,7 +28,6 @@ enum PipelineProductionRuntimeContext {
                         videoModel: String?, timeline: Timeline, resolver: MediaResolver) throws -> Prepared {
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
             expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract),
-              workflow.isProductionV2,
               resolver.trustedProductionDeclaration == declaration else { throw changed() }
         let source = try ReadFence.capture(dataRoot: dataRoot)
         let contract = try PhaseContractRuntime.contract(workflow: workflow)
@@ -52,7 +51,6 @@ enum PipelineProductionRuntimeContext {
 
     static func instructions(dataRoot: URL, workflow: HostWorkflowKey, phase: String, videoModel: String? = nil,
                              timeline: Timeline? = nil, resolver: MediaResolver? = nil) throws -> String {
-        guard workflow.isProductionV2 else { throw changed() }
         let contract = try PhaseContractRuntime.contract(workflow: workflow)
         var prompt = try contract.instructions(for: phase, revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
         if let iteration = TakeRepairPlan.runtimeInstructions(phase: phase) { prompt += "\n\n" + iteration }
@@ -63,7 +61,7 @@ enum PipelineProductionRuntimeContext {
         }
         if let style = try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + style }
         if let technique = try ProductionTechniqueContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + technique }
-        if phase == "shotlist", !workflow.isSupersededMusicvideo {
+        if phase == "shotlist" {
             do { prompt += "\n\n" + (try PipelineStoryboardSketchAssignments.agentContext(dataRoot: dataRoot)) }
             catch { prompt += "\n\nThe current Storyboard sketches cannot be read: " + error.localizedDescription }
         }

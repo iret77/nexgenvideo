@@ -44,13 +44,6 @@ struct StoryboardNativeEditSheet: View {
         _additional = State(initialValue: Set(shot.additionalStepIDs))
     }
 
-    /// Sketches follow in Shot List; Music Video 0.6.0 projects still need them before Storyboard approval.
-    static func framingNote(sketchPass: Bool) -> String {
-        sketchPass
-            ? String(localized: "Changing the framing removes this shot's current sketch assignments. Choose or generate matching sketches before Shot List approval. Existing image files remain available.")
-            : String(localized: "Changing the framing removes this shot's current sketch assignments. Choose or generate matching sketches before Storyboard approval. Existing image files remain available.")
-    }
-
     private var title: String {
         switch request.kind {
         case .timing: "Shot timing"
@@ -110,7 +103,7 @@ struct StoryboardNativeEditSheet: View {
             field("Shot scale", text: $first, probe: "first")
             field("Camera view", text: $second, probe: "second")
             field("Composition", text: $third, probe: "third")
-            Text(Self.framingNote(sketchPass: editor.declaredPluginBinding?.version != HostWorkflowKey.supersededMusicvideoV2Version))
+            Text("Changing the framing removes this shot's current sketch assignments. Choose or generate matching sketches before Shot List approval. Existing image files remain available.")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
         case .split:
             field("Split after (s from shot start)", text: $first, probe: "first")

@@ -26,10 +26,10 @@ typealias ProductionRouteCandidateProvider = (
 
 @MainActor
 enum PipelineProductionRouting {
-    nonisolated static func isProductionV2(dataRoot: URL) throws -> Bool {
+    nonisolated static func hasProduction(dataRoot: URL) throws -> Bool {
         let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: FrameInventory.projectHome(of: dataRoot))
         return try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)?.isProductionV2 == true
+            expectedProductionContract: declaration.productionContract) != nil
     }
 
     static func requireCurrent(

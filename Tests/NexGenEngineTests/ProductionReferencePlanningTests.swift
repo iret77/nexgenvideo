@@ -46,29 +46,11 @@ struct ProductionReferencePlanningTests {
     }
 
     @Test func sheetsAreOrderedOnlyForRecurringElements() {
-        let draft = shotPlanning([
-            ("shot-1", [("anna", .characterIdentity), ("lamp", .prop), ("kitchen", .locationAppearance)]),
-            ("shot-2", [("Anna", .characterIdentity)]),
-            ("shot-3", [("courier", .characterIdentity)]),
-        ])
-        let appearances = ProductionSheetOrderPolicyV1.appearances(in: draft)
-        #expect(appearances["kitchen"] == nil)
-        let decisions = ProductionSheetOrderPolicyV1.decisions(appearances: appearances)
+        let decisions = ProductionSheetOrderPolicyV1.decisions(appearances: [
+            "anna": ["shot-1", "shot-2"], "lamp": ["shot-1"], "courier": ["shot-3"]])
         #expect(decisions.map(\.entityID) == ["anna", "courier", "lamp"])
         #expect(decisions.map(\.ordersSheet) == [true, false, false])
         #expect(decisions.first?.shotIDs == ["shot-1", "shot-2"])
-    }
-
-    @Test func unrecurringSheetsNameOneShotCharactersAndProps() throws {
-        let bible = try Bible(project: "fixture", generated: "2026-12-11", generator: "test",
-            characters: [
-                Character(id: "anna", name: "Anna", visualPrompt: "a", sheets: ["front": "anna-front.png"]),
-                Character(id: "courier", name: "Courier", visualPrompt: "c", sheets: ["front": "courier-front.png"]),
-                Character(id: "guard", name: "Guard", visualPrompt: "g", referenceImages: ["guard.png"]),
-            ],
-            props: [Prop(id: "lamp", name: "Lamp", visualPrompt: "l", sheets: ["front": "lamp-front.png"])])
-        let appearances: [String: Set<String>] = ["anna": ["shot-1", "shot-2"], "courier": ["shot-3"], "guard": ["shot-3"]]
-        #expect(ProductionSheetOrderPolicyV1.unrecurringSheets(bible: bible, appearances: appearances) == ["courier", "lamp"])
     }
 
     @Test func requiredObligationsNeedAnAnchoredBibleEntity() throws {

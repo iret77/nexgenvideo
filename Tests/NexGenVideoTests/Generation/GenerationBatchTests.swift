@@ -29,19 +29,33 @@ struct GenerationBatchTests {
             guard request.httpMethod == "GET", let url = request.url else {
                 client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
             }
-            let (status, body): (Int, String) = switch (url.path.hasSuffix("/status"), url.path) {
-            case (true, let path) where path.contains("job-failed"): (200, #"{"status":"FAILED","error":"provider stopped"}"#)
-            case (true, let path) where path.contains("job-rejected"): (200, #"{"status":"COMPLETED","error":"content refused"}"#)
-            case (true, _): (200, #"{"status":"COMPLETED"}"#)
-            case (false, let path) where path.contains("job-empty"): (200, #"{"images":[]}"#)
-            default: (401, #"{"detail":"key rejected"}"#)
+            let (status, body): (Int, Data) = switch (url.path.hasSuffix("/status"), url.path) {
+            case (true, let path) where path.contains("job-failed"): (200, Data(#"{"status":"FAILED","error":"provider stopped"}"#.utf8))
+            case (true, let path) where path.contains("job-rejected"): (200, Data(#"{"status":"COMPLETED","error":"content refused"}"#.utf8))
+            case (true, _): (200, Data(#"{"status":"COMPLETED"}"#.utf8))
+            case (false, let path) where path.contains("job-empty"): (200, Data(#"{"images":[]}"#.utf8))
+            case (false, let path) where path.contains("job-delivered"): (200, Data(#"{"images":[{"url":"https://output.invalid/result.png?access=secret"}]}"#.utf8))
+            case (false, "/result.png"): RecordedJobURLProtocol.download.answer
+            default: (401, Data(#"{"detail":"key rejected"}"#.utf8))
             }
             let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocol(self, didLoad: body)
             client?.urlProtocolDidFinishLoading(self)
         }
         override func stopLoading() {}
+
+        static let download = Download()
+
+        /// What the provider's file server answers right now.
+        final class Download: @unchecked Sendable {
+            private let lock = NSLock()
+            private var current = (404, Data())
+            var answer: (Int, Data) {
+                get { lock.withLock { current } }
+                set { lock.withLock { current = newValue } }
+            }
+        }
     }
     private final class ReconciliationProbe: @unchecked Sendable {
         private let lock = NSLock()
@@ -718,6 +732,118 @@ struct GenerationBatchTests {
         let execution = try stored(authorization, editor).journal.executions[0]
         #expect(execution.state == .blocked)
         #expect(execution.detail == "The result exists; only its download failed: The connection was lost.")
+    }
+
+    @Test("a delivered result survives failed downloads and reopening, and is saved once it arrives")
+    func aDeliveredResultIsNeverLost() async throws {
+        let (root, editor, authorization) = try await runningJob("job-delivered")
+        let projectKey = try #require(editor.projectId), home = try #require(editor.workingRoot)
+        let addresses = AppPaths.pendingGenerationDownloads.appendingPathComponent(projectKey)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RecordedJobURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer {
+            session.invalidateAndCancel()
+            try? FileManager.default.removeItem(at: addresses)
+            cleanup(root)
+        }
+        editor.generationService.reconciliation = ProviderRunReconciliation(session: session, providerKey: { _ in "unit-no-key" },
+            falCharge: { _, _, _ in nil })
+        let batchItem = try #require(authorization.batchItem)
+        let page = Data("<html>Service unavailable</html>".utf8)
+        RecordedJobURLProtocol.download.answer = (503, page)
+        try await editor.generationService.resumeBatchJob(batchItem, editor: editor)
+        let placeholder = try stored(authorization, editor).journal.executions[0].placeholders[0]
+        guard case .project(let path) = placeholder.source else { Issue.record("Expected a project output"); return }
+        let destination = home.appendingPathComponent(path)
+
+        func asset() throws -> MediaAsset { try #require(editor.mediaAssets.first { $0.id == placeholder.id }) }
+        #expect(try asset().hasFailedDownload)
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+
+        // Reopened: the media manifest holds finished items only.
+        editor.mediaAssets.removeAll()
+        GenerationPendingDownload.restore([try stored(authorization, editor)], editor: editor)
+        #expect(try asset().hasFailedDownload)
+        #expect(try asset().url.standardizedFileURL == destination.standardizedFileURL)
+        let kept = try FileManager.default.contentsOfDirectory(at: addresses, includingPropertiesForKeys: nil)
+        #expect(kept.count == 1)
+        #expect(try FileManager.default.attributesOfItem(atPath: kept[0].path)[.posixPermissions] as? Int == 0o600)
+        #expect(try FileManager.default.attributesOfItem(atPath: addresses.path)[.posixPermissions] as? Int == 0o700)
+
+        // An error page that calls itself a success is no picture either.
+        RecordedJobURLProtocol.download.answer = (200, page)
+        editor.generationService.retryDownloads([try asset()], editor: editor)
+        #expect(await waitUntil { (try? asset().hasFailedDownload) == true })
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+
+        let picture = root.deletingLastPathComponent().appendingPathComponent("ngv-picture-\(UUID()).png")
+        try ProductionFramesFixture.writeImage(width: 320, to: picture)
+        defer { try? FileManager.default.removeItem(at: picture) }
+        let bytes = try Data(contentsOf: picture)
+        RecordedJobURLProtocol.download.answer = (200, bytes)
+        editor.generationService.retryDownloads([try asset()], editor: editor)
+        #expect(await waitUntil { (try? GenerationBatchStore.recordedState(of: batchItem, editor: editor)) == .complete })
+        #expect(try asset().generationStatus == .none)
+        #expect(try Data(contentsOf: asset().url) == bytes)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: addresses.path).isEmpty)
+    }
+
+    @Test("a delivered result deleted by the user does not come back; undo brings its address back")
+    func aDeletedResultStaysDeleted() async throws {
+        let (root, editor, authorization) = try await runningJob("job-deleted")
+        let addresses = AppPaths.pendingGenerationDownloads.appendingPathComponent(try #require(editor.projectId))
+        defer {
+            try? FileManager.default.removeItem(at: addresses)
+            cleanup(root)
+        }
+        let home = try #require(editor.workingRoot), url = try #require(URL(string: "https://output.invalid/result.png"))
+        let entry = try stored(authorization, editor).journal.executions[0].placeholders[0]
+        let asset = MediaAsset(entry: entry, resolvedURL: home.appendingPathComponent(Project.mediaDirectoryName + "/result.png"))
+        asset.pendingDownloadURL = url
+        asset.generationStatus = .failed("The connection was lost.")
+        editor.mediaAssets.append(asset)
+        GenerationPendingDownload.keep(asset, at: url, editor: editor)
+        let before = editor.mediaLibraryUndoSnapshot()
+        editor.deleteMediaAssets(ids: [asset.id])
+        GenerationPendingDownload.restore([try stored(authorization, editor)], editor: editor)
+        #expect(!editor.mediaAssets.contains { $0.id == asset.id })
+        editor.applyMediaLibrarySnapshot(before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: addresses.path).count == 1)
+    }
+
+    @Test("recording a failure reads none of the finished files of its batch")
+    func aFailureDoesNotVerifyFinishedOutputs() async throws {
+        let (root, editor, batch) = try await fixture()
+        defer { cleanup(root) }
+        let approved = try await GenerationBatchStore.approve(batch, editor: editor)
+        let home = try #require(editor.workingRoot)
+        let finished = batch.payload.items[0], failing = batch.payload.items[1]
+        let entries = placeholders(finished, transaction: "finished")
+        _ = try GenerationBatchStore.update(approved, editor: editor) {
+            try $0.beginSubmission(itemID: finished.id, packageID: finished.package.id, transactionID: "finished", placeholders: entries, batch: batch)
+            try $0.recordProviderRequest(itemID: finished.id, transactionID: "finished", requestID: "job-finished", resumable: true)
+            try $0.beginSubmission(itemID: failing.id, packageID: failing.package.id, transactionID: "failing",
+                placeholders: placeholders(failing, transaction: "failing"), batch: batch)
+            try $0.recordProviderRequest(itemID: failing.id, transactionID: "failing", requestID: "job-failing", resumable: true)
+        }
+        guard case .project(let path) = entries[0].source else { Issue.record("Expected a project output"); return }
+        let url = home.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("finished output".utf8).write(to: url)
+        let asset = MediaAsset(entry: entries[0], resolvedURL: url)
+        editor.mediaAssets.append(asset)
+        try await GenerationBatchOutput.record(asset: asset, authorization: .init(batchID: batch.id, itemID: finished.id), editor: editor)
+        // Any check of this file would refuse it.
+        try Data("replaced".utf8).write(to: url)
+
+        let item = GenerationBatchAuthorization(batchID: batch.id, itemID: failing.id)
+        try item.recordFailure(detail: "The provider refused this request.", editor: editor)
+        try await item.settle(editor: editor)
+        let shown = try #require(editor.generationBatchCoordinator.snapshots.first { $0.batch.id == batch.id })
+        #expect(shown.journal.executions.map(\.state) == [.running, .failed, .queued])
+        let journal = home.appendingPathComponent("generation-batches/\(batch.id)/journal.json")
+        #expect(try JSONDecoder().decode(GenerationBatchJournal.self, from: Data(contentsOf: journal)) == shown.journal)
     }
 
     @Test func recordedSubmissionReceiptOffersOnlyStatusContinuation() async throws {

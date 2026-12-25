@@ -29,22 +29,10 @@ enum TreatmentDocumentReader {
     static func report(treatment: Treatment, dataRoot: URL) throws -> TreatmentReviewData? {
         let version = treatment.meta.version
         let blocks = ArtifactDocumentBlock.parse(treatment.bodyMarkdown)
-        let beats: [Beat]
-        let review: StoryCausalityDraftV1.ChangeReview
-        let decisions: [StoryCausalityDraftV1.Decision]
-        if exists(TreatmentCausalityV2.versionPath(version), root: dataRoot) {
-            guard let plan = try TreatmentCausalityStoreV2.history(dataRoot: dataRoot, through: version),
-                  plan.header.revision == version else { return nil }
-            beats = plan.beats.map { Beat(id: $0.id, excerpt: $0.excerpt) }
-            review = plan.changeReview
-            decisions = plan.unresolvedDecisions
-        } else if exists(StoryCausalityStoreV1.versionPath(version), root: dataRoot) {
-            guard let plan = try StoryCausalityStoreV1.history(dataRoot: dataRoot, through: version),
-                  plan.treatmentVersion == version else { return nil }
-            beats = plan.draft.beats.map { Beat(id: $0.id, excerpt: $0.excerpt) }
-            review = plan.draft.changeReview
-            decisions = plan.draft.unresolvedDecisions
-        } else { return nil }
+        guard exists(TreatmentCausalityV2.versionPath(version), root: dataRoot),
+              let plan = try TreatmentCausalityStoreV2.history(dataRoot: dataRoot, through: version) else { return nil }
+        let beats = plan.beats.map { Beat(id: $0.id, excerpt: $0.excerpt) }
+        let review = plan.changeReview
 
         func passages(_ ids: [String]) -> [TreatmentReviewData.Passage] {
             ids.compactMap { id in
@@ -59,7 +47,7 @@ enum TreatmentDocumentReader {
             TreatmentReviewData.Finding(id: $0.question.rawValue, text: $0.explanation,
                 passages: passages(review.affectedBeatIDs))
         }
-        let openDecisions = decisions.map {
+        let openDecisions = plan.unresolvedDecisions.map {
             TreatmentReviewData.Finding(id: "decision-" + $0.id,
                 text: $0.question + "\n" + $0.alternatives.joined(separator: "; "), passages: passages($0.affectedBeatIDs))
         }

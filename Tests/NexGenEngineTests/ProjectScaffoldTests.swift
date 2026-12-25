@@ -83,7 +83,7 @@ struct ProjectScaffoldTests {
         for phase in ["treatment", "bible", "frames"] {
             GatesOperations.approve(&gates, phase: phase)
         }
-        let affected = try GatesOperations.rewindTo(&gates, target: "bible")
+        let affected = try GatesOperations.rewindTo(&gates, target: "bible", order: fixturePhases)
         #expect(gates.get("treatment").approved)   // before target → untouched
         #expect(!gates.get("bible").approved)       // target + following → reset
         #expect(!gates.get("frames").approved)

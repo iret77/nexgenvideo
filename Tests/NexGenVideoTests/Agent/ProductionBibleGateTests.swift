@@ -49,7 +49,7 @@ struct ProductionBibleGateTests {
         try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(intents),
             "continuity": try Fixture.object(Fixture.emptyContinuity(intents))], in: context)
         #expect(refusal(.generateImage, context)?.contains("Courier (character, not in the Bible)") == true)
-        try Fixture.keepUnnamedSubjects(in: context)
+        try await Fixture.keepUnnamedSubjects(in: context)
         try await Fixture.approve("shot_planning", in: context)
 
         // The Bible phase makes the anchors; everything else still waits and names what is missing.
@@ -65,6 +65,10 @@ struct ProductionBibleGateTests {
         let context = try await Fixture.makePromotion(attachingSketches: false)
         defer { context.document.close() }
         let editor = context.editor, harness = editor.pipelineAgentHarness, root = context.dataRoot
+        // The approved look reference lies beside the pipeline folder, where a project path resolves too.
+        let look = "production_design/refs/lighting.png", beside = FrameInventory.projectHome(of: root).appendingPathComponent(look)
+        try FileManager.default.createDirectory(at: beside.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: root.appendingPathComponent(look), to: beside)
         harness.reset()
         await harness.prepareApprovedBible(tool: .prepareGenerationBatch, dataRoot: root, declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract)
@@ -74,8 +78,7 @@ struct ProductionBibleGateTests {
             #expect(harness.bibleCheck === prepared, "\(tool.rawValue) checked the unchanged Bible again")
         }
 
-        // An image the approved Bible relies on, stored beside the pipeline folder.
-        let url = try ProjectLocalFile.resolve("production_design/refs/lighting.png", dataRoot: root)
+        let url = try ProjectLocalFile.resolve(look, dataRoot: root)
         #expect(!url.path.hasPrefix(root.standardizedFileURL.path + "/"))
         let bytes = try Data(contentsOf: url)
         try Data("changed".utf8).write(to: url)

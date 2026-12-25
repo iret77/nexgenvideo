@@ -46,13 +46,6 @@ extension ToolExecutor {
         throw ToolError("project_dir must name the open project's working copy.")
     }
 
-    /// The active format pack for a project given its DATA ROOT. `ngv.json` lives in the project
-    /// PACKAGE (parent of `pipeline`), so the data root must be lifted to its home before the lookup —
-    /// reading `activePlugin(projectURL: dataRoot)` directly always resolves nil in the v2 layout.
-    private func activePluginFor(dataRoot: URL) -> String? {
-        ProjectPluginSettings.activePlugin(projectURL: FrameInventory.projectHome(of: dataRoot))
-    }
-
     /// The production workflow the project declares; the pipeline tools work on nothing else.
     func resolvedWorkflow(dataRoot: URL, editor: EditorViewModel) throws -> HostWorkflowKey {
         try resolvedWorkflow(dataRoot: dataRoot, declaration: mutationPackDeclaration(editor, dataRoot: dataRoot))
@@ -60,7 +53,7 @@ extension ToolExecutor {
 
     func resolvedWorkflow(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration) throws -> HostWorkflowKey {
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract), workflow.isProductionV2 else {
+            expectedProductionContract: declaration.productionContract) else {
             throw ToolError("This project has no production to work on. Start Production in the app first.")
         }
         return workflow
@@ -106,7 +99,7 @@ extension ToolExecutor {
         image: URL
     ) throws -> FrameAudit? {
         do {
-            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: role, sha256: FileDigest.sha256(of: image))
+            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotId, role: role, image: image, sha256: FileDigest.sha256(of: image))
         } catch {
             throw ToolError(
                 "Couldn't read the frame audit for \(shotId)-\(role). "
@@ -125,8 +118,7 @@ extension ToolExecutor {
 
     func getProjectState(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin = .direct) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        let data = try NativeCockpitReader.stateJSON(dataRoot: root, activePack: activePluginFor(dataRoot: root),
-            workflow: resolvedWorkflow(dataRoot: root, editor: editor))
+        let data = try NativeCockpitReader.stateJSON(dataRoot: root, workflow: resolvedWorkflow(dataRoot: root, editor: editor))
         guard var state = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ToolError("Project state could not be read.")
         }
@@ -390,7 +382,7 @@ extension ToolExecutor {
     /// The active pack's pattern provider, or an actionable error when this pack ships none.
     private func patternProvider(_ args: [String: Any], editor: EditorViewModel) throws -> any PatternProviding {
         let root = try resolveDataRoot(args, editor: editor)
-        guard let provider = PackCatalog.registry(activePack: activePluginFor(dataRoot: root)).patternProvider else {
+        guard let provider = try PackCatalog.registry(activePack: resolvedWorkflow(dataRoot: root, editor: editor).packID).patternProvider else {
             throw ToolError("This project's format pack has no director patterns "
                 + "(suggest_patterns/get_pattern are a musicvideo feature).")
         }
@@ -910,7 +902,7 @@ extension ToolExecutor {
             declaredProductionContract: declaredProductionContract,
             editor: editor
         )
-        let fingerprint = try await gateArtifactFingerprint(phase: phase, root: root, declaredPack: declaredPack)
+        let fingerprint = try await gateArtifactFingerprint(phase: phase, root: root)
         let request = try editor.agentService.requestGateApproval(
             GateApproval(
                 phase: phase,
@@ -989,7 +981,7 @@ extension ToolExecutor {
                 declaredProductionContract: declaredProductionContract,
                 editor: editor
             )
-            let fingerprint = try await gateArtifactFingerprint(phase: phase, root: root, declaredPack: declaredPack)
+            let fingerprint = try await gateArtifactFingerprint(phase: phase, root: root)
             let request = try editor.agentService.requestGateApproval(
                 GateApproval(
                     phase: phase,
@@ -1057,10 +1049,9 @@ extension ToolExecutor {
 
     private func gateArtifactFingerprint(
         phase: String,
-        root: URL,
-        declaredPack: String?
+        root: URL
     ) async throws -> GateArtifactFingerprint {
-        guard let snapshot = await hostArtifactSnapshot(phase: phase, dataRoot: root, declaredPack: declaredPack), snapshot.exists else {
+        guard let snapshot = await hostArtifactSnapshot(phase: phase, dataRoot: root), snapshot.exists else {
             throw ToolError("The current production artifact cannot be bound to this approval. Repair it before requesting approval.")
         }
         guard let bytes = snapshot.bytes else { throw ToolError("The artifact cannot be bound to this review. Repair it before requesting approval.") }
@@ -1763,9 +1754,9 @@ extension ToolExecutor {
         }
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         // auto_rerender_attempt is machine-owned: the repeats started for this frame, whether or not each was audited.
-        let history = GenerationRunHistory(editor: editor)
+        let history = await GenerationRunHistory.load(editor: editor)
         let attempt = await Task.detached(priority: .utility) {
-            history?.startedRepeats(of: .frame(shotID: shotId, role: role), sha256: sha) ?? 0
+            history?.startedRepeats(ofFrame: role, shotID: shotId, sha256: sha) ?? 0
         }.value
         guard try resolveDataRoot(args, editor: editor) == root else { throw ToolError("The project changed while its frame was read. Audit the open project's frame.") }
 
@@ -1846,7 +1837,7 @@ extension ToolExecutor {
             throw ToolError("Frame audit rejected: \(frameAuditViolation(e)). Fix and re-call.")
         }
         do {
-            let paths = [root.appendingPathComponent(FrameAuditFile.audit.path(shotId: shotId, role: role, sha256: sha))]
+            let paths = try [root.appendingPathComponent(FrameAuditFile.audit.path(of: audit, dataRoot: root))]
                 + [".json", ".image"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
             try ArtifactTransaction.perform(paths: paths, dataRoot: root) {
                 _ = try FrameObservationStoreV1.persist(observation.receipt, transmittedImage: observation.bytes, dataRoot: root)
@@ -2664,8 +2655,7 @@ extension ToolExecutor {
                 dataRoot: root,
                 replace: replace,
                 originalFilename: originalFilename,
-                declaredPack: declaration.packName,
-                declaredBinding: declaration.binding
+                declaration: declaration
             )
         } catch {
             throw ToolError(error.localizedDescription)

@@ -100,7 +100,7 @@ struct StoryboardSketchRequestTests {
 
     @Test func theLockedDecisionsOfTheShownSubjectsAndNoOthersAreStated() async throws {
         func lock(_ text: String) -> [String: Attribute] { ["decision": Attribute(tag: text, locked: true)] }
-        let project = try PromptComposerShotTests.project(shots: [try PromptComposerShotTests.shot(height: .eyeLevel, framing: .wide)],
+        let project = try PromptComposerShotTests.project(
             ledger: Ledger(objects: ["character:cleo": lock("Cleo keeps her red hat on"), "character:cleo_base": lock("Cleo has a torn ear"), "location:saloon": lock("green saloon lamps"),
                 "prop:letter": lock("the letter stays sealed"), "character:rex": lock("Rex wears a tin star"),
                 "location:main_street": lock("the street clock reads noon")]))
@@ -635,15 +635,17 @@ struct StoryboardSketchRequestTests {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Fixture.imageBytes(index: 0).write(to: url)
         let sha256 = try FileDigest.sha256(of: url)
-        editor.mediaAssets.append(MediaAsset(id: "earlier-sketch", url: url, type: .image, name: "Sketch", generationInput: input))
+        let earlier = MediaAsset(id: "earlier-sketch", url: url, type: .image, name: "Sketch", generationInput: input)
+        editor.mediaAssets.append(earlier)
+        editor.recordFixtureRun(of: earlier)
 
         var next = input
         next.prompt = "The circle leaves."
         next.retake = GenerationRetake(previousAssetID: "earlier-sketch", previousSHA256: sha256, cause: .wording,
             finding: "The sketch shows the earlier moment.", change: "The new moment text.")
+        let history = try #require(await GenerationRunHistory.load(editor: editor))
         func check() throws {
-            try GenerationRetake.requireChecked(target: .moment(shotID: shot.id, momentID: "moment-1"), input: next,
-                history: #require(GenerationRunHistory(editor: editor)))
+            try GenerationRetake.requireChecked(target: .moment(shotID: shot.id, momentID: "moment-1"), input: next, history: history)
         }
         #expect(throws: GenerationRequestError.self) { try check() }
         try await ImageVerdictFixture.recordMatches([(media: "earlier-sketch",

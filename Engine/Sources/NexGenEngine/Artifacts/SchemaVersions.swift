@@ -1,49 +1,32 @@
 import Foundation
 import Yams
 
-/// Central schema-version compatibility matrix. Port of
-/// `core/schema_versions.py`.
-///
-/// Background: the skill is updated via `git pull`, but projects stay in
-/// whatever state they were saved. If a skill encounters a project schema
-/// version it doesn't know, silent data corruption is possible (new
-/// mandatory fields missing, old fields misinterpreted). Three cases:
-/// - project version <= skill version: skill knows the schema, can read.
-/// - project version == skill version: fine.
-/// - project version > skill version: HARD STOP — skill must be updated.
+/// The format each project file is written in, and whether a file on disk is newer than this app.
+/// A newer format stops the open: reading it could drop or misread what the newer app stored.
 public enum SchemaVersions {
     public struct Info: Sendable {
         public let current: String
-        public let supported: [String]
     }
 
-    /// Per schema: `current` is what the skill writes today; `supported` is
-    /// what it can read (tolerant reader). `current` is
-    /// always included in `supported`.
+    /// Per schema the format this app writes and reads.
     public static let matrix: [String: Info] = [
-        "bible": Info(current: "bible/v5", supported: ["bible/v4", "bible/v5"]),
-        "shotlist": Info(
-            current: "shotlist/v4",
-            supported: ["shotlist/v1", "shotlist/v2", "shotlist/v3", "shotlist/v4"]
-        ),
-        "brief": Info(current: "brief/v1", supported: ["brief/v1"]),
-        "ledger": Info(current: "ledger/v1", supported: ["ledger/v1"]),
-        "frame_audit": Info(current: "frame_audit/v1", supported: ["frame_audit/v1"]),
+        "bible": Info(current: "bible/v5"),
+        "brief": Info(current: "brief/v1"),
+        "ledger": Info(current: "ledger/v1"),
+        "frame_audit": Info(current: "frame_audit/v1"),
         // Treatment has no versioned `schema` field (markdown + frontmatter),
         // so it is not in the matrix.
-        "storyboard": Info(current: "storyboard/v1", supported: ["storyboard/v1"]),
     ]
 
     public enum Status: String, Sendable, Equatable {
         case match
-        case behind
         case ahead
         case unknown
         case missing
     }
 
     public struct Finding: Sendable, Equatable {
-        /// e.g. "bible.yaml", "shotlist/current.yaml", "brief.yaml".
+        /// e.g. "bible/bible.yaml", "brief.yaml".
         public let artifact: String
         /// Key in `matrix`, e.g. "bible".
         public let schemaField: String
@@ -68,19 +51,11 @@ public enum SchemaVersions {
             return (.unknown, "unknown schema key \(schemaKey)")
         }
         let current = info.current
-        let supported = info.supported
         guard let projectVersion else {
             return (.missing, "File fehlt — Skill schreibt '\(current)'.")
         }
         if projectVersion == current {
             return (.match, "OK — beide auf '\(current)'.")
-        }
-        if supported.contains(projectVersion) {
-            return (
-                .behind,
-                "Projekt auf '\(projectVersion)', Engine aktuell '\(current)'. "
-                    + "Die Engine kann diese Version lesen."
-            )
         }
         let p = parseVersion(projectVersion)
         let c = parseVersion(current)
@@ -95,8 +70,7 @@ public enum SchemaVersions {
         }
         return (
             .unknown,
-            "Projekt deklariert '\(projectVersion)', aber das ist weder current "
-                + "('\(current)') noch in supported \(supported). "
+            "Projekt deklariert '\(projectVersion)', aber die Engine liest nur '\(current)'. "
                 + "Manuelle Klärung nötig."
         )
     }
@@ -114,27 +88,15 @@ public enum SchemaVersions {
     /// Mapping of project file path (relative to the data root) -> schema key.
     /// Does not find `frame_audit/*.yaml` files automatically — those are
     /// written per-render and only appear dynamically; their schema stays v1.
-    ///
-    /// The shotlist path is resolved per project: unlike storyboard/treatment it has NO
-    /// `current.yaml` mirror (see `saveShotlist`), it lives as `shotlist/vN.yaml` and the highest N
-    /// wins on load. A fixed `shotlist/current.yaml` here meant the check never found a shotlist and
-    /// reported `.missing` forever.
-    /// Note the filename's N is a DOCUMENT revision, unrelated to the `schema:` field inside it.
-    static func artifacts(dataRoot: URL) -> [(path: String, schemaKey: String)] {
-        let shotlistPath = latestShotlistVersion(dataRoot: dataRoot).map(PipelineLayout.shotlistVersionFile)
-        return [
-            ("bible/bible.yaml", "bible"),
-            // No shotlist yet → name the path the next save would write, so the finding reads `.missing`
-            // instead of vanishing from the report.
-            (shotlistPath ?? PipelineLayout.shotlistVersionFile(1), "shotlist"),
-            ("brief.yaml", "brief"),
-            ("storyboard/current.yaml", "storyboard"),
-        ]
-    }
+    /// The plan's own files are checked by `planIsAhead`.
+    static let artifacts: [(path: String, schemaKey: String)] = [
+        ("bible/bible.yaml", "bible"),
+        ("brief.yaml", "brief"),
+    ]
 
     /// Check all known project artifacts against the skill matrix.
     public static func checkProjectVersions(dataRoot: URL) -> [Finding] {
-        artifacts(dataRoot: dataRoot).map { entry in
+        artifacts.map { entry in
             let url = dataRoot.appendingPathComponent(entry.path)
             let projectVersion = readSchemaField(at: url)
             let (status, message) = classify(projectVersion: projectVersion, schemaKey: entry.schemaKey)

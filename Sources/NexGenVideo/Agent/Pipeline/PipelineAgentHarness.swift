@@ -9,8 +9,7 @@ enum IntakePlanner {
         workflowID: String? = nil
     ) -> [HardStep] {
         steps.filter { step in
-            if step.kind == .script, step.phase == "brief", let workflowID,
-               workflowID == HostWorkflowKey.musicvideoV2Contract || workflowID == "core.production.v2" {
+            if step.kind == .script, step.phase == "brief", let workflowID {
                 return (try? PipelineStorySourceWriter.confirmedSelection(dataRoot: dataRoot, workflowID: workflowID)) == nil
             }
             return !ledger.isDeclined(step.id)
@@ -63,7 +62,7 @@ enum PipelinePhaseAccess {
     ) throws -> Prepared {
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
             expectedProductionContract: declaredProductionContract) else {
-            return Prepared(packName: nil, contract: nil, order: coreGatePhases, manifest: nil)
+            return Prepared(packName: nil, contract: nil, order: ProductionWorkflowV2.corePhases, manifest: nil)
         }
         return try prepare(workflow: workflow)
     }
@@ -524,8 +523,7 @@ final class PipelineAgentHarness {
             guard contract.allowsPostPipeline(tool) else { throw ToolError("Explicitly rewind the phase that owns this work first.") }
             return nil
         }
-        try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot,
-            superseded: workflow.isSupersededMusicvideo)
+        try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot)
         try guardPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow,
             bibleAsApproved: Self.needsApprovedBible(tool, phase: phase))
         guard contract.allowsSupporting(tool, phase: phase) else {
@@ -547,7 +545,7 @@ final class PipelineAgentHarness {
         declaredProductionContract: HostProductionContractBinding?
     ) async {
         guard let workflow = try? PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-                expectedProductionContract: declaredProductionContract), workflow.isProductionV2,
+                expectedProductionContract: declaredProductionContract),
               let contract = try? PhaseContractRuntime.contract(workflow: workflow),
               let phase = try? ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: contract.order).nextPhase,
               Self.needsApprovedBible(tool, phase: phase) else { return }
@@ -568,9 +566,6 @@ final class PipelineAgentHarness {
 
     private func guardPhaseWork(tool: ToolName?, phase: String, dataRoot: URL, workflow: HostWorkflowKey,
                                 bibleAsApproved: Bool = false) throws {
-        guard workflow.isProductionV2 else {
-            throw ToolError("This project uses a workflow this app no longer runs. Start a new production in the app.")
-        }
         let prepared = try PipelinePhaseAccess.prepare(workflow: workflow)
         try refusing(as: .agentCorrection) {
             try PipelinePhaseAccess.requireCurrentPhaseAndIntake(phase, dataRoot: dataRoot, prepared: prepared)

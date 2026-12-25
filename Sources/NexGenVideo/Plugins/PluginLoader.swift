@@ -442,16 +442,12 @@ enum PluginLoader {
                 manifest: preparedContract.manifest,
                 packVersion: info.version,
                 engineContract: info.engineContract,
+                projectSchema: info.projectSchema,
                 resourceRoot: preparedContract.resourceRoot,
                 hardSteps: preparedContract.hardSteps,
-                registry: registry,
-                historicalCompatibility: preparedContract.historicalCompatibility,
-                projectSchema: info.projectSchema
-            )
-            try PhaseContractRuntime.validateLockedMusicvideoIfNeeded(
-                resolvedContract,
                 registry: registry
             )
+            if resolvedContract.packID == "musicvideo" { try ProductionWorkflowV2.validate(resolvedContract) }
         } catch {
             let detail = error.localizedDescription
             rejectRuntime(info, reason: detail)

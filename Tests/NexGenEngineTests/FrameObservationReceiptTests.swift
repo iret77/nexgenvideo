@@ -69,9 +69,13 @@ struct FrameObservationReceiptTests {
         #expect(approved.renderSha256 == hash)
         try FrameRasterizer.savePNG(FrameRasterizerTests.solidColorImage(), to: root.appendingPathComponent("frames/other.png"))
         audit.renderPath = "frames/other.png"
+        audit.checks["framing"]?.status = .minor
+        audit.overall = .minor
         try saveFrameAudit(audit, dataRoot: root)
-        #expect(throws: ProductionPlanningError.invalid("frames.auditTarget")) {
-            try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: path, style: style, dataRoot: root)
+        // The same picture in another file has its own findings; the audited file stays approvable.
+        #expect(try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: path, style: style, dataRoot: root) == approved)
+        #expect(throws: GateBlocked.self) {
+            try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: "frames/other.png", style: style, dataRoot: root)
         }
     }
 }

@@ -166,12 +166,9 @@ enum PipelineStoryboardBundleWriter {
             : try PlanningWriterIO.read(StoryboardTimingV1.self, at: StoryboardTimingV1.currentPath, dataRoot: root)
         let previousRows = try previousTiming.flatMap { try PipelineContinuityStore.storyboardRows($0, dataRoot: root) }
         let continuity = try PipelineContinuityStore.ledgerFile(.storyboard, supplied: proposal.continuity, previous: previousRows,
-            targetIDs: shots.flatMap(\.moments).map(\.id), projectID: header.projectID, revision: revision,
-            workflowKeepsLedger: access.workflow.requiresContinuityLedger)
-        if let continuity {
-            try PipelineContinuityStore.requireSketchesMatch(continuity.rows, previous: previousRows, before: previousTiming, after: shots)
-        }
-        if let continuity { timingInputs.append(continuity.reference) }
+            targetIDs: shots.flatMap(\.moments).map(\.id), projectID: header.projectID, revision: revision)
+        try PipelineContinuityStore.requireSketchesMatch(continuity.rows, previous: previousRows, before: previousTiming, after: shots)
+        timingInputs.append(continuity.reference)
         let unusedEvents = try StoryboardUnusedEventsV1.file(supplied: proposal.unusedEvents, script: script, board: board,
             scriptReference: scriptReference, boardReference: boardReference, previousTiming: previousTiming, dataRoot: root)
         if let unusedEvents { timingInputs.append(unusedEvents.reference) }
@@ -196,7 +193,7 @@ enum PipelineStoryboardBundleWriter {
                 throw GateBlocked("Native sketch reassignment receipts are immutable.")
             }
         }
-        let files = bundleFiles + reassignmentFiles + (continuity.map { [$0.file] } ?? [])
+        let files = bundleFiles + reassignmentFiles + [continuity.file]
             + (unusedEvents.map { [$0.file] } ?? [])
         guard Set(files.map { $0.0 }).count == files.count else { throw GateBlocked("Storyboard publication paths must be unique.") }
         try access.publish(files) {

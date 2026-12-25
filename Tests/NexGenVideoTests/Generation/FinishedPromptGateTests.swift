@@ -242,7 +242,7 @@ struct FinishedPromptGateTests {
     private func item(_ prompt: String, shotID: String, inputs: CompileRequestInputsV1, editor: EditorViewModel) async throws -> [String: Any] {
         let compiled = try await PromptCompiler.compile(intent: prompt, modelId: Self.model, modality: .image,
             editor: editor, modelCatalog: catalog(), requestInputs: inputs)
-        return ["tool": "generate_image", "request": ["prompt": compiled.text, "compileToken": compiled.token,
+        return ["tool": "generate_image", "title": "Side light", "request": ["prompt": compiled.text, "compileToken": compiled.token,
             "shotId": "none", "model": Self.model, "aspectRatio": "16:9", "numImages": 1,
             "expected": "Soft side light on a wooden stage.", "referenceShotID": shotID, "obligationID": "look",
             "referenceSubject": ["kind": "look", "name": "Side lighting", "view": "wide"]] as [String: Any]]
@@ -276,7 +276,7 @@ struct FinishedPromptGateTests {
         }
         try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(shots),
             "continuity": try Fixture.object(Fixture.emptyContinuity(shots))], in: context)
-        try Fixture.keepUnnamedSubjects(in: context)
+        try await Fixture.keepUnnamedSubjects(in: context)
         try await Fixture.approve("shot_planning", in: context)
         let shotID = try #require(shots.first?.shotID)
         ready = true

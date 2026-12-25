@@ -215,7 +215,7 @@ enum OwnerFlowData {
                                   continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1]) async throws -> ShotPlanningDraftV1 {
         let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: context, continuity: continuity)
         guard lookOnFirstShot else {
-            try ProductionPlanningAcceptanceFixture.keepUnnamedSubjects(in: context)
+            try await ProductionPlanningAcceptanceFixture.keepUnnamedSubjects(in: context)
             return draft
         }
         // The draft's own look and optional place obligations; continuity obligations are derived from the rows and stay.
@@ -226,7 +226,7 @@ enum OwnerFlowData {
         }
         try await ProductionPlanningAcceptanceFixture.run("write_shot_planning_draft", args: [
             "origin": "agentRevision", "shots": try ProductionPlanningAcceptanceFixture.object(proposal)], in: context)
-        try ProductionPlanningAcceptanceFixture.keepUnnamedSubjects(in: context)
+        try await ProductionPlanningAcceptanceFixture.keepUnnamedSubjects(in: context)
         let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
         return try ProductionPlanningStoreV1.readShotPlanning(dataRoot: context.dataRoot, storyboard: board)
     }

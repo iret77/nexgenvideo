@@ -94,21 +94,6 @@ struct ProductionReferenceTests {
         #expect(assets.map { names.files[$0.path] } == [nil, "Harbour.png", nil, "Rehearsal.mov"])
     }
 
-    @Test func anEntityStateIsNamedAfterItsEntity() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("states-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root.appendingPathComponent("bible"), withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let bible = try Bible(project: "fixture", generated: "2026-12-25", generator: "fixture", characters: [
-            Character(id: "singer", name: "Mara", visualPrompt: "A singer")])
-        try YAMLArtifactStore(dataRoot: root).save(bible, to: PipelineLayout.bibleFile)
-        try JSONArtifactStore(dataRoot: root).save(BibleEntityStatesV1(project: "fixture", revision: 1, states: [
-            .init(stateID: "singer", entityID: "singer", description: "Dry coat", condition: "dry"),
-            .init(stateID: "singer_wet", entityID: "singer", description: "Soaked coat", condition: "soaked")]), to: PipelineLayout.bibleEntityStatesFile)
-        let names = try ProductionReferenceNames.bible(dataRoot: root)
-        #expect(names.subject("singer") == "Mara")
-        #expect(names.subject("singer_wet") == "Mara, soaked")
-    }
-
     @Test func onlyADifferenceFromTheRecordedStateNeedsAConfirmation() {
         let range = SourceFootageRangeV1(source: Self.reference("clip"), timebase: Self.timebase, startTicks: 48, durationTicks: 120)
         let other = SourceFootageRangeV1(source: Self.reference("clip"), timebase: Self.timebase, startTicks: 49, durationTicks: 120)

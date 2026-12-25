@@ -256,13 +256,6 @@ class MusicvideoPipelineContractValidatorTests(unittest.TestCase):
             phase["executionIndex"] = index
             phase["dependencies"] = [] if index == 0 else [self.contract["phases"][index - 1]["id"]]
 
-    def legacy_fixture(self):
-        self.pack.update(version="0.5.0", projectSchema="musicvideo/2.0.0")
-        self.contract["contractID"] = "musicvideo.pipeline.v1"
-        self.contract["phases"] = [phase for phase in self.contract["phases"]
-                                   if phase["id"] not in {"script", "shot_planning", "render_review"}]
-        self.reindex()
-
     def assert_valid(self):
         self.write_fixture()
         validate_pipeline_contract.validate_pack_manifest(self.pack_manifest, self.repository)
@@ -284,23 +277,6 @@ class MusicvideoPipelineContractValidatorTests(unittest.TestCase):
             self.source_repository / "plugins/musicvideo.json", self.source_repository)
         self.assert_valid()
 
-    def test_legacy_eleven_phase_contract_remains_structurally_supported(self):
-        self.legacy_fixture()
-        self.assertEqual([phase["id"] for phase in self.contract["phases"]], [
-            "project_init", "analysis", "brief", "production_design", "treatment", "storyboard",
-            "bible", "shotlist", "sanity", "frames", "render",
-        ])
-        self.assert_valid()
-
-    def test_v1_identity_cannot_accept_v2_phases(self):
-        self.contract["contractID"] = "musicvideo.pipeline.v1"
-        self.assert_invalid(r"musicvideo\.pipeline\.v1 phases must remain exactly")
-
-    def test_v2_identity_cannot_accept_v1_phases(self):
-        self.legacy_fixture()
-        self.contract["contractID"] = "musicvideo.pipeline.v2"
-        self.assert_invalid(r"musicvideo\.pipeline\.v2 phases must remain exactly")
-
     def test_unknown_musicvideo_contract_is_refused(self):
         self.contract["contractID"] = "musicvideo.pipeline.v3"
         self.assert_invalid("unsupported musicvideo contractID")
@@ -319,13 +295,11 @@ class MusicvideoPipelineContractValidatorTests(unittest.TestCase):
         self.reindex()
         self.assert_invalid(r"musicvideo\.pipeline\.v2 phases must remain exactly")
 
-    def test_version_specific_instructions_cannot_be_substituted(self):
+    def test_phase_instructions_cannot_be_substituted(self):
         original = copy.deepcopy(self.contract)
-        for legacy, phase_id in ((False, "script"), (True, "storyboard")):
-            with self.subTest(legacy=legacy):
+        for phase_id in ("script", "storyboard"):
+            with self.subTest(phase=phase_id):
                 self.contract = copy.deepcopy(original)
-                if legacy:
-                    self.legacy_fixture()
                 phase = next(phase for phase in self.contract["phases"] if phase["id"] == phase_id)
                 phase["instructions"] = "phases/treatment.md"
                 self.assert_invalid("phase instruction mapping changed")

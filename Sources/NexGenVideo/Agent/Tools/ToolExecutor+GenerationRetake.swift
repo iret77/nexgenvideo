@@ -22,7 +22,7 @@ extension ToolExecutor {
     func retakeRequest(_ args: [String: Any], type: ClipType, shotID: String?, frameRole: String? = nil, sketchPath: String? = nil,
                        story: StoryImageRequestV1? = nil,
                        editor: EditorViewModel) async throws -> RetakeRequest {
-        let history = GenerationRunHistory(editor: editor)
+        let history = await GenerationRunHistory.load(editor: editor)
         let request = story ?? GenerationBatchPreparation.current?.story
         let target = history.flatMap { history -> GenerationRetakeTarget? in
             var probe = GenerationInput(prompt: "", model: "", duration: 0, aspectRatio: "")
@@ -32,7 +32,8 @@ extension ToolExecutor {
         }
         var isRepeat = false
         if let history, let target {
-            isRepeat = await Task.detached(priority: .utility) { !history.newestResults(for: target).isEmpty }.value
+            let checked = (args["retake"] as? [String: Any])?["media"] as? String
+            isRepeat = await Task.detached(priority: .utility) { history.newestResults(for: target, checked: checked) != nil }.value
         }
         guard let raw = args["retake"] else { return .init(retake: nil, isRepeat: isRepeat) }
         guard let history, let target else {
