@@ -249,7 +249,7 @@ enum PipelineProductionPlanWriter {
                           let offering = input.selectedOffering else {
                         throw GateBlocked("Choose a model, its offering and its input modes for this shot.")
                     }
-                    let selected = candidates.first { $0.modelID == selectedModel && $0.candidate.capabilities.offering == offering }
+                    let selected = selectedCandidate(input, in: candidates)
                     _ = try PipelineProductionRouting.requireLive(modelID: selectedModel, providerID: offering.providerID,
                         candidate: selected?.candidate, target: selected?.target)
                     modes = selectedModes
@@ -385,6 +385,10 @@ enum PipelineProductionPlanWriter {
             guard try PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: root) == preparation else { throw changed() }
         }
         return projection
+    }
+
+    nonisolated static func selectedCandidate(_ input: ShotProposal, in candidates: [CandidateInput]) -> CandidateInput? {
+        candidates.first { $0.modelID == input.selectedModelID && $0.candidate.capabilities.offering == input.selectedOffering }
     }
 
     nonisolated private static func sourceAsset(intent: ShotPlanningDraftV1.ShotIntent, assets: [String: AssetGraphNodeV1],

@@ -6,6 +6,8 @@ The budget is a display, never a limit. Show proven money, provider credits and 
 
 ## Takes, cut and finished film
 
+Before you order several videos, order one first: the hardest one, usually a shot with several figures. next_render_shot follows Shot List order; for another shot, call compile_prompt with its shot UUID. If it is refused, change the shot and do not order the batch. If a figure looks wrong in a video, check the start frame first; it is usually the cause.
+
 Use the actual generation result and host-recorded completed request for record_render; filenames, plausible JSON and a pending provider task are not receipts. Preserve every actual take as immutable paid history. Failed/partial results remain visibly incomplete. Read the exact current output before retrying, and never substitute a new source, prompt, model or route without renewed review and consent. Animated still delivers the actual approved frame with timeline motion and no paid final-video request. Imported footage is assembled from its native source selection.
 
 Review real generated video in the native Take workspace: identity, continuity, timing, camera, audio and style in order. Native use-take and use-range are explicit decisions. A partially good take may supply a separately reviewed exact range; that range does not approve the whole source. A continuation needs the verified current selected predecessor and its actual source end/last frame, not an estimated endpoint. Selecting a different take/range invalidates downstream bindings as required.
