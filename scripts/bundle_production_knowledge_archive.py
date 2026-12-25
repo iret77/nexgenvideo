@@ -3,8 +3,7 @@
 The archive carries every section, knowledge unit, recipe, runbook, table, template, technique C
 medium row, NGV format specification and the conserved lint reference as exact bytes with their
 source locators, plus the technique and loading-map read plans resolved from the corpus data.
-`get_production_knowledge` serves it for projects pinned to that knowledge version. Only 3.6.0 is
-bundled: 3.1.1 projects read the materialized libraries, and 3.4 never shipped as a runtime.
+`get_production_knowledge` serves it for projects pinned to that knowledge version.
 
 A section is dated evidence exactly when the corpus ledger `coverage.md` disposes it as evidence, so
 the archive and the ledger cannot disagree; worked examples keep their own disposition.
@@ -50,8 +49,8 @@ def coverage_dispositions(src):
         if not match:
             continue
         cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", match.group(2))]
-        require(len(cells) == 7 and match.group(1) not in dispositions, "malformed coverage row: " + match.group(1))
-        kind = next((d for d in COVERAGE_DISPOSITIONS if cells[3].startswith(d + ":")), None)
+        require(len(cells) == 6 and match.group(1) not in dispositions, "malformed coverage row: " + match.group(1))
+        kind = next((d for d in COVERAGE_DISPOSITIONS if cells[2].startswith(d + ":")), None)
         require(kind is not None, "coverage row without a disposition: " + match.group(1))
         dispositions[match.group(1)] = kind
     return dispositions

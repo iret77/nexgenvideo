@@ -1,14 +1,14 @@
 # Migration contract: ai-film-production 3.6.0
 
-Tracking: [skill 3.6.0 integration #1067](https://github.com/iret77/nexgenvideo/issues/1067). This contract supersedes [migration-3.4.spec.md](../ai-film-production-3.4/migration-3.4.spec.md) (#547). Every 3.4 requirement is carried below with its 3.6.0 status and the work package that implements it; nothing from 3.4 is dropped silently.
+Tracking: [skill 3.6.0 integration #1067](https://github.com/iret77/nexgenvideo/issues/1067). This contract supersedes the 3.4 migration contract (#547). Every 3.4 requirement is carried below with its 3.6.0 status and the work package that implements it; nothing from 3.4 is dropped silently.
 
-Status: WP1–WP10 are implemented on the integration branch; [the runtime status page](../ai-film-production-3.6-runtime-status.md) states what runs, what is catalog-gated and what is not yet verified. The baseline and the requirement tables below describe the state before the migration. Statements about NGV code were read at the corpus base commit `83ce9232` and re-checked on the Build 172 delivery branch (`ae840a8f`); where the delivery branch differs, both are named.
+Status: WP1–WP10 are implemented on the integration branch; [the runtime status page](../ai-film-production-3.6-runtime-status.md) states what runs, what is catalog-gated and what is not yet verified. The baseline and the requirement tables below describe the state before the migration. Statements about NGV code were read at the corpus base commit `83ce9232` and re-checked on the Build 172 delivery branch (`ae840a8f`); where the delivery branch differs, both are named. Production knowledge 3.1.1 was removed from the runtime after this migration (#1620): every project is pinned to 3.6.0, and statements about 3.1.1 below describe the state this contract migrated from.
 
 ## Source identity and coverage
 
 The source is the user-supplied archive `ai-film-production-4.skill`, skill version **3.6.0**, SHA256 `f962bc5b419c68a99046c04f328090d320bb82a4929914bedea0891d4abc29d4`. All 22 files have the same Git blob IDs as the public upstream tag `v3.6.0` of `iret77/ai-film-production` (commit `46a02f2038df1944ff58ff435fb406010f76b3e8`); the runtime libraries cite that commit. The archive holds 22 files: 20 Markdown files (SKILL.md plus 19 references), `LICENSE` (byte-identical to 3.4) and the new `scripts/lint_prompt.py`. The issue text's "21 Markdown files" counts the license with them; the archive has 20. All 22 files are conserved byte-exactly in this folder (`chapters/`, `handbook/`, `LICENSE.source.txt`, `scripts/lint_prompt.py.source.txt`).
 
-The corpus has 306 sections (3.4: 297), 728 knowledge units, 61 tables, 24 templates, 31 director recipes, 11 DoP signatures and 10 runbooks. Section IDs are content-independent (`sha256(path, heading, occurrence)`), so every unchanged heading keeps its 3.4 ID: 138 sections unchanged, 143 changed in content, 16 renamed, 9 added, none removed. `source-delta.json` records every file and section against 3.4 and every file hash against 3.1.1. `coverage.md` gives every section a disposition (runtime consumer, pack policy, evidence or documentation only), its phase, pack scope and work package.
+The corpus has 306 sections (3.4: 297), 728 knowledge units, 61 tables, 24 templates, 31 director recipes, 11 DoP signatures and 10 runbooks. Section IDs are content-independent (`sha256(path, heading, occurrence)`), so every unchanged heading keeps its 3.4 ID: 138 sections unchanged, 143 changed in content, 16 renamed, 9 added, none removed. `coverage.md` gives every section a disposition (runtime consumer, pack policy, evidence or documentation only), its phase, pack scope and work package.
 
 ## Decisions applied
 
@@ -101,7 +101,7 @@ No rule was removed outright; the removals are the 4–12 s shot range, the fixe
 
 ### Renamed and added sections
 
-Renamed (16; old IDs paired in `source-delta.json`): SKILL per-prompt checklist heading; glossary title; pixar-look §9 and §10; platform-ui-workflows H1, ChatGPT Images 2.6, Higgsfield MCP `HF-MCP@2026-12-09`, Higgsfield API `HF-API@2026-12-09`; platforms-models H1 and ch. 21; story-structures 23e, 23g and the change-lint heading; style-control §2, its structure selector and §3; video-prompting technique B block order.
+Renamed (16): SKILL per-prompt checklist heading; glossary title; pixar-look §9 and §10; platform-ui-workflows H1, ChatGPT Images 2.6, Higgsfield MCP `HF-MCP@2026-12-09`, Higgsfield API `HF-API@2026-12-09`; platforms-models H1 and ch. 21; story-structures 23e, 23g and the change-lint heading; style-control §2, its structure selector and §3; video-prompting technique B block order.
 
 Added (9): platform-ui-workflows "Seedance 2.5 Draft Mode and Flash", fal endpoint families, Runway third-party models, §5b Google (Flow, Gemini app, Gemini API, Gemini Enterprise Agent Platform), Flow (web), §5c Kling, §5d ByteDance (Dreamina/CapCut, BytePlus ModelArk); platforms-models Kling 4.0 and Gemini Omni 1.2 Flash profiles.
 
@@ -111,7 +111,7 @@ Scope column: pack-neutral rules reach Generic, Music Video, the fixture pack an
 
 | ID | Skill 3.6.0 (section) | NGV consumer | Phase | Scope | Acceptance |
 |---|---|---|---|---|---|
-| R1 | SKILL frontmatter version; source identity | New knowledge pin record in the engine data root; per-version catalogs; `scripts/materialize_production_knowledge.py --version 3.6.0` | project_init | pack-neutral | A new project records pin 3.6.0 at init. A project without a pin resolves the 3.1.1 libraries; its `ResolvedProductionStyleV1` stays valid and its `ProductionCompiledPromptStore` records verify byte-identically. |
+| R1 | SKILL frontmatter version; source identity | New knowledge pin record in the engine data root; per-version catalogs; `scripts/materialize_production_knowledge.py` | project_init | pack-neutral | A new project records pin 3.6.0 at init. A project without a pin resolves the 3.1.1 libraries; its `ResolvedProductionStyleV1` stays valid and its `ProductionCompiledPromptStore` records verify byte-identically. |
 | R2 | Loading map; task routing; citation; precedence | `get_production_knowledge` read plans for the pinned version; descriptor phase selections | all | pack-neutral | For a 3.6.0 project, `project_init`/`brief` context contains W1 and 23a, plus genre-baselines, W7 and renderability §6 only under the loading map's conditions. |
 | R3 | Rule 4; video-prompting technique menu; W9 | Technique project state (A/B/C, ASSUMED, approval lineage), answers recorded through `PhaseDecisionLedger` | brief/treatment (Music Video: after approved analysis) | pack-neutral | The technique persists across resume and drives the compiler; a change is a recorded decision that invalidates affected compiled prompts. |
 | R4 | Economy doctrine (rules 4, 6, 7; production-pipeline ch. 6; 12, 12h) | `PromptComposer`, `VideoPromptDialectCompilerV1`, new version-aware requirement functions next to `Shot.videoProductionPromptRequirements`; gate call sites in `ToolExecutor+Workflow.swift` and Music Video `GateChecks.swift` | frames, render | pack-neutral | 3.6.0 project: compiled prompt carries action, canon content and end state; camera, continuity, match-action, rescue cut, FOV/Kelvin/numbers only with a recorded reason; no `OUTPUT:` line in prose (settings move to the slate). Legacy project: compiled bytes equal the baseline. |
@@ -169,10 +169,10 @@ Packages run in parallel after WP1's interfaces are fixed (pin type, catalog-per
 ### WP1 Versioned resources, loader and project pin
 
 - Status: implemented. Interfaces for the other packages, in `Engine/Sources/NexGenEngine/Production/ProductionKnowledgePinV1.swift`:
-  - `ProductionKnowledgeRevisionV1` (`v3_1_1`, `v3_6_0`; `legacy`, `current`; `sourceCommit`, `sourceArchiveSHA256`; `appliesEconomyDoctrine`, true from 3.6.0, for WP4 and WP5 gating).
+  - `ProductionKnowledgeRevisionV1` (`v3_6_0`; `current`; `sourceCommit`, `sourceArchiveSHA256`).
   - `ProductionKnowledgePinV1` and `ProductionKnowledgePinStoreV1` (`load`, `revision(dataRoot:)`, `pinNewProject(dataRoot:revision:)`).
-  - `EngineProductionKnowledgeResourcesV1.loadCatalog(revision:)` and `loadCatalog(dataRoot:)`; `loadCatalog()` stays the 3.1.1 catalog.
-- Files: `scripts/materialize_production_knowledge.py --version 3.6.0`; `Resources/ProductionKnowledge/versions/3.6.0/`; the pin calls in `ToolExecutor+Workflow.swift` (`init_project`) and `EditorViewModel.startProduction`; the pinned catalog in `ProductionStyleStoreV1`, `ProductionStyleContext`, `ProductionStyleReviewView` and `PipelineProductionKnowledgeContext`. `ToolExecutor+ProductionKnowledge.swift` reads the catalog and archive of the project's pin (WP2).
+  - `EngineProductionKnowledgeResourcesV1.loadCatalog(revision:)` and `loadCatalog(dataRoot:)`.
+- Files: `scripts/materialize_production_knowledge.py`; `Resources/ProductionKnowledge/versions/3.6.0/`; the pin written by `ProjectScaffold.initProject`; the pinned catalog in `ProductionStyleStoreV1`, `ProductionStyleContext`, `ProductionStyleReviewView` and `PipelineProductionKnowledgeContext`. `ToolExecutor+ProductionKnowledge.swift` reads the catalog and archive of the project's pin (WP2).
 - Blueprint criteria: since 3.4 the Verify text marks assembly-only clauses with `[edit]` (the 3.1.1 runtime has none). The marker is removed from the `Blueprint dimension Verify` line, so `ResolvedProductionStyleV1` splits it unchanged, and the criterion carries `assemblyOnly: true` (an additive key the V1 decoder ignores; WP8 reads it).
 - Tests: `ProductionKnowledgePinTests` (Engine) and `scripts/test_production_knowledge_materialization.py`.
 - Estimate: 10 h.

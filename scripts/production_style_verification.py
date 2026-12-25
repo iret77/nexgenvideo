@@ -1,4 +1,4 @@
-"""Semantic review scopes for the frozen 3.1.1 blueprint Verify clauses."""
+"""Semantic review scopes for the frozen 3.6.0 blueprint Verify clauses."""
 import re
 
 SCOPES = {
@@ -22,7 +22,7 @@ SCOPES = {
     "c-line-sciamma": "composition:frame editing:sequence lighting:frame color:frame sound:sequence",
     "christopher-nolan": "camera:shot lighting:frame color:frame editing:sequence sound:sequence",
     "wachowskis-bill": "color:sequence camera:sequence composition:frame composition:frame editing:sequence",
-    "hayao-miyazaki": "composition:shot composition:frame color:frame timing:sequence camera:sequence",
+    "hayao-miyazaki": "composition:shot composition:frame color:frame timing:sequence camera:shot editing:sequence",
     "quentin-tarantino": "composition:frame camera:shot lighting:frame timing:sequence editing:sequence",
     "martin-scorsese": "editing:sequence camera:shot lighting:frame timing:sequence editing:sequence",
     "alfred-hitchcock": "editing:sequence composition:frame camera:shot timing:sequence lighting:frame",
@@ -47,44 +47,17 @@ SCOPES = {
 }
 
 
-def bindings(recipe):
-    matches = [value for prefix, value in SCOPES.items()
-               if recipe["id"].startswith("director-" + prefix) or recipe["id"].startswith("dop-" + prefix)]
-    if len(matches) != 1:
-        raise ValueError("Ambiguous or missing review scope: " + recipe["id"])
-    clauses = [clause.strip() + "?" for clause in recipe["verifyText"].split("?") if clause.strip()]
-    scopes = matches[0].split()
-    if len(clauses) != len(scopes):
-        raise ValueError("Verify clauses changed: " + recipe["id"])
-    result = []
-    for index, (clause, binding) in enumerate(zip(clauses, scopes)):
-        dimension, scope = binding.split(":")
-        result.append({"id": recipe["id"] + ".verify." + str(index),
-                       "recipeID": recipe["id"], "sourceClause": clause,
-                       "dimension": dimension, "scope": scope,
-                       "evidenceKind": "audiovisual" if dimension == "sound" or (
-                           recipe["id"].startswith("director-edgar-wright") and index in [0, 2]
-                           or recipe["id"].startswith("director-danny-boyle") and index == 2
-                           or recipe["id"].startswith("director-martin-scorsese") and index == 0
-                           or recipe["id"].startswith("director-quentin-tarantino") and index == 4
-                       ) else "image" if scope == "frame" else "video"})
-    return result
-
-
-# 3.6.0 split one Miyazaki clause ("pans calm, no restless cutting?") into two questions.
-SCOPES_360 = dict(SCOPES)
-SCOPES_360["hayao-miyazaki"] = "composition:shot composition:frame color:frame timing:sequence camera:shot editing:sequence"
 EDIT_MARKER = re.compile(r"\s*\[edit\]")
 
 
 def verify_without_edit_markers(verify_text):
-    """The Verify text with its postfix `[edit]` markers removed, as V1 consumers split it."""
+    """The Verify text with its postfix `[edit]` markers removed."""
     return EDIT_MARKER.sub("", verify_text).strip()
 
 
-def bindings_360(recipe):
-    """Review bindings for a 3.6.0 recipe; an `[edit]` clause is marked assembly-only."""
-    matches = [value for prefix, value in SCOPES_360.items()
+def bindings(recipe):
+    """Review bindings for a recipe; an `[edit]` clause is marked assembly-only."""
+    matches = [value for prefix, value in SCOPES.items()
                if recipe["id"].startswith("director-" + prefix) or recipe["id"].startswith("dop-" + prefix)]
     if len(matches) != 1:
         raise ValueError("Ambiguous or missing review scope: " + recipe["id"])

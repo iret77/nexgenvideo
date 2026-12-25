@@ -2,13 +2,13 @@
 
 ### Shared 3.6.0 delta
 
-Creative choices belong to the director: conventions (camera grammar, cut style, genre defaults, structures, recipes, score) are offered as Crew choices and marked ASSUMED until confirmed; only technical limits (route capacity, red list, canon) block. For projects pinned to 3.6.0 the economy doctrine is in force: the plan stays complete, but camera, continuity locks, match-action cues, rescue cuts and numeric look controls enter a prompt only with a recorded reason; projects pinned to 3.1.1 keep the mandatory projection. A shot runs as long as its beat; the take holds it within the route's limit. Where the route offers Seedance 2.5 Draft mode, the production take is the Draft→Final render of the approved draft; otherwise it is a new generation that is approved again. Every video prompt's Lint row is counted natively by the rules of the skill's `lint_prompt.py` (failing on more than one negation, any absolute measure or a broken timecode chain) and delivered in a Render Slate. Kling 4.x and Gemini Omni use their vendor containers with a single-take clause and Veo makes one scene per clip, each only when the live catalog offers the model. The causal story lint binds only the agent's own proposals; the director's material gets one note. Every reference that shows a subject is an identity reference. Recipe bodies, Verify lines and `[edit]` markers are unchanged; a failing Verify is flagged and the director decides.
+Creative choices belong to the director: conventions (camera grammar, cut style, genre defaults, structures, recipes, score) are offered as Crew choices and marked ASSUMED until confirmed; only technical limits (route capacity, red list, canon) block. For projects pinned to 3.6.0 the economy doctrine is in force: the plan stays complete, but camera, continuity locks, match-action cues, rescue cuts and numeric look controls enter a prompt only with a recorded reason. A shot runs as long as its beat; the take holds it within the route's limit. Where the route offers Seedance 2.5 Draft mode, the production take is the Draft→Final render of the approved draft; otherwise it is a new generation that is approved again. Every video prompt's Lint row is counted natively by the rules of the skill's `lint_prompt.py` (failing on more than one negation, any absolute measure or a broken timecode chain) and delivered in a Render Slate. Kling 4.x and Gemini Omni use their vendor containers with a single-take clause and Veo makes one scene per clip, each only when the live catalog offers the model. The causal story lint binds only the agent's own proposals; the director's material gets one note. Every reference that shows a subject is an identity reference. Recipe bodies, Verify lines and `[edit]` markers are unchanged; a failing Verify is flagged and the director decides.
 
 For Music Video: shot length follows the musical beat it covers, not a fixed range; coverage conventions are offered, never imposed; the locked startup order (Track → optional Lyrics → Init → approved Analysis) and story development from the approved analysis stay unchanged.
 
 Implementation: descriptor `musicvideo-production-knowledge` 1.4.0 marks the genre as evident (Music Film / Musical), so its genre baselines load at project start and the agent never asks for a genre. 3.6.0 overlays for Project Init, Brief, Treatment, Storyboard and Shot List carry this delta.
 
-> Revision 3.4: The source is the provided archive, not a claimed GitHub commit. Historical issues #488–#490 are implemented/closed; the new runtime adaptation is a separate delta scope. Complete rules and exceptions: [Migration contract](../../ai-film-production-3.4/migration-3.4.spec.md), [Handbook](../../ai-film-production-3.4/README.md). This spec does not change any locked phase order.
+> Revision 3.4: The source is the provided archive, not a claimed GitHub commit. Historical issues #488–#490 are implemented/closed; the new runtime adaptation is a separate delta scope. This spec does not change any locked phase order.
 
 ### Shared 3.4 delta
 
@@ -22,7 +22,7 @@ Tracking: https://github.com/iret77/nexgenvideo/issues/490
 
 Parent: #447; skill evaluation: #433.
 
-Source: **ai-film-production v3.4 from the provided archive**; its identity is in `../../ai-film-production-3.4/inventory.json`. Product basis of this update: NexGenVideo `main` @ `8bd8fbde`. Provider capabilities are not confirmed live by this evaluation.
+Source: **ai-film-production v3.4 from the provided archive**. Product basis of this update: NexGenVideo `main` @ `8bd8fbde`. Provider capabilities are not confirmed live by this evaluation.
 
 ## Problem
 
@@ -50,7 +50,7 @@ The pack generates coverage demands; #483 supplies setups/blockout, #438 require
 
 ## Sources and neighboring scopes
 
-[Music Film / Musical: dance, concert, instrument](../../ai-film-production-3.4/handbook/genre-baselines.md), [Renderability/Rescue](../../ai-film-production-3.4/handbook/renderability.md), [Production Pipeline ch. 6/9/10/16](../../ai-film-production-3.4/handbook/production-pipeline.md), [Beat/performance timing 14b](../../ai-film-production-3.4/handbook/video-prompting.md).
+[Music Film / Musical: dance, concert, instrument](../handbook/genre-baselines.md), [Renderability/Rescue](../handbook/renderability.md), [Production Pipeline ch. 6/9/10/16](../handbook/production-pipeline.md), [Beat/performance timing 14b](../handbook/video-prompting.md).
 
 The generic camera/asset/review machinery stays in existing Core issues. #187/#188 remain pattern content; this issue delivers its music-specific executable coverage policy. The song/mouth-ownership track lives in the sibling issue #488.
 

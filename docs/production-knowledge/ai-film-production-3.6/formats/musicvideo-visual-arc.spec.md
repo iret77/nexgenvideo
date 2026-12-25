@@ -2,11 +2,11 @@
 
 ### Shared 3.6.0 delta
 
-Creative choices belong to the director: conventions (camera grammar, cut style, genre defaults, structures, recipes, score) are offered as Crew choices and marked ASSUMED until confirmed; only technical limits (route capacity, red list, canon) block. For projects pinned to 3.6.0 the economy doctrine is in force: the plan stays complete, but camera, continuity locks, match-action cues, rescue cuts and numeric look controls enter a prompt only with a recorded reason; projects pinned to 3.1.1 keep the mandatory projection. A shot runs as long as its beat; the take holds it within the route's limit. Where the route offers Seedance 2.5 Draft mode, the production take is the Draft→Final render of the approved draft; otherwise it is a new generation that is approved again. Every video prompt's Lint row is counted natively by the rules of the skill's `lint_prompt.py` (failing on more than one negation, any absolute measure or a broken timecode chain) and delivered in a Render Slate. Kling 4.x and Gemini Omni use their vendor containers with a single-take clause and Veo makes one scene per clip, each only when the live catalog offers the model. The causal story lint binds only the agent's own proposals; the director's material gets one note. Every reference that shows a subject is an identity reference. Recipe bodies, Verify lines and `[edit]` markers are unchanged; a failing Verify is flagged and the director decides.
+Creative choices belong to the director: conventions (camera grammar, cut style, genre defaults, structures, recipes, score) are offered as Crew choices and marked ASSUMED until confirmed; only technical limits (route capacity, red list, canon) block. For projects pinned to 3.6.0 the economy doctrine is in force: the plan stays complete, but camera, continuity locks, match-action cues, rescue cuts and numeric look controls enter a prompt only with a recorded reason. A shot runs as long as its beat; the take holds it within the route's limit. Where the route offers Seedance 2.5 Draft mode, the production take is the Draft→Final render of the approved draft; otherwise it is a new generation that is approved again. Every video prompt's Lint row is counted natively by the rules of the skill's `lint_prompt.py` (failing on more than one negation, any absolute measure or a broken timecode chain) and delivered in a Render Slate. Kling 4.x and Gemini Omni use their vendor containers with a single-take clause and Veo makes one scene per clip, each only when the live catalog offers the model. The causal story lint binds only the agent's own proposals; the director's material gets one note. Every reference that shows a subject is an identity reference. Recipe bodies, Verify lines and `[edit]` markers are unchanged; a failing Verify is flagged and the director decides.
 
 For Music Video: the approved song, section and motif arc stays canon. Style packages and director recipes are proposals the director confirms; a Pixar-style color script per block is optional. One lighting fragment is reused across the film unless the arc deliberately changes it.
 
-> Revision 3.4: The source is the provided archive, not a claimed GitHub commit. Historical issues #488–#490 are implemented/closed; the new runtime adaptation is a separate delta scope. Complete rules and exceptions: [Migration contract](../../ai-film-production-3.4/migration-3.4.spec.md), [Handbook](../../ai-film-production-3.4/README.md). This spec does not change any locked phase order.
+> Revision 3.4: The source is the provided archive, not a claimed GitHub commit. Historical issues #488–#490 are implemented/closed; the new runtime adaptation is a separate delta scope. This spec does not change any locked phase order.
 
 ### Shared 3.4 delta
 
@@ -20,7 +20,7 @@ Tracking: https://github.com/iret77/nexgenvideo/issues/489
 
 Parent: #447; skill evaluation: #433.
 
-Source: **ai-film-production v3.4 from the provided archive**; its identity is in `../../ai-film-production-3.4/inventory.json`. Product basis of this update: NexGenVideo `main` @ `8bd8fbde`. Provider capabilities are not confirmed live by this evaluation.
+Source: **ai-film-production v3.4 from the provided archive**. Product basis of this update: NexGenVideo `main` @ `8bd8fbde`. Provider capabilities are not confirmed live by this evaluation.
 
 ## Problem and existing basis
 
@@ -49,7 +49,7 @@ The agent generates the arc from existing analysis and creative decisions; no ad
 
 ## Sources and responsibilities
 
-[Music Film / Musical](../../ai-film-production-3.4/handbook/genre-baselines.md), [23d Music video / commercial and 23f](../../ai-film-production-3.4/handbook/story-structures.md), [Editing/rhythm and motifs](../../ai-film-production-3.4/handbook/film-craft.md). The concrete data types are an NGV draft derived from this doctrine.
+[Music Film / Musical](../handbook/genre-baselines.md), [23d Music video / commercial and 23f](../handbook/story-structures.md), [Editing/rhythm and motifs](../handbook/film-craft.md). The concrete data types are an NGV draft derived from this doctrine.
 
 #187/#188 remain owners of pattern schema, measured values and director-recipe content; here selected recipes/`craft_signature`s are consumed, and no new pattern library is created. #483 supplies reusable setups/state ladder, #440 the execution projection. #447 owns integration and migration.
 

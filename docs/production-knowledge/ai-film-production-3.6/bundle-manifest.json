@@ -7,7 +7,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "bc645676cacea9c451d1fcfb469ecc04677bec4cabb121270f7d6e46cac06131"
+      "sha256": "bac4c4b4bcf04f7d919e9b8ad147272cee4d0a58ac1f3daef0bf302341bc2bf1"
     },
     {
       "path": "application-contracts.json",
@@ -103,23 +103,23 @@
     },
     {
       "path": "coverage.md",
-      "sha256": "8c5a1c808cc0efd79f61bf6d0ace4d598cbf9fa8ca55a94e77c0d5f585b18a12"
+      "sha256": "b72d32ab2f989f8103c8a43887a2e9c51e1d53c03dc2b2028fc370ebf4b6bde0"
     },
     {
       "path": "formats/future-packs.spec.md",
-      "sha256": "4c443bde2c01aab139ec0a27c88c3739e97179591ee05358a262c396a0fc5846"
+      "sha256": "1f0d34bcee9e08788c7b7507082f37995c1e23d367b03ced7b1f365633d0db22"
     },
     {
       "path": "formats/musicvideo-coverage.spec.md",
-      "sha256": "6ef9779baf443bf9ad74766615a24651f2b1b49a8c958ea3a2715cc0fe2ada42"
+      "sha256": "d4fd4698d8d204b1f575fbd271f482c013cb7166e7cf0d1f95f59786c8531060"
     },
     {
       "path": "formats/musicvideo-performance-sync.spec.md",
-      "sha256": "39eebcba735e9c0f1f1ec8ebfd9bd12601bfbb3fe204998d115eda92a4ffdaf4"
+      "sha256": "4d147c8c3cf701df5168bcc73602987700cffa10424371ddba9beb8effde1c7a"
     },
     {
       "path": "formats/musicvideo-visual-arc.spec.md",
-      "sha256": "99f385b2abbe58795e60bb770e31b2be7b48bbec358db37a1f325beec39b54ee"
+      "sha256": "82c5cb3a9951a3dade6649c3013d214c7ba8fbfd18c78a92f1039f7004c61e95"
     },
     {
       "path": "handbook/agent-models.md",
@@ -207,7 +207,7 @@
     },
     {
       "path": "inventory.json",
-      "sha256": "238aa77e70d937ba2a7e053c7eeae9ab0c09081674a45f3265701390c5b0dca9"
+      "sha256": "e8e5aaea699610936109318c9dc479aa9427b35b8c448bc74da254a5e5275ad5"
     },
     {
       "path": "locators.json",
@@ -215,7 +215,7 @@
     },
     {
       "path": "migration-3.6.spec.md",
-      "sha256": "bd2c0db2c1a59d381d91187ddeeceb001d69ea0e7a1828d04b469a86978c28fb"
+      "sha256": "243592926528b2dfdc7d6ef8f4124d947c20b025fd75f83e0244522416279381"
     },
     {
       "path": "precedence.json",
@@ -234,10 +234,6 @@
       "sha256": "4bd1699348891b0d5247f6c77d199bc8f44f2667bcc123f4a587d232b01fb265"
     },
     {
-      "path": "source-delta.json",
-      "sha256": "0a060ca0b145dddeede307193574983f18f5b91d2b68b878d91a8a7d3193e37f"
-    },
-    {
       "path": "tables.json",
       "sha256": "be3730f7718a1d15efdf5016567d3ebbaf234f7619e01547f5e6e736f7d8efd4"
     },
@@ -251,7 +247,7 @@
     },
     {
       "path": "validate_corpus.py",
-      "sha256": "3ca7fd5bcc37e215c862e1e2639e20d4ce6706c39361dba1e66cc31da08a7c4b"
+      "sha256": "3a2f1fa117fe4c1cd30b41c689792ca6ec794cfe8ce0d55745d4979346b71dd9"
     }
   ]
 }

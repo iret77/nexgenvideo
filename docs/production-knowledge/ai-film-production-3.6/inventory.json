@@ -18,7 +18,7 @@
   "templates": 24,
   "sourceFiles": 22
  },
- "claim": "All 22 files of the supplied archive are conserved exactly: the 20 Markdown files in chapter JSON, LICENSE and scripts/lint_prompt.py as .source.txt copies. No GitHub commit or independent vendor verification is claimed. 3.4 and 3.1.1 stay historical; 3.6.0 runtime integration is pending.",
+ "claim": "All 22 files of the supplied archive are conserved exactly: the 20 Markdown files in chapter JSON, LICENSE and scripts/lint_prompt.py as .source.txt copies. No GitHub commit or independent vendor verification is claimed.",
  "files": [
   {
    "sourcePath": "SKILL.md",

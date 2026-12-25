@@ -153,10 +153,7 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   `production_plan`; imported shots omit it. Active core production profiles determine which
   conditional fields and sanity checks apply. Legacy shot lists remain readable without invented
   values and are explicitly warned until revised. The approval gate enforces plan ownership for the
-  canonical agent writer while preserving that explicit legacy tolerance. For projects on
-  production knowledge 3.1.1, prompt compilation projects the approved action, camera move,
-  continuity locks, and match-action cue; render iteration returns that exact plan and its rescue
-  cut. For projects pinned to 3.6.0, prompt compilation projects the approved action, states,
+  canonical agent writer while preserving that explicit legacy tolerance. Prompt compilation projects the approved action, states,
   blocking and Production Design look; camera move, continuity locks, match-action cue and rescue
   cut enter a video prompt only through a recorded steering entry with its reason, except where a
   model's container requires them (the Veo camera line).

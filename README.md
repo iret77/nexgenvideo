@@ -61,9 +61,8 @@ Learn how packs plug in — and how to add your own — in the
 
 ## Production knowledge
 
-The production workflows follow the ai-film-production knowledge. A production started now
-pins revision 3.6.0 to its project; a project without a pin stays on 3.1.1 with unchanged
-behavior and prompts, and opening a project never changes its pin. In a 3.6.0 project the
+The production workflows follow the ai-film-production knowledge. Starting a production
+pins revision 3.6.0 to its project, and opening a project never changes its pin. The
 app records the prompting technique from the approved Brief and Production Design. Video prompts carry camera and
 continuity directions only with a recorded reason, and every video and image prompt run in the
 project carries a Render Slate. Details: **[production knowledge revisions](docs/production-knowledge/README.md)**.
