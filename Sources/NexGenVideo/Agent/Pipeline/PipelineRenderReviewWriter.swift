@@ -31,6 +31,8 @@ enum PipelineRenderReviewWriter {
         let modelID: String?
         let sourceInput: CanonicalArtifactReferenceV1?
         let sourceInputRange: SourceInputRange?
+        /// The model-owned axes the compiled prompt states, each with its reason.
+        var steering: [PromptSteeringV1] = []
         let review: RenderReviewV1.ShotReview
     }
 
@@ -180,6 +182,7 @@ enum PipelineRenderReviewWriter {
             let reviewed: RenderReviewV1.ShotReview
             let promptText: String?
             let modelID: String?
+            var steering: [PromptSteeringV1] = []
             if shot.sourceMode == .imported {
                 reviewed = .init(shotID: shot.id, evidence: evidence)
                 promptText = nil
@@ -269,6 +272,7 @@ enum PipelineRenderReviewWriter {
                     conditioning: inputs.conditioning, predecessor: inputs.predecessor)
                 promptText = compiled.text
                 modelID = inputs.modelID
+                steering = compiled.projection?.steering ?? []
             }
             refs += reviewed.evidence + reviewed.conditioning + [reviewed.compiledPrompt, reviewed.route].compactMap { $0 }
                 + (reviewed.predecessor?.permittedOriginalReferences ?? [])
@@ -286,10 +290,12 @@ enum PipelineRenderReviewWriter {
                 sourceRange = .init(timebase: selected.timebase, startTicks: selected.startTicks, durationTicks: selected.durationTicks)
             } else { sourceRange = nil }
             shots.append(.init(shotID: shot.id, sourceMode: shot.sourceMode,
-                compiledPrompt: promptText, modelID: modelID, sourceInput: sourceInput, sourceInputRange: sourceRange, review: reviewed))
+                compiledPrompt: promptText, modelID: modelID, sourceInput: sourceInput, sourceInputRange: sourceRange,
+                steering: steering, review: reviewed))
         }
         var absent: [String] = []
-        for path in [PipelineLayout.ledgerFile, ResolvedProductionStyleV1.relativePath, PipelineStoryboardSketchAssignments.path] {
+        for path in [PipelineLayout.ledgerFile, ResolvedProductionStyleV1.relativePath, PipelineStoryboardSketchAssignments.path,
+                     RenderReviewSteering.path] {
             let candidate = root.appendingPathComponent(path)
             if FileManager.default.fileExists(atPath: candidate.path)
                 || (try? FileManager.default.destinationOfSymbolicLink(atPath: candidate.path)) != nil {
@@ -684,7 +690,7 @@ enum PipelineRenderReviewWriter {
                 let record = try ProductionCompiledPromptStore.load(ref, dataRoot: root)
                 guard record.projectID == value.projection.header.projectID, record.shotID == shot.shotID,
                       record.binding.projectKey == value.projectKey, record.modelID == shot.modelID,
-                      record.text == shot.compiledPrompt, record.binding.promptIRSHA256 == shot.review.promptIRSHA256 else {
+                      record.text == shot.compiledPrompt, record.steering ?? [] == shot.steering, record.binding.promptIRSHA256 == shot.review.promptIRSHA256 else {
                     throw GateBlocked("The captured compiler evidence changed.")
                 }
             }

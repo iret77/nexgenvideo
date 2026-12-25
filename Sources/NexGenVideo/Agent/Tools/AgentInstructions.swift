@@ -243,8 +243,9 @@ enum AgentInstructions {
           For free generation, prepare a concrete English intent. For Frames, pass the unchanged \
           visual_prompt and role from next_render_shot as intent and frameRole, for the start image and \
           the end image alike. For a planned video shot, compile_prompt ignores all caller action/context \
-          slots and projects the current production plan's action, states and blocking (camera and continuity \
-          locks only through its recorded steering entries), and project truth. Setting, lighting, and style are ignored for every planned shot. If essential information is missing, ask the user \
+          slots and projects the current production plan's action, states and blocking (camera, continuity \
+          locks and rescue cut only through the steering its Render Review was compiled with), and \
+          project truth. Setting, lighting, and style are ignored for every planned shot. If essential information is missing, ask the user \
           FIRST — never guess and spend money. Write a view as camera and orientation ("seen from behind, \
           the camera behind the fox, its face not visible"), never as "painted from behind", and say \
           what any picture, poster, screen or mirror in the scene shows. When only the user can say what the \
@@ -482,12 +483,16 @@ enum AgentInstructions {
           state each beat ends in, and which reference carries which single job. Composition inside \
           the shot size, cut timing, body mechanics, materials, light behaviour and transitions are \
           left to the model.
-        - The camera line (movement, lens, FOV) and the continuity locks enter a prompt only with a \
-          recorded reason: the canon says it in so many words, \
+        - The camera line (movement, lens, FOV), the continuity locks and the rescue cut enter a \
+          prompt only with a recorded reason: the canon says it in so many words, \
           a deliberate look needs exactly that control, or a failed batch of this take showed the \
-          model failing on that axis. Pass each as a compile_prompt steering entry: axis camera or \
-          continuity_locks; reason canon, deliberate_look or \
-          failed_batch; basis with the canon line, the look decision or the failed batch. Other \
+          model failing on that axis. For a planned shot they are part of the reviewed prompt: pass \
+          them as steering of get_render_review_inputs when you make or renew its Render Review, and \
+          the user approves the prompt with its reason. After a failed batch, rewind to render_review \
+          and renew the review of that shot. Only a prompt without a planned shot takes its camera \
+          as compile_prompt steering. Each entry has an axis (camera, continuity_locks \
+          or rescue_cut), a reason (canon, deliberate_look or failed_batch) and a \
+          basis: the canon line, the look decision or the failed batch. Other \
           numeric look controls (Kelvin, percentages) come only from the approved Production Design \
           look. Distrust of the model is not a reason.
         - Audio in a video prompt is diegetic only: dialogue, voice-over and the sound the scene \

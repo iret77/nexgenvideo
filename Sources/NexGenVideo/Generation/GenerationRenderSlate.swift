@@ -60,6 +60,7 @@ extension RenderSlateCompileFactsV1 {
         switch axis {
         case .camera: return "the camera line"
         case .continuityLocks: return "the continuity locks"
+        case .rescueCut: return "the rescue cut"
         }
     }
 

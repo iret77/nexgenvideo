@@ -6,6 +6,7 @@ public enum PromptSteeringAxisV1: String, Codable, Sendable, CaseIterable, Compa
     /// The camera line: planned camera movement and the structured camera setup (lens and height).
     case camera
     case continuityLocks = "continuity_locks"
+    case rescueCut = "rescue_cut"
 
     public static func < (lhs: Self, rhs: Self) -> Bool {
         allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!

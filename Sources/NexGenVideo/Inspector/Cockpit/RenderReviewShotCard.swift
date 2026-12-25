@@ -115,6 +115,9 @@ struct RenderReviewShotCard: View {
                 RenderReviewFindingRow(row: row, shots: Presentation.shots(of: row.finding, order: order), writable: writable,
                     keep: { keep(row.finding) }, remove: { remove(row.finding) })
             }
+            if let steering = Presentation.steering(shot.steering) {
+                Text(steering).foregroundStyle(AppTheme.Text.secondaryColor).lineLimit(1).truncationMode(.tail).help(steering)
+            }
             if let prompt = shot.compiledPrompt { direction(prompt) }
             if !inputs.planning.isEmpty {
                 DisclosureSection("Storyboard and review references") {

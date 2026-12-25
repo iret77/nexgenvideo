@@ -253,7 +253,7 @@ enum PromptCompiler {
         }
         var productionShot = shot
         var frameRole: String?
-        var aspectRatio = aspectRatio, durationSeconds = durationSeconds
+        var aspectRatio = aspectRatio, durationSeconds = durationSeconds, steering = steering
         if workflowBefore != nil, shotId != "none", case .image = modality,
            let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
@@ -276,9 +276,16 @@ enum PromptCompiler {
             guard let planned = plan.shots.first(where: { $0.id == shotId }), let timing = plan.timing(for: shotId) else {
                 throw ToolError("The production shot has no exact timing.")
             }
-            // Every caller compiles a planned video with the format and length of the plan.
+            // Every caller compiles a planned video with the format and length of the plan and the steering of its review.
             aspectRatio = planned.generationRequirement?.aspectRatio ?? ""
             durationSeconds = plan.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks)
+            let reviewed = try RenderReviewSteering.current(planned, dataRoot: root)
+            guard try steering.isEmpty || PromptSteeringV1.canonical(steering) == reviewed else {
+                throw ToolError("The steering of a planned shot is part of its reviewed prompt, and this one differs from it. "
+                    + "Renew the Render Review of this shot: call get_render_review_inputs with this steering for shot_id \(shotId). "
+                    + "If Render Review is already approved, rewind to render_review first.")
+            }
+            steering = reviewed
             if plan.chains.allSatisfy({ $0.shotID != shotId }) {
                 _ = try await PipelineProductionInputMaterializer.prepare(shotID: shotId, editor: editor, catalog: modelCatalog,
                     revalidate: revalidate)

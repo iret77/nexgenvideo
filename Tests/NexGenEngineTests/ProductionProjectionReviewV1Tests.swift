@@ -110,6 +110,17 @@ struct ProductionProjectionReviewV1Tests {
         let submission = RenderSubmissionBindingV1(projectID: "fixture", requestID: "request", shotID: shotID,
             review: reviewReference, compiledPrompt: prompt, route: route, promptIRSHA256: String(repeating: "0", count: 64), inputs: [identity, style])
         try submission.validate(review: reviewed, projection: plan)
+        // A renewed review keeps the request of a shot it approves unchanged, and only that.
+        let renewedReference = reference("review", path: RenderReviewV1.versionPath(2))
+        for (path, isKept) in [(prompt.path, true), ("execution/compiled/other.json", false)] {
+            let renewed = RenderReviewV1(header: header(inputs: [planReference()], revision: 2), productionPlan: planReference(),
+                reviewer: reviewed.reviewer, reviewEvidence: reviewed.reviewEvidence,
+                shots: [.init(shotID: shotID, evidence: [identity], compiledPrompt: reference("prompt", path: path),
+                    promptIRSHA256: String(repeating: "0", count: 64), route: route, conditioning: [identity, style])], findings: [])
+            #expect(throws: ProductionPlanningError.self) { try submission.validate(review: renewed, projection: plan) }
+            let accepted = (try? submission.reviewed(by: renewedReference).validate(review: renewed, projection: plan)) != nil
+            #expect(accepted == isKept)
+        }
         for inputs in [[style, identity], [identity], [identity, identity, style]] {
             let changed = RenderSubmissionBindingV1(projectID: "fixture", requestID: "request", shotID: shotID,
                 review: reviewReference, compiledPrompt: prompt, route: route, promptIRSHA256: String(repeating: "0", count: 64), inputs: inputs)
@@ -147,8 +158,8 @@ struct ProductionProjectionReviewV1Tests {
     private func source() -> CanonicalArtifactReferenceV1 { reference("source", path: "import/source.mov") }
     private func planReference() -> CanonicalArtifactReferenceV1 { reference("plan", path: ProductionPlanProjectionV1.versionPath(1)) }
 
-    private func header(inputs: [CanonicalArtifactReferenceV1]) -> PlanningArtifactHeaderV1 {
-        .init(projectID: "fixture", revision: 1, origin: .userRevision, inputs: inputs)
+    private func header(inputs: [CanonicalArtifactReferenceV1], revision: Int = 1) -> PlanningArtifactHeaderV1 {
+        .init(projectID: "fixture", revision: revision, origin: .userRevision, inputs: inputs)
     }
 
     private func projection(nativeDuration: Int64? = nil, sourceIn: Int64 = 0) -> ProductionPlanProjectionV1 {

@@ -1,8 +1,8 @@
 # Production profiles
 
 Production profiles are reusable filmmaking doctrine owned by `NexGenEngine`. Format packs activate
-and compose them; they do not copy their prompts, schemas, or checks. Native Core V2 production
-uses the same engine profiles under its explicit host-owned workflow declaration.
+and compose them; they do not copy their prompts, schemas, or checks. A production without a pack
+uses the same engine profiles under the host's own workflow declaration.
 
 ## Boundary
 
@@ -24,20 +24,18 @@ project metadata so the engine does not learn pack-specific concepts.
 Always active for the musicvideo pack and reusable by any pack that generates moving images.
 
 - Build named style, character, location, prop, geometry, and reverse-view anchors before shot
-  execution and before any V2 Storyboard sketch, which references them.
+  execution and before any Storyboard sketch, which references them.
 - Plan one primary action and one coherent camera plan per generated shot. Resolve visible-character
   and reference capacity from the selected route's effective capability profile; an ensemble
   contributes its declared `member_count`, not one reference.
-- Anchor generated character blocking through a non-empty `production_plan.blocking_anchors` entry
-  exactly naming one of the shot's `prop_refs` or `visible_zones`; keep its spatial relationship in `character_blocking.relation_to_set`.
-  Screen direction alone is not an anchor.
-- Legacy shot planning resolves duration from the selected route's effective capability profile.
-  A shot outside that route's reliable range declares the material risk and a rescue or selects
-  another route. In V2, approved Storyboard/Animatic timing owns editorial duration. The route and
+- Anchor generated character blocking to a named set or prop asset of the plan. Screen direction
+  alone is not an anchor.
+- A shot outside the selected route's reliable duration declares the material risk and a rescue or
+  selects another route. Approved Storyboard/Animatic timing owns editorial duration. The route and
   execution plan must satisfy it or the user explicitly revises the plan; native generation duration
   and source-in remain separate execution fields and never silently rewrite editorial timing.
 - Rate renderability `green`, `yellow`, or `red`; every yellow/red shot declares risks and a rescue cut.
-- Persist continuity locks and match-action cues instead of relying on prompt prose.
+- Persist continuity locks and the transition into the next shot instead of relying on prompt prose.
 
 ### `narrative_storytelling`
 
@@ -49,31 +47,13 @@ Active when project metadata declares `concept_type` as `narrative` or `hybrid`.
   action beat rather than explaining them in prose. Performance/atmosphere-only sequences are exempt.
 - Ellipsis is preferred when a continuous action is materially harder to render than its story beat.
 
-## Legacy shot-list contract
+## Production plan
 
-`shotlist/v4` adds `production_plan` to every newly agent-written generated or AI-enhanced shot;
-imported shots omit it because their existing footage is the production truth:
-
-- `primary_action`
-- `camera_movement` and optional `camera_movement_detail`
-- optional `narrative_beat`, required by the narrative profile's sanity gate
-- `renderability`, `risks`, and optional `rescue_cut`
-- optional `match_action_cue`
-- `continuity_locks`
-- `blocking_anchors`, keyed by character reference for every generated-shot blocking entry
-
-`primary_action` and `camera_movement_detail` are single-clause directives: each is limited to 240
-characters and rejects coordination, sequencing, list punctuation, and multiple sentences.
-
-Older shot lists migrate losslessly with no invented plan. They remain readable and receive only a
-non-blocking missing-plan warning until revised. New writes require the structure through the tool
-schema; once a plan exists, active profiles enforce all of its conditional fields.
-
-V2 instead uses the `shotlist/v5` production projection with stable shot IDs, exact Storyboard
-editorial ticks, source ownership and a current Shot Planning promotion receipt. Its canonical
-`PipelineProductionPlanWriter` binds those inputs together. This does not silently migrate old
-projects, inherit approvals, or invent missing plans; changing workflow requires the explicit
-Recovery-copy transaction. The shared profile constraints below still apply to the approved plan.
+The Shot List is the `shotlist/v5` production plan: stable shot IDs, exact Storyboard editorial ticks,
+source ownership and a current Shot Planning promotion receipt, bound together by
+`PipelineProductionPlanWriter`. Each generated or AI-enhanced shot carries its primary action, start
+and end state, camera, blocking, continuity locks, transition, renderability, risks and rescue. The
+profile constraints above apply to the approved plan.
 
 `compile_prompt(shotId:)` ignores caller-supplied action, setting, lighting, and style for a planned
 video and projects the approved plan. Still-image prompts retain only the caller's concrete t=0
@@ -90,15 +70,15 @@ deterministic directives in the stored provider prompt.
 Video prompts follow the skill's economy doctrine:
 
 - The plan stays complete and approved: primary action, camera movement, blocking anchors,
-  continuity locks, match-action cue and rescue cut are still planned, validated and approved.
+  continuity locks, transition and rescue cut are still planned, validated and approved.
 - A video prompt compiles only after the project has recorded its prompting technique (Caption
   Spine, block structure or Master Style Block); the technique's fingerprint is part of the
   compiler inputs, so changing it invalidates earlier compiled prompts.
 - `compile_prompt(shotId:)` projects the approved action, its timed beats and end state, the
-  scene, blocking, the job of each reference and the approved Production Design look. Camera
-  (movement and camera setup), continuity locks, the match-action cue and the rescue cut are
-  model-owned axes: they enter the prompt only through a `steering` entry with a recorded reason,
-  namely that the canon states it, a deliberate look needs exactly that control, or a failed batch
+  scene, blocking, the job of each reference, the transition and the approved Production Design look. Camera
+  (movement and camera setup), continuity locks and the rescue cut are model-owned axes: they enter
+  the prompt only through the `steering` its Render Review was compiled with, each with a recorded
+  reason, namely that the canon states it, a deliberate look needs exactly that control, or a failed batch
   of this take showed the model failing on that axis. Numeric look controls (lens, FOV, Kelvin)
   reach the prompt only through the steered camera setup or the approved Production Design, which
   is the recorded deliberate look. Pack policy lines such as performance and lip-sync timing stay

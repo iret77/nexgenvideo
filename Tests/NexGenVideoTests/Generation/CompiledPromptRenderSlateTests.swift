@@ -121,7 +121,7 @@ struct CompiledPromptRenderSlateTests {
         #expect(facts.promptRevision == 2)
         #expect(facts.intent == "the performer lowers one hand")
         #expect(facts.crewChoices == RenderSlateV1.CrewChoices(
-            leftToModel: ["the continuity locks"],
+            leftToModel: ["the continuity locks", "the rescue cut"],
             decidedByCrew: ["the camera line (deliberate look: The push-in carries the reveal.)"]
         ))
 

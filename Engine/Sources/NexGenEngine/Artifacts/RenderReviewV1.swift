@@ -182,6 +182,12 @@ public struct RenderSubmissionBindingV1: Codable, Sendable, Equatable {
         self.predecessor = predecessor
     }
 
+    /// The same request under another version of the review.
+    public func reviewed(by review: CanonicalArtifactReferenceV1) -> Self {
+        .init(schema: schema, projectID: projectID, requestID: requestID, shotID: shotID, review: review,
+              compiledPrompt: compiledPrompt, route: route, promptIRSHA256: promptIRSHA256, inputs: inputs, predecessor: predecessor)
+    }
+
     public func validate(review reviewed: RenderReviewV1, projection: ProductionPlanProjectionV1) throws {
         try RenderReviewValidatorV1.validate(reviewed, projection: projection, approval: true)
         try PlanningValidation.require(schema == Self.schemaVersion && projectID == reviewed.header.projectID,

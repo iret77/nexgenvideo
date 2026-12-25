@@ -94,10 +94,19 @@ enum PromptComposer {
         let videoSubject: String?
         let videoDirectives: [String]
         let imageDirectives: [String]
+        /// The approved rescue of a risky shot, stated only when steered.
+        let rescueCut: String?
         let spec: ComplianceLinter.ShotSpec
         let ledgerReferences: LedgerDirectives.ShotRefs
         /// The deterministic cut-handle timing for this shot (#213), empty when it carries no handle.
         let temporalStructure: String
+
+        /// The plan directives this shot's video prompt states under `projection`; locks travel through the video context.
+        func videoDirectives(projection: VideoPromptProjectionV1) -> [String] {
+            guard projection.projects(.rescueCut), let rescueCut else { return videoDirectives }
+            return videoDirectives + ["Approved rescue-cut fallback: \(rescueCut)"]
+        }
+
         init(execution: ExecutionShotV1, intent: ShotPlanningDraftV1.ShotIntent, bible: Bible,
              entityIDs: [String] = [], boundaryRole: String? = nil, visualDirectives: [String] = [],
              endBoundary: ProductionFrameBoundaryV1? = nil, cutHandles: PipelineProductionCutHandles.Planned? = nil) {
@@ -119,6 +128,7 @@ enum PromptComposer {
             composition = boundary.map { $0.visibleZones.joined(separator: ", ") } ?? intent.camera.framing.composition
             videoSubject = execution.primaryAction
             videoDirectives = intent.camera.blocking + visualDirectives
+            rescueCut = execution.rescue
             imageDirectives = intent.camera.blocking + visualDirectives + (boundary?.promptConstraints ?? [])
             var characters: [String] = []
             var locations: [String] = []
@@ -253,7 +263,7 @@ enum PromptComposer {
                 light: acceptsFreeContext ? normalize(lighting) : "",
                 durationS: durationSeconds,
                 aspectRatio: aspectRatio,
-                directives: directives.all + (shot?.videoDirectives ?? [])
+                directives: directives.all + (shot?.videoDirectives(projection: projection) ?? [])
                     + [projectsCamera && !cameraLineCarriesMovement ? shot?.cameraMovement ?? "" : ""]
                         .filter { !$0.isEmpty }
             )
