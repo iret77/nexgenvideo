@@ -15,16 +15,15 @@ struct GenerationControllerTests {
 
     private static let model = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"
 
-    /// A temp project with a recorded prompt technique and the given ledger YAML.
+    /// A temp project with a started production, a recorded prompt technique and the given ledger YAML.
     private static func makeProject(ledgerYAML: String) throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ngv-controller-\(UUID().uuidString)")
-        let studio = try ProjectScaffold.initProject(home: root, name: "t", mode: .beat)
+        let studio = try CurrentProductionProjectFixture.create(at: root, name: "t")
         try ProductionTechniqueStoreV1.record(technique: .blockStructure, status: .assumed, recommended: .blockStructure,
             reason: "Each block keeps one job.", phase: "treatment", dataRoot: studio)
         try ledgerYAML.write(
             to: studio.appendingPathComponent("ledger.yaml"), atomically: true, encoding: .utf8)
-        try Fixtures.prepareProjectPackage(at: root)
         return root
     }
 

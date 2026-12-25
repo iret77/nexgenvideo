@@ -73,11 +73,15 @@ struct GenerationRenderSlateTests {
         return (payload, params)
     }
 
+    /// Every executed prompt carries its slate; a request without a prompt has nothing to put on one.
     @Test func anImagePackageWithoutAProductionCarriesItsStillSlate() async throws {
         let editor = EditorViewModel()
-        let (_, package) = try await GenerationPackageFixture.prepare(editor: editor)
+        let (_, promptless) = try await GenerationPackageFixture.prepare(editor: editor)
+        #expect(promptless.payload.prompt.isEmpty && promptless.payload.renderSlate == nil)
+        let (_, package) = try await GenerationPackageFixture.prepare(editor: editor, intent: "a red fox")
         let slate = try #require(package.payload.renderSlate)
         #expect(slate.medium == .still)
+        #expect(slate.intent == "a red fox")
         #expect(slate.renderID == nil)
         #expect(slate.lint == nil)
         let bytes = try GenerationPackageV1.canonicalData(package)

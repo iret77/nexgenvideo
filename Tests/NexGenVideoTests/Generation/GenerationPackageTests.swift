@@ -14,10 +14,11 @@ enum GenerationPackageFixture {
         model: String = "fixture-image",
         provider: GenerationProvider = .fal,
         endpoint: String? = nil,
+        intent: String = "",
         preflight: GenerationController.Preflight? = nil
     ) async throws -> (GenerationController.PreparedGeneration, GenerationPackageV1) {
         let generation = try await unreviewed(editor: editor, model: model, provider: provider,
-            endpoint: endpoint, preflight: preflight)
+            endpoint: endpoint, intent: intent, preflight: preflight)
         let package = try await GenerationController.prepareReviewPackage(generation, editor: editor,
             quoteLoader: { _, _ in money() })
         return (generation, package)
@@ -28,6 +29,7 @@ enum GenerationPackageFixture {
         model: String = "fixture-image",
         provider: GenerationProvider = .fal,
         endpoint: String? = nil,
+        intent: String = "",
         preflight: GenerationController.Preflight? = nil
     ) async throws -> GenerationController.PreparedGeneration {
         let target = ResolvedGenerationTarget(
@@ -37,7 +39,7 @@ enum GenerationPackageFixture {
             binding: nil
         )
 
-        let request = GenerationRequest(modality: .image, modelId: model, intent: "", aspectRatio: "1:1",
+        let request = GenerationRequest(modality: .image, modelId: model, intent: intent, aspectRatio: "1:1",
             placement: .mediaLibrary(folderId: nil), origin: .panel, target: target, submission: .image { prompt in
                 ImageGenerationSubmission(genInput: .init(prompt: prompt, model: model, duration: 0, aspectRatio: "1:1"),
                     references: [], name: "Fixture", numImages: 1, folderId: nil,
