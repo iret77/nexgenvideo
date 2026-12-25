@@ -140,7 +140,12 @@ extension ToolExecutor {
             throw ToolError("The project working copy is unavailable. Reopen the project before writing.", kind: .reopenProject)
         }
         let declaration = access.declaration
-        let plan = try await PipelineProductionPlanWriter.writePrepared(proposal: proposal, origin: planningOrigin(args), access: access,
+        let candidates = productionRouteCandidates(providerActivation()).map(PipelineProductionPlanWriter.CandidateInput.init)
+        let root = access.dataRoot
+        let lengths = try await Task.detached {
+            try PipelineProductionCutHandles.applying(to: proposal, candidates: candidates, dataRoot: root)
+        }.value
+        let plan = try await PipelineProductionPlanWriter.writePrepared(proposal: lengths.proposal, origin: planningOrigin(args), access: access,
             candidateProvider: { self.productionRouteCandidates(self.providerActivation()) }, commitValidation: {
                 guard editor.workingRoot == home, editor.projectURL == projectURL, editor.openWorkingCopyKey == key,
                       editor.declaredPluginName == declaration.packName, editor.declaredPluginBinding == declaration.binding,
@@ -155,8 +160,10 @@ extension ToolExecutor {
                     catch { throw ToolError(error.localizedDescription, kind: .reopenProject) }
                 }
             })
-        return try jsonResult(["written": true, "revision": plan.header.revision,
-            "path": ProductionPlanProjectionV1.versionPath(plan.header.revision), "shot_ids": plan.shots.map(\.id)])
+        var result: [String: Any] = ["written": true, "revision": plan.header.revision,
+            "path": ProductionPlanProjectionV1.versionPath(plan.header.revision), "shot_ids": plan.shots.map(\.id)]
+        if !lengths.ordered.isEmpty { result["ordered_lengths"] = lengths.ordered.map(\.result) }
+        return try jsonResult(result)
     }
 
     func prepareProductionAssetsTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {

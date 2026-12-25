@@ -1,5 +1,15 @@
 # Brief
 
-Use record_affect and write_brief to bind the director intent and existing story source or the explicit no-material decision. A generic project requires no song, lyrics or audio analysis. Never treat a media-library import as workflow assignment.
+Use write_brief to bind the director intent and existing story source or the explicit no-material decision. Call record_affect only when the project has a song analysis. The native source selection the user confirmed is authoritative. Without a format pack, no song, lyrics or audio analysis is required. Never treat a media-library import as workflow assignment.
 
 The host binds final_resolution to the project resolution from Project Settings: never ask for it, never offer resolution options and omit it from write_brief. A change goes through Project Settings.
+
+Use short show_dialog questions only for unanswered choices, with at most three sections and useful custom answers. Preserve already valid answers on resume. Establish mission and platform, aspect ratio, concept type, visual medium, concrete style, tone and figures. Check contradictions among concept, figures, medium, target and executable model choices without inventing another startup interview.
+
+Concrete visual_medium_notes are required for stylized media. Keep the user's chosen visual language instead of silently replacing it with generic animation or realism. Resolve image models from the actual enabled catalog; only executable offerings are choices. Distinguish the Bible image model and the Frames model when the chosen workflow needs different strengths. The video model is chosen in the project's model preferences and per shot, never in the Brief. Confirm their real reference/ratio/duration/audio capabilities. Do not infer capability from a provider name or assume a premium model is automatically preferable.
+
+These decisions must finish before Brief approval. Set editing handles deliberately. There is no preview pass: never offer one, and if the user asks, say that it is not available. Explain cut_handles_mode: with_overlap orders real motion handles that are trimmed to the canonical net interval; back_to_back orders the planned net duration, and only a shot with a planned fade or crossfade gets a longer one in Shot List. With a one-second moving handle on each side the net action interval stays and the real extra material is billed. A 4-second net shot therefore orders 6 gross seconds. Shot List sets these lengths and says where the selected model cannot deliver both handles. Native extensions get no handles. A later change requires an explicit Brief rewind and renewed dependent approvals.
+
+Use estimate_cost for proven money, provider credits in their own units, unknown-cost runs and in-flight runs. The budget is a display, never a limit: budget_eur is a planning display, never a cap or an amount of remaining credit. Missing prices do not block work. Paid requests still require native batch/phase consent. Before a Shot List exists, say that no per-shot forward estimate is available.
+
+Supply the complete schema-valid semantic fields; the host binds project, source decision and dates. Show the finished Brief in the native Story workspace or with show_artifact before you request approval.

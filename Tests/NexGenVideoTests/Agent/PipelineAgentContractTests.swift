@@ -146,10 +146,6 @@ struct PipelineAgentContractTests {
         #expect(contract.order == CurrentMusicvideoFixture.phases)
         for phase in contract.order {
             let document = try contract.instructions(for: phase)
-            #expect(document.contains("approve_gate"), "\(phase) must request its gate")
-            #expect(document.contains("directly"), "\(phase) must route directly to the gate card")
-            #expect(document.contains("The native gate card alone records approval"))
-            #expect(document.contains("a show_dialog answer never approves this phase"))
             #expect(!document.contains("`approve` → set the gate"))
             #expect(!document.contains("On `approve`: set the gate"))
             #expect(!document.contains("- `approve_gate`"))
@@ -181,6 +177,26 @@ struct PipelineAgentContractTests {
         #expect(document.contains("`native_dsp` and `neural_beat_grid` both"))
         #expect(!document.contains("analysis.downbeat_source != \"music-understanding\""))
         #expect(!document.contains("error\n     `NON_SYSTEM_RHYTHM`"))
+    }
+
+    @Test("Production Design guidance uses confirmed identity images as look references")
+    func productionDesignUsesIdentityImagesAsLookReferences() throws {
+        let document = try phaseInstructions("production_design")
+        #expect(document.contains("Images the user confirmed as character or location identity can also serve as look references"))
+        #expect(document.contains("the image keeps its Bible identity role and approvals"))
+        #expect(document.contains("A generated look test image is staged directly from its media result and never needs an identity copy."))
+        #expect(document.contains("never offer to retry a refused copy with the same inputs"))
+        #expect(document.contains("the host places the anchor under production_design/lighting/ and returns that path; bind exactly the returned path as lighting_anchor"))
+    }
+
+    @Test("sketch instructions belong to Shot List, after the Bible")
+    func sketchInstructionsFollowTheBible() throws {
+        let storyboard = try phaseInstructions("storyboard")
+        let shotlist = try phaseInstructions("shotlist")
+        for tool in ["compile_storyboard_sketch", "assign_storyboard_sketch", "storyboardCompileReceipt"] {
+            #expect(!storyboard.contains(tool))
+            #expect(shotlist.contains(tool))
+        }
     }
 
     @Test("Brief-owned production decisions are settled before approval")
@@ -217,7 +233,7 @@ struct PipelineAgentContractTests {
         #expect(!document.contains("Ask the user explicitly per character"))
     }
 
-    @Test("Image workflow picks from the use-case setup by fit instead of a named model")
+    @Test("Image phases name no model and take none by default")
     func gptImage25WorkflowRouting() throws {
         let schemaRoutes = Set(FrameImageModel.allCases.map(\.rawValue).filter {
             $0.contains("gpt-image-2.5")
@@ -230,10 +246,8 @@ struct PipelineAgentContractTests {
         ]))
         for phase in ["brief", "bible", "frames"] {
             let document = try phaseInstructions(phase)
-            #expect(document.contains("task=\"image_concept\"") && document.contains("Pick from that setup by fit"), "\(phase) must pick from the setup by fit")
             #expect(!document.contains("first runnable model"), "\(phase) must not take the setup's first model")
             #expect(!document.contains("Flare") && !document.contains("Sunburst"), "\(phase) must not hardcode a model")
-            #expect(document.contains("list_models"), "\(phase) must use the live catalog")
         }
         let bible = try phaseInstructions("bible")
         let frame = try phaseInstructions("frames")

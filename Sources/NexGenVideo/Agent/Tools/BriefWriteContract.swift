@@ -121,7 +121,7 @@ enum BriefWriteContract {
         Field(key: "final_resolution", kind: .enumField(options: VideoResolution.allCases.map(\.rawValue)),
               required: false, description: "Final render resolution. A production workflow binds it to the project resolution; omit it there."),
         Field(key: "cut_handles_mode", kind: .enumField(options: CutHandlesMode.allCases.map(\.rawValue)),
-              required: false, description: "Cut-handles override (default with_overlap). Ask it as extra footage before and after each shot: with_overlap renders it on every shot for editing, back_to_back only where a planned fade or crossfade needs it."),
+              required: false, description: "Cut-handles override (default with_overlap). Ask it as extra footage before and after each shot: with_overlap orders it with every generated video the model can deliver that long, except videos that run on a song phrase or extend another video; back_to_back orders the planned length, and a shot with a planned fade or crossfade gets the longer length you set in the Shot List."),
         Field(key: "director_pattern", kind: .string, required: false,
               description: "Chosen director pattern id (optional)."),
         Field(key: "allow_text_overlays", kind: .bool, required: false,
