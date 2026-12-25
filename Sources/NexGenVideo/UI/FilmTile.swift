@@ -87,9 +87,14 @@ struct FilmTileView: View {
 struct FilmTilePicture: View {
     let picture: FilmTileView.Picture
 
-    var body: some View { AssetThumbnailFrame { content } }
+    var body: some View { AssetThumbnailFrame { FilmTileImage(picture: picture) } }
+}
 
-    @ViewBuilder private var content: some View {
+/// The whole image without a frame of its own, or the symbol that stands for it.
+struct FilmTileImage: View {
+    let picture: FilmTileView.Picture
+
+    var body: some View {
         switch picture {
         case .loading: ProgressView().controlSize(.small)
         case .missing: symbol(.notMade)

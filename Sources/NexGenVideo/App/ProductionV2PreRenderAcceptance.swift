@@ -26,22 +26,35 @@ enum ProductionV2PreRenderAcceptance {
                 throw GateBlocked("The style obligation was preselected or has no genuine prepared Design image.")
             }
             let prefix = shot.shotID + ".look"
-            try await driver.wait("native reference choices loaded") { driver.text("production.references.asset." + prefix, in: window) != nil }
-            guard driver.state("production.references.confirm." + prefix, in: window) == false else {
+            let asset = "production.references.asset." + prefix, confirm = "production.references.confirm." + prefix
+            let tile = prefix + "." + candidate.id
+            try await driver.wait("native reference choices loaded") { driver.text(asset, in: window) != nil }
+            // Nothing is selected or recorded, so no confirmation is offered.
+            guard driver.text(asset, in: window) == "", driver.state(confirm, in: window) != true else {
                 throw GateBlocked("An unselected style reference can already be confirmed.")
             }
-            let title = [URL(fileURLWithPath: candidate.path).lastPathComponent,
-                candidate.viewID?.replacingOccurrences(of: "_", with: " ")].compactMap { $0 }.joined(separator: " · ")
-            try await driver.picker("production.references.asset." + prefix, title: title, expected: candidate.id, in: window)
-            try await driver.wait("real reference preview bound") { driver.text("production.references.preview." + prefix, in: window) == candidate.sha256 }
-            try await driver.reveal("production.references.preview." + prefix, in: window)
-            try driver.visible(["production.references.preview." + prefix], in: window)
+            try await driver.reveal(asset, in: window)
+            try await driver.wait("reference tile selectable") { driver.state("production.references.choice." + tile, in: window) == true }
+            try await driver.click("production.references.choice." + tile, in: window)
+            try await driver.wait("reference tile selected") {
+                driver.text(asset, in: window) == candidate.id
+                    && driver.text("production.references.choice." + tile, in: window) == "selected"
+            }
+            let picture = "production.references.picture." + tile
+            // The tile reports a picture only after decoding it from bytes with the recorded hash.
+            try await driver.wait("real reference picture decoded") {
+                driver.state(picture, in: window) == true && driver.text(picture, in: window)?.hasPrefix(candidate.sha256 + "|") == true
+            }
+            try await driver.reveal(picture, in: window)
+            try driver.visible([picture], in: window)
             try driver.capture("reference-candidate-inspected", target: window)
-            try await driver.click("production.references.confirm." + prefix, in: window)
-            // The control disables as soon as saving starts; the choice is committed only once the assignment is persisted.
+            try await driver.wait("reference choice confirmable") { driver.state(confirm, in: window) == true }
+            try await driver.click(confirm, in: window)
+            // The confirmation leaves once the choice equals the persisted assignment; the tile then carries the check mark.
             try await driver.wait("native reference choice committed", seconds: 30) {
-                guard driver.state("production.references.confirm." + prefix, in: window) == false,
-                      driver.text("production.references.asset." + prefix, in: window) == candidate.id,
+                guard driver.state(confirm, in: window) != true,
+                      driver.text(asset, in: window) == candidate.id,
+                      driver.text("production.references.choice." + tile, in: window) == "selected|confirmed",
                       context.editor.pipelinePhaseRunCoordinator.activeMutation(projectRoot: root) == nil,
                       let saved = try? PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root) else { return false }
                 return saved.resolutions.contains { $0.shotID == shot.shotID && $0.obligationID == "look" }
