@@ -2,7 +2,6 @@ import Foundation
 
 /// Picture format and size of production frames, read from the image files whenever they are needed.
 public struct ProductionFrameImageAuditV1: Sendable {
-    private static let ratioTolerance = 0.02
     private static let minimumShortEdge = 1024
 
     let brief: Brief
@@ -40,7 +39,7 @@ public struct ProductionFrameImageAuditV1: Sendable {
               size.width > 0, size.height > 0 else { return [] }
         var out: [Finding] = []
         let actual = Double(size.width) / Double(size.height)
-        if let target = try? targetRatio(), max(actual / target, target / actual) > 1 + Self.ratioTolerance {
+        if let target = try? targetRatio(), !Aspect.pixels(actual, match: target) {
             out.append(.init(.frameRatioMismatch, shotId: shotID, message:
                 "The \(frame.role) frame \(frame.path) is \(size.width)x\(size.height) (\(String(format: "%.3f", actual))); "
                 + "the Brief wants \(String(format: "%.3f", target)). Generate it again in the format of the Brief."))

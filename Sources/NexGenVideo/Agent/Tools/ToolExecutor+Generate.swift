@@ -717,7 +717,7 @@ extension ToolExecutor {
             references.append(Reference(role: Reference.timelineRole, id: "timeline",
                 sha256: FileDigest.sha256(of: try GenerationPackageV1.canonicalData(editor.timeline)), startFrame: start, endFrame: end))
         }
-        if let obligation = try imageObligation(args, editor: editor)?.value {
+        if let obligation = try await imageObligation(args, editor: editor)?.value {
             references.append(Reference(role: "obligation", id: obligation.id,
                 sha256: FileDigest.sha256(of: try PlanningWriterIO.json(obligation))))
         }
@@ -1875,7 +1875,7 @@ extension ToolExecutor {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
         let storyRequest: StoryImageRequestV1?
         if GenerationBatchPreparation.current == nil {
-            switch try checkStoryRequests([requested], editor: editor, origin: origin) {
+            switch try await checkStoryRequests([requested], editor: editor, origin: origin) {
             case .ready(let records): storyRequest = records.first ?? nil
             case .asked(let result): return result
             }
@@ -2557,9 +2557,7 @@ extension ToolExecutor {
             throw ToolError("Review the completed images in batch \(batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
         }
         try validateDialogMediaChoices(dialog, editor: editor)
-        for picture in dialog.sections.compactMap(\.picture) {
-            _ = try plannedObligation(shotID: picture.shotID, id: picture.obligationID, editor: editor)
-        }
+        try await requirePlannedPictures(dialog, editor: editor)
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
         try editor.agentService.presentDialog(dialog, origin: origin)
         // Canvas projection (A3, #124): reveal the Review gallery at the shot so its candidates are
@@ -2750,7 +2748,7 @@ extension ToolExecutor {
             shotId: shotId, shot: projection, modelCatalog: modelCatalog, frameRole: frameRole,
             beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
             techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]),
-            subjects: try imageObligation(args, editor: editor)?.subjects ?? [],
+            subjects: try await imageObligation(args, editor: editor)?.subjects ?? [],
             requestInputs: requestInputs)
         let source = FinishedPromptGate.source(binding: compiled.binding, modality: modality, isStoryboardSketch: false,
             recipe: PromptCompiler.rememberedRecipe(token: compiled.token, text: compiled.text, modelId: modelId))

@@ -276,7 +276,7 @@ struct FinishedPromptGateTests {
         }
         try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(shots),
             "continuity": try Fixture.object(Fixture.emptyContinuity(shots))], in: context)
-        try Fixture.keepUnnamedSubjects(in: context)
+        try await Fixture.keepUnnamedSubjects(in: context)
         try await Fixture.approve("shot_planning", in: context)
         let shotID = try #require(shots.first?.shotID)
         ready = true

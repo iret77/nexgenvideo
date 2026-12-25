@@ -376,7 +376,7 @@ struct PipelineProductionPlanWriterTests {
             }))
         let draft = ShotPlanningDraftV1(header: original.draft.header, storyboardRevision: original.draft.storyboardRevision,
             shots: intents ?? original.draft.shots)
-        return .init(projection: plan, shot: inputs.first { $0.execution.id == original.shot.id }!.execution,
+        return .init(brief: original.brief, projection: plan, shot: inputs.first { $0.execution.id == original.shot.id }!.execution,
             proposal: .init(expectedDraftFingerprint: original.proposal.expectedDraftFingerprint,
                 expectedAssetGraphFingerprint: original.proposal.expectedAssetGraphFingerprint, shots: inputs),
             candidates: original.candidates, fingerprint: original.fingerprint, currentChange: original.currentChange,

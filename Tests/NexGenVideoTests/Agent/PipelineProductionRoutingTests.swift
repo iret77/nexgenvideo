@@ -172,6 +172,7 @@ struct PipelineProductionRoutingTests {
         ))
     }
 
+    @MainActor
     @Test("fal image-to-video accepts the planned aspect its start image carries")
     func falImageToVideoEnvelopeCarriesNoAspectField() throws {
         let modelID = "bytedance/seedance-2.5/image-to-video"
