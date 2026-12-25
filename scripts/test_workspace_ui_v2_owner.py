@@ -371,17 +371,11 @@ class V2OwnerEvidenceTests(unittest.TestCase):
             (self.output / rows[0]["evidenceDirectory"] / name).write_bytes(b"changed")
             self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
         for key, value in (("status", "failed"), ("output_byte_count", 1), ("finished_timeline_sha256", "a" * 64),
-                           ("sequence_review_sha256", "a" * 64), ("probe_qc", {"passed": False})):
+                           ("probe_qc", {"passed": False})):
             rows = self.fixture()
             path = self.output / rows[0]["evidenceDirectory"] / "owner-v2-delivery.json"
             receipt = json.loads(path.read_text()); receipt[key] = value; path.write_text(json.dumps(receipt))
             self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
-        rows = self.fixture()
-        path = self.output / rows[0]["evidenceDirectory"] / "owner-v2-delivery.json"
-        review = (self.output / rows[0]["evidenceDirectory"] / "owner-v2-film-review.json").read_bytes()
-        receipt = json.loads(path.read_text()); receipt["sequence_review_sha256"] = hashlib.sha256(review).hexdigest()
-        path.write_text(json.dumps(receipt))
-        self.assertFalse(owner_evidence(rows, self.output, 1.0, "musicvideo")[0])
         for mutate in (lambda finished: finished.update(schema="production-finished-evidence/v2"),
                        lambda finished: finished.update(timelineSHA256="a" * 64),
                        lambda finished: finished["review"].update(path="reviews/sequence/current.v1.json"),

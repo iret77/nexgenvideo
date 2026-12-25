@@ -95,39 +95,4 @@ public enum FrameObservationStoreV1 {
         }
         if requireAcceptedFindings { try FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: dataRoot) }
     }
-
-    public static func requireProjectStyleFrames(dataRoot: URL) throws {
-        guard let style = try ProductionStyleStoreV1.load(dataRoot: dataRoot) else { return }
-        guard let shotlist = try loadShotlist(dataRoot: dataRoot) else { throw GateBlocked("The shot list is missing.") }
-        let manifest: FramesManifest
-        do { manifest = try loadFramesManifest(dataRoot: dataRoot) }
-        catch {
-            throw GateBlocked("The Frames manifest is missing or unreadable. Rebuild the required shot frames through record_render before approval. Details: " + error.localizedDescription)
-        }
-        let required = shotlist.shots.filter { $0.sourceMode == .generated && $0.keyframeStrategy != .none }
-        guard manifest.schema == framesSchemaVersion, manifest.project == shotlist.project,
-              manifest.shots.count == required.count,
-              Set(manifest.shots.map(\.shotId)) == Set(required.map(\.id)) else {
-            throw GateBlocked("The reviewed frames do not match the current shot list.")
-        }
-        for shot in required {
-            let roles = shot.keyframeStrategy == .startEnd ? ["start", "end"] : ["start"]
-            guard let frames = manifest.shot(shot.id)?.frames,
-                  frames.count == roles.count, Set(frames.map(\.role)) == Set(roles) else {
-                throw GateBlocked("Required frame roles are missing for " + shot.id)
-            }
-            for frame in frames {
-                guard let audit = try loadFrameAudit(dataRoot: dataRoot, shotId: shot.id, role: frame.role),
-                      audit.shotId == shot.id, audit.role == frame.role else {
-                    throw GateBlocked("A current style audit is missing for " + shot.id)
-                }
-                let image = try ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot)
-                guard try ProjectLocalFile.resolve(audit.renderPath, dataRoot: dataRoot) == image,
-                      (try FileDigest.sha256(of: image)) == audit.renderSha256 else {
-                    throw GateBlocked("The reviewed frame changed for " + shot.id)
-                }
-                try requireStyleAudit(audit, style: style, dataRoot: dataRoot)
-            }
-        }
-    }
 }

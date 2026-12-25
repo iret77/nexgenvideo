@@ -219,13 +219,11 @@ enum PipelineLedgerWriter {
     nonisolated private static func requireContext(dataRoot: URL, declaration: ProjectPackGate.MutationDeclaration) throws -> String {
         _ = try ProjectPackGate.requireMutation(projectURL: FrameInventory.projectHome(of: dataRoot), declaredPack: declaration.packName,
             declaredBinding: declaration.binding, declaredProductionContract: declaration.productionContract)
-        let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)
-        let order = try workflow.map { try PhaseContractRuntime.order(workflow: $0) } ?? PhaseContractRuntime.order(activePack: declaration.packName)
-        let state = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: order)
-        guard let phase = state.nextPhase,
-              (workflow?.isProductionV2 == true ? ProductionWorkflowV2.supporting(phase).contains("set_ledger_attribute")
-                : PipelineAgentContract.currentPhaseCapabilities[phase]?.contains(.setLedgerAttribute) == true) else {
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
+            expectedProductionContract: declaration.productionContract),
+              let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot,
+                order: PhaseContractRuntime.order(workflow: workflow)).nextPhase,
+              ProductionWorkflowV2.supporting(phase).contains("set_ledger_attribute") else {
             throw GateBlocked("The Intent Ledger can change only in its current allowed production phase. Explicitly rewind before revising approved work.")
         }
         return phase

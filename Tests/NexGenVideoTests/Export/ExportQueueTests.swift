@@ -307,7 +307,7 @@ struct ExportQueueTests {
 
     private func posterSpec(_ fixture: DeliveryFixture, refs: [String]) throws -> DeliverySpecV1 {
         try PipelineDeliveryStore.defaultSpec(id: fixture.spec.id, targetKind: .master, timeline: fixture.timeline,
-            format: .h264, resolution: .r720p, requireSequenceReview: false, extensionRefs: refs)
+            format: .h264, resolution: .r720p, extensionRefs: refs)
     }
 
     @Test("recovery removes only the bound poster temporary file", arguments: [false, true])
@@ -1982,8 +1982,7 @@ struct ExportQueueTests {
         }
 
         _ = try await PipelineDeliveryStore.adoptCurrentTimeline(
-            editor: editor,
-            requireSequenceReview: false
+            editor: editor
         )
         let spec = try PipelineDeliveryStore.defaultSpec(
             id: "master.h264.720p",
@@ -1991,7 +1990,6 @@ struct ExportQueueTests {
             timeline: timeline,
             format: .h264,
             resolution: .r720p,
-            requireSequenceReview: false,
             extensionRefs: extensionRefs
         )
         finished = true

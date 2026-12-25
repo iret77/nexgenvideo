@@ -22,8 +22,7 @@ struct NativeGateControlReadiness: Sendable, Equatable {
 }
 
 enum NativeGateApprovalStage: Sendable {
-    case phaseAccess, priorApprovals, artifact, productionStyle, treatment, storyboard, frames, render, executionPlan
-
+    case phaseAccess, priorApprovals, artifact
 }
 
 private struct NativeGateApprovalCheckContext: Sendable {
@@ -32,13 +31,12 @@ private struct NativeGateApprovalCheckContext: Sendable {
     let order: [String]
     let phaseAccess: PipelinePhaseAccess.Prepared
     let requirement: EngineRegistry.GateRequirement?
-    let workflow: HostWorkflowKey?
+    let workflow: HostWorkflowKey
 }
 
 private struct NativeGateResolvedRegistry: Sendable {
-    let name: String?
     let registry: EngineRegistry
-    let workflow: HostWorkflowKey?
+    let workflow: HostWorkflowKey
 }
 
 private enum NativeGateApprovalPreparation: Sendable {
@@ -209,14 +207,13 @@ enum NativeGateWriter {
             return NativeGateControlReadiness(
                 mutations: .ready,
                 approval: approval,
-                artifact: phase.map { PhaseArtifactReadState.read(phase: $0, dataRoot: root,
-                    workflow: resolved.workflow, contract: resolved.workflow?.isProductionV2 == true ? nil : (try? PhaseContractRuntime.contract(activePack: resolved.name))) } ?? .unknown
+                artifact: phase.map { PhaseArtifactReadState.read(phase: $0, dataRoot: root) } ?? .unknown
             )
         }.value
         if let busy = busyControls(dataRoot: root, executionCoordinator: executionCoordinator) { return busy }
         if readiness.approval.isReady, let phase {
             do {
-                try await requireLiveAssembly(projectDir: projectDir, phase: phase, workflow: resolved.workflow, editor: editor, readiness: true)
+                try await requireLiveAssembly(projectDir: projectDir, phase: phase, editor: editor, readiness: true)
             } catch {
                 return NativeGateControlReadiness(mutations: readiness.mutations,
                     approval: .blocked(error.localizedDescription, userMessage: error.localizedDescription), artifact: readiness.artifact)
@@ -282,8 +279,7 @@ enum NativeGateWriter {
             declaredBinding: declaredBinding,
             declaredProductionContract: declaredProductionContract
         )
-        let order = try resolved.workflow.map { try PhaseContractRuntime.order(workflow: $0) }
-            ?? PhaseContractRuntime.order(activePack: resolved.name)
+        let order = try PhaseContractRuntime.order(workflow: resolved.workflow)
         try mutate(
             projectDir: projectDir,
             declaredPack: declaredPack,
@@ -339,15 +335,8 @@ enum NativeGateWriter {
         phase: String,
         resolved: NativeGateResolvedRegistry
     ) throws -> NativeGateApprovalCheckContext {
-        let phaseAccess: PipelinePhaseAccess.Prepared
-        let requirement: EngineRegistry.GateRequirement?
-        if let workflow = resolved.workflow {
-            phaseAccess = try PipelinePhaseAccess.prepare(workflow: workflow)
-            requirement = try PhaseContractRuntime.gateRequirement(workflow: workflow, phase: phase, registry: resolved.registry)
-        } else {
-            phaseAccess = try PipelinePhaseAccess.prepare(packName: resolved.name)
-            requirement = try PhaseContractRuntime.gateRequirement(activePack: resolved.name, phase: phase, registry: resolved.registry)
-        }
+        let phaseAccess = try PipelinePhaseAccess.prepare(workflow: resolved.workflow)
+        let requirement = try PhaseContractRuntime.gateRequirement(workflow: resolved.workflow, phase: phase, registry: resolved.registry)
         return NativeGateApprovalCheckContext(
             dataRoot: dataRoot,
             phase: phase,
@@ -377,48 +366,11 @@ enum NativeGateWriter {
         )
         onStage?(.artifact)
         try PipelineGateEvidenceValidator.requireCurrent(
-
             phase: context.phase,
             dataRoot: context.dataRoot,
             requirement: context.requirement,
             workflow: context.workflow
         )
-        if context.workflow?.isProductionV2 == true { return }
-        if context.phase == "production_design" {
-            onStage?(.productionStyle)
-            _ = try ProductionStyleStoreV1.load(dataRoot: context.dataRoot)
-        }
-        if context.phase == "treatment" {
-            onStage?(.treatment)
-            _ = try StoryCausalityStoreV1.requireCurrent(dataRoot: context.dataRoot)
-        }
-        if context.phase == "storyboard" {
-            onStage?(.storyboard)
-            _ = try StoryboardCausalityV1.requireCurrent(dataRoot: context.dataRoot)
-        }
-        if context.phase == "frames" {
-            onStage?(.frames)
-            try FrameObservationStoreV1.requireProjectStyleFrames(dataRoot: context.dataRoot)
-        }
-        if context.phase == "render" {
-            onStage?(.render)
-            try TakeReview.requireSelected(dataRoot: context.dataRoot, phase: "final")
-        }
-        if context.phase == "shotlist" {
-            onStage?(.executionPlan)
-            try PipelineExecutionPlanWriter.requireCurrent(dataRoot: context.dataRoot)
-            try PipelineExecutionPlanWriter.requireCurrentShotlistBinding(
-                dataRoot: context.dataRoot
-            )
-            try PipelineLineageStore.requireCurrent(
-                phase: PipelineExecutionPlanWriter.lineagePhaseID,
-                snapshot: try PipelineExecutionPlanWriter.lineageSnapshot(
-                    dataRoot: context.dataRoot
-                ),
-                dataRoot: context.dataRoot
-            )
-        }
-
     }
 
     /// Reset `phase` and every following phase to unapproved. Port of `gates.rewind_to` /
@@ -448,8 +400,7 @@ enum NativeGateWriter {
             declaredBinding: declaredBinding,
             declaredProductionContract: declaredProductionContract
         )
-        let order = try resolved.workflow.map { try PhaseContractRuntime.order(workflow: $0) }
-            ?? PhaseContractRuntime.order(activePack: resolved.name)
+        let order = try PhaseContractRuntime.order(workflow: resolved.workflow)
         try mutate(
             projectDir: projectDir,
             declaredPack: declaredPack,
@@ -466,8 +417,7 @@ enum NativeGateWriter {
         var ownsLease = true
         defer { if ownsLease { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: lease.root, id: lease.id) } }
         let resolved = try resolvedRegistryContext(projectDir: home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
-        let order = try resolved.workflow.map { try PhaseContractRuntime.order(workflow: $0) }
-            ?? PhaseContractRuntime.order(activePack: resolved.name)
+        let order = try PhaseContractRuntime.order(workflow: resolved.workflow)
         try validateFrameFindings(audit, dataRoot: lease.root, order: order)
         try ProjectWorkingCopy.markDirty(key: key)
         let path = try FrameAuditAcceptanceStoreV1.location(audit: audit, dataRoot: lease.root)
@@ -508,8 +458,7 @@ enum NativeGateWriter {
                   let root = DataRootResolver.dataRoot(of: home) else { throw WriteError.notInitialized }
             try requireIdle(dataRoot: root, executionCoordinator: editor.pipelinePhaseRunCoordinator)
             let resolved = try resolvedRegistryContext(projectDir: home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
-            let order = try resolved.workflow.map { try PhaseContractRuntime.order(workflow: $0) }
-            ?? PhaseContractRuntime.order(activePack: resolved.name)
+            let order = try PhaseContractRuntime.order(workflow: resolved.workflow)
             try await Task.detached(priority: .utility) {
                 try validateFrameFindings(audit, dataRoot: root, order: order)
                 guard try FrameAuditAcceptanceStoreV1.snapshot(audit: audit, dataRoot: root) == snapshot else {
@@ -622,7 +571,7 @@ enum NativeGateWriter {
             ProductionPlanningDiagnosticAcceptance.stage("approval-check." + phase + ".failed", error: error)
             throw WriteError.failed(error.localizedDescription)
         }
-        try await requireLiveAssembly(projectDir: projectDir, phase: phase, workflow: context.workflow, editor: editor)
+        try await requireLiveAssembly(projectDir: projectDir, phase: phase, editor: editor)
         if let mutationID {
             try requireMutation(
                 dataRoot: context.dataRoot,
@@ -637,9 +586,9 @@ enum NativeGateWriter {
         }
     }
 
-    private static func requireLiveAssembly(projectDir: URL, phase: String, workflow: HostWorkflowKey?,
+    private static func requireLiveAssembly(projectDir: URL, phase: String,
                                             editor: EditorViewModel?, readiness: Bool = false) async throws {
-        guard phase == "render", workflow?.isProductionV2 == true else { return }
+        guard phase == "render" else { return }
         let home = projectDir.resolvingSymlinksInPath().standardizedFileURL
         guard let editor, editor.workingRoot?.resolvingSymlinksInPath().standardizedFileURL == home,
               let root = DataRootResolver.dataRoot(of: home) else {
@@ -758,9 +707,11 @@ enum NativeGateWriter {
             throw WriteError.failed(blocked.message)
         }
         guard let dataRoot = DataRootResolver.dataRoot(of: projectDir) else { throw WriteError.notInitialized }
-        let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-            expectedProductionContract: declaredProductionContract)
-        return NativeGateResolvedRegistry(name: resolved, registry: registry, workflow: workflow)
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract), workflow.isProductionV2 else {
+            throw WriteError.failed("This project has no production workflow.")
+        }
+        return NativeGateResolvedRegistry(registry: registry, workflow: workflow)
     }
 
     /// Load → mutate → save gates.yaml at the project's data root.
