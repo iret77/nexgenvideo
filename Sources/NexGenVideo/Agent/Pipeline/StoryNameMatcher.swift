@@ -13,22 +13,24 @@ enum StoryNameMatcher {
     }
 
     /// Two names for one element, such as an ID and its readable name. One may say more, but nothing different:
-    /// "Main Street" is no "Side Street".
+    /// "Main Street" is no "Side Street", the "Bank of England" no "Bank of America".
     static func isSame(_ left: String, _ right: String, kind: Kind) -> Bool {
         if normalized(left) == normalized(right) { return true }
-        func words(_ part: String) -> [String] {
-            rawWords(part).map(\.folded).filter { !articles.contains($0) && !fillers.contains($0) }
+        func words(_ text: String) -> [String] {
+            rawWords(text).map(\.folded).filter { !articles.contains($0) && !fillers.contains($0) }
         }
         func isOne(_ one: String, _ other: String) -> Bool { !stems(one).isDisjoint(with: stems(other)) }
-        let one = parts(left).map(words), other = parts(right).map(words)
-        guard one.count == other.count else { return false }
-        return zip(one, other).allSatisfy { one, other in
+        func isCompound(_ one: [String], _ other: [String]) -> Bool { isOne(one.joined(), other.joined()) }
+        func agree(_ one: [String], _ other: [String]) -> Bool {
             guard !one.isEmpty, !other.isEmpty else { return false }
-            if isOne(one.joined(), other.joined()) { return true }
             let (short, long) = one.count <= other.count ? (one, other) : (other, one)
-            guard short.allSatisfy({ word in long.contains { isOne(word, $0) } }) else { return false }
-            func head(_ words: [String]) -> String { words.last { !descriptors.contains($0) } ?? words[words.count - 1] }
-            return kind == .character || isOne(head(one), head(other))
+            return isCompound(one, other) || short.allSatisfy { word in long.contains { isOne(word, $0) } }
+        }
+        func head(_ words: [String]) -> String { words.last { !descriptors.contains($0) && Int($0) == nil } ?? words[words.count - 1] }
+        let one = parts(left).map(words), other = parts(right).map(words)
+        guard one.count == other.count, agree(words(left), words(right)) else { return false }
+        return zip(one, other).allSatisfy { pair in
+            agree(pair.0, pair.1) && (kind == .character || isCompound(pair.0, pair.1) || isOne(head(pair.0), head(pair.1)))
         }
     }
 

@@ -136,7 +136,7 @@ struct StoryImageRequestCheck: Sendable {
             questions: questions)
     }
 
-    static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {
+    private static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {
         FileDigest.sha256(of: try PlanningWriterIO.json(obligation))
     }
 
@@ -232,7 +232,7 @@ struct StoryImageRequestCheck: Sendable {
             + context.passages.filter { $0.source.shotID.map(ids.contains) == true }.map(\.text)
     }
 
-    static func pictureKey(_ depicts: String) -> String {
+    private static func pictureKey(_ depicts: String) -> String {
         let words = StoryNameMatcher.contentWords(depicts).map(StoryNameMatcher.normalized)
         return words.isEmpty ? StoryNameMatcher.normalized(depicts) : Set(words).sorted().joined(separator: " ")
     }
@@ -249,7 +249,9 @@ struct StoryImageRequestCheck: Sendable {
         try await Task.detached(priority: .userInitiated) {
             if let item {
                 guard try GenerationBatchStore.load(id: item.batchID, home: home).batch.payload.phase == "bible" else { return }
-                guard let record = try StoryEvidenceStore.imageRequest(packageID: package.id, batch: item, dataRoot: root) else { throw GateBlocked("This image names no approved Shot Planning obligation. Request it again.") }
+                guard let record = try StoryEvidenceStore.imageRequest(packageID: package.id, batch: item, dataRoot: root) else {
+                    throw GateBlocked("This image names no approved Shot Planning obligation. Request it again.")
+                }
                 try load(workflow: workflow, dataRoot: root).requireCurrent(record)
             } else if let single {
                 if single.isReference { try load(workflow: workflow, dataRoot: root).requireCurrent(single) }
@@ -269,9 +271,11 @@ struct StoryImageRequestCheck: Sendable {
     private enum Viewpoint: Equatable {
         case front, back, side, above, below
 
-        /// The one viewpoint a text states; nil when it states none or several. Light direction is no viewpoint.
+        /// The one viewpoint a text states; nil when it states none or several. "Lit from above" says nothing about it.
         static func stated(in text: String) -> Self? {
-            let lowered = text.lowercased()
+            let lowered = text.lowercased().replacingOccurrences(
+                of: "\\b(lit|backlit|light|lights|lighting|sunlight|licht|beleuchtet)\\b[^,.;]*?\\b(from|von)\\s+(the\\s+|der\\s+)?\\w+", with: " ",
+                options: .regularExpression)
             let terms: [(Self, [String])] = [
                 (.front, ["front view", "from the front", "seen from front", "frontal", "von vorn", "vorderansicht"]),
                 (.back, ["back view", "rear view", "seen from behind", "von hinten gesehen", "rückansicht"]),

@@ -30,8 +30,12 @@ private let otherNames: [(String, String, StoryNameMatcher.Kind, Bool)] = [
     ("Main Street", "Main Street Saloon", .location, false),
     ("Letter", "Sealed letter", .object, true),
     ("Red hat", "Blue hat", .object, false),
+    ("Bank of England", "Bank of America", .location, false),
+    ("Easel with a blank canvas", "Easel", .object, true),
+    ("street_lamp", "Streetlamp", .object, true),
     ("The painter's easel", "Easel", .object, true),
     ("Cleo", "Cleo Marsh", .character, true),
+    ("Cleo", "Cleo's brother", .character, false),
     ("Street musician", "Street vendor", .character, false),
 ]
 
@@ -138,6 +142,8 @@ struct StoryEvidenceTests {
         #expect(refusal(plan, ["prompt": "Unsent.", "shotId": "none"]).contains("expected:"))
         let back = check([obligation("letter", .prop, "Letter", "Back view only.")], story: "She reads the letter.")
         #expect(refusal(back, request("letter", "prop", "Letter", view: "front", expected: letter)).contains("asks for another view"))
+        let lit = check([obligation("letter", .prop, "Letter", "Show the letter lit from above.")], story: "She reads the letter.")
+        #expect(try passes(lit, request("letter", "prop", "Letter", view: "front", expected: letter)))
     }
 
     @Test func anotherNameUnderAnObligationIsDecidedOnce() throws {
@@ -224,6 +230,8 @@ struct StoryEvidenceTests {
         let entries = FalModelRegistry.liveEntries(availableModelIds: ["fal-ai/nano-banana-2"]).filter { $0.kind == .image }
         catalog.load(entries: entries)
         catalog.applyDiscovered(entries, for: .fal)
+        editor.generationBatchCoordinator.modelCatalog = catalog
+        editor.generationBatchCoordinator.providerActivation = { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) }
         return ToolExecutor(editor: editor,
             providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
             modelCatalog: catalog, catalogReadiness: { true }, catalogDiscoveryProgress: { .idle }, modelAvailability: ModelAvailabilityGate(),
