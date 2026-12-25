@@ -19,7 +19,7 @@ struct HardGateTests {
         #expect(ToolName.writeBrief.advancingPhase(args: [:]) == "brief")
         #expect(ToolName.writeProductionDesign.advancingPhase(args: [:]) == "production_design")
         #expect(ToolName.writeTreatment.advancingPhase(args: [:]) == "treatment")
-        #expect(ToolName.writeStoryboard.advancingPhase(args: [:]) == "storyboard")
+        #expect(ToolName.writeStoryboardBundle.advancingPhase(args: [:]) == "storyboard")
         #expect(ToolName.writeBible.advancingPhase(args: [:]) == "bible")
         #expect(ToolName.writeShotlist.advancingPhase(args: [:]) == "shotlist")
         #expect(ToolName.runSanity.advancingPhase(args: [:]) == "sanity")
@@ -31,10 +31,9 @@ struct HardGateTests {
         #expect(ToolName.assembleTimeline.advancingPhase(args: [:]) == "render")
         #expect(ToolName.generateImage.usesCurrentPipelinePhase)
         #expect(ToolName.copyProjectFile.usesCurrentPipelinePhase)
-        // Never gated: read-only, the approval tools themselves, init, and the backward rewind.
+        // Never gated: read-only, the approval tools themselves and the backward rewind.
         #expect(ToolName.getProjectState.advancingPhase(args: [:]) == nil)
         #expect(ToolName.approveGate.advancingPhase(args: [:]) == nil)
-        #expect(ToolName.initProject.advancingPhase(args: [:]) == nil)
         #expect(ToolName.rewind.advancingPhase(args: [:]) == nil)
     }
 

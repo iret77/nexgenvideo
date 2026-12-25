@@ -46,7 +46,9 @@ Music Video `project_init` follows the separate observable intake contract in
 3. a cumulative input/output lineage fingerprint;
 4. the common phase text followed by the packaged instructions for that exact phase.
 
-## Legacy phase artifacts
+## Phase artifacts
+
+Paths are relative to the pipeline data root; `N` identifies the immutable revision.
 
 | Phase | Canonical writer | Canonical artifact |
 |---|---|---|
@@ -54,37 +56,25 @@ Music Video `project_init` follows the separate observable intake contract in
 | Audio Analysis | `run_phase`, `write_analysis_interpretation` | measured and interpreted `analysis/` |
 | Brief | `record_affect`, then `write_brief` | `analysis/affect.json`, `brief.yaml`, synchronized `project.yaml` |
 | Production Design | `write_production_design` | `production_design/production_design.yaml` and referenced files |
-| Treatment | `write_treatment` | versioned treatment plus `treatment/current.md` |
-| Storyboard | `write_storyboard` | versioned storyboard plus `storyboard/current.yaml` |
+| Treatment | `PipelineTreatmentWriterV2` / `write_treatment` | versioned treatment plus `treatment/current.md`; versioned/current causality JSON alongside it |
+| Script | `PipelineScriptWriter` / `write_script` | `script/vN.v1.json`, `script/current.v1.json` |
+| Storyboard | `PipelineStoryboardBundleWriter` / `write_storyboard_bundle` | `storyboard/vN.v2.yaml` and `current.v2.yaml`; versioned/current causality, timing and identity JSON alongside it |
+| Shot Planning | `PipelineShotPlanningWriter` / `write_shot_planning_draft` | `shot-planning/vN.v1.json`, `shot-planning/current.v1.json` |
 | Bible | `write_bible` | `bible/bible.yaml`, generated-asset proof, and referenced files |
-| Shot List | `PipelineShotlistWriter` via `write_shotlist` or native source-mode edit | latest versioned shot list, canonical execution plan, and source-mode-owned production plans |
+| Shot List | `PipelineProductionPlanWriter` / `write_shotlist` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json` |
 | Sanity | `run_sanity` | `sanity/report.json` |
 | Frames | `run_phase`, `crop_to_aspect`, `record_render`, `save_frame_audit` | role-aware Frames manifest, exact images, exact audits |
+| Render Review | `PipelineRenderReviewWriter` / host page review started by `get_render_review_inputs` | `render-review/vN.v1.json`, `render-review/current.v1.json`, exact bound receipts under `render-review/receipts/` |
 | Render | `run_phase`, `record_render`, `assemble_timeline` | final render manifest, render-proof sidecar, exact provider videos or accepted animated stills, and exact timeline assembly proof |
 
-## V2 planning artifacts
-
-Paths are relative to the pipeline data root; `N` identifies the immutable revision. Unchanged
-phases retain their canonical artifacts. V2 adds or replaces these planning writers:
-
-| Phase | Canonical writer | Canonical artifact |
-|---|---|---|
-| Script | `PipelineScriptWriter` / `write_script` | `script/vN.v1.json`, `script/current.v1.json` |
-| Visual Storyboard | `PipelineStoryboardBundleWriter` / `write_storyboard_bundle` | `storyboard/vN.v2.yaml` and `current.v2.yaml`; versioned/current causality, timing and identity JSON alongside it |
-| Shot Planning | `PipelineShotPlanningWriter` / `write_shot_planning_draft` | `shot-planning/vN.v1.json`, `shot-planning/current.v1.json` |
-| Shot List promotion | `PipelineProductionPlanWriter` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json` |
-| Render Review | `PipelineRenderReviewWriter` / host page review started by `get_render_review_inputs` | `render-review/vN.v1.json`, `render-review/current.v1.json`, exact bound receipts under `render-review/receipts/` |
-
-Storyboard timing owns V2 editorial duration. Shot Planning and promotion bind that timing,
+Storyboard timing owns editorial duration. Shot Planning and promotion bind that timing,
 stable shot identities, sources and execution choices; they cannot silently change the approved edit.
 
-Only these canonical artifact writers may capture fresh phase lineage. Legacy agent and native Shot List
-edits converge on `PipelineShotlistWriter`; neither entry surface may persist or validate a Shot List
-independently. Adjacent actions such as preview
+Only these canonical artifact writers may capture fresh phase lineage. Adjacent actions such as preview
 assembly, media inspection, generation, copying, or cropping may support a phase but cannot legitimize
 an artifact written outside its validated writer. File staging is restricted to image-asset paths in
-Production Design and Bible; it cannot read from or overwrite canonical pipeline artifacts. V2
-native sketch import separately validates real images and binds host-owned `storyboard/sketches/`
+Production Design and Bible; it cannot read from or overwrite canonical pipeline artifacts. Native
+sketch import separately validates real images and binds host-owned `storyboard/sketches/`
 bytes through its canonical sketch writer; it does not widen generic file staging. Scene3D
 extraction accepts only pipeline-local panoramas and writes only beneath the matching Bible location.
 
@@ -93,12 +83,12 @@ those updates apply to subsequent compiled prompts and do not retroactively inva
 media. Exact generated-media proofs retain the provider prompt that was actually used.
 
 The harness also exposes an explicit capability set per phase for both phase-bound writers/runners and
-current-phase support tools. In V1, planning phases cannot invoke rendering tools; Production Design and Bible
+current-phase support tools. Planning phases cannot invoke rendering tools; Production Design and Bible
 may generate stills; Frames may generate/crop stills; Render may generate final media. A tool outside
 the current phase's capability set is rejected before it can spend money or mutate the project.
 
-V2 Storyboard supports only `compile_prompt` and `import_media` and is approved without images; every
-shot needs at least one planned moment. V2 Shot List adds `compile_storyboard_sketch`,
+Storyboard supports only `compile_prompt` and `import_media` and is approved without images; every
+shot needs at least one planned moment. Shot List adds `compile_storyboard_sketch`,
 `assign_storyboard_sketch`, `generate_image` and `prepare_generation_batch` for sketches of those
 moments; `generate_image` accepts only a compiled sketch request there. An assigned sketch is written to
 `storyboard/sketch-assignments.v1.json`, which no phase lineage reads, so the approved Storyboard, Shot

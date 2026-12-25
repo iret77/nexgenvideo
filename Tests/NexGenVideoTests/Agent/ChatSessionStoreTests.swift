@@ -318,7 +318,7 @@ struct ChatSessionStoreTests {
         let record = AgentHostStateRecord(
             state: .persisted,
             phase: "storyboard",
-            toolName: "write_storyboard",
+            toolName: "write_storyboard_bundle",
             action: .reviewForApproval,
             artifactPath: "storyboard/current.yaml",
             byteComparison: .changed,
@@ -331,7 +331,7 @@ struct ChatSessionStoreTests {
                 role: .assistant,
                 blocks: [.toolUse(
                     id: "storyboard-writer",
-                    name: "write_storyboard",
+                    name: "write_storyboard_bundle",
                     inputJSON: "{}"
                 )],
                 hostStateRecords: [record.associated(with: "storyboard-writer")]
@@ -354,7 +354,7 @@ struct ChatSessionStoreTests {
             hostStateRecords: [AgentHostStateRecord(
                 state: .persistedPhaseRecordFailed,
                 phase: "storyboard",
-                toolName: "write_storyboard",
+                toolName: "write_storyboard_bundle",
                 action: .agentCorrection,
                 artifactPath: "storyboard/current.yaml",
                 byteComparison: .changed,
