@@ -355,22 +355,22 @@ final class MusicvideoHostFlowAcceptance {
 
     /// An answered Brief choice is kept by the host, so the reopened Brief cannot ask it again.
     private func requireAnsweredChoiceSurvivesResume() async throws {
-        let preview: [String: Any] = ["title": "Preview pass", "sections": [["id": "preview_mode",
-            "label": "Render a preview before the final pass?", "type": "choices",
-            "options": [["id": "skip", "label": "No preview"], ["id": "smallest", "label": "Smallest preview"]]]]]
-        let shown = await ToolExecutor(editor: editor).execute(name: "show_dialog", args: preview)
-        guard !shown.isError, let dialog = service.pendingDialog, dialog.sections.first?.id == "preview_mode" else {
-            throw Failure("The Brief preview question was not presented")
+        let footage: [String: Any] = ["title": "Extra footage", "sections": [["id": "cut_handles_mode",
+            "label": "Order extra footage before and after each shot?", "type": "choices",
+            "options": [["id": "with_overlap", "label": "Before and after every shot"], ["id": "back_to_back", "label": "Only at fades"]]]]]
+        let shown = await ToolExecutor(editor: editor).execute(name: "show_dialog", args: footage)
+        guard !shown.isError, let dialog = service.pendingDialog, dialog.sections.first?.id == "cut_handles_mode" else {
+            throw Failure("The Brief footage question was not presented")
         }
-        service.submitDialog(dialog, result: AgentDialogResult(selectedLabels: ["preview_mode": ["No preview"]],
-            toggles: [:], direction: "", selectedOptionIDs: ["preview_mode": ["skip"]]))
-        try await waitUntil("Brief preview answer delivered") {
+        service.submitDialog(dialog, result: AgentDialogResult(selectedLabels: ["cut_handles_mode": ["Before and after every shot"]],
+            toggles: [:], direction: "", selectedOptionIDs: ["cut_handles_mode": ["with_overlap"]]))
+        try await waitUntil("Brief footage answer delivered") {
             self.service.pendingDialog == nil && self.service.submittingDialogID == nil && !self.service.isStreaming
         }
         try await saveAndReopen(backend: .claudeCode, expectedPhase: "brief")
-        let again = await ToolExecutor(editor: editor).execute(name: "show_dialog", args: preview)
+        let again = await ToolExecutor(editor: editor).execute(name: "show_dialog", args: footage)
         let refusal = again.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
-        try require(again.isError && refusal.contains("Already answered") && refusal.contains("No preview")
+        try require(again.isError && refusal.contains("Already answered") && refusal.contains("Before and after every shot")
             && service.pendingDialog == nil, "The resumed Brief asked again for an already answered choice")
         transitions.append("brief.answered choice kept across save and reopen")
     }

@@ -143,7 +143,7 @@ enum PromptComposer {
         }
         init(execution: ExecutionShotV1, intent: ShotPlanningDraftV1.ShotIntent, bible: Bible,
              entityIDs: [String] = [], boundaryRole: String? = nil, visualDirectives: [String] = [],
-             endBoundary: ProductionFrameBoundaryV1? = nil) {
+             endBoundary: ProductionFrameBoundaryV1? = nil, cutHandles: PipelineProductionCutHandles.Planned? = nil) {
             switch execution.sourceMode {
             case .generated: sourceMode = .generated
             case .imported: sourceMode = .imported
@@ -177,7 +177,7 @@ enum PromptComposer {
             ledgerReferences = .init(id: execution.id, characterRefs: characters, locationRef: locations.first, propRefs: props)
             spec = .init(framing: boundary?.framing ?? intent.camera.framing.scale, cameraHeight: boundary?.cameraHeight,
                 blockingGazes: boundary.map { $0.gaze.isEmpty ? [] : [$0.gaze] } ?? [], notes: boundary?.cameraAngle ?? intent.camera.framing.cameraView)
-            temporalStructure = ""
+            temporalStructure = cutHandles.flatMap { CutHandles.temporalStructure(pre: $0.pre, post: $0.post) } ?? ""
             legacyShot = nil
         }
     }

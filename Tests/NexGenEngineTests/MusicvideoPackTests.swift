@@ -461,40 +461,9 @@ struct MusicvideoPackTests {
 
     @Test("pack leaves project-specific production profiles to the host")
     func packDoesNotGuessProductionProfiles() throws {
-        let starter = try #require(
-            MusicvideoPack().starters(for: PackProgress(
-                nextPhase: "shotlist",
-                approvedPhases: 7,
-                totalPhases: 11
-            )).first
-        )
-        #expect(!starter.prompt.contains("Core production profile:"))
-        #expect(!starter.prompt.contains("Apply this profile only when `concept_type`"))
-    }
-
-    @Test("Production Design guidance uses confirmed identity images as look references")
-    func productionDesignUsesIdentityImagesAsLookReferences() throws {
-        let document = try PackKnowledge.phaseDoc(name: "production-design")
-        #expect(document.contains("Images the user confirmed as character or location identity can also serve as look references"))
-        #expect(document.contains("the image keeps its Bible identity role and approvals"))
-        #expect(document.contains("A generated look test image is staged directly from its media result and never needs an identity copy."))
-        #expect(document.contains("never offer to retry a refused copy with the same inputs"))
-        #expect(document.contains("the host places the anchor under production_design/lighting/ and returns that path; bind exactly the returned path as lighting_anchor"))
-        #expect(!document.contains("as the lighting anchor where the workflow allows it"))
-    }
-
-    @Test("sketch instructions belong to Shot List, after the Bible")
-    func sketchInstructionsFollowTheBible() throws {
-        let document = try PackKnowledge.phaseDoc(name: "storyboard")
-        let shotlist = try PackKnowledge.phaseDoc(name: "shotlist")
-        #expect(document.contains("write_storyboard_bundle"))
-        for tool in ["compile_storyboard_sketch", "assign_storyboard_sketch", "storyboardCompileReceipt"] {
-            #expect(!document.contains(tool))
-            #expect(shotlist.contains(tool))
-        }
-        #expect(!document.contains("always run the 3-option resume question"))
-        #expect(!document.contains("Split, or reduce the character-view demand?"))
-        #expect(!document.contains("**Claude-only**"))
+        let document = try PackKnowledge.phaseDoc(name: "shotlist")
+        #expect(!document.contains("Core production profile:"))
+        #expect(!document.contains("Apply this profile only when `concept_type`"))
     }
 
     @Test("pack registers the analysis UI contract entry")

@@ -35,19 +35,19 @@ struct PipelineAgentDecisionContextTests {
         let fixture = try makeCore()
         defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
         let harness = fixture.editor.pipelineAgentHarness
-        let preview = try AgentDialog.parse(["title": "Preview pass", "sections": [
-            ["id": "preview_mode", "label": "Preview first?", "type": "choices", "options": [["id": "skip", "label": "No preview"], ["id": "smallest", "label": "Smallest preview"]]],
+        let footage = try AgentDialog.parse(["title": "Extra footage", "sections": [
+            ["id": "cut_handles_mode", "label": "Order extra footage?", "type": "choices", "options": [["id": "with_overlap", "label": "Every shot"], ["id": "back_to_back", "label": "Only at fades"]]],
         ]])
-        try harness.guardAgentDecision(preview, editor: fixture.editor)
-        try harness.recordPhaseAnswer(preview, result: AgentDialogResult(selectedLabels: ["preview_mode": ["No preview"]],
-            toggles: [:], direction: "", selectedOptionIDs: ["preview_mode": ["skip"]]), editor: fixture.editor)
+        try harness.guardAgentDecision(footage, editor: fixture.editor)
+        try harness.recordPhaseAnswer(footage, result: AgentDialogResult(selectedLabels: ["cut_handles_mode": ["Every shot"]],
+            toggles: [:], direction: "", selectedOptionIDs: ["cut_handles_mode": ["with_overlap"]]), editor: fixture.editor)
         let answers = try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root)
-        #expect(answers.map(\.answer) == ["No preview"])
+        #expect(answers.map(\.answer) == ["Every shot"])
         harness.reset()
-        #expect(throws: ToolError.self) { try harness.guardAgentDecision(preview, editor: fixture.editor) }
+        #expect(throws: ToolError.self) { try harness.guardAgentDecision(footage, editor: fixture.editor) }
         try harness.guardAgentDecision(clarification(), editor: fixture.editor)
-        let otherQuestion = try AgentDialog.parse(["title": "Draft pass", "sections": [
-            ["id": "preview_mode", "label": "Render a draft of the second section?", "type": "choices", "options": [["id": "skip", "label": "No preview"], ["id": "smallest", "label": "Smallest preview"]]],
+        let otherQuestion = try AgentDialog.parse(["title": "Second section", "sections": [
+            ["id": "cut_handles_mode", "label": "Order extra footage for the second section?", "type": "choices", "options": [["id": "with_overlap", "label": "Every shot"], ["id": "back_to_back", "label": "Only at fades"]]],
         ]])
         try harness.guardAgentDecision(otherQuestion, editor: fixture.editor)
 
@@ -56,7 +56,7 @@ struct PipelineAgentDecisionContextTests {
         _ = try GatesOperations.rewindTo(&gates, target: "brief", order: ProductionWorkflowV2.corePhases)
         try store.save(gates, to: PipelineLayout.gatesFile)
         #expect(try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root).isEmpty)
-        try harness.guardAgentDecision(preview, editor: fixture.editor)
+        try harness.guardAgentDecision(footage, editor: fixture.editor)
     }
 
     @Test func differentQuestionsWithOneSectionIDKeepTheirOwnAnswers() throws {

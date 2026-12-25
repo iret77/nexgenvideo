@@ -44,7 +44,7 @@ Music Video `project_init` follows the separate observable intake contract in
 1. a schema-validated writer or deterministic runner;
 2. a structural gate requirement for the canonical artifact;
 3. a cumulative input/output lineage fingerprint;
-4. the packaged instructions for that exact phase.
+4. the common phase text followed by the packaged instructions for that exact phase.
 
 ## Legacy phase artifacts
 
