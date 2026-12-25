@@ -3045,8 +3045,12 @@ struct WorkflowToolsTests {
 
     @Test("a new frame rate leaves the song clip the app's own", arguments: [false, true])
     func attachSongAfterFrameRateChange(undone: Bool) async throws {
-        let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        let (h, savedRoot, cleanup) = try scaffold()
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: cleanup)
+        }
+        let dataRoot = try h.openProject(dataRoot: savedRoot)
         let first = cleanup.appendingPathComponent("first.wav")
         let second = cleanup.appendingPathComponent("second.wav")
         try writeStub(first, frequency: 220)

@@ -66,8 +66,7 @@ extension EditorViewModel {
         dataRoot: URL,
         replace: Bool,
         originalFilename: String? = nil,
-        declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil
+        declaration: ProjectPackGate.MutationDeclaration
     ) async throws -> SongAnchorResult {
         let source = sourceURL.standardizedFileURL.resolvingSymlinksInPath()
         let ext = source.pathExtension.lowercased()
@@ -88,13 +87,12 @@ extension EditorViewModel {
         defer { songAttachInProgress = false }
 
         let projectHome = FrameInventory.projectHome(of: dataRoot)
-        let trustedContract = declaredProductionContract
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: trustedContract
+                declaredPack: declaration.packName,
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
         } catch {
             throw SongAnchorError.formatChanged(error.localizedDescription)
@@ -139,9 +137,9 @@ extension EditorViewModel {
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: trustedContract
+                declaredPack: declaration.packName,
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
         } catch {
             prepared.discard(removeDurableCopy: prepared.durableCopy.created)
@@ -182,9 +180,9 @@ extension EditorViewModel {
         do {
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectHome,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: trustedContract
+                declaredPack: declaration.packName,
+                declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract
             )
             if existing == nil {
                 mediaAssets.append(song)
@@ -202,9 +200,9 @@ extension EditorViewModel {
             if !pipelineSongReady {
                 _ = try ProjectPackGate.requireLiveMutation(
                     projectURL: projectHome,
-                    declaredPack: declaredPack,
-                    declaredBinding: declaredBinding,
-                    declaredProductionContract: trustedContract
+                    declaredPack: declaration.packName,
+                    declaredBinding: declaration.binding,
+                    declaredProductionContract: declaration.productionContract
                 )
                 _ = try FileManager.default.replaceItemAt(
                     prepared.audioDirectory,
