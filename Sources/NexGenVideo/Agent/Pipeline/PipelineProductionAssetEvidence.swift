@@ -119,11 +119,9 @@ enum PipelineProductionAssetEvidence {
                 }
             }
         }
-        let verdicts = try BibleImageVerdictGate(dataRoot: dataRoot)
-        let refusals = try BibleImageVerdictGate.anchors(bible, dataRoot: dataRoot).filter { anchor in
-            anchor.kind != .location || anchor.view == nil || !nativeImages.contains(anchor.entityID + "\n" + anchor.path)
-        }.compactMap(verdicts.refusal)
-        guard refusals.isEmpty else { throw BibleImageVerdictGate.blocked(refusals) }
+        try GeneratedImageGate.require(GeneratedImageGate.uses(bible).filter { use in
+            use.kind != .location || use.view == nil || !nativeImages.contains((use.entityID ?? "") + "\n" + use.path)
+        }, as: .bible, dataRoot: dataRoot)
         if validateVariants, let variants = try BibleIdentityVariantStoreV1.loadIfPresent(dataRoot: dataRoot) {
             try BibleIdentityVariantStoreV1.validate(variants, bible: bible, dataRoot: dataRoot)
             if let states = try BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot) {
@@ -158,6 +156,7 @@ enum PipelineProductionAssetEvidence {
         for path in design.refs.map(\.path) + (design.lightingAnchor.isEmpty ? [] : [design.lightingAnchor]) {
             try requireStagedImage(path, dataRoot: dataRoot)
         }
+        try GeneratedImageGate.require(GeneratedImageGate.uses(design), as: .look, dataRoot: dataRoot)
         _ = try ProductionStyleStoreV1.load(dataRoot: dataRoot)
         try PipelineSpatialSceneAuthority.requireCurrent(dataRoot: dataRoot)
     }

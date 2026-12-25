@@ -36,7 +36,7 @@ struct StoryEvidenceV1: Codable, Sendable, Equatable {
         let topic: Topic
         let subject: String
         let subjectKey: String
-        /// The other name or the picture that was asked about.
+        /// The other name or the picture that was asked about. Without a key, the picture in the user's own words.
         let value: String?
         let valueKey: String?
         let quote: Quote?
