@@ -143,6 +143,8 @@ struct GenerationInput: Codable, Sendable, Equatable {
     var storyboardCompileReceipt: String? = nil
     /// Upscale of a production frame only: the proven candidate this request was bound to.
     var frameUpscaleSource: FrameUpscaleSourceV1? = nil
+    /// The check of the previous result; nil for the first run of a target and for free media.
+    var retake: GenerationRetake? = nil
 }
 
 struct GenerationSourceRange: Codable, Sendable, Equatable {

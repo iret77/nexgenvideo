@@ -333,7 +333,7 @@ struct StoryContext: Sendable {
     /// Whole words only: "a hat" is no quote from "a hatch".
     static func isQuoted(_ passage: String, in text: String) -> Bool {
         let text = collapsed(text)
-        func continuesWord(_ character: Character) -> Bool { character.isLetter || character.isNumber }
+        func continuesWord(_ character: Swift.Character) -> Bool { character.isLetter || character.isNumber }
         var start = text.startIndex
         while let range = text.range(of: passage, range: start..<text.endIndex) {
             let isOpen = range.lowerBound == text.startIndex || !continuesWord(text[text.index(before: range.lowerBound)])

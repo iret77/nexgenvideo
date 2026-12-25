@@ -92,6 +92,7 @@ enum ToolRunPresentation {
         "show_result_summary": "Summarizing the result",
         "record_prompt_technique": "Recording prompt settings",
         "record_story_variants": "Recording story variants",
+        "record_image_verdict": "Checking generated images",
         "compile_prompt": "Compiling the prompt",
         "generate_video": "Generating video",
         "generate_image": "Generating an image",

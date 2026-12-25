@@ -267,8 +267,7 @@ struct GenerationBatchContent: View {
                     let images = gallery(tile, assets: assets)
                     if let image = images.first {
                         ProductionImageThumbnail(image: image, images: images, backLabel: backLabel, probe: "generation-batch.open." + first.id,
-                            tile: .init(caption: tile.caption, help: tile.help, accessibilityLabel: tile.accessibilityLabel),
-                            openElsewhere: { editor.selectMediaAsset(first) })
+                            tile: .init(caption: tile.caption, help: tile.help, accessibilityLabel: tile.accessibilityLabel))
                     }
                 } else {
                     GenerationBatchTileFrame(caption: tile.caption) { PhaseWorkingIndicator() }

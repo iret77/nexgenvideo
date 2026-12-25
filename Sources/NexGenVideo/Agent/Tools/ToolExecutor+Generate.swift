@@ -717,8 +717,7 @@ extension ToolExecutor {
         storyRequest: StoryImageRequestV1? = nil,
         success: @escaping (String) -> String
     ) async throws -> AgentPreparedGeneration {
-        let generation = try await GenerationController.prepare(request, editor: editor, preflight: preflight).get()
-        generation.storyRequest = storyRequest
+        let generation = try await GenerationController.prepare(request, editor: editor, preflight: preflight, storyRequest: storyRequest).get()
         let package = try await GenerationController.prepareReviewPackage(generation, editor: editor, quoteLoader: generationQuoteLoader)
         return AgentPreparedGeneration(package: package, generation: generation) {
             try await self.routePreparedThroughController(generation, editor: editor, success: success)
@@ -935,6 +934,7 @@ extension ToolExecutor {
         isFreeVisual: Bool = false,
         modelTask: GenerationTask? = nil,
         storyboardSketch: Bool = false,
+        isRepeat: Bool = false,
         expected: String? = nil,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
@@ -1085,21 +1085,25 @@ extension ToolExecutor {
         }
         // Only the reviewed live quote of the exact route can skip the card; unpriced routes always ask.
         let autoApproveLimit = CostGuard.autoApproveLimitCents(defaults: spendApprovalDefaults)
-        if let recommended, prepare != nil, autoApproveLimit > 0, !requiresConfirmation {
+        // A repeat is prepared before the card, so the agent hears about a missing check and not the user.
+        if let recommended, prepare != nil, isRepeat || (autoApproveLimit > 0 && !requiresConfirmation) {
             var selected = recommended
             do {
                 selected.generationPackage = try await prepareSelected(editor, selected)
             } catch {
+                if case GenerationRequestError.retake = error { cancel(editor); throw error }
                 if error is CancellationError || Task.isCancelled {
                     cancel(editor)
                     throw error
                 }
                 // The card prepares again and shows why this check failed.
             }
-            if !CostGuard.needsApproval(
+            let underLimit = !requiresConfirmation && !CostGuard.needsApproval(
                 estimate: selected.generationPackage?.payload.estimate,
                 limitCents: autoApproveLimit
-            ) {
+            )
+            if underLimit, let package = selected.generationPackage,
+               await !GenerationRetake.needUserDecision([package], editor: editor) {
                 do {
                     return try await executeSelected(editor, selected)
                 } catch {
@@ -1511,6 +1515,7 @@ extension ToolExecutor {
         } else {
             exactOptions = nil
         }
+        let retake = try await retakeRequest(args, type: .video, shotID: precompiled?.binding.shotId, editor: editor)
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
             actionLabel: "Generate edit",
@@ -1551,6 +1556,7 @@ extension ToolExecutor {
                 startFrame: false, endFrame: false, references: false, sourceVideo: true,
                 extendsSource: offeringCapabilities.inputPolicy.sourceOperation.map { $0 != .transform } ?? false
             ) : nil,
+            isRepeat: retake.isRepeat,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1646,6 +1652,7 @@ extension ToolExecutor {
                         genInput.promptProjectKey = approvedPrompt?.binding.projectKey
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
+                        genInput.retake = retake.recorded(routeChosenByUser: approved.target != initialTarget)
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,
@@ -1795,6 +1802,7 @@ extension ToolExecutor {
         } else {
             exactOptions = nil
         }
+        let retake = try await retakeRequest(args, type: .video, shotID: precompiled?.binding.shotId, editor: editor)
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
             actionLabel: "Generate video",
@@ -1843,6 +1851,7 @@ extension ToolExecutor {
             replacedModelChoice: replacedModelChoice,
             isFreeVisual: args.string("shotId") == "none",
             modelTask: productionRouting == nil ? Self.videoRequestTask(args) : nil,
+            isRepeat: retake.isRepeat,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
@@ -1951,6 +1960,7 @@ extension ToolExecutor {
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
                         genInput.draftTakeID = draftTakeID
+                        genInput.retake = retake.recorded(routeChosenByUser: approved.target != initialTarget)
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,
@@ -2071,6 +2081,8 @@ extension ToolExecutor {
                 modelID: model.id, plan: sketchPlan(model), editor: editor)
         }
         let shotId = precompiled?.binding.shotId ?? "none"
+        let retake = try await retakeRequest(args, type: .image, shotID: shotId, frameRole: precompiled?.binding.frameRole,
+            sketchPath: sketch?.path, story: storyRequest, editor: editor)
         let initialFramePlan: FrameReferencePlanV1?
         if sketch != nil {
             initialFramePlan = sketchPlan(model)
@@ -2217,6 +2229,7 @@ extension ToolExecutor {
             isFreeVisual: shotId == "none" && sketch == nil,
             modelTask: imageTask,
             storyboardSketch: sketch != nil,
+            isRepeat: retake.isRepeat,
             expected: storyRequest?.expected,
             prepare: { editor, approved in
                 var verifiedProductionDesignRoot: URL?
@@ -2339,6 +2352,7 @@ extension ToolExecutor {
                         input.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         input.frameReferencePlan = framePlan
                         input.storyboardCompileReceipt = sketch?.path
+                        input.retake = retake.recorded(routeChosenByUser: finalModelID != originalModelId)
                         input.numImages = numImages
                         input.imageBackground = background
                         input.imageOutputFormat = finalOutputFormat
@@ -2927,6 +2941,11 @@ extension ToolExecutor {
         if dialog.imageBatchID == nil, editor.projectState?.nextPhaseName == "bible",
            let images = try GeneratedImageQuestion.latest(editor: editor) {
             throw ToolError("Review the completed images in batch \(images.batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
+        }
+        if let batchID = dialog.imageBatchID, let question = try GeneratedImageQuestion.latest(editor: editor, batchID: batchID),
+           case let unchecked = question.outputs.filter({ $0.verdict == .missing }), !unchecked.isEmpty {
+            throw ToolError("Look at these images with inspect_media and record all results in one record_image_verdict call before asking the user: "
+                + unchecked.map { $0.image.title + " (media \($0.id))" }.joined(separator: "; ") + ".")
         }
         try validateDialogMediaChoices(dialog, editor: editor)
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)

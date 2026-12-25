@@ -71,8 +71,24 @@ extension EditorViewModel {
         seedGenerationPanel(asset: asset, stored: stored, trimmedSource: trim, audioPlacement: placement)
     }
 
+    /// Repeating a result of a shot or of References is work for the agent, which checks that result first.
+    /// False for free library media, which runs again directly.
+    func startProductionRerun(asset: MediaAsset, clipId: String? = nil) throws -> Bool {
+        guard let target = GenerationRunHistory(editor: self)?.target(ofAsset: asset.id) else { return false }
+        if let reason = agentService.newWorkBlockReason { throw ToolError(reason) }
+        let clip = clipId.map { " It is used by timeline clip \($0): leave the timeline as it is until the user accepts a new result." } ?? ""
+        guard agentService.send(controlTurn: AgentControlTurn(
+            command: "Regenerate \(target.label). The previous result is media \(asset.id)." + clip + " " + GenerationRetake.instruction,
+            selections: [.init(label: "Action", values: ["Regenerate"]), .init(label: "Media", values: [asset.name])]
+        )) else { throw ToolError(agentService.workOrderRefusal ?? "The agent could not start. Check its current status and try again.") }
+        agentPanelVisible = true
+        return true
+    }
+
     func beginAIRerun(clipId: String) {
         guard let (_, asset) = aiEditClipAsset(clipId) else { return }
+        do { if try startProductionRerun(asset: asset, clipId: clipId) { return } }
+        catch { mediaPanelToast = MediaPanelToast(message: error.localizedDescription); return }
         let modelId = asset.generationInput?.model ?? ""
         if UpscaleModelConfig.allIds.contains(modelId) {
             let replacement = GenerationClipReplacement.Snapshot(clipID: clipId, resetTrim: false, editor: self)
