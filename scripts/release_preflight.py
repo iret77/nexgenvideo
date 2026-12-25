@@ -347,7 +347,7 @@ ENGINE_BOUNDARY_VALUE_LAYOUTS = {
             "var figureCountHint: String?", "var lyricsIntegration: LyricsIntegration",
             "var lyricsIntegrationOther: String?", "var enableChordAnalysis: Bool",
             "var stemsProvider: StemsProvider", "var finalResolution: VideoResolution",
-            "var previewMode: PreviewMode", "var cutHandlesMode: CutHandlesMode",
+            "var cutHandlesMode: CutHandlesMode",
             "var directorPattern: String?", "var allowGenreCrossPatterns: Bool",
             "var allowTextOverlays: Bool", "var notes: String?",
         ],

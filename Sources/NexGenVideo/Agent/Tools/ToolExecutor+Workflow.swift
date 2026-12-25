@@ -468,7 +468,6 @@ extension ToolExecutor {
         var extra: [String] = []
         if b.budgetEur != 50.0 { extra.append("budget_eur=\(b.budgetEur)") }
         if b.finalResolution != .res1080p { extra.append("final_resolution=\(b.finalResolution.rawValue)") }
-        if b.previewMode != .skip { extra.append("preview_mode=\(b.previewMode.rawValue)") }
         if b.cutHandlesMode != .withOverlap { extra.append("cut_handles_mode=\(b.cutHandlesMode.rawValue)") }
         if !b.tone.isEmpty { extra.append("tone=[\(b.tone.map(\.rawValue).joined(separator: ", "))]") }
         if let pattern = b.directorPattern { extra.append("director_pattern=\(pattern)") }

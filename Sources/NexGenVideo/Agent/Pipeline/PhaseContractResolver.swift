@@ -53,6 +53,7 @@ struct ResolvedPhaseContract: Sendable {
         manifest.postPipelineCapabilities.contains(tool.rawValue)
     }
 
+    /// In a project on the host's production workflow, the common phase text followed by the pack's own text.
     func instructions(for phase: String) throws -> String {
         guard let declaration = self.phase(phase)?.declaration else {
             throw PhaseContractError.unknownPhase(phase)
@@ -61,7 +62,10 @@ struct ResolvedPhaseContract: Sendable {
             declaration.instructions,
             inside: resourceRoot
         )
-        return try String(contentsOf: url, encoding: .utf8)
+        let document = try String(contentsOf: url, encoding: .utf8)
+        guard packID != CoreProductionKnowledge.packID, Set(ProductionWorkflowV2.corePhases).isSubset(of: order),
+              let common = try CoreProductionPhaseContract.document(for: phase) else { return document }
+        return common + "\n\n" + document
     }
 
     static let revisionOverlayDirectory = "revisions"
