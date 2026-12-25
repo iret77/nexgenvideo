@@ -14,6 +14,7 @@ struct DisclosureSection<Label: View, Content: View>: View {
         self.probe = probe
         self.isExpanded = isExpanded
         // Built with the owner, not on opening: state its owner reads only in here would otherwise keep the value from before it loaded.
+        // List rows are still built on opening; state read only in a row needs a read outside it as well.
         self.content = content()
         self.accessibilityTitle = accessibilityTitle
         self.label = label
