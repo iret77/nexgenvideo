@@ -74,7 +74,12 @@ struct PromptEconomyTests {
                 PromptSteeringV1(axis: axis, reason: .canon, basis: "fixture")
             }
         )
-        #expect(plan.providerDirectives(projection: everyAxis) == plan.providerDirectives)
+        #expect(plan.providerDirectives(projection: everyAxis) == [
+            "Single approved subject action: Ari turns toward Bea.",
+            "Continuity lock: Scarf on the left shoulder",
+            "Match-action cue: Hand reaches the latch.",
+            "Approved rescue-cut fallback: Cut to the reaction close-up.",
+        ])
 
         let cue = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [
             PromptSteeringV1(axis: .matchActionCue, reason: .canon, basis: "The edit cuts on the latch."),

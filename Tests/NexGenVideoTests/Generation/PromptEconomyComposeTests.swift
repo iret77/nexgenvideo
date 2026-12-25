@@ -282,6 +282,13 @@ struct PromptEconomyComposeTests {
         } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
             #expect(code == "VEO_CAMERA_NOT_APPROVED")
         }
+
+        // Without a production there is no approved camera to ask for: the generation panel's own words compile.
+        let withoutProduction = try await PromptComposer.compose(
+            intent: "the performer raises one hand", modality: .video, modelId: "fal-ai/veo3.1/fast", projectDir: nil
+        )
+        #expect(withoutProduction.text.contains("the performer raises one hand"))
+        #expect(!withoutProduction.text.contains("OPTICS / CAMERA"))
     }
 
     @Test("a free 3.6.0 compile states a camera only from one camera steering entry, recorded with the prompt")

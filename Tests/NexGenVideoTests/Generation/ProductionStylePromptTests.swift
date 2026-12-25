@@ -33,7 +33,14 @@ struct ProductionStylePromptTests {
             ]
         )
         try ProductionStyleStoreV1.write(design: design, selection: selection, clearStyle: false, dataRoot: root)
+        try recordTechnique(dataRoot: root)
         return home
+    }
+
+    /// No video prompt of a project compiles before its technique is recorded.
+    private func recordTechnique(dataRoot: URL) throws {
+        try ProductionTechniqueStoreV1.record(technique: .blockStructure, status: .assumed, recommended: .blockStructure,
+            reason: "Each block keeps one job.", phase: "treatment", answer: nil, dataRoot: dataRoot)
     }
 
     private func activatePatternLibrary(home: URL) throws -> any PatternProviding {
@@ -66,6 +73,7 @@ struct ProductionStylePromptTests {
         let root = try ProjectScaffold.initProject(home: home, name: "style-test")
         defer { try? FileManager.default.removeItem(at: home) }
         let library = try activatePatternLibrary(home: home)
+        try recordTechnique(dataRoot: root)
         let patterns = try Patterns.loadAllPatterns()
         #expect(!patterns.isEmpty)
         for pattern in patterns {

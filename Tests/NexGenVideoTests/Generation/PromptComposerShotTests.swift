@@ -9,6 +9,11 @@ import NexGenEngine
 @Suite("prompt compose: shot projection + drift (#197)")
 @MainActor
 struct PromptComposerShotTests {
+    /// Every model-owned axis steered, so the prompt states the whole plan.
+    static let everyAxis = PromptSteeringAxisV1.allCases.map {
+        PromptSteeringV1(axis: $0, reason: .canon, basis: "The fixture's plan states it.")
+    }
+
     static func shot(
         height: CameraHeight,
         framing: Framing,
@@ -73,13 +78,14 @@ struct PromptComposerShotTests {
         try? FileManager.default.removeItem(at: project)
     }
 
-    @Test("shot camera + framing are projected into the compiled prompt from the spec")
+    @Test("the steered shot camera and the framing are projected into the compiled prompt from the spec")
     func projectsCamera() async throws {
         let shot = try Self.shot(height: .high, framing: .wide)
         let c = try await PromptComposer.compose(
             intent: "a lone figure stands at the edge of a rooftop overlooking the city",
             modality: .video, modelId: "fal/seedance-2.0", projectDir: nil,
-            shot: PromptComposer.ShotProjection(shot))
+            shot: PromptComposer.ShotProjection(shot),
+            steering: [PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "The high angle isolates the figure.")])
         #expect(c.text.contains("high camera height"))
         #expect(c.text.contains("wide framing"))
     }
@@ -121,7 +127,8 @@ struct PromptComposerShotTests {
             setting: "inside the red rehearsal room",
             lighting: "soft window light from camera left",
             style: "restrained hand-drawn animation",
-            shot: projection
+            shot: projection,
+            steering: Self.everyAxis
         )
         let image = try await PromptComposer.compose(
             intent: "the performer holds the marked t=0 pose",
@@ -157,7 +164,7 @@ struct PromptComposerShotTests {
         #expect(ProductionPromptPolicy.stillPromptViolations(image.text).isEmpty)
         #expect(ComplianceLinter.lintLockedDirectives(
             video.text,
-            lockedDirectives: shot.videoProductionPromptRequirements
+            lockedDirectives: shot.videoProductionPromptRequirements(projection: try #require(video.projection))
         ).isEmpty)
         #expect(ComplianceLinter.lintLockedDirectives(
             image.text,
@@ -259,7 +266,9 @@ struct PromptComposerShotTests {
             productionPlan: plan
         )
 
-        #expect(shot.videoProductionPromptRequirements.contains(
+        #expect(shot.videoProductionPromptRequirements(
+            projection: try VideoPromptProjectionV1(revision: .current, steering: Self.everyAxis)
+        ).contains(
             "Approved rescue-cut fallback: cut to a close reaction at the doorway"
         ))
     }

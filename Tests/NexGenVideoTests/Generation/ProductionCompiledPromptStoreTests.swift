@@ -38,4 +38,39 @@ struct ProductionCompiledPromptStoreTests {
         }
         #expect(try Data(contentsOf: url) == bytes)
     }
+
+    /// An image prompt states its whole payload: its text, its compiler input and its stored record are fixed bytes,
+    /// without the fields of a video prompt's projection.
+    @Test @MainActor func anImagePromptAndItsRecordKeepTheirBytes() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("image-prompt-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try ProjectScaffold.initProject(home: home, name: "project")
+        let composed = try await PromptComposer.compose(intent: "a red ceramic cup on a grey table", modality: .image,
+            modelId: "openai/gpt-image-2", aspectRatio: "16:9", projectDir: home, setting: "an empty studio",
+            lighting: "soft key from the left", style: "matte clay render", capturesImageIR: true)
+        #expect(composed.projection == nil)
+        #expect(composed.text == """
+            Scene:
+            an empty studio
+
+            Subject:
+            a red ceramic cup on a grey table
+
+            Important details:
+            soft key from the left Style: matte clay render
+
+            Use case:
+            video keyframe (end-position anchor frame)
+            """)
+        let ir = try #require(composed.sourceIRData)
+        #expect(String(decoding: ir, as: UTF8.self) == #"{"aspectRatio":"16:9","camera":"","composition":"","directives":[],"isStartFrame":false,"light":"soft key from the left","multiRefHints":[],"nShots":1,"negatives":[],"schema":"image-prompt-ir/v1","setting":"an empty studio","sheetView":"","style":"matte clay render","subject":"a red ceramic cup on a grey table","temporalStructure":""}"#)
+        let compiled = CompiledPrompt(text: composed.text, token: "image-bytes", notes: [],
+            binding: PromptBinding(projectKey: "project", shotId: "none", shotFingerprint: "none",
+                promptIRSHA256: try #require(composed.sourceIRSHA256)), sourceIRData: ir)
+        let reference = try ProductionCompiledPromptStore.record(compiled, modelID: "openai/gpt-image-2", modality: "image",
+            projectID: "project", dataRoot: root)
+        let bytes = try Data(contentsOf: root.appendingPathComponent(reference.path))
+        #expect(String(decoding: bytes, as: UTF8.self) == #"{"binding":{"capabilitiesSHA256":"none","compilerInputsSHA256":"none","frameReferencePlanSHA256":"none","orderedBindingsSHA256":"none","projectKey":"project","promptDialectID":"none","promptDialectVersion":0,"promptIRSHA256":"d5bc8a5cf9006b6d5a0a69af18193e3128d07aedfd41a4602c73978c5320fb5f","referencePlanSHA256":"none","requirementSHA256":"none","routeArtifactSHA256":"none","routeSHA256":"none","shotFingerprint":"none","shotId":"none","styleFingerprint":"none"},"modality":"image","modelID":"openai/gpt-image-2","projectID":"project","schema":"production-compiled-prompt/v1","shotID":"none","sourceIR":"eyJhc3BlY3RSYXRpbyI6IjE2OjkiLCJjYW1lcmEiOiIiLCJjb21wb3NpdGlvbiI6IiIsImRpcmVjdGl2ZXMiOltdLCJpc1N0YXJ0RnJhbWUiOmZhbHNlLCJsaWdodCI6InNvZnQga2V5IGZyb20gdGhlIGxlZnQiLCJtdWx0aVJlZkhpbnRzIjpbXSwiblNob3RzIjoxLCJuZWdhdGl2ZXMiOltdLCJzY2hlbWEiOiJpbWFnZS1wcm9tcHQtaXIvdjEiLCJzZXR0aW5nIjoiYW4gZW1wdHkgc3R1ZGlvIiwic2hlZXRWaWV3IjoiIiwic3R5bGUiOiJtYXR0ZSBjbGF5IHJlbmRlciIsInN1YmplY3QiOiJhIHJlZCBjZXJhbWljIGN1cCBvbiBhIGdyZXkgdGFibGUiLCJ0ZW1wb3JhbFN0cnVjdHVyZSI6IiJ9","text":"Scene:\nan empty studio\n\nSubject:\na red ceramic cup on a grey table\n\nImportant details:\nsoft key from the left Style: matte clay render\n\nUse case:\nvideo keyframe (end-position anchor frame)"}"#)
+        #expect(try ProductionCompiledPromptStore.load(reference, dataRoot: root).text == composed.text)
+    }
 }

@@ -8,7 +8,7 @@ import Testing
 struct CharacterVoiceProfileToolTests {
     @MainActor
     @Test func aLineForTheSameCharacterReusesTheRecordedStability() throws {
-        let root = try project(pinned: true)
+        let root = try project()
         let speech = model(offers: [ProviderOffer(provider: .elevenlabs, providerRef: "fixture")])
 
         let first = try #require(try ToolExecutor.characterVoice(
@@ -24,29 +24,24 @@ struct CharacterVoiceProfileToolTests {
     }
 
     @MainActor
-    @Test func characterVoicesNeedKnowledge360AnElevenLabsVoiceAndABibleCharacter() throws {
+    @Test func characterVoicesNeedAProjectAnElevenLabsVoiceAndABibleCharacter() throws {
         let speech = model(offers: [ProviderOffer(provider: .elevenlabs, providerRef: "fixture")])
-        #expect(throws: ToolError.self) {
-            try ToolExecutor.characterVoice(["voiceCharacterId": "anna", "voiceStability": 0.3], model: speech,
-                                            dataRoot: try project(pinned: false))
-        }
-        let pinned = try project(pinned: true)
+        let root = try project()
         #expect(throws: ToolError.self) {
             try ToolExecutor.characterVoice(["voiceCharacterId": "anna"],
-                model: model(offers: [ProviderOffer(provider: .fal, providerRef: "fixture")]), dataRoot: pinned)
+                model: model(offers: [ProviderOffer(provider: .fal, providerRef: "fixture")]), dataRoot: root)
         }
         #expect(throws: ToolError.self) {
-            try ToolExecutor.characterVoice(["voiceCharacterId": "ghost", "voiceStability": 0.3], model: speech, dataRoot: pinned)
+            try ToolExecutor.characterVoice(["voiceCharacterId": "ghost", "voiceStability": 0.3], model: speech, dataRoot: root)
         }
         #expect(throws: ToolError.self) {
             try ToolExecutor.characterVoice(["voiceCharacterId": "anna"], model: speech, dataRoot: nil)
         }
     }
 
-    private func project(pinned: Bool) throws -> URL {
+    private func project() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-profile-tool-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root, revision: .v3_6_0) }
         let bible = try Bible(project: "fixture", generated: "2026-12-11", generator: "test",
             characters: [try Character(id: "anna", name: "Anna", visualPrompt: "A woman in a grey coat.",
                                        referenceImages: ["bible/anna.png"])])

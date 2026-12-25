@@ -15,7 +15,6 @@ struct CompiledPromptRenderSlateTests {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("compiled-slate-\(UUID().uuidString)", isDirectory: true)
         let root = try ProjectScaffold.initProject(home: home, name: projectID)
-        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root, revision: .v3_6_0)
         try ProductionTechniqueStoreV1.record(
             technique: .captionSpine,
             status: .confirmed,
@@ -119,7 +118,7 @@ struct CompiledPromptRenderSlateTests {
             binding: Self.binding(first), modelID: Self.modelID, text: first.text, dataRoot: root))
         let secondRecord = try #require(try ProductionCompiledPromptStore.recorded(
             binding: Self.binding(second), modelID: Self.modelID, text: second.text, dataRoot: root))
-        #expect(firstRecord.schema == ProductionCompiledPromptStore.economySchema)
+        #expect(firstRecord.schema == ProductionCompiledPromptStore.videoSchema)
         #expect(firstRecord.promptRevision == 1)
         #expect(secondRecord.promptRevision == 2)
         #expect(secondRecord.steering == [camera])

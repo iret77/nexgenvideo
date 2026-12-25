@@ -530,20 +530,6 @@ public struct ShotProductionPlan: Codable, Sendable, Equatable {
             && value.range(of: singleDirectiveSchemaPattern, options: .regularExpression) != nil
     }
 
-    public var providerDirectives: [String] {
-        var directives = ["Single approved subject action: \(primaryAction)"]
-        directives.append(contentsOf: stillProviderDirectives)
-        if let cue = matchActionCue?.trimmingCharacters(in: .whitespacesAndNewlines), !cue.isEmpty {
-            directives.append("Match-action cue: \(cue)")
-        }
-        if renderability != .green,
-           let rescueCut = rescueCut?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rescueCut.isEmpty {
-            directives.append("Approved rescue-cut fallback: \(rescueCut)")
-        }
-        return directives
-    }
-
     public var stillProviderDirectives: [String] {
         continuityLocks.map { "Continuity lock: \($0)" }
     }
@@ -666,15 +652,6 @@ public struct Shot: Codable, Sendable, Equatable {
                 + "\(blocking.pose), \(blocking.relationToSet) \(anchor), "
                 + "gaze \(blocking.gaze)"
         }
-    }
-
-    public var videoProductionPromptRequirements: [String] {
-        guard let productionPlan else { return [] }
-        return [
-            productionPlan.cameraMovement.promptProse(
-                detail: productionPlan.cameraMovementDetail
-            ),
-        ] + productionPlan.providerDirectives + productionBlockingDirectives
     }
 
     public var stillProductionPromptRequirements: [String] {

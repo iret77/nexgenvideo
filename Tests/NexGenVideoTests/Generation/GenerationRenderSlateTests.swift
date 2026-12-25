@@ -32,7 +32,6 @@ struct GenerationRenderSlateTests {
     ) async throws -> (GenerationPackageV1.Payload, BackendGenerationParams) {
         let editor = EditorViewModel()
         let (_, imagePackage) = try await GenerationPackageFixture.prepare(editor: editor)
-        #expect(imagePackage.payload.renderSlate == nil)
         var bindingJSON = try #require(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(imagePackage.payload.binding)) as? [String: Any]
         )
@@ -74,16 +73,15 @@ struct GenerationRenderSlateTests {
         return (payload, params)
     }
 
-    @Test func legacyPackagesCarryNoSlateAndKeepTheirBytes() async throws {
+    @Test func anImagePackageWithoutAProductionCarriesItsStillSlate() async throws {
         let editor = EditorViewModel()
         let (_, package) = try await GenerationPackageFixture.prepare(editor: editor)
-        #expect(try GenerationPackageV1.knowledgeRevision(home: nil) == .v3_1_1)
-        #expect(package.payload.renderSlate == nil)
-        let json = try #require(
-            JSONSerialization.jsonObject(with: GenerationPackageV1.canonicalData(package)) as? [String: Any]
-        )
-        let payload = try #require(json["payload"] as? [String: Any])
-        #expect(payload["renderSlate"] == nil)
+        let slate = try #require(package.payload.renderSlate)
+        #expect(slate.medium == .still)
+        #expect(slate.renderID == nil)
+        #expect(slate.lint == nil)
+        let bytes = try GenerationPackageV1.canonicalData(package)
+        #expect(try JSONDecoder().decode(GenerationPackageV1.self, from: bytes) == package)
     }
 
     @Test func aSlatedPackageRecountsItsLintRowFromTheStoredPrompt() async throws {

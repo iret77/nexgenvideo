@@ -82,7 +82,7 @@ public enum VideoPromptDialectCompilerV1 {
         projection: VideoPromptProjectionV1
     ) throws -> String {
         try validate(ir, dialect: dialect)
-        return try compileEconomy(ir, dialect: dialect, technique: projection.technique)
+        return try compileEconomy(ir, dialect: dialect, technique: projection.technique, cameraDuty: projection.cameraDuty)
     }
 
     private static func compileH3(_ ir: VideoPromptIRV1) -> String {
@@ -138,7 +138,8 @@ public enum VideoPromptDialectCompilerV1 {
     private static func compileEconomy(
         _ ir: VideoPromptIRV1,
         dialect: VideoPromptDialectV1,
-        technique: ProductionTechniqueV1?
+        technique: ProductionTechniqueV1?,
+        cameraDuty: Bool
     ) throws -> String {
         let notation: SeedanceAudioNotationV1 = try dialect.family == .seedance
             ? SeedanceAudioNotationV1.detect(in: ir) : .none
@@ -146,7 +147,7 @@ public enum VideoPromptDialectCompilerV1 {
             guard ir.shotCount <= 1 else {
                 throw VideoPromptContainerErrorV1.veoOneScenePerClip(shotCount: ir.shotCount)
             }
-            guard !verbatim(ir.camera).isEmpty else { throw VideoPromptContainerErrorV1.veoCameraLineMissing }
+            guard !cameraDuty || !verbatim(ir.camera).isEmpty else { throw VideoPromptContainerErrorV1.veoCameraLineMissing }
         }
         if dialect.family == .kling4, ir.exclusions.count > 1 {
             throw VideoPromptContainerErrorV1.klingStyleExclusionLimit(count: ir.exclusions.count)

@@ -10,7 +10,7 @@ import Testing
 @MainActor
 struct GenerationRouteDeclarationTests {
     private func knowledge() throws -> ProductionKnowledgeArchiveV1 {
-        try #require(try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0))
+        try EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
     }
 
     private let higgsfieldMCP = ResolvedGenerationTarget(

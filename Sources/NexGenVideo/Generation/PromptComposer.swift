@@ -282,9 +282,11 @@ enum PromptComposer {
             let revision = try knowledgeRevision(projectDir: projectDir)
             let videoContext = try videoContext ?? freeVideoContext(modelId: modelId)
             let technique = try projectionTechnique(projectDir: projectDir, candidate: techniqueCandidate)
+            // Without a production there is no approved camera to state: a free prompt carries it in its own words.
+            let hasProduction = shot != nil || projectDir.flatMap { DataRootResolver.dataRoot(of: $0) } != nil
             let projection = try VideoPromptProjectionV1(
                 revision: revision, steering: steering, technique: technique,
-                cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect),
+                cameraDuty: hasProduction && VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect),
                 techniqueCandidate: techniqueCandidate != nil)
             videoProjection = projection
             let filmLight = try lightingFragment(projectDir: projectDir)
