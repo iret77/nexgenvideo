@@ -201,9 +201,9 @@ struct ProductionPlanChecksV1Tests {
         PlanCase(.shotPacingImplausible, shot: 1, reports: { $0.shots[1].seconds = 6 },
                  staysSilent: { $0.shots[1].seconds = 6; $0.shots[1].beats = 2 }),
         PlanCase(.shotPacingImplausible, shot: 1, reports: { $0.shots[1].beats = 3 }, staysSilent: { $0.shots[1].beats = 2 }),
-        // Beats at 0, 0.5 … 3.5 s of an eight-second take: all lie in the used first four seconds, or only three do.
-        PlanCase(.shotPacingImplausible, shot: 1, reports: { $0.shots[1].seconds = 4; $0.shots[1].beats = 8; $0.shots[1].takeSeconds = 8 },
-                 staysSilent: { $0.shots[1].seconds = 4; $0.shots[1].beats = 8; $0.shots[1].takeSeconds = 8; $0.shots[1].trim = 2.5 }),
+        // Beats lie at 0, 0.5, 1 … s of the visible shot: extra footage before it moves none out, and those after its end do not count.
+        PlanCase(.shotPacingImplausible, shot: 1, reports: { $0.shots[1].seconds = 6; $0.shots[1].takeSeconds = 8; $0.shots[1].trim = 1 },
+                 staysSilent: { $0.shots[1].seconds = 1; $0.shots[1].beats = 8 }),
         PlanCase(.uncoveredGap, reports: { $0.shots[3].gapBefore = 1 }, staysSilent: { $0.shots[3].gapBefore = 0.5 }),
         PlanCase(.uncoveredTail, reports: { $0.tail = 1 }, staysSilent: { $0.tail = 0.5 }),
         PlanCase(.modeMismatch, reports: { $0.briefMode = .section }, staysSilent: { $0.briefMode = .beat }),

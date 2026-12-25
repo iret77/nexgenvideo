@@ -144,8 +144,8 @@ struct PlannedShotV1: Sendable {
     let continuesPrevious: Bool
     let durationSeconds: Double
     let takeSeconds: Double
-    /// The action beats inside the part of the take that the film uses.
-    let usedBeats: Int
+    /// The action beats before the visible end; beats count from the start of the visible shot.
+    let visibleBeats: Int
 
     var id: String { execution.id }
     var delivery: ShotDeliveryModeV1? { ShotDeliveryModeResolverV1.resolve(execution) }
@@ -179,8 +179,6 @@ struct PlannedShotV1: Sendable {
             let start = timing.timebase.seconds(for: planned.startTicks)
             let duration = timing.timebase.seconds(for: planned.durationTicks)
             let chain = chains[planned.id]
-            let sourceIn = native[planned.id]?.sourceInTicks ?? 0
-            let used = timing.timebase.seconds(for: sourceIn)..<timing.timebase.seconds(for: sourceIn + planned.durationTicks)
             let startShows = facts.shows[planned.id]
             let known = Set((startShows ?? []).map(\.entityID))
             return Self(execution: shot, framing: planned.framing, size: size(named: planned.framing.scale),
@@ -190,7 +188,7 @@ struct PlannedShotV1: Sendable {
                 frameRoles: projection.requiredFrameRoles(for: planned.id), isChained: chain != nil,
                 continuesPrevious: chain != nil && chain?.predecessorShotID == previousID, durationSeconds: duration,
                 takeSeconds: native[planned.id]?.nativeDurationTicks.map { timing.timebase.seconds(for: $0) } ?? duration,
-                usedBeats: shot.timedActionBeats.filter { used.contains($0.timeSeconds) }.count)
+                visibleBeats: shot.timedActionBeats.filter { $0.timeSeconds < duration }.count)
         }
     }
 
