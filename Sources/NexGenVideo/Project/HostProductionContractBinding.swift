@@ -80,9 +80,11 @@ extension ProjectPluginSettings {
     static func validateProductionContractForOpen(projectURL: URL) throws {
         switch productionContractResolution(projectURL: projectURL) {
         case .absent:
-            guard case .absent = bindingResolution(projectURL: projectURL),
-                  holdsProductionData(projectURL) else { return }
-            throw UnsupportedProductionError()
+            switch bindingResolution(projectURL: projectURL) {
+            case .bound: return
+            case .unreadable: throw ProjectFormatSettingsUnavailableError()
+            case .absent: if holdsProductionData(projectURL) { throw UnsupportedProductionError() }
+            }
         case .unreadable: throw ProjectFormatSettingsUnavailableError()
         case .bound(let binding):
             guard binding == .current, case .absent = bindingResolution(projectURL: projectURL) else {

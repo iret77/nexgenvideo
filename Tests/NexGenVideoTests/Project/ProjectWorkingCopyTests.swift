@@ -119,6 +119,16 @@ struct ProjectWorkingCopyTests {
         #expect(!FileManager.default.fileExists(atPath: ProjectWorkingCopy.home(key).path))
     }
 
+    @Test("a project that names a format pack without its exact version is refused and stays unchanged")
+    func refusesPartialPackBinding() async throws {
+        let pkg = try tempPackage()
+        defer { try? FileManager.default.removeItem(at: pkg) }
+        try Data(#"{"activePlugin":"musicvideo"}"#.utf8).write(to: pkg.appendingPathComponent(ProjectPluginSettings.filename))
+        let saved = try fileContents(of: pkg)
+        await #expect(throws: ProjectFormatSettingsUnavailableError.self) { _ = try await VideoProject.load(from: pkg) }
+        #expect(try fileContents(of: pkg) == saved)
+    }
+
     @Test("a Recovery copy with production data from an early version is refused and both copies stay unchanged")
     func refusesEarlyProductionRecovery() throws {
         let pkg = try tempPackage(pipelineName: nil)
@@ -659,13 +669,59 @@ struct ProjectWorkingCopyTests {
         #expect(try Data(contentsOf: opened.home.appendingPathComponent("ngv.json")) == recovered)
     }
 
+    @Test("a recovered upgrade into the Music Video production contract is refused and both copies stay unchanged")
+    func refusesRecoveredUpgradeIntoProductionContract() throws {
+        let pkg = try tempPackage(pipelineName: nil)
+        try ProjectPluginSettings.setActivePlugin(try musicvideoBinding(version: "0.5.0"), projectURL: pkg)
+        let target = try CurrentMusicvideoFixture.binding
+        let key = try ProjectIdentity.key(for: pkg)
+        defer {
+            UserDefaults.standard.removeObject(forKey: ProjectPackMigration.keyPrefix + key)
+            ProjectWorkingCopy.discard(key: key)
+            try? FileManager.default.removeItem(at: pkg)
+        }
+        let opened = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
+        UserDefaults.standard.set(try JSONEncoder().encode(
+            ProjectPackMigration.Request(source: try musicvideoBinding(version: "0.5.0"), target: target)
+        ), forKey: ProjectPackMigration.keyPrefix + key)
+        try ProjectWorkingCopy.transact(key: key) { staging in
+            try ProjectPluginSettings.setActivePlugin(target, projectURL: staging)
+        }
+        let saved = try fileContents(of: pkg), unsaved = try fileContents(of: opened.home)
+        #expect(throws: ProjectWorkingCopy.PersistError.self) {
+            try ProjectWorkingCopy.open(key: key, packageURL: pkg)
+        }
+        #expect(try fileContents(of: pkg) == saved)
+        #expect(try fileContents(of: opened.home) == unsaved)
+    }
+
+    private struct UpgradedPack: Pack {
+        let name: String
+        let version = "1.1.0"
+        var manifest: PackManifest { .init(id: name, displayName: "Upgrade fixture", tagline: "", accentHex: "#3366CC") }
+        var starters: [PackStarter] { [] }
+        func register(_ registry: EngineRegistry) {
+            let id = name
+            registry.registerWiringProbe { PackWiring.token(pack: id, nonce: $0) }
+        }
+    }
+
     @Test("an upgraded editor trusts the authorized target without trusting later recovery edits")
     func upgradedEditorUsesAuthorizedTarget() throws {
-        try CurrentMusicvideoFixture.load()
         let pkg = try tempPackage(pipelineName: nil)
-        let source = try musicvideoBinding(version: "0.5.0")
-        let target = try CurrentMusicvideoFixture.binding
-        let unrelated = try musicvideoBinding(version: "0.9.9")
+        let pack = UpgradedPack(name: "upgrade-" + UUID().uuidString.lowercased())
+        PackCatalog.register(pack)
+        PhaseContractStore.register(.init(packID: pack.name, packVersion: pack.version, engineContract: EngineContract.current,
+            historicalCompatibility: false, manifest: .init(contractID: "upgrade.pipeline.v1", packID: pack.name,
+                resourceRoot: "Upgrade", hardStepsManifestID: "hardsteps/1.0", display: .init(title: "Upgrade"), phases: []),
+            hardSteps: .empty, resourceRoot: pkg, phases: []))
+        defer { PhaseContractStore.remove(packID: pack.name) }
+        func binding(_ version: String) throws -> ProjectPackBinding {
+            try #require(ProjectPackBinding(id: pack.name, version: version, projectSchema: pack.name + "/1.0.0"))
+        }
+        let source = try binding("1.0.0")
+        let target = try binding(pack.version)
+        let unrelated = try binding("1.2.0")
         try ProjectPluginSettings.setActivePlugin(source, projectURL: pkg)
         let key = try ProjectIdentity.key(for: pkg)
         let editor = EditorViewModel()
@@ -685,7 +741,7 @@ struct ProjectWorkingCopyTests {
         let reopened = try ProjectWorkingCopy.open(key: key, packageURL: pkg)
         editor.adoptWorkingCopy(reopened, key: key, packageURL: pkg)
         #expect(editor.declaredPluginBinding == target)
-        let expectedPalette = ProjectPalette.resolve(hex: MusicvideoPack().manifest.accentHex)
+        let expectedPalette = ProjectPalette.resolve(hex: pack.manifest.accentHex)
         #expect(expectedPalette != .neutral)
         #expect(editor.projectPalette == expectedPalette)
         #expect(editor.activePackAccentColor == expectedPalette.accent)

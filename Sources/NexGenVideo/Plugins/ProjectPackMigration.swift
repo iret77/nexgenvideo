@@ -72,6 +72,7 @@ enum ProjectPackMigration {
               let request = try? JSONDecoder().decode(Request.self, from: data) else { return false }
         return request.source.id == request.target.id
             && request.source != request.target
+            && !usesProductionContract(request.target)
             && ProjectPluginSettings.bindingResolution(projectURL: projectURL) == .bound(request.source)
             && recovered == request.target
     }

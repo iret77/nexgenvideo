@@ -26,7 +26,7 @@ struct AgentBlocksTests {
         #expect(parsed[4] == .callout(tone: .info, text: "Nothing spent yet."))
         if case .status(let badges) = parsed[2] {
             #expect(badges.count == 2)
-            #expect(badges[1].symbol == nil)
+            #expect(badges[1].value == "€50")
         } else {
             Issue.record("expected status block")
         }

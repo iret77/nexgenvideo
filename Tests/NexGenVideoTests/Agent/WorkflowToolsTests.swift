@@ -2217,7 +2217,8 @@ struct WorkflowToolsTests {
         #expect(try Data(contentsOf: gatesURL) == gatesBefore)
 
         let mismatchedSettings = try JSONSerialization.data(
-            withJSONObject: ["activePlugin": "other"]
+            withJSONObject: ["activePlugin": "other", "activePluginVersion": "1.0.0",
+                             "activePluginProjectSchema": "other/1.0.0"]
         )
         try mismatchedSettings.write(
             to: workingHome.appendingPathComponent("ngv.json"),
