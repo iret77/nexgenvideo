@@ -1,0 +1,334 @@
+import Foundation
+import NexGenEngine
+
+/// The agent's check of the previous result, carried by the request that repeats it.
+struct GenerationRetake: Codable, Sendable, Equatable {
+    enum Cause: String, Codable, Sendable, CaseIterable { case wording, reference, model, chance }
+
+    static let maximumFindingLength = 300
+    static let maximumChangeLength = 80
+    /// The task text every "Regenerate" button gives the agent.
+    static let instruction = "Check the previous result before you generate: look at it, compare it with what it should show and with the user's reason, and name one cause: wording, reference, model or chance. Pass that check as retake with the new request. "
+        + "If the cause is in approved Storyboard, Shot Planning or Shot List text, do not generate: say so and offer the step back."
+
+    let previousAssetID: String
+    let previousSHA256: String
+    let cause: Cause
+    /// What the look at the previous result found, in one sentence.
+    let finding: String
+    /// What changes in this run, for the user; nil when the cause is chance.
+    let change: String?
+    /// The inspect_media receipt for a video the user has not reviewed; the host verified it when the request arrived.
+    var observationReceiptID: String? = nil
+    /// The user picked another route in the approval, so the agent's own comparison no longer describes this request.
+    var routeChosenByUser = false
+
+    var approvalLine: String { change ?? String(localized: "Same prompt, new attempt") }
+}
+
+/// What a generated image or video stands for in the production, read from recorded data only.
+enum GenerationRetakeTarget: Sendable, Equatable {
+    case moment(shotID: String, momentID: String)
+    case frame(shotID: String, role: String)
+    case take(shotID: String)
+    case reference(Reference)
+
+    /// One view of one subject; the approved obligation it fulfils decides, whatever the request calls the subject.
+    struct Reference: Sendable, Equatable {
+        let kind: String
+        let name: String
+        let state: String
+        let view: String
+        let obligation: String?
+
+        init?(_ story: StoryImageRequestV1?) {
+            guard let story, story.isReference else { return nil }
+            kind = story.kind ?? ""; name = Self.normalized(story.name ?? story.subject ?? ""); view = Self.view(story.view ?? "")
+            state = Self.normalized(story.stateID ?? "")
+            obligation = story.obligationID.map { (story.referenceShotID ?? "") + ":" + $0 }
+        }
+
+        /// "Front view" and "frontal" are one view; "three-quarter front view" is another.
+        private static func view(_ text: String) -> String {
+            StoryImageRequestCheck.Viewpoint.named(text)?.rawValue ?? normalized(text)
+        }
+
+        private static func normalized(_ text: String) -> String {
+            text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+    }
+
+    /// Nil for free library media, upscales and audio.
+    init?(type: ClipType, input: GenerationInput, frameRole: @autoclosure () -> String?, story: @autoclosure () -> StoryImageRequestV1?,
+          dataRoot: URL) {
+        let shotID = input.promptShotId.flatMap { ["", "none"].contains($0) ? nil : $0 }
+        switch type {
+        case .image:
+            if let path = input.storyboardCompileReceipt {
+                guard let selection = try? PipelineStoryboardSketchGeneration.recordedSelection(path: path, dataRoot: dataRoot) else { return nil }
+                self = .moment(shotID: selection.shotID, momentID: selection.momentID)
+            } else if let shotID {
+                self = .frame(shotID: shotID, role: frameRole() ?? "start")
+            } else if let reference = Reference(story()) {
+                self = .reference(reference)
+            } else { return nil }
+        case .video:
+            guard let shotID else { return nil }
+            self = .take(shotID: shotID)
+        default: return nil
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .moment(let shotID, let momentID): "the sketch of moment \(momentID) in shot \(shotID)"
+        case .frame(let shotID, let role): "the \(role) frame of shot \(shotID)"
+        case .take(let shotID): "the video of shot \(shotID)"
+        case .reference(let value): "the \(value.kind) reference \(value.name), view \(value.view)"
+        }
+    }
+
+    /// Two shots can ask for the same view of the same subject.
+    func isSame(as other: Self) -> Bool {
+        guard case .reference(let mine) = self, case .reference(let theirs) = other else { return self == other }
+        return mine.view == theirs.view && (mine.obligation != nil && mine.obligation == theirs.obligation
+            || mine.kind == theirs.kind && mine.name == theirs.name && mine.state == theirs.state)
+    }
+}
+
+/// The recorded generation runs of the open project.
+struct GenerationRunHistory: Sendable {
+    struct Output: Sendable { let assetID: String; let url: URL }
+    struct Run: Sendable {
+        /// The batch or the single request that ordered the run; its variants are one order.
+        let order: String
+        let createdAt: Date
+        let type: ClipType
+        let input: GenerationInput
+        let package: GenerationPackageV1?
+        var batchItem: GenerationBatchAuthorization? = nil
+        /// The request reached the provider, whatever became of it.
+        let started: Bool
+        let outputs: [Output]
+
+        func target(home: URL, dataRoot: URL) -> GenerationRetakeTarget? {
+            GenerationRetakeTarget(type: type, input: input, frameRole: (package ?? input.generationPackageID.flatMap {
+                try? GenerationPackageV1.load(id: $0, home: home)
+            })?.payload.binding.frameRole, story: (package?.id ?? input.generationPackageID).flatMap {
+                try? StoryEvidenceStore.imageRequest(packageID: $0, batch: batchItem, dataRoot: dataRoot)
+            }, dataRoot: dataRoot)
+        }
+    }
+
+    let home: URL
+    let dataRoot: URL
+    private let recorded: [Run]
+
+    init(home: URL, dataRoot: URL, runs: [Run]) { self.home = home; self.dataRoot = dataRoot; recorded = runs }
+
+    /// Nil without an open pipeline project. The results of `batchID` are variants of the same order, not earlier results.
+    @MainActor
+    init?(editor: EditorViewModel, excluding batchID: String? = nil) {
+        guard let home = editor.workingRoot, let dataRoot = DataRootResolver.dataRoot(of: home) else { return nil }
+        var items: [String: (batchID: String, item: GenerationBatch.Item, approvedAt: Date)] = [:]
+        for snapshot in editor.generationBatchCoordinator.snapshots {
+            for execution in snapshot.journal.executions {
+                guard let transaction = execution.transactionID,
+                      let item = snapshot.batch.payload.items.first(where: { $0.id == execution.itemID }) else { continue }
+                items[transaction] = (snapshot.batch.id, item, snapshot.journal.approvedAt)
+            }
+        }
+        let submitted = Set(editor.generationLog.spendEvents.filter { [.submitted, .charged, .settled].contains($0.kind) }.map { $0.transactionId })
+        var runs: [Run] = []
+        var seen: Set<String> = []
+        for (transaction, assets) in Dictionary(grouping: editor.mediaAssets.filter { $0.isGenerated },
+                                                by: { $0.generationInput?.spendTransactionId ?? $0.id }) {
+            seen.insert(transaction)
+            let ordered = items[transaction]
+            guard let first = assets.first, let input = first.generationInput, ordered == nil || ordered?.batchID != batchID else { continue }
+            let outputs = assets.filter { $0.generationStatus == .none }.map { Output(assetID: $0.id, url: $0.url) }
+            runs.append(Run(order: ordered?.batchID ?? transaction, createdAt: input.createdAt ?? ordered?.approvedAt ?? .distantPast,
+                type: first.type, input: input, package: ordered?.item.package,
+                batchItem: ordered.map { .init(batchID: $0.batchID, itemID: $0.item.id) },
+                started: !outputs.isEmpty || submitted.contains(transaction), outputs: outputs))
+        }
+        // A run whose files the library no longer holds still happened.
+        for (transaction, ordered) in items where !seen.contains(transaction) && ordered.batchID != batchID && submitted.contains(transaction) {
+            guard let type = ClipType(rawValue: ordered.item.package.payload.modality) else { continue }
+            runs.append(Run(order: ordered.batchID, createdAt: ordered.approvedAt, type: type,
+                input: ordered.item.package.payload.generationInput, package: ordered.item.package,
+                batchItem: .init(batchID: ordered.batchID, itemID: ordered.item.id),
+                started: true, outputs: []))
+        }
+        self.init(home: home, dataRoot: dataRoot, runs: runs)
+    }
+
+    private func runs(for target: GenerationRetakeTarget) -> [Run] {
+        recorded.filter { run in
+            switch target {
+            case .frame(let shotID, _), .take(let shotID): guard run.input.promptShotId == shotID else { return false }
+            case .moment: guard run.input.storyboardCompileReceipt != nil else { return false }
+            case .reference: break
+            }
+            return run.target(home: home, dataRoot: dataRoot)?.isSame(as: target) == true
+        }
+    }
+
+    /// What this result stands for in the production; nil for free library media.
+    func target(ofAsset id: String) -> GenerationRetakeTarget? {
+        recorded.first { $0.outputs.contains { $0.assetID == id } }?.target(home: home, dataRoot: dataRoot)
+    }
+
+    /// Every usable output of the newest order for this target; empty before the first result.
+    func newestResults(for target: GenerationRetakeTarget) -> [(run: Run, output: Output)] {
+        let finished = runs(for: target).flatMap { run in
+            run.outputs.filter { FileManager.default.fileExists(atPath: $0.url.path) }.map { (run: run, output: $0) }
+        }
+        guard let newest = finished.max(by: { $0.run.createdAt < $1.run.createdAt }) else { return [] }
+        return finished.filter { $0.run.order == newest.run.order }
+    }
+
+    /// The repeats under the plan the result with these bytes was made for.
+    func startedRepeats(of target: GenerationRetakeTarget, sha256: String) -> Int {
+        let made = runs(for: target).first { run in run.outputs.contains { (try? FileDigest.sha256(of: $0.url)) == sha256 } }
+        return made.map { startedRepeats(of: target, plan: $0.input.promptShotFingerprint) } ?? 0
+    }
+
+    /// Provider runs started after the first result of this target under the same shot plan.
+    func startedRepeats(of target: GenerationRetakeTarget, plan: String?) -> Int {
+        let attempts = runs(for: target).filter { $0.input.promptShotFingerprint == plan }
+        guard let first = attempts.filter({ !$0.outputs.isEmpty }).min(by: { $0.createdAt < $1.createdAt }) else { return 0 }
+        return attempts.filter { $0.started && $0.order != first.order && $0.createdAt > first.createdAt }.count
+    }
+}
+
+/// The check before a repeated run. `TakeRepairPlan.requireForGeneration` is its only caller before a request is sent.
+extension GenerationRetake {
+    static func requireChecked(target: GenerationRetakeTarget, input: GenerationInput, history: GenerationRunHistory) throws {
+        let previous = history.newestResults(for: target)
+        guard !previous.isEmpty else {
+            guard input.retake == nil else {
+                throw refused("There is no earlier result of \(target.label), so this is not a repeat. Leave retake out.")
+            }
+            return
+        }
+        if case .take(let shotID) = target,
+           try rendersApprovedDraft(input, shotID: shotID, previous: previous.map { $0.output.assetID }, dataRoot: history.dataRoot) { return }
+        let results = previous.map { "\($0.output.assetID) (\(FrameInventory.relativePath(of: $0.output.url, to: history.home)))" }.joined(separator: ", ")
+        guard let retake = input.retake else {
+            throw refused("This repeats \(target.label). Its newest result is media \(results). " + instruction + " " + lookInstruction(target))
+        }
+        guard let checked = previous.first(where: { $0.output.assetID == retake.previousAssetID }) else {
+            throw refused("The check is about media \(retake.previousAssetID), but the newest result of \(target.label) is media \(results). "
+                + "Check that one. " + lookInstruction(target))
+        }
+        guard try FileDigest.sha256(of: checked.output.url) == retake.previousSHA256 else {
+            throw refused("Media \(retake.previousAssetID) changed after it was checked. Look at it again. " + lookInstruction(target))
+        }
+        try requireLook(retake, target: target, dataRoot: history.dataRoot)
+        guard !retake.routeChosenByUser else { return }
+        let changes = TakeRepairPlan.changes(from: checked.run.input, to: input)
+        let actual = [(changes.wording, "wording"), (changes.references != 0, "references"), (changes.model, "model")].filter { $0.0 }.map { $0.1 }
+        let isTrue = switch retake.cause {
+        case .chance: actual.isEmpty
+        case .wording: changes.wording
+        case .reference: changes.references != 0
+        case .model: changes.model
+        }
+        guard isTrue else {
+            let found = actual.isEmpty ? "Nothing changed" : "This request changes its " + actual.joined(separator: " and ")
+            throw refused("The named cause is \(retake.cause.rawValue), but compared with media \(retake.previousAssetID) this does not fit. \(found). "
+                + "Change what caused the problem, or name chance and send the same prompt, references and model again.")
+        }
+    }
+
+    /// Whether an approval that covers a whole phase or an amount is not enough: the user decides about each of these requests.
+    /// Two repeats of a frame with an open finding may start on their own.
+    @MainActor
+    static func needUserDecision(_ packages: [GenerationPackageV1], editor: EditorViewModel) async -> Bool {
+        guard let history = GenerationRunHistory(editor: editor) else { return false }
+        return await Task.detached(priority: .utility) {
+            let requests = packages.compactMap { package -> (target: GenerationRetakeTarget, plan: String?)? in
+                let input = package.payload.generationInput
+                guard let type = ClipType(rawValue: package.payload.modality),
+                      let target = GenerationRetakeTarget(type: type, input: input, frameRole: package.payload.binding.frameRole,
+                        story: nil, dataRoot: history.dataRoot) else { return nil }
+                return (target, input.promptShotFingerprint)
+            }
+            return needUserDecision(requests, history: history)
+        }.value
+    }
+
+    static func needUserDecision(_ requests: [(target: GenerationRetakeTarget, plan: String?)], history: GenerationRunHistory) -> Bool {
+        var planned: [GenerationRetakeTarget] = []
+        for request in requests {
+            guard case .frame(let shotID, let role) = request.target, !history.newestResults(for: request.target).isEmpty else { continue }
+            guard var audit = try? loadFrameAudit(dataRoot: history.dataRoot, shotId: shotID, role: role) else { return true }
+            audit.autoRerenderAttempt = history.startedRepeats(of: request.target, plan: request.plan)
+                + planned.filter { $0 == request.target }.count
+            guard audit.needsRerender, !isAccepted(shotID: shotID, role: role, dataRoot: history.dataRoot) else { return true }
+            planned.append(request.target)
+        }
+        return false
+    }
+
+    /// The user chose the active candidate of this frame.
+    private static func isAccepted(shotID: String, role: String, dataRoot: URL) -> Bool {
+        guard let project = try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot).header.projectID else { return false }
+        guard let index = try? PipelineProductionFrameCandidates.load(shotID: shotID, role: role, project: project, dataRoot: dataRoot) else { return true }
+        return index.active != nil && index.decisions.last?.candidateID == index.active
+    }
+
+    private static func requireLook(_ retake: GenerationRetake, target: GenerationRetakeTarget, dataRoot: URL) throws {
+        let unseen = "The look at media \(retake.previousAssetID) is not recorded. " + lookInstruction(target)
+        switch target {
+        case .moment, .reference:
+            guard try ImageVerdictDocument.load(dataRoot: dataRoot).verdicts.contains(where: {
+                $0.mediaID == retake.previousAssetID && $0.sha256 == retake.previousSHA256
+            }) else {
+                throw refused(unseen)
+            }
+        case .frame(let shotID, let role):
+            guard try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role)?.renderSha256 == retake.previousSHA256 else {
+                throw refused(unseen)
+            }
+        case .take(let shotID):
+            let take = try TakeRepairPlan.recordedTakes(shotID: shotID, dataRoot: dataRoot).first {
+                $0.generationEventID == retake.previousAssetID && $0.output.sha256 == retake.previousSHA256
+            }
+            guard let review = try take.flatMap({ try TakeReview.load(take: $0, dataRoot: dataRoot) }) else {
+                guard retake.observationReceiptID != nil else { throw refused(unseen) }
+                return
+            }
+            let rejected = review.findings.filter { $0.verdict == .rejected }.map {
+                String($0.observation.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maximumFindingLength))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard rejected.isEmpty || rejected.contains(where: { retake.finding.localizedCaseInsensitiveContains($0) }) else {
+                throw refused("The user reviewed media \(retake.previousAssetID) and rejected it: \(rejected.joined(separator: "; ")). "
+                    + "Quote that finding word for word in retake.finding.")
+            }
+        }
+    }
+
+    private static func lookInstruction(_ target: GenerationRetakeTarget) -> String {
+        switch target {
+        case .moment, .reference: "Look at it with inspect_media and record the result with record_image_verdict."
+        case .frame: "Look at it with inspect_media and record the result with save_frame_audit, with path set to this file."
+        case .take: "Look at it with inspect_media and pass its observationReceipt; if the user reviewed the take, quote the rejected finding from get_render_manifest. "
+            + "One or two failures of a video are chance: then keep prompt, references and model unchanged."
+        }
+    }
+
+    /// The final render of the draft the user approved is the next step, not a repeat: the locked prompt at another resolution.
+    private static func rendersApprovedDraft(_ input: GenerationInput, shotID: String, previous: [String], dataRoot: URL) throws -> Bool {
+        let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
+        guard let id = try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: "preview").selected[shotID] else { return false }
+        let draft = try PipelineRenderTakeStore.take(id: id, dataRoot: dataRoot, phase: "preview")
+        let changes = TakeRepairPlan.changes(from: draft.generationInput, to: input)
+        return try previous.contains(draft.generationEventID) && TakeReview.load(take: draft, dataRoot: dataRoot)?.accepted == true
+            && input.resolution != draft.generationInput.resolution && !changes.wording && changes.references == 0 && !changes.model
+    }
+
+    private static func refused(_ message: String) -> GenerationRequestError { .retake(message) }
+}
