@@ -691,9 +691,11 @@ extension ToolExecutor {
     private func prepareController(
         _ request: GenerationRequest, editor: EditorViewModel,
         preflight: GenerationController.Preflight? = nil,
+        storyRequest: StoryImageRequestV1? = nil,
         success: @escaping (String) -> String
     ) async throws -> AgentPreparedGeneration {
         let generation = try await GenerationController.prepare(request, editor: editor, preflight: preflight).get()
+        generation.storyRequest = storyRequest
         let package = try await GenerationController.prepareReviewPackage(generation, editor: editor, quoteLoader: generationQuoteLoader)
         return AgentPreparedGeneration(package: package, generation: generation) {
             try await self.routePreparedThroughController(generation, editor: editor, success: success)
@@ -840,6 +842,7 @@ extension ToolExecutor {
         modelRequirement: SpendModelRequirementInput? = nil,
         modelTask: GenerationTask? = nil,
         storyboardSketch: Bool = false,
+        expected: String? = nil,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
         execute: (@MainActor (EditorViewModel, SpendOption) async throws -> ToolResult)? = nil
@@ -1030,7 +1033,8 @@ extension ToolExecutor {
                 selectionScope: selectionScope,
                 requiresGenerationPackage: prepare != nil,
                 modelRequirement: latestRequirement,
-                modelTask: modelTask
+                modelTask: modelTask,
+                expected: expected
             )
         }
         // The card takes the job over: the approved run's result, not this suspension, settles its one-time choices.
@@ -1883,6 +1887,13 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
+        let storyRequest: StoryImageRequestV1?
+        if GenerationBatchPreparation.current == nil {
+            switch try checkStoryRequests([args], editor: editor, origin: origin) {
+            case .ready(let records): storyRequest = records.first ?? nil
+            case .asked(let result): return result
+            }
+        } else { storyRequest = nil }
         let productionDesign = try productionDesignImageBinding(tool: .generateImage, editor: editor)
         let productionDesignSnapshot = try productionDesign.map {
             try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot)
@@ -2097,6 +2108,7 @@ extension ToolExecutor {
             modelRequirement: modelRequirement,
             modelTask: imageTask,
             storyboardSketch: sketch != nil,
+            expected: storyRequest?.expected,
             prepare: { editor, approved in
                 var verifiedProductionDesignRoot: URL?
                 if let productionDesignSnapshot {
@@ -2272,7 +2284,7 @@ extension ToolExecutor {
                                     reference: reference, name: name, folderId: folderId)
                             }))
                         return try await self.prepareController(
-                            request, editor: editor, preflight: preflight,
+                            request, editor: editor, preflight: preflight, storyRequest: storyRequest,
                             success: {
                                 "Marble world generation completed. Asset ID: \($0). Model: \(finalModel.displayName). Result: equirectangular panorama image."
                             })
@@ -2292,7 +2304,7 @@ extension ToolExecutor {
                                 name: name, numImages: numImages, folderId: folderId)
                         }))
                     return try await self.prepareController(
-                        request, editor: editor, preflight: preflight,
+                        request, editor: editor, preflight: preflight, storyRequest: storyRequest,
                         success: {
                             "Generation completed. Asset ID: \($0). Model: \(finalModel.displayName), aspect: \(finalAspectRatio), outputs: \(numImages)"
                                 + modelChangeNote(finalModelID)

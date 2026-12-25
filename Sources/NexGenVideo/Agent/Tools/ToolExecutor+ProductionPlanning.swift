@@ -23,16 +23,24 @@ extension ToolExecutor {
             "continuity_deficits": try continuityDeficits(.storyboard, board: snapshot, access: access)])
     }
 
-    func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
+    func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "shot_planning")
+        let claims = try args["storyEvidence"].map { try Self.decodePlanningArgument([StoryEvidenceClaim].self, value: $0, field: "storyEvidence") } ?? []
+        guard args["shots"] != nil else {
+            guard !claims.isEmpty else { throw ToolError("shots: send every planned shot, or storyEvidence alone to ask the user about the current draft.") }
+            return try askAboutShotPlanningStory(claims: claims, access: access, editor: editor, origin: origin)
+        }
+        guard claims.isEmpty else { throw ToolError("storyEvidence: write the shots first, then send storyEvidence without shots.") }
         let shots = try Self.decodePlanningArgument([ShotPlanningDraftV1.ShotIntent].self, value: args["shots"], field: "shots")
         try FinishedPromptGate.requirePlanningText(shots.flatMap(Self.planningTexts))
         let continuity = try args["continuity"].map { try Self.decodePlanningArgument([ContinuityRowV1].self, value: $0, field: "continuity") }
         let draft = try PipelineShotPlanningWriter.write(shots: shots, continuity: continuity, origin: planningOrigin(args), access: access)
+        let story = try recordShotPlanningStory(access: access)
         return try jsonResult(["written": true, "revision": draft.header.revision,
             "path": ShotPlanningDraftV1.versionPath(draft.header.revision), "current": ShotPlanningDraftV1.currentPath,
             "continuity_deficits": try continuityDeficits(.shotPlanning,
-                board: PlanningWriterIO.storyboard(dataRoot: access.dataRoot), access: access)])
+                board: PlanningWriterIO.storyboard(dataRoot: access.dataRoot), access: access),
+            "story_gaps": story.gaps, "story_left_out": story.leftOut])
     }
 
     private func continuityDeficits(_ scope: ContinuityLedgerV1.Scope, board: StoryboardBundleSnapshot,
@@ -283,7 +291,7 @@ extension ToolExecutor {
             "assets": try JSONSerialization.jsonObject(with: PlanningWriterIO.json(assets))])
     }
 
-    static func decodePlanningArgument<T: Decodable>(_ type: T.Type, value: Any?, field: String) throws -> T {
+    nonisolated static func decodePlanningArgument<T: Decodable>(_ type: T.Type, value: Any?, field: String) throws -> T {
         guard let value, JSONSerialization.isValidJSONObject(value) else {
             throw ToolError("\(field): expected a valid JSON array or object.")
         }

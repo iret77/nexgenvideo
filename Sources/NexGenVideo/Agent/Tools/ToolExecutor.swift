@@ -370,6 +370,8 @@ final class ToolExecutor {
         var mutationLease: (root: URL, id: UUID)?
         var ledgerTransaction: PipelineLedgerWriter.ToolTransaction?
         var artifactBefore: HostArtifactSnapshot?
+        // Shot Planning's writer also asks the user about the current draft, which writes no draft.
+        let writesArtifact = tool.isCanonicalArtifactWriter && !(tool == .writeShotPlanningDraft && args["shots"] == nil)
         var writerEntered = false
         var writerReturnedSuccess = false
         var phaseRecordFailed = false
@@ -420,7 +422,7 @@ final class ToolExecutor {
                 let root = try resolveDataRoot(resolved, editor: editor)
                 try await PipelineRenderReviewWriter.waitForNativeCapture(editor: editor, root: root)
             }
-            if tool.isCanonicalArtifactWriter {
+            if writesArtifact {
                 hostStatePhase = tool.advancingPhase(args: resolved)
                 hostStateRoot = try? resolveDataRoot(resolved, editor: editor)
             }
@@ -510,7 +512,7 @@ final class ToolExecutor {
                     throw ToolError(error.localizedDescription, kind: .reopenProject)
                 }
             }
-            if tool.isCanonicalArtifactWriter,
+            if writesArtifact,
                artifactBefore == nil,
                let hostStateRoot {
                 artifactBefore = await hostArtifactSnapshot(
@@ -519,7 +521,7 @@ final class ToolExecutor {
                     declaredPack: guardedDeclaration?.packName
                 )
             }
-            if tool.isCanonicalArtifactWriter, let phase = hostStatePhase {
+            if writesArtifact, let phase = hostStatePhase {
                 editor.agentService.recordHostState(
                     AgentHostStateRecord(
                         id: hostStateID,
@@ -550,7 +552,7 @@ final class ToolExecutor {
                 ledgerTransaction = try PipelineLedgerWriter.ToolTransaction(editor: editor, dataRoot: root,
                     declaration: declaration, lease: mutationLease.id)
             }
-            writerEntered = tool.isCanonicalArtifactWriter
+            writerEntered = writesArtifact
             result = try await run(
                 tool,
                 editor,
@@ -562,7 +564,7 @@ final class ToolExecutor {
                 hostTurnReference: hostTurnReference,
                 ledgerTransaction: ledgerTransaction
             )
-            writerReturnedSuccess = tool.isCanonicalArtifactWriter
+            writerReturnedSuccess = writesArtifact
                 && !result.isError
                 && result.turnDisposition == .continueTurn
             if let transaction = ledgerTransaction {
@@ -639,6 +641,7 @@ final class ToolExecutor {
         }
         let state = await hostStateRecord(
             tool: tool,
+            writesArtifact: writesArtifact,
             args: args,
             result: result,
             phase: hostStatePhase ?? guardedPhase,
@@ -681,7 +684,7 @@ final class ToolExecutor {
            tool.isDurableWrite {
             editor.onPipelineChanged?()
         }
-        if tool.isCanonicalArtifactWriter {
+        if writesArtifact {
             lastPipelineWriteFailed = result.isError
             let failure = PipelineRepairAttempts.noProgress(
                 isError: result.isError,
@@ -740,6 +743,7 @@ final class ToolExecutor {
 
     private func hostStateRecord(
         tool: ToolName,
+        writesArtifact: Bool,
         args: [String: Any],
         result: ToolResult,
         phase guardedPhase: String?,
@@ -755,7 +759,7 @@ final class ToolExecutor {
         hostStateID: UUID
     ) async -> AgentHostStateRecord? {
         let phase = guardedPhase ?? tool.advancingPhase(args: args)
-        if tool.isCanonicalArtifactWriter, let phase {
+        if writesArtifact, let phase {
             guard writerEntered else {
                 let action = failureKind.hostAction
                 guard action != .agentCorrection else { return nil }
@@ -1111,7 +1115,7 @@ final class ToolExecutor {
         case .writeStoryboard:      return try writeStoryboardTool(editor, args)
         case .writeScript: return try writeScriptTool(editor, args)
         case .writeStoryboardBundle: return try writeStoryboardBundleTool(editor, args)
-        case .writeShotPlanningDraft: return try writeShotPlanningDraftTool(editor, args)
+        case .writeShotPlanningDraft: return try writeShotPlanningDraftTool(editor, args, origin: origin)
         case .prepareProductionAssets: return try await prepareProductionAssetsTool(editor, args)
         case .getRenderReviewInputs:
             return try await renderReviewInputsTool(editor, args, origin: origin, toolUseID: toolUseID)
