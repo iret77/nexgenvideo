@@ -85,6 +85,7 @@ struct GenerationBatchFacts: Equatable, Sendable {
             }
         let lostSketches = lost.filter { moments[$0] != nil }
         let board = lostSketches.isEmpty ? nil : try? PlanningWriterIO.sketchedStoryboard(dataRoot: root)
+        lazy var plan = ShotPlan(dataRoot: root)
         let sketched = Set(lostSketches.isEmpty ? [] : request.coveredSketches.compactMap { compiled($0)?.momentID })
         for item in batch.payload.items where lost.contains(item.id) && !request.covered.contains(item.package.id) {
             let payload = item.package.payload
@@ -98,10 +99,10 @@ struct GenerationBatchFacts: Equatable, Sendable {
                 if let recorded, recorded.asset == nil, !sketched.contains(moment) { shots = [place.shot] }
             } else if let place = facts.places[item.id], payload.generationInput.storyboardCompileReceipt == nil,
                       let type = ClipType(rawValue: payload.modality) {
-                let result = ShotResult(shotID: payload.binding.shotId, type: type, frameRole: payload.binding.frameRole)
-                let needed = (batch.payload.phase == "frames" && type == .image && result.frameRole != nil)
-                    || (batch.payload.phase == "render" && type == .video)
-                if needed, !result.isReplaced(by: request.available, dataRoot: root) { shots = [place.shot] }
+                let result = ShotResult(shotID: payload.binding.shotId, type: type, frameRole: payload.binding.frameRole,
+                    planFingerprint: payload.binding.shotFingerprint)
+                let isDue = batch.payload.phase == (type == .image ? "frames" : "render")
+                if isDue, plan?.missing(result, available: request.available) != nil { shots = [place.shot] }
             }
             if !shots.isEmpty { facts.missing[item.id] = shots }
         }

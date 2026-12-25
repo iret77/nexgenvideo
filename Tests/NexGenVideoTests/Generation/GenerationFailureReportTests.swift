@@ -7,7 +7,9 @@ import Testing
 @MainActor
 struct GenerationFailureReportTests {
     private func item(_ name: String, _ type: ClipType = .image, loss: Int? = nil) -> GenerationFailureReport.Item {
-        .init(assetID: name, name: name, type: type, loss: loss.map { MediaInspectorLoss(shotNumber: $0) })
+        .init(assetID: name, name: name, type: type, loss: loss.map {
+            MediaInspectorLoss(shotNumber: $0, place: .init(shotID: "shot", type: type, frameRole: "end", planFingerprint: "current"))
+        })
     }
 
     private func message(_ items: [GenerationFailureReport.Item]) -> String {
@@ -63,29 +65,23 @@ struct GenerationFailureReportTests {
         #expect(editor.currentGenerationFailure == nil)
     }
 
-    @Test func aLaterResultForTheSameShotClearsTheLoss() {
+    @Test func onlyAFinishedResultForTheSameFrameAndPlanClearsTheLoss() {
         let editor = EditorViewModel()
-        let failed = asset("Red lantern", .failed("Refused")), later = asset("later", .generating)
-        failed.generationInput?.promptShotId = "shot"
+        let failed = asset("Closing frame", .failed("Refused")), later = asset("later", .generating)
         later.generationInput?.promptShotId = "shot"
         editor.mediaAssets = [failed, later]
-        editor.generationFailure = GenerationFailureReport(projectGeneration: nil, items: [item("Red lantern", loss: 3)])
-        #expect(editor.currentGenerationFailure?.message == "Red lantern is missing in Shot 3.")
-        later.generationStatus = .none
-        #expect(editor.currentGenerationFailure?.message == "Red lantern was not generated.")
-    }
-
-    @Test func aStartFrameDoesNotClearTheLossOfAnEndFrame() {
-        let editor = EditorViewModel()
-        let failed = asset("Closing frame", .failed("Refused")), later = asset("later", .none)
-        for item in [failed, later] { item.generationInput?.promptShotId = "shot" }
-        failed.generationInput?.frameRole = "end"
-        later.generationInput?.frameRole = "start"
-        editor.mediaAssets = [failed, later]
         editor.generationFailure = GenerationFailureReport(projectGeneration: nil, items: [item("Closing frame", loss: 3)])
-        #expect(editor.currentGenerationFailure?.message == "Closing frame is missing in Shot 3.")
-        later.generationInput?.frameRole = "end"
-        #expect(editor.currentGenerationFailure?.message == "Closing frame was not generated.")
+        let cases: [(MediaAsset.GenerationStatus, role: String, plan: String, cleared: Bool)] = [
+            (.generating, "end", "current", false), (.none, "start", "current", false),
+            (.none, "end", "older", false), (.none, "end", "current", true),
+        ]
+        for (status, role, plan, cleared) in cases {
+            later.generationStatus = status
+            later.generationInput?.frameRole = role
+            later.generationInput?.promptShotFingerprint = plan
+            #expect(editor.currentGenerationFailure?.message
+                == (cleared ? "Closing frame was not generated." : "Closing frame is missing in Shot 3."), "\(status) \(role) \(plan)")
+        }
     }
 
     @Test func anotherProjectDoesNotInheritTheReport() {

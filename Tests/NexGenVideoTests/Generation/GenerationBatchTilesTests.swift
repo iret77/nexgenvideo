@@ -241,57 +241,36 @@ struct GenerationBatchTilesTests {
         #expect(GenerationBatchFacts.shots(needing: subject, shotlist: nil, bible: nil, draft: draft) == [1, 2])
     }
 
-    @Test func aDeliveredStartFrameOrAFailedPlaceholderDoesNotHideAMissingEndFrame() async throws {
+    @Test func onlyAnAvailableResultOfTheCurrentPlanHidesAMissingFrame() async throws {
+        let fixture = try await ProductionFramesFixture.make()
+        defer { fixture.context.document.close() }
         let stored = try await project()
         defer { cleanup(stored) }
-        let start = item(try package(stored.package, shot: "b", role: "start")), end = item(try package(stored.package, shot: "b", role: "end"))
-        let value = try snapshot([(start, .complete), (end, .failed)], phase: "frames")
-        for (index, execution) in value.journal.executions.enumerated() {
-            for var entry in execution.placeholders {
-                entry.generationInput?.promptShotId = "b"
-                entry.generationInput?.frameRole = index == 0 ? "start" : "end"
-                let asset = MediaAsset(entry: entry, resolvedURL: stored.home.appendingPathComponent("\(entry.id).png"))
-                asset.generationStatus = index == 0 ? .none : .failed("The provider refused this request.")
-                stored.editor.mediaAssets.append(asset)
-            }
-        }
+        let plan = try #require(ShotPlan(dataRoot: fixture.root))
+        try #require(plan.projection.shots.count == 2)
+        let ids = plan.projection.shots.map(\.id)
+        let first = item(try package(stored.package, shot: ids[0], role: "start")), second = item(try package(stored.package, shot: ids[1], role: "start"))
+        let value = try snapshot([(first, .complete), (second, .failed)], phase: "frames")
         stored.editor.generationBatchCoordinator.record(value)
-        var request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
-        let shots = try JSONDecoder().decode(ShotlistData.self, from: Data(#"{"shots":[{"id":"a"},{"id":"b"}]}"#.utf8))
-        let root = stored.home.appendingPathComponent("tiles-data")
-        func missing() -> [String: [Int]] {
-            GenerationBatchFacts.load(.init(home: request.home, dataRoot: root, stateRevision: 0, snapshot: value, shotlist: shots, bible: nil,
-                covered: request.covered, coveredSketches: request.coveredSketches, available: request.available, undelivered: request.undelivered)).missing
-        }
-        #expect(missing() == [end.id: [2]])
-        // Generated on its own after the batch failed; it counts for its own frame and while its file is there.
         let retried = MediaAsset(id: "retried", url: stored.home.appendingPathComponent("retried.png"), type: .image,
-            name: "Retried", generationInput: end.package.payload.generationInput)
-        retried.generationInput?.promptShotId = "b"
+            name: "Retried", generationInput: second.package.payload.generationInput)
         stored.editor.mediaAssets.append(retried)
-        let cases: [(role: String, offline: Bool, expected: [String: [Int]])] = [
-            ("start", false, [end.id: [2]]), ("end", true, [end.id: [2]]), ("end", false, [:]),
+        let shots = try JSONDecoder().decode(ShotlistData.self, from: JSONSerialization.data(withJSONObject: ["shots": ids.map { ["id": $0] }]))
+        let cases: [(shot: Int, role: String, plan: String, offline: Bool, missing: Bool)] = [
+            (0, "start", plan.fingerprint, false, true), (1, "end", plan.fingerprint, false, true), (1, "start", "older", false, true),
+            (1, "start", plan.fingerprint, true, true), (1, "start", plan.fingerprint, false, false),
         ]
-        for (role, offline, expected) in cases {
-            retried.generationInput?.frameRole = role
-            stored.editor.missingMediaRefs = offline ? ["retried"] : []
-            request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
-            #expect(missing() == expected, "\(role), offline \(offline)")
+        for value in cases {
+            retried.generationInput?.promptShotId = ids[value.shot]
+            retried.generationInput?.frameRole = value.role
+            retried.generationInput?.promptShotFingerprint = value.plan
+            stored.editor.missingMediaRefs = value.offline ? ["retried"] : []
+            let request = try #require(GenerationBatchFacts.Request(stored.editor.generationBatchCoordinator.snapshots[0], editor: stored.editor))
+            let facts = GenerationBatchFacts.load(.init(home: request.home, dataRoot: fixture.root, stateRevision: 0, snapshot: request.snapshot,
+                shotlist: shots, bible: nil, covered: request.covered, coveredSketches: request.coveredSketches,
+                available: request.available, undelivered: request.undelivered))
+            #expect(facts.missing == (value.missing ? [second.id: [2]] : [:]), "\(value)")
         }
-        stored.editor.mediaAssets.removeAll { $0.id == "retried" }
-        request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
-        let manifest = root.appendingPathComponent(PipelineLayout.framesManifestFile)
-        try FileManager.default.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONArtifactStore(dataRoot: root).save(FramesManifest(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
-            frames: [.init(role: "start", path: "frames/b/start.png")])]), to: PipelineLayout.framesManifestFile)
-        #expect(missing() == [end.id: [2]])
-        try JSONArtifactStore(dataRoot: root).save(FramesManifest(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
-            frames: [.init(role: "end", path: "frames/b/end.png")])]), to: PipelineLayout.framesManifestFile)
-        #expect(missing() == [end.id: [2]])
-        let frame = root.appendingPathComponent("frames/b/end.png")
-        try FileManager.default.createDirectory(at: frame.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("frame".utf8).write(to: frame)
-        #expect(missing().isEmpty)
     }
 
     // MARK: Title

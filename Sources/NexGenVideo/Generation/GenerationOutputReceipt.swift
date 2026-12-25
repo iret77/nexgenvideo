@@ -34,16 +34,7 @@ struct GenerationOutputReceipt: Codable, Sendable, Equatable {
         let source = try ProjectLocalFile.resolve(sourcePath, dataRoot: home)
         let mediaType = asset.type
         let hash = try await Task.detached(priority: .userInitiated) {
-            switch mediaType {
-            case .image: _ = try FrameRasterizer.loadImage(at: source)
-            case .video, .audio:
-                let media = AVURLAsset(url: source)
-                let duration = try await media.load(.duration)
-                guard duration.isNumeric, duration.value > 0,
-                      !(try await media.loadTracks(withMediaType: mediaType == .video ? .video : .audio)).isEmpty else { throw invalid() }
-                if mediaType == .video { _ = try await AVAssetImageGenerator(asset: media).image(at: .zero) }
-            default: throw invalid()
-            }
+            try await requireMedia(mediaType, at: source)
             return try FileDigest.sha256(of: source)
         }.value
         try scope.requireCurrent(editor: editor)
@@ -77,6 +68,20 @@ struct GenerationOutputReceipt: Codable, Sendable, Equatable {
         _ = try ProjectLocalFile.ensureDirectory("generation-output-receipts", dataRoot: home)
         try GenerationPackageV1.canonicalData(receipt).write(to: candidate, options: .withoutOverwriting)
         _ = try load(assetID: asset.id, home: home)
+    }
+
+    /// Only a file that opens as this kind of media can be a generated output.
+    static func requireMedia(_ type: ClipType, at source: URL) async throws {
+        switch type {
+        case .image: _ = try FrameRasterizer.loadImage(at: source)
+        case .video, .audio:
+            let media = AVURLAsset(url: source)
+            let duration = try await media.load(.duration)
+            guard duration.isNumeric, duration.value > 0,
+                  !(try await media.loadTracks(withMediaType: type == .video ? .video : .audio)).isEmpty else { throw invalid() }
+            if type == .video { _ = try await AVAssetImageGenerator(asset: media).image(at: .zero) }
+        default: throw invalid()
+        }
     }
 
     static func load(assetID: String, home: URL) throws -> Self {

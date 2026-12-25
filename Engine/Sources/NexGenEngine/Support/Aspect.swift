@@ -13,7 +13,13 @@ public enum Aspect {
     /// "3:4 (960x1280)" → "3:4". Pixel pairs (960x1280) are reduced to their
     /// semantic ratio via GCD, and "2.39:1" becomes "239:100". Nil when nothing usable. Port of `parse_aspect_freeform`.
     public static func parseFreeform(_ text: String) -> String? {
-        guard !text.isEmpty else { return nil }
+        guard let (width, height) = freeformSides(text) else { return nil }
+        let w = Int((width * 1000).rounded()), h = Int((height * 1000).rounded())
+        let g = gcd(w, h)
+        return "\(w / g):\(h / g)"
+    }
+
+    private static func freeformSides(_ text: String) -> (width: Double, height: Double)? {
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         guard let match = otherAspectRegex.firstMatch(in: text, range: range),
               let wRange = Range(match.range(at: 1), in: text),
@@ -22,13 +28,8 @@ public enum Aspect {
               let height = Double(text[hRange].replacingOccurrences(of: ",", with: ".")),
               width > 0, height > 0
         else { return nil }
-        let w = Int((width * 1000).rounded()), h = Int((height * 1000).rounded())
-        let g = gcd(w, h)
-        return "\(w / g):\(h / g)"
+        return (width, height)
     }
-
-    /// The width-to-height value of a ratio written as `16:9`, `1280:720` or `2.39:1`; nil when it has none.
-    static func freeformValue(_ text: String) -> Double? { parseFreeform(text).flatMap(ratioStringToFloat) }
 
     /// Raised when a brief's aspect can't be resolved to a concrete W:H. Port of
     /// `AspectUnresolvable`.
@@ -68,22 +69,33 @@ public enum Aspect {
 
     /// Every shot orders the Brief's format, in its model's own spelling; `requested` may only repeat it.
     public static func order(_ requested: String?, brief format: String, offered: [String]) -> Order {
-        func isBriefFormat(_ text: String) -> Bool { distance(text, format) <= 0.05 }
         // "auto" lets the model choose, so it is no offer of the Brief's format.
-        let known = offered.filter { freeformValue($0) != nil }
-        let closest = known.min { distance($0, format) < distance($1, format) }
-        if let closest, !isBriefFormat(closest) {
+        let known = offered.filter { parseFreeform($0) != nil }
+        let match = known.first { parseFreeform($0) == parseFreeform(format) } ?? known.first { isFormat($0, format) }
+        if match == nil, !known.isEmpty {
             return .refused("The Brief asks for \(format); the chosen model makes \(known.joined(separator: ", ")).")
         }
-        if let requested, !isBriefFormat(requested) {
+        if let requested, !isFormat(requested, format) {
             return .refused("The shot orders \(requested); the Brief asks for \(format).")
         }
-        return .ratio(closest ?? requested)
+        return .ratio(match ?? requested)
     }
 
-    private static func distance(_ a: String, _ b: String) -> Double {
-        guard let a = freeformValue(a), let b = freeformValue(b) else { return .infinity }
-        return abs(a - b)
+    /// Ratios agree only exactly; a pixel size may be rounded.
+    private static func isFormat(_ text: String, _ format: String) -> Bool {
+        guard let ratio = parseFreeform(text), let wanted = parseFreeform(format) else { return false }
+        if ratio == wanted { return true }
+        guard let (width, height) = freeformSides(text), min(width, height) >= smallestPixelSide,
+              let target = ratioStringToFloat(wanted) else { return false }
+        return pixels(width / height, match: target)
+    }
+
+    /// Smaller sides are terms of a ratio, as in `239:100`.
+    private static let smallestPixelSide = 200.0
+
+    /// Whether the ratio of a pixel size is `target` up to the rounding of its sides.
+    static func pixels(_ ratio: Double, match target: Double) -> Bool {
+        max(ratio / target, target / ratio) <= 1.02
     }
 
     /// "720:960" / "720x960" → (720, 960). Nil if unparseable. Port of

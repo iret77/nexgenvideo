@@ -24,6 +24,7 @@ survives a crash. Modeled on Final Cut Pro (self-contained library) and ACE Stud
 | Registry of known projects (`project-registry.json`), app-global config | `~/Library/Application Support/NexGenVideo/` |
 | Installed format-pack versions | `~/Library/Application Support/NexGenVideo/Plugins/<id>/<version>.ngvpack` |
 | Single-use authority for approved generation batches, retained exact inputs, spend/provider receipts and completed output bytes | `~/Library/Application Support/NexGenVideo/ApprovedGenerationExecutions/<hostId>/<projectId>/<batchId>/` |
+| Addresses of delivered generation results that are not saved in the project yet, readable only by the user and removed once the result is saved or deleted | `~/Library/Application Support/NexGenVideo/PendingGenerationDownloads/<projectId>/` |
 | Render scratch, decode caches, preview proxies, in-flight generation staging, thumbnails/waveforms | `~/Library/Caches/NexGenVideo/…` and `NSTemporaryDirectory()` |
 | Live working copy of the open project (unsaved work) | Recovery store: `~/Library/Application Support/NexGenVideo/Recovery/<projectId>/` |
 
