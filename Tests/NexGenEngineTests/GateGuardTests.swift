@@ -63,6 +63,7 @@ struct GateGuardTests {
             ProjectMeta(project: "demo", mode: .beat),
             to: PipelineLayout.projectFile
         )
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root)
         return root
     }
 
@@ -2267,7 +2268,7 @@ struct GateGuardTests {
         )
         try saveRenderManifest(manifest, dataRoot: root)
         let prompt = try #require(current.shots.first)
-            .videoProductionPromptRequirements
+            .requiredVideoPromptDirectives(revision: .current, cameraDuty: false)
             .joined(separator: ". ")
         func proof(_ providerPrompt: String) throws -> RenderProofManifest {
             RenderProofManifest(

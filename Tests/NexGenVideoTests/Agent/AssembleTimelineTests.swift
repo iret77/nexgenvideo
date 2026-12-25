@@ -93,7 +93,7 @@ struct AssembleTimelineTests {
             let shot = try #require(
                 currentShotlist.shots.first { $0.id == shotId }
             )
-            let requirements = shot.videoProductionPromptRequirements
+            let requirements = shot.requiredVideoPromptDirectives(revision: .current, cameraDuty: false)
                 .joined(separator: ". ")
             var input = GenerationInput(
                 prompt: "Compiled provider prompt."

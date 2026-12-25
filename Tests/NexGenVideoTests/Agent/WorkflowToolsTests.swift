@@ -595,7 +595,7 @@ struct WorkflowToolsTests {
                 $0.id == shotId
             }
         )
-        let requirements = shot.videoProductionPromptRequirements
+        let requirements = shot.requiredVideoPromptDirectives(revision: .current, cameraDuty: false)
             .joined(separator: ". ")
         let prompt = "Compiled provider prompt for \(id)."
             + (requirements.isEmpty ? "" : " \(requirements)")
