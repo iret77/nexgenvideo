@@ -542,7 +542,8 @@ struct PipelinePanelView: View {
         .padding(AppTheme.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            acceptanceProbe("dock.readiness", enabled: !sharedReadiness.isRefreshing && mutationReadiness.isReady && runningPhase == nil
+            acceptanceProbe("dock.readiness", enabled: loadedData != nil && !sharedReadiness.isRefreshing
+                && mutationReadiness.isReady && runningPhase == nil
                 && readinessRevision == editor.engineStateRevision, text: readinessRevision.map(String.init))
         }
         // An open question leads the step on the workspace surface; other decisions keep the raised dock band.

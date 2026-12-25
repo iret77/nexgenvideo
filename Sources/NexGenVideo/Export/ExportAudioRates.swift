@@ -240,12 +240,16 @@ enum ExportAudioRates {
                 let take = min(frames - skip, count - cursor)
                 guard take > 0 else { if cursor >= count { status.pointee = .endOfStream; return nil }; continue }
                 guard let whole = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-                      CMSampleBufferCopyPCMDataIntoAudioBufferList(buffer, at: 0, frameCount: Int32(frames),
-                          into: whole.mutableAudioBufferList) == noErr,
                       let part = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(take)) else {
-                    error = "a decoded block cannot be copied"; status.pointee = .endOfStream; return nil
+                    error = "no block could be allocated"; status.pointee = .endOfStream; return nil
                 }
+                // The length first: it sizes the buffer list the copy checks its space against.
                 whole.frameLength = AVAudioFrameCount(frames)
+                let copied = CMSampleBufferCopyPCMDataIntoAudioBufferList(buffer, at: 0, frameCount: Int32(frames),
+                    into: whole.mutableAudioBufferList)
+                guard copied == noErr else {
+                    error = "a decoded block cannot be copied (OSStatus \(copied))"; status.pointee = .endOfStream; return nil
+                }
                 for channel in 0..<Int(format.channelCount) {
                     guard let from = whole.floatChannelData?[channel], let to = part.floatChannelData?[channel] else { continue }
                     to.update(from: from + Int(skip), count: Int(take))
