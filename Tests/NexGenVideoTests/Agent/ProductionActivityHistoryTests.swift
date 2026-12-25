@@ -120,8 +120,8 @@ struct ProductionActivityHistoryTests {
         #expect(answers.first?.values == ["Chorus"])
     }
 
-    @Test("A single written answer without a phase is quoted once; the tooltip keeps the recorded value")
-    func legacyWrittenAnswerAndRecordedTooltip() throws {
+    @Test("A single written answer without a phase is quoted once")
+    func legacyWrittenAnswer() throws {
         let written = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
             selections: [.init(label: "Ending", values: ["A quiet ending"], questionKey: "ending", subject: "dialog:story",
                 userText: "A quiet ending ")], attachmentNames: [], confirmed: false, dialogTitle: "Story"),
@@ -134,7 +134,51 @@ struct ProductionActivityHistoryTests {
             .init(label: "Ending", values: ["keep_original_ending"], questionKey: "ending")])
         let answers = DecisionHistoryProjection(messages: [recorded]).answers
         #expect(answers.map(\.value) == ["Attached material", "keep original ending"])
-        #expect(answers.map { AgentDecisionHistoryView.recordedValue($0) } == ["materials/hero_look.png", "keep_original_ending"])
+    }
+
+    @Test("No identifier, hash, file name or schema word reaches the history or the chat; the user's words stay as written")
+    func internalsStayOutOfSight() throws {
+        let hash = String(repeating: "a1", count: 32)
+        let uuid = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+        let internals = [hash, uuid, "candidate-\(hash)", "sha256:\(hash)", "frames/iterations/\(hash).v1.json", "hero_look.png",
+                         "Evening street.png", "(clip.mov)", "video-prompting-d576683e0d76", "render-review/v1", "core.dolly_in", "/tmp/project/media"]
+        let leaks = [hash, hash.uppercased(), uuid, "candidate-", "sha256", "iterations", ".png", ".mov", ".json", "d576683e0d76", "/v1", "core.", "_", "/tmp"]
+        let words = "Keep hero_look.png as it is"
+        var messages: [AgentMessage] = []
+        for (phase, key) in [("frames", "choice"), (nil, nil)] as [(String?, String?)] {
+            for (index, value) in internals.enumerated() {
+                messages.append(AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
+                    selections: [.init(label: "Take \(value)", values: [value, "Use \(value) here"], questionKey: key.map { "\($0)\(index)" })],
+                    attachmentNames: ["hero_look.png"], confirmed: false, dialogTitle: "About \(value)", phase: phase), typedText: words)))
+            }
+        }
+        messages.append(AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
+            selections: [.init(label: "Task", values: ["Revise hero_look.png"]), .init(label: "Phase", values: ["render_review"])],
+            attachmentNames: [], confirmed: true), typedText: nil)))
+        messages.append(AgentMessage(role: .assistant, blocks: [], hostStateRecords: internals.map {
+            .init(state: .rewound, phase: "frames", toolName: "rewind_phase", action: .none, artifactPath: $0, byteComparison: nil,
+                  previousSHA256: hash, currentSHA256: hash, note: "Replace \($0)")
+        }))
+        let material = AgentWorkflowRecord(title: "hero_look.png", symbol: "photo", detail: nil, attachmentNames: ["hero_look.png", "clip.mov"], outcome: .needsAction)
+
+        let answers = DecisionHistoryProjection(messages: messages).answers
+        #expect(answers.filter { !$0.values.isEmpty }.count == internals.count * 3)
+        var shown = answers.flatMap { [$0.label, $0.value, $0.reason ?? $0.label] }
+        shown += messages.compactMap { $0.userPresentation?.choiceRecord?.summary }
+        shown += (answers.flatMap(\.materials) + [material]).map(DecisionHistoryProjection.line)
+        for text in shown {
+            #expect(!text.isEmpty)
+            for leak in leaks { #expect(!text.contains(leak), "\(text) shows \(leak)") }
+        }
+        #expect(DecisionHistoryProjection.line(material) == "Attached material · Needs action · 2 files")
+        #expect(answers.compactMap(\.userText).allSatisfy { $0 == words })
+    }
+
+    @Test("Ordinary answers read as recorded")
+    func plainAnswersStay() {
+        for text in ["Seedance oder Minimax H3?", "112 BPM", "Start/end frame", "Phrase — cuts on musical phrases", "Kling 3.0 · 1080p", "Wide, slow push-in"] {
+            #expect(DecisionText.visible(text) == text)
+        }
     }
 
     @Test("Old choice records decode without context and only host task titles are omitted")

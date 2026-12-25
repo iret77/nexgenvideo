@@ -423,11 +423,11 @@ extension ToolExecutor {
                 }
             }
         }
-        if let expected = requirement.aspectRatio,
-           expected.caseInsensitiveCompare(aspectRatio) != .orderedSame {
+        let plannedAspectRatio = requirement.aspectRatio ?? ""
+        guard plannedAspectRatio.caseInsensitiveCompare(aspectRatio) == .orderedSame else {
             throw ToolError(
                 "The submitted aspect ratio '\(aspectRatio)' does not match the "
-                    + "ProductionRequirement '\(expected)'."
+                    + "ProductionRequirement '\(plannedAspectRatio)'."
             )
         }
         if let expected = requirement.resolution,
@@ -1011,7 +1011,7 @@ extension ToolExecutor {
                 limitCents: autoApproveLimit
             )
             if underLimit, let package = selected.generationPackage,
-               await !GenerationRetake.needUserDecision([package], editor: editor) {
+               await !GenerationRetake.needUserDecision([(package, nil)], editor: editor) {
                 do {
                     return try await executeSelected(editor, selected)
                 } catch {
@@ -1618,7 +1618,7 @@ extension ToolExecutor {
         let billedDuration = duration.seconds
             ?? offeringCapabilities.durationCapabilities.maximumSeconds ?? 0
         let aspectRatio = args.string("aspectRatio")
-            ?? offeringCapabilities.aspectRatios.first ?? ""
+            ?? (productionRouting == nil ? offeringCapabilities.aspectRatios.first : nil) ?? ""
         let resolution = args.string("resolution")
             ?? offeringCapabilities.resolutions?.first
         let (precompiled, raw) = try await Self.agentPrompt(

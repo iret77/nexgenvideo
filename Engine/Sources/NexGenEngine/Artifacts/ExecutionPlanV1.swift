@@ -230,7 +230,7 @@ public struct GenerationRequirementV1: Codable, Sendable, Equatable {
     public let sourceVideoAssetID: String?
     public let duration: RequestedDurationV1?
     public let resolution: String?
-    public let aspectRatio: String?
+    public private(set) var aspectRatio: String?
     public let requiresOutputAudio: Bool
     public let productionProfileRequirementIDs: [String]
     public let qualityTarget: String?
@@ -290,6 +290,12 @@ public struct GenerationRequirementV1: Codable, Sendable, Equatable {
         self.qualityTarget = qualityTarget
         self.maximumCost = maximumCost
         self.maximumLatencySeconds = maximumLatencySeconds
+    }
+
+    public func ordering(aspectRatio: String?) -> Self {
+        var copy = self
+        copy.aspectRatio = aspectRatio
+        return copy
     }
 }
 

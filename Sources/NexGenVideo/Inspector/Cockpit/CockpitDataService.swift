@@ -106,12 +106,6 @@ enum CockpitDataService {
         await decoded(kind: "shotlist", projectDir: projectDir, decodeError: "Couldn't read the shotlist.")
     }
 
-    /// Frame candidates per shot, straight from disk (`frames` read kind). Never null from the
-    /// engine; empty `shots` when nothing has been generated yet.
-    static func frames(projectDir: URL) async -> Result<FramesData?, CockpitError> {
-        await decoded(kind: "frames", projectDir: projectDir, decodeError: "Couldn't read the frames.")
-    }
-
     /// The Intent Ledger (`ledger` read kind). Never null; empty `objects` when nothing is recorded.
     static func ledger(projectDir: URL) async -> Result<LedgerData?, CockpitError> {
         await decoded(kind: "ledger", projectDir: projectDir, decodeError: "Couldn't read the ledger.")
@@ -201,7 +195,6 @@ enum CockpitDataService {
                 case "bible": return .success(try NativeCockpitReader.bibleJSON(dataRoot: root))
                 case "shotlist": return .success(try NativeCockpitReader.shotlistJSON(dataRoot: root))
                 case "sanity": return .success(try NativeCockpitReader.sanityJSON(dataRoot: root, workflow: workflow))
-                case "frames": return .success(try NativeCockpitReader.framesJSON(dataRoot: root))
                 case "ledger": return .success(try NativeCockpitReader.ledgerJSON(dataRoot: root))
                 default: return .failure(.process("Unsupported native kind \(kind)."))
                 }

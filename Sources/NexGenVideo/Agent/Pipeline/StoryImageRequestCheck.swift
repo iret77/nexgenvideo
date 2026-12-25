@@ -289,9 +289,8 @@ struct StoryImageRequestCheck: Sendable {
                     throw GateBlocked("This image names no approved Shot Planning obligation. Request it again.")
                 }
                 try load(workflow: workflow, dataRoot: root).requireCurrent(record)
-            } else if let single {
-                if single.isReference { try load(workflow: workflow, dataRoot: root).requireCurrent(single) }
-                try StoryEvidenceStore.save(single, id: package.id, dataRoot: root)
+            } else if let single, single.isReference {
+                try load(workflow: workflow, dataRoot: root).requireCurrent(single)
             }
         }.value
     }

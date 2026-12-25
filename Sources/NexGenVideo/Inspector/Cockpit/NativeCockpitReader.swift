@@ -396,29 +396,6 @@ enum NativeCockpitReader {
         return try encoder.encode(ledger)
     }
 
-    /// The frames the production plan needs: `{project, shots:[{shot_id, frames:[{name, path}], audit}]}`.
-    static func framesJSON(dataRoot: URL) throws -> Data {
-        guard let plan = try ProductionPlanPresentation.projectionIfPresent(dataRoot: dataRoot) else {
-            return try serialize(["project": "", "shots": []])
-        }
-        let manifest: FramesManifest?
-        if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(PipelineLayout.framesManifestFile).path) {
-            manifest = try loadFramesManifest(dataRoot: dataRoot)
-            guard manifest?.project == plan.header.projectID else { throw GateBlocked("The Frames inventory belongs to another project.") }
-        } else { manifest = nil }
-        let current = try manifest?.reconciled(with: plan)
-        let shots: [[String: Any]] = try plan.shots.compactMap { shot in
-            let roles = plan.requiredFrameRoles(for: shot.id)
-            guard !roles.isEmpty else { return nil }
-            let frames: [[String: Any]] = try (current?.shot(shot.id)?.frames ?? []).map { frame in
-                _ = try ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot)
-                return ["name": frame.role == "start" ? "Start frame" : "End frame", "path": frame.path]
-            }
-            return ["shot_id": shot.id, "frames": frames, "audit": NSNull()]
-        }
-        return try serialize(["project": plan.header.projectID, "shots": shots])
-    }
-
     /// The production plan check: `{project, shot_ids, findings:[{level, code, shot_id, related_shot_ids, message}]}`,
     /// or `{error:"no shotlist", project_dir}` when there is no plan to check yet.
     static func sanityJSON(dataRoot: URL, workflow: HostWorkflowKey? = nil) throws -> Data {

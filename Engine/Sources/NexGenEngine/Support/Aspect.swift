@@ -59,6 +59,33 @@ public enum Aspect {
         return parsed
     }
 
+    /// The picture format a shot orders from its model.
+    public enum Order: Sendable, Equatable {
+        /// nil when the model states no formats and the shot names none.
+        case ratio(String?)
+        case refused(String)
+    }
+
+    /// Every shot orders the Brief's format, in its model's own spelling; `requested` may only repeat it.
+    public static func order(_ requested: String?, brief format: String, offered: [String]) -> Order {
+        func isBriefFormat(_ text: String) -> Bool { distance(text, format) <= 0.05 }
+        // "auto" lets the model choose, so it is no offer of the Brief's format.
+        let known = offered.filter { freeformValue($0) != nil }
+        let closest = known.min { distance($0, format) < distance($1, format) }
+        if let closest, !isBriefFormat(closest) {
+            return .refused("The Brief asks for \(format); the chosen model makes \(known.joined(separator: ", ")).")
+        }
+        if let requested, !isBriefFormat(requested) {
+            return .refused("The shot orders \(requested); the Brief asks for \(format).")
+        }
+        return .ratio(closest ?? requested)
+    }
+
+    private static func distance(_ a: String, _ b: String) -> Double {
+        guard let a = freeformValue(a), let b = freeformValue(b) else { return .infinity }
+        return abs(a - b)
+    }
+
     /// "720:960" / "720x960" → (720, 960). Nil if unparseable. Port of
     /// `_SUPPORTED_RATIO_RE` + `_ratio_string_to_dims`.
     nonisolated(unsafe) private static let supportedRatioRegex = try! NSRegularExpression(

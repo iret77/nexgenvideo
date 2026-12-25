@@ -179,7 +179,8 @@ enum PipelineProductionPlanWriter {
                               framingID: intent.camera.framing.scale, placement: proposed.camera.placement, endpoint: proposed.camera.endpoint),
                 blocking: proposed.blocking, timedActionBeats: proposed.timedActionBeats, continuityLocks: proposed.continuityLocks,
                 transitionIntent: proposed.transitionIntent, renderability: proposed.renderability, risks: risks,
-                rescue: proposed.rescue, acceptance: proposed.acceptance, generationRequirement: proposed.generationRequirement)
+                rescue: proposed.rescue, acceptance: proposed.acceptance,
+                generationRequirement: try orderingBriefFormat(input, in: candidates, dataRoot: root))
             let selectedRange: SourceFootageRangeV1?
             if let range = intent.sourceInputRange { selectedRange = range }
             else if let obligationID = intent.sourceObligationID {
@@ -386,6 +387,22 @@ enum PipelineProductionPlanWriter {
 
     nonisolated static func selectedCandidate(_ input: ShotProposal, in candidates: [CandidateInput]) -> CandidateInput? {
         candidates.first { $0.modelID == input.selectedModelID && $0.candidate.capabilities.offering == input.selectedOffering }
+    }
+
+    /// The plan orders the Brief's picture format, so every later step takes it from the plan.
+    nonisolated private static func orderingBriefFormat(_ input: ShotProposal, in candidates: [CandidateInput],
+                                                        dataRoot: URL) throws -> GenerationRequirementV1? {
+        guard let requirement = input.execution.generationRequirement,
+              let selected = selectedCandidate(input, in: candidates) else { return input.execution.generationRequirement }
+        let brief = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
+        let format: String
+        do { format = try Aspect.resolveBriefAspect(aspectRatio: brief.aspectRatio.rawValue, aspectRatioOther: brief.aspectRatioOther) }
+        catch let error as Aspect.Unresolvable { throw GateBlocked(error.message) }
+        let route = ProductionRouteDisciplineV1(capabilityProfile: selected.candidate.capabilities.effective)
+        switch Aspect.order(requirement.aspectRatio, brief: format, offered: route.aspectRatios ?? []) {
+        case .ratio(let ratio): return requirement.ordering(aspectRatio: ratio)
+        case .refused(let reason): throw GateBlocked("Shot \(input.execution.id): \(reason)")
+        }
     }
 
     nonisolated private static func sourceAsset(intent: ShotPlanningDraftV1.ShotIntent, assets: [String: AssetGraphNodeV1],
