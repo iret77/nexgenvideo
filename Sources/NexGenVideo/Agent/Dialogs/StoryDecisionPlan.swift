@@ -75,9 +75,7 @@ struct StoryDecisionPlan: Codable, Equatable, Sendable {
             ? (questions.count == 1 ? String(localized: "Leave it out?") : String(localized: "Leave them out?"))
             : String(localized: "Is this right?")
         return AgentDialog(id: UUID().uuidString, title: title, symbol: "text.magnifyingglass",
-            intro: isObject && phase == "bible"
-                ? String(localized: "Leaving something out reopens Shot Planning once. Finished images stay.") : nil,
-            costHint: nil, confirmLabel: String(localized: "Continue"), textField: nil,
+            intro: nil, costHint: nil, confirmLabel: String(localized: "Continue"), textField: nil,
             sections: questions.enumerated().map { index, question in
                 .init(id: Self.sectionID(index), label: question.label, shortLabel: question.subject,
                     kind: .choices(options: [StoryEvidenceV1.Decision.Answer.leaveOut, .keep].map {
@@ -101,7 +99,7 @@ struct StoryDecisionPlan: Codable, Equatable, Sendable {
     }
 
     /// What the agent does with the answer. `removed` are all subjects left out that the draft still contains.
-    func agentContext(for decisions: [StoryEvidenceV1.Decision], removed: [StoryContext.Open], reopened: Bool) -> String {
+    func agentContext(for decisions: [StoryEvidenceV1.Decision], removed: [StoryContext.Open]) -> String {
         var lines: [String] = []
         let refused = decisions.filter { $0.topic != .object && $0.answer == .leaveOut }
         if !refused.isEmpty {
@@ -109,12 +107,8 @@ struct StoryDecisionPlan: Codable, Equatable, Sendable {
                 + ". Do not request that image. Ask the user what it should show instead, or correct the request.")
         }
         if !removed.isEmpty {
-            let list = StoryContext.list(removed)
-            lines.append(reopened
-                ? "The host reopened Shot Planning for one revision. Call write_shot_planning_draft with origin agentRevision and every shot unchanged "
-                    + "except: remove \(list) from the obligations and the continuity rows. Then request approval of Shot Planning once. "
-                    + "Afterwards update the Bible without them. All finished reference images stay valid: bind their existing paths again and never regenerate them."
-                : "Remove \(list) from the obligations and the continuity rows with one write_shot_planning_draft revision, then request approval.")
+            lines.append("Remove \(StoryContext.list(removed)) from the obligations and the continuity rows with one write_shot_planning_draft revision, "
+                + "then request approval.")
         }
         if lines.isEmpty { lines.append("The answers are saved. Repeat the same call unchanged; the question does not come back.") }
         return lines.joined(separator: " ")

@@ -624,6 +624,7 @@ enum GenerationController {
         } catch { return .failure(.budget(error.localizedDescription)) }
         do {
             try await referenceSnapshot?.requireUnchanged()
+            try await StoryImageRequestCheck.requireCurrent(generation, editor: editor)
             if let package = authorization.generationPackage,
                ["image", "video", "audio"].contains(package.payload.modality) {
                 try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)

@@ -6,19 +6,6 @@ struct GenerationSheetSubject: Codable, Equatable, Sendable {
     let kind: Kind
     let name: String
     let view: String
-
-    static func parse(_ raw: Any?) throws -> Self? {
-        guard let raw else { return nil }
-        guard let fields = raw as? [String: Any], Set(fields.keys) == ["kind", "name", "view"],
-              let kind = (fields["kind"] as? String).flatMap(Kind.init(rawValue:)),
-              let name = fields["name"] as? String, let view = fields["view"] as? String,
-              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !view.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              name.count <= 160, view.count <= 80 else {
-            throw ToolError("A sheet subject needs its kind, readable name and view.")
-        }
-        return .init(kind: kind, name: name, view: view)
-    }
 }
 
 extension GenerationSheetSubject {
