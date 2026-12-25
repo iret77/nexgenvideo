@@ -8,7 +8,8 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
         let title: String
         let logline: String
         let approach: String
-        let songUse: String
+        /// Only a Music Video has a song.
+        let songUse: String?
         let keyImages: [String]
 
         enum CodingKeys: String, CodingKey {
@@ -37,7 +38,7 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
     let variants: [Variant]
 
     /// Strict parse of the tool arguments; the thrown message names the exact violation.
-    static func parse(_ args: [String: Any]) throws -> TreatmentVariants {
+    static func parse(_ args: [String: Any], hasSong: Bool) throws -> TreatmentVariants {
         try allowKeys(args, ["variants"], path: toolName)
         guard let raw = args["variants"] as? [[String: Any]] else {
             throw ToolError("\(toolName).variants must be an array of variant objects.")
@@ -52,6 +53,9 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
             guard id.unicodeScalars.allSatisfy({ idCharacters.contains($0) }) else {
                 throw ToolError("\(path).id may contain only lowercase ASCII letters, digits and underscores.")
             }
+            guard hasSong || item["song_use"] == nil else {
+                throw ToolError("\(path).song_use belongs to a Music Video. This production has no song; leave it out.")
+            }
             guard let images = item["key_images"] as? [Any], (1...maxKeyImages).contains(images.count) else {
                 throw ToolError("\(path).key_images needs 1–\(maxKeyImages) concrete images.")
             }
@@ -60,7 +64,7 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
                 title: try text(item["title"], path: "\(path).title", maxLength: maxTitleLength),
                 logline: try text(item["logline"], path: "\(path).logline", maxLength: maxLoglineLength),
                 approach: try text(item["approach"], path: "\(path).approach", maxLength: maxApproachLength),
-                songUse: try text(item["song_use"], path: "\(path).song_use", maxLength: maxSongUseLength),
+                songUse: hasSong ? try text(item["song_use"], path: "\(path).song_use", maxLength: maxSongUseLength) : nil,
                 keyImages: try images.enumerated().map { try text($1, path: "\(path).key_images[\($0)]", maxLength: maxKeyImageLength) }
             )
         }

@@ -2,9 +2,9 @@ import Foundation
 
 extension ToolExecutor {
     func recordStoryVariantsTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
-        let variants = try TreatmentVariants.parse(args)
         let root = try resolveDataRoot(args, editor: editor)
-        try editor.pipelineAgentHarness.guardStoryVariants(editor: editor, dataRoot: root)
+        let packName = try editor.pipelineAgentHarness.guardStoryVariants(editor: editor, dataRoot: root)
+        let variants = try TreatmentVariants.parse(args, hasSong: packName == "musicvideo")
         try variants.save(dataRoot: root)
         await editor.refreshEngineState()
         let options = variants.variants.map { "\($0.id) “\($0.title)”" }.joined(separator: ", ")
