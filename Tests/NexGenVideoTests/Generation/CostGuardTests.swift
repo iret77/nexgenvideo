@@ -168,6 +168,7 @@ struct CostGuardTests {
         try Data("project: spend-lease\nmode: test\n".utf8).write(
             to: pipeline.appendingPathComponent("project.yaml")
         )
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: pipeline)
         let editor = EditorViewModel()
         editor.projectURL = package
         let workingRoot = try #require(editor.workingRoot)

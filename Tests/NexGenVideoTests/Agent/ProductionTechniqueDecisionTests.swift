@@ -15,14 +15,13 @@ struct ProductionTechniqueDecisionTests {
 
     private let recommendation = ["technique": "B", "reason": "The lighting and camera moves need to match across shots."]
 
-    private func project(pinned: Bool) throws -> (home: URL, root: URL) {
+    private func project() throws -> (home: URL, root: URL) {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("technique-\(UUID().uuidString)")
         let root = try ProjectScaffold.initProject(home: home, name: "technique-test")
-        if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root) }
         return (home, root)
     }
 
-    private func makeCore(pinned: Bool) throws -> (home: URL, root: URL, editor: EditorViewModel) {
+    private func makeCore() throws -> (home: URL, root: URL, editor: EditorViewModel) {
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Technique decision \(UUID().uuidString).ngv")
         try Fixtures.prepareProjectPackage(at: home)
@@ -38,7 +37,6 @@ struct ProductionTechniqueDecisionTests {
         var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
         GatesOperations.approve(&gates, phase: "project_init")
         try store.save(gates, to: PipelineLayout.gatesFile)
-        if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: workingRoot) }
         return (home, workingRoot, editor)
     }
 
@@ -64,14 +62,10 @@ struct ProductionTechniqueDecisionTests {
         ])
         #expect(disguised.isError)
         #expect(harness.editor.agentService.pendingDialog == nil)
-        let legacy = try project(pinned: false)
-        defer { try? FileManager.default.removeItem(at: legacy.home) }
-        #expect(try ProductionTechniqueContext.prompt(dataRoot: legacy.root, phase: "treatment") == nil)
-        try PipelineTechniqueDecision.requireRecordedBeforeTreatment(dataRoot: legacy.root)
     }
 
     @Test func approvedDesignAllowsOneAutomaticRecordWithoutAUserTurn() async throws {
-        let current = try makeCore(pinned: true)
+        let current = try makeCore()
         defer { current.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: current.home) }
         let executor = ToolExecutor(editor: current.editor)
         let early = await executor.execute(name: "record_prompt_technique", args: recommendation)
@@ -110,7 +104,7 @@ struct ProductionTechniqueDecisionTests {
     }
 
     @Test func anExistingConfirmedChoiceSurvivesAConflictingRecommendation() throws {
-        let current = try project(pinned: true)
+        let current = try project()
         defer { try? FileManager.default.removeItem(at: current.home) }
         try ProductionTechniqueStoreV1.record(technique: .captionSpine, status: .confirmed, recommended: .blockStructure,
             reason: "A short action line is enough.", phase: "brief",
@@ -124,7 +118,7 @@ struct ProductionTechniqueDecisionTests {
     }
 
     @Test func changesAreBoundToNewUserDirection() throws {
-        let current = try project(pinned: true)
+        let current = try project()
         defer { try? FileManager.default.removeItem(at: current.home) }
         try PipelineTechniqueDecision.record(recommendation, phase: "treatment", dataRoot: current.root, input: nil)
         let direction = "The look drifts between shots."
@@ -148,19 +142,12 @@ struct ProductionTechniqueDecisionTests {
         }
     }
 
-    @Test func aTechniqueChangeMakesCompiledPromptInputsStaleAndLegacyInputsStayUnchanged() async throws {
-        let legacy = try project(pinned: false)
-        #expect(try await PromptComposer.inputFingerprint(projectDir: legacy.home)
-            == expectedCompilerInputs(technique: nil))
-
-        let current = try project(pinned: true)
+    @Test func aTechniqueChangeMakesCompiledPromptInputsStale() async throws {
+        let current = try project()
+        defer { try? FileManager.default.removeItem(at: current.home) }
         #expect(try await PromptComposer.inputFingerprint(projectDir: current.home)
             == expectedCompilerInputs(technique: nil))
 
-        defer {
-            try? FileManager.default.removeItem(at: legacy.home)
-            try? FileManager.default.removeItem(at: current.home)
-        }
         try PipelineTechniqueDecision.record(recommendation, phase: "treatment", dataRoot: current.root, input: nil)
         let assumed = try await PromptComposer.inputFingerprint(projectDir: current.home)
         #expect(try assumed == expectedCompilerInputs(technique: "B"))

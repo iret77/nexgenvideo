@@ -237,7 +237,8 @@ public enum EngineProductionKnowledgeResourcesV1 {
         throw ProductionKnowledgeErrorV1.resourceRootMissing
     }
 
-    public static func loadCatalog() throws -> ProductionKnowledgeCatalogV1 {
+    /// The profiles and NGV libraries every revision shares, without its `film-production-*` libraries.
+    static func loadBaseCatalog() throws -> ProductionKnowledgeCatalogV1 {
         try catalogCache.load {
             try ProductionKnowledgeLoaderV1(rootURL: rootURL()).load()
         }

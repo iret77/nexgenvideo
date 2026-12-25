@@ -1,14 +1,5 @@
 import Foundation
 
-/// Reference planning rules of ai-film-production 3.6.0 (style-control §7 rule 6, production-pipeline
-/// ch. 3–4). Projects pinned to 3.1.1 keep their behavior: every function here reports nothing for them.
-public enum ProductionReferencePlanningRevisionV1 {
-    /// True when the 3.6.0 reference planning rules bind the project.
-    public static func applies(_ revision: ProductionKnowledgeRevisionV1) -> Bool {
-        revision != .v3_1_1
-    }
-}
-
 /// A planned reference that shows a subject but is not planned as that subject's identity reference.
 public struct ProductionReferenceIdentityViolationV1: Codable, Sendable, Equatable {
     public let demandID: String
@@ -52,15 +43,12 @@ public enum ProductionReferenceIdentityPolicyV1 {
     }
 
     /// Every demand whose asset shows a subject and is not one of the requirement's identity references.
-    /// Empty for 3.1.1 projects.
     public static func violations(
         demands: [ReferenceDemandV1],
         requirement: GenerationRequirementV1,
         graph: AssetGraphV1,
-        subjects: Set<String>,
-        revision: ProductionKnowledgeRevisionV1
+        subjects: Set<String>
     ) -> [ProductionReferenceIdentityViolationV1] {
-        guard ProductionReferencePlanningRevisionV1.applies(revision) else { return [] }
         let assets = Dictionary(graph.assets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let identity = Set(requirement.identityLockAssetIDs)
         return demands.sorted { $0.id < $1.id }.compactMap { demand -> ProductionReferenceIdentityViolationV1? in
@@ -76,16 +64,14 @@ public enum ProductionReferenceIdentityPolicyV1 {
         }
     }
 
-    /// Blocks a shot plan whose subject-showing references are not identity references (3.6.0 only).
+    /// Blocks a shot plan whose subject-showing references are not identity references.
     public static func requireIdentityReferences(
         demands: [ReferenceDemandV1],
         requirement: GenerationRequirementV1,
         graph: AssetGraphV1,
-        subjects: Set<String>,
-        revision: ProductionKnowledgeRevisionV1
+        subjects: Set<String>
     ) throws {
-        let found = violations(demands: demands, requirement: requirement, graph: graph, subjects: subjects,
-                               revision: revision)
+        let found = violations(demands: demands, requirement: requirement, graph: graph, subjects: subjects)
         guard found.isEmpty else {
             throw GateBlocked(found.map(\.message).joined(separator: " "))
         }
@@ -107,7 +93,7 @@ public struct ProductionSheetDecisionV1: Codable, Sendable, Equatable {
     }
 }
 
-/// Production-pipeline ch. 3–4 (3.6.0): a sheet is ordered only for an element that recurs across shots and
+/// Production-pipeline ch. 3–4: a sheet is ordered only for an element that recurs across shots and
 /// must match; a one-off element comes from a single reference still or from text. The asset budget goes to
 /// continuity, not to everything in frame.
 public enum ProductionSheetOrderPolicyV1 {
@@ -156,18 +142,10 @@ public enum ProductionSheetOrderPolicyV1 {
         return out
     }
 
-    /// One decision per element. 3.6.0: a sheet only for an element in two or more shots. 3.1.1 has no
-    /// recurrence rule, so every element keeps its sheet.
-    public static func decisions(
-        appearances: [String: Set<String>],
-        revision: ProductionKnowledgeRevisionV1
-    ) -> [ProductionSheetDecisionV1] {
+    /// One decision per element: a sheet only for an element in two or more shots.
+    public static func decisions(appearances: [String: Set<String>]) -> [ProductionSheetDecisionV1] {
         appearances.keys.sorted().map { entity -> ProductionSheetDecisionV1 in
             let shots = (appearances[entity] ?? []).sorted()
-            guard ProductionReferencePlanningRevisionV1.applies(revision) else {
-                return .init(entityID: entity, shotIDs: shots, ordersSheet: true,
-                             reason: "Knowledge 3.1.1 has no recurrence rule for sheets.")
-            }
             if shots.count >= minimumRecurringShots {
                 return .init(entityID: entity, shotIDs: shots, ordersSheet: true,
                              reason: "Recurs in \(shots.count) shots and must match across them: order a sheet.")
@@ -178,13 +156,8 @@ public enum ProductionSheetOrderPolicyV1 {
     }
 
     /// Bible characters and props that carry a multi-view sheet but appear in fewer than two shots.
-    /// Empty for 3.1.1 projects. Elements absent from `appearances` count as appearing in no shot.
-    public static func unrecurringSheets(
-        bible: Bible,
-        appearances: [String: Set<String>],
-        revision: ProductionKnowledgeRevisionV1
-    ) -> [String] {
-        guard ProductionReferencePlanningRevisionV1.applies(revision) else { return [] }
+    /// Elements absent from `appearances` count as appearing in no shot.
+    public static func unrecurringSheets(bible: Bible, appearances: [String: Set<String>]) -> [String] {
         func shotCount(id: String, name: String) -> Int {
             Set([canonical(id), canonical(name)].filter { !$0.isEmpty })
                 .reduce(into: Set<String>()) { result, key in result.formUnion(appearances[key] ?? []) }

@@ -101,12 +101,6 @@ struct StoryCausalityAuthorshipTests {
             _ = try StoryCausalityAuthorshipStoreV1.make(causality: episodic(), causalityBytes: bytes,
                 treatment: try treatment(.agentProposal), claims: nil, previous: nil, knowledge: .v3_6_0, dataRoot: root)
         }
-        #expect(throws: GateBlocked.self) {
-            _ = try StoryCausalityAuthorshipStoreV1.make(causality: chain(), causalityBytes: bytes,
-                treatment: try treatment(.agentProposal), claims: nil, previous: nil, knowledge: .v3_1_1, dataRoot: root)
-        }
-        #expect(!ProductionKnowledgeRevisionV1.v3_1_1.bindsStoryLintToAgentProposals)
-        #expect(ProductionKnowledgeRevisionV1.v3_6_0.bindsStoryLintToAgentProposals)
     }
 
     @Test func storedRecordIsRecomputedAndCannotHideAgentGaps() throws {
@@ -132,6 +126,13 @@ struct StoryCausalityAuthorshipTests {
         #expect(throws: GateBlocked.self) {
             try StoryCausalityAuthorshipStoreV1.requireCurrent(causality: causal, prior: nil, treatment: try treatment(.userRevision), dataRoot: root)
         }
+
+        let pin = root.appendingPathComponent(ProductionKnowledgePinV1.filename)
+        try FileManager.default.removeItem(at: pin)
+        #expect(throws: ProductionKnowledgeErrorV1.missingResource(ProductionKnowledgePinV1.filename)) {
+            try StoryCausalityAuthorshipStoreV1.requireCurrent(causality: causal, prior: nil, treatment: agent, dataRoot: root)
+        }
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root)
 
         let drifting = episodic()
         let forged = StoryCausalityAuthorshipV1(knowledgeRevision: .v3_6_0, revision: 1, changeAuthor: .agent,
