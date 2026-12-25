@@ -41,7 +41,6 @@ struct ProjectCockpitView: View {
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.interfaceScale) private var interfaceScale
     @State private var treatmentVersion: Int?
-    @State private var dockContentHeight: CGFloat = AppTheme.Spacing.none
     @State private var packSurfaceRequest = UUID()
     @State private var dockVisibilityID = UUID()
     var production = false
@@ -227,10 +226,12 @@ struct ProjectCockpitView: View {
                 .environment(\.productionDecisionCompact, true)
                 .environment(\.generationDecisionMaximumHeight, max(AppTheme.Spacing.none, maximumHeight - insets))
                 .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockContentHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(dockContentHeight, maximumHeight))
+        // The dock is as tall as what it holds, up to the maximum, within the same layout pass: a height kept from the
+        // decision before this one would cut off the new one's actions.
+        .frame(maxHeight: maximumHeight)
+        .fixedSize(horizontal: false, vertical: true)
         .clipped()
         .onAppear { editor.productionDecisionDockOwners.insert(dockVisibilityID) }
         .onDisappear { editor.productionDecisionDockOwners.remove(dockVisibilityID) }

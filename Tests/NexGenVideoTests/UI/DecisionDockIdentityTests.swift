@@ -51,4 +51,51 @@ struct DecisionDockIdentityTests {
         #expect(after === before, "The card was rebuilt when the phases finished loading.")
         #expect(after.convert(after.bounds, to: host) == frame, "The card moved when the phases finished loading.")
     }
+
+    /// The question takes the place of the phase's own, much lower dock: its actions must be on screen without scrolling.
+    @Test func aQuestionTallerThanTheDockBeforeItShowsItsActions() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("decision-dock-\(UUID().uuidString)", isDirectory: true)
+        let harness = ToolHarness()
+        defer {
+            harness.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        _ = try harness.openProject(dataRoot: try ProjectScaffold.initProject(
+            home: directory.appendingPathComponent("proj", isDirectory: true), name: "demo", mode: .beat))
+
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 580), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: ProjectCockpitView(production: true)
+            .environment(harness.editor).environment(\.pipelineAcceptanceProbes, true))
+        window.contentView = host
+        window.orderFront(nil)
+        func settle(until ready: () -> Bool) async throws {
+            for _ in 0..<500 {
+                host.layoutSubtreeIfNeeded()
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        func dockHeight(_ id: String) -> CGFloat? {
+            AgentActivityColumnAcceptance.shown(in: host, id: id).first?.enclosingScrollView?.frame.height
+        }
+        try await settle { dockHeight(Self.loaded).map { $0 > 0 } == true }
+        let before = try #require(dockHeight(Self.loaded), "The phase's own dock never appeared.")
+
+        try harness.editor.agentService.presentDialog(AgentDialog(id: "tall-question", title: "Which scenes return?", symbol: "photo",
+            intro: nil, costHint: nil, confirmLabel: "Continue", textField: nil, sections: [
+                AgentDialog.Section(id: "scenes", label: "Which scenes return?",
+                    kind: .choices(options: (1...24).map { .init(id: "scene-\($0)", label: "Scene number \($0)") }, multiSelect: false), required: true)
+            ]))
+        // The footer's own line sits beside Continue, so it is whole on screen only when the actions are.
+        func actionsShown() -> Bool {
+            AgentActivityColumnAcceptance.shown(in: host, id: Self.missing).first.map { $0.visibleRect.contains($0.bounds) } == true
+        }
+        try await settle(until: actionsShown)
+        let after = try #require(dockHeight(Self.missing), "The question never appeared.")
+        #expect(actionsShown(), "The question's actions are cut off: the dock is \(after) pt high, the one before was \(before) pt.")
+        #expect(after > before, "The question is not taller than the dock before it, so this test proves nothing.")
+    }
 }
