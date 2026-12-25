@@ -21,7 +21,7 @@ struct GenerationBatchFacts: Equatable, Sendable {
         let snapshot: GenerationBatchStore.Snapshot
         let shotlist: ShotlistData?
         let bible: BibleData?
-        /// Results the project already has or is making elsewhere, by `subjectKey` and `shotKey`.
+        /// Results the project already has or is making elsewhere, by `subjectKey`, `shotKey` and package ID.
         let covered: Set<String>
         /// Compile receipts of sketches that exist but may not be assigned yet.
         let coveredSketches: Set<String>
@@ -90,7 +90,7 @@ struct GenerationBatchFacts: Equatable, Sendable {
         let lostSketches = lost.filter { moments[$0] != nil }
         let board = lostSketches.isEmpty ? nil : try? PlanningWriterIO.sketchedStoryboard(dataRoot: root)
         let sketched = Set(lostSketches.isEmpty ? [] : request.coveredSketches.compactMap { compiled($0)?.momentID })
-        for item in batch.payload.items where lost.contains(item.id) {
+        for item in batch.payload.items where lost.contains(item.id) && !request.covered.contains(item.package.id) {
             let payload = item.package.payload
             var shots: [Int] = []
             if let subject = item.sheetSubject {
@@ -185,10 +185,11 @@ extension GenerationBatchFacts.Request {
         var covered: Set<String> = [], sketches: Set<String> = [], singleImages: [String: Set<String>] = [:]
         let assets = editor.mediaAssets.filter { $0.generationStatus == .none }
         let available = Set(assets.map(\.id))
-        let batched = Set(coordinator.snapshots.flatMap { $0.batch.payload.items.map(\.package.id) })
+        let batched = Set(coordinator.snapshots.flatMap { $0.journal.executions.flatMap { $0.placeholders.map(\.id) + $0.outputAssetIDs } })
         for asset in assets {
             // Batches answer for their own files below: a failed request also leaves its placeholder in the library.
-            guard let input = asset.generationInput, !batched.contains(input.generationPackageID ?? "") else { continue }
+            guard let input = asset.generationInput, !batched.contains(asset.id) else { continue }
+            if let package = input.generationPackageID { covered.insert(package) }
             if let receipt = input.storyboardCompileReceipt { sketches.insert(receipt) }
             guard let shot = input.promptShotId else { continue }
             if asset.type == .image, let package = input.generationPackageID {

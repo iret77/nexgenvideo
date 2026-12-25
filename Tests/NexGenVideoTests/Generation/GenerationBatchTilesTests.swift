@@ -211,7 +211,7 @@ struct GenerationBatchTilesTests {
             }
         }
         stored.editor.generationBatchCoordinator.record(value)
-        let request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
+        var request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
         let shots = try JSONDecoder().decode(ShotlistData.self, from: Data(#"{"shots":[{"id":"a"},{"id":"b"}]}"#.utf8))
         let root = stored.home.appendingPathComponent("tiles-data")
         func missing() -> [String: [Int]] {
@@ -219,6 +219,15 @@ struct GenerationBatchTilesTests {
                 covered: request.covered, coveredSketches: request.coveredSketches, singleImages: request.singleImages)).missing
         }
         #expect(missing() == [end.id: [2]])
+        // The same request, generated on its own after the batch failed.
+        var retried = end.package.payload.generationInput
+        retried.generationPackageID = end.package.id
+        stored.editor.mediaAssets.append(MediaAsset(id: "retried", url: stored.home.appendingPathComponent("retried.png"), type: .image,
+            name: "Retried", generationInput: retried))
+        request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
+        #expect(missing().isEmpty)
+        stored.editor.mediaAssets.removeAll { $0.id == "retried" }
+        request = try #require(GenerationBatchFacts.Request(value, editor: stored.editor))
         let manifest = root.appendingPathComponent(PipelineLayout.framesManifestFile)
         try FileManager.default.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
         try saveFramesManifest(.init(project: "demo", generated: "now", shots: [.init(shotId: "b", keyframeStrategy: "start_end",
