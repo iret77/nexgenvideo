@@ -116,16 +116,32 @@ struct ProductionImageThumbnail: View {
     var probe: String? = nil
     var fitsColumn = false
     var showsLabel = true
+
+    var body: some View {
+        ProductionImageButton(image: image, images: images, backLabel: backLabel, probe: probe) {
+            SheetThumbnailView(label: image.title, path: image.path, projectDir: image.home,
+                tileHeight: tileHeight, dataRoot: image.root, expectedSHA256: image.sha256, fitsColumn: fitsColumn, showsLabel: showsLabel)
+        }
+    }
+}
+
+/// Opens an image in the viewer and takes the keyboard focus back when the viewer closes.
+struct ProductionImageButton<Label: View>: View {
+    let image: ProductionImage
+    var images: [ProductionImage] = []
+    var backLabel = "References"
+    var probe: String? = nil
+    /// What help and VoiceOver say; by default the action and the image's title.
+    var description: String? = nil
+    @ViewBuilder let label: () -> Label
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionImagePresenter) private var present
     @FocusState private var focused: Bool
     @State private var focusIdentity = UUID()
 
     var body: some View {
-        Button(action: open) {
-            SheetThumbnailView(label: image.title, path: image.path, projectDir: image.home,
-                tileHeight: tileHeight, dataRoot: image.root, expectedSHA256: image.sha256, fitsColumn: fitsColumn, showsLabel: showsLabel)
-        }
+        let spoken = description ?? "Show \(image.title) large"
+        Button(action: open, label: label)
         .buttonStyle(.plain)
         .focusable().focused($focused)
         .onKeyPress(.space) { open(); return .handled }
@@ -138,8 +154,8 @@ struct ProductionImageThumbnail: View {
             if value == focusIdentity { focused = true; editor.requestedImageThumbnailFocus = nil }
         }
         .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
-        .accessibilityLabel("Show \(image.title) large")
-        .help("Show \(image.title) large")
+        .accessibilityLabel(spoken)
+        .help(spoken)
         .reviewAcceptanceProbe(probe ?? "production.image.open.\(image.id)", text: image.path)
     }
 

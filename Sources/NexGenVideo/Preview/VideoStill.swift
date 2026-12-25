@@ -1,8 +1,9 @@
 import AVFoundation
+import ImageIO
 import NexGenEngine
 import SwiftUI
 
-/// One frame of a project video at an exact time, for tiles. The recorded hash decides which bytes it may come from.
+/// A project image, or one frame of a project video at an exact time, for tiles. The recorded hash decides which bytes it may come from.
 enum VideoStill {
     struct Request: Hashable, Sendable {
         let dataRoot: URL
@@ -10,19 +11,30 @@ enum VideoStill {
         let sha256: String
         var startValue: Int64 = 0
         var startTimescale: Int32 = 1
+        /// The end of the used range; a shorter video cannot supply it.
+        var endValue: Int64? = nil
 
+        var isImage: Bool { ProjectMediaExtensions.images.contains((path as NSString).pathExtension.lowercased()) }
         var start: CMTime { CMTime(value: startValue, timescale: startTimescale) }
         var cacheKey: String { "\(sha256)|\(startValue)/\(startTimescale)|\(VideoStill.maximumPixelSize)" }
     }
 
     struct Loaded: @unchecked Sendable {
         let image: CGImage
-        /// Length of the whole video.
+        /// Length of the whole video; zero for an image.
         let seconds: Double
         /// Checking the file against its recorded hash.
         let readSeconds: Double
         /// Opening the video and decoding the frame; zero when the frame was cached.
         let decodeSeconds: Double
+    }
+
+    /// What a view can show for a request right now.
+    struct Shown {
+        let picture: FilmTileView.Picture
+        let loaded: Loaded?
+        /// Why there is no picture although a file is assigned.
+        let consequence: String?
     }
 
     static let maximumPixelSize = 640
@@ -55,7 +67,23 @@ enum VideoStill {
         let readSeconds = seconds(began.duration(to: clock.now))
         let key = request.cacheKey as NSString
         if let entry = cache.entries.object(forKey: key) {
+            try requireRange(request, seconds: entry.seconds)
             return Loaded(image: entry.image, seconds: entry.seconds, readSeconds: readSeconds, decodeSeconds: 0)
+        }
+        if request.isImage {
+            let bytes = try Data(contentsOf: url)
+            guard FileDigest.sha256(of: bytes) == request.sha256 else { throw ToolError("The picture changed while it was read.") }
+            let decoding = clock.now
+            guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
+                  ] as CFDictionary) else { throw ToolError("The picture cannot be opened.") }
+            cache.entries.setObject(Entry(image: image, seconds: 0), forKey: key, cost: image.bytesPerRow * image.height)
+            return Loaded(image: image, seconds: 0, readSeconds: seconds(began.duration(to: decoding)),
+                decodeSeconds: seconds(decoding.duration(to: clock.now)))
         }
         let decoding = clock.now
         let asset = AVURLAsset(url: url)
@@ -64,6 +92,7 @@ enum VideoStill {
               CMTimeCompare(request.start, duration) < 0 else {
             throw ToolError("The video ends before the requested picture.")
         }
+        try requireRange(request, seconds: duration.seconds)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maximumPixelSize, height: maximumPixelSize)
@@ -81,6 +110,14 @@ enum VideoStill {
             decodeSeconds: seconds(decoding.duration(to: clock.now)))
     }
 
+    private static func requireRange(_ request: Request, seconds: Double) throws {
+        guard !request.isImage, let end = request.endValue else { return }
+        // Half a millisecond absorbs the rounding between the range's clock and the file's.
+        guard end > request.startValue, Double(end) / Double(request.startTimescale) <= seconds + 0.0005 else {
+            throw ToolError("The video is shorter than its selected range.")
+        }
+    }
+
     private static func verified(_ request: Request) throws -> URL {
         try FileDigest.$readinessCache.withValue(digests) {
             try ProjectLocalFile.requireHash(request.sha256, at: request.path, dataRoot: request.dataRoot)
@@ -90,7 +127,72 @@ enum VideoStill {
     private static func seconds(_ duration: Duration) -> Double { duration / .seconds(1) }
 }
 
-/// A film tile that shows a video's still. Its picture loads once the tile is scrolled into view and again when the project changes.
+/// Loads a still once its view is scrolled into view and again when the project changes.
+struct VideoStillReader<Content: View>: View {
+    typealias Shown = VideoStill.Shown
+
+    let still: VideoStill.Request?
+    /// Why the still cannot be shown, when that is known without opening the file.
+    var problem: String?
+    var probe: String?
+    @ViewBuilder let content: (Shown) -> Content
+    @Environment(EditorViewModel.self) private var editor
+    @State private var visible = false
+    @State private var loaded: (request: VideoStill.Request, value: VideoStill.Loaded)?
+    @State private var failed: VideoStill.Request?
+
+    private struct LoadKey: Equatable {
+        let request: VideoStill.Request?
+        let revision: Int
+        let visible: Bool
+    }
+
+    private var current: Shown {
+        if let problem { return Shown(picture: .unavailable, loaded: nil, consequence: problem) }
+        guard let still else { return Shown(picture: .missing, loaded: nil, consequence: nil) }
+        if failed == still {
+            return Shown(picture: .unavailable, loaded: nil, consequence: still.isImage
+                ? String(localized: "The picture is missing, changed or cannot be opened. Restore the original file.")
+                : String(localized: "The video is missing, changed or cannot be opened. Restore the original file."))
+        }
+        guard let loaded, loaded.request == still else { return Shown(picture: .loading, loaded: nil, consequence: nil) }
+        return Shown(picture: .image(loaded.value.image), loaded: loaded.value, consequence: nil)
+    }
+
+    var body: some View {
+        let shown = current
+        content(shown)
+            .onScrollVisibilityChange(threshold: 0.01) { if $0 { visible = true } }
+            .task(id: LoadKey(request: still, revision: editor.engineStateRevision, visible: visible)) { if visible { await load() } }
+            .background {
+                if let probe {
+                    AppTheme.Background.clearColor.reviewAcceptanceProbe(probe, state: shown.loaded != nil, text: evidence(shown))
+                }
+            }
+    }
+
+    private func evidence(_ shown: Shown) -> String {
+        if shown.consequence != nil { return "unavailable" }
+        guard let still else { return "missing" }
+        guard let value = shown.loaded else { return "loading" }
+        return "\(still.sha256)|\(still.startValue)/\(still.startTimescale)|\(value.image.width)x\(value.image.height)"
+            + String(format: "|read=%.4f|decode=%.4f", value.readSeconds, value.decodeSeconds)
+    }
+
+    private func load() async {
+        guard problem == nil, let still else { return }
+        do {
+            let value = try await VideoStill.load(still)
+            guard !Task.isCancelled else { return }
+            loaded = (still, value); failed = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            loaded = nil; failed = still
+        }
+    }
+}
+
+/// A film tile that shows a video's still.
 struct VideoStillTile: View {
     enum Length {
         case hidden
@@ -107,94 +209,39 @@ struct VideoStillTile: View {
     var details: [String] = []
     /// What VoiceOver reads before the title, e.g. the shot of the tile's group.
     var context: String?
-    /// Why the video cannot be shown, when that is known without opening it.
     var problem: String?
     var maxHeight: CGFloat = .infinity
     var probe: String?
     var action: (() -> Void)?
-    @Environment(EditorViewModel.self) private var editor
-    @State private var visible = false
-    @State private var loaded: (request: VideoStill.Request, value: VideoStill.Loaded)?
-    @State private var failed: VideoStill.Request?
 
-    private struct LoadKey: Equatable {
-        let request: VideoStill.Request?
-        let revision: Int
-        let visible: Bool
+    var body: some View {
+        VideoStillReader(still: still, problem: problem, probe: probe) { shown in
+            let time = visibleLength(shown)
+            let described = shown.consequence.map { details + [$0] } ?? details
+            let line: [String?] = [context, title, time]
+            control(shown, time: time)
+                .help(described.joined(separator: "\n"))
+                .accessibilityLabel((line.compactMap { $0 } + described).joined(separator: ", "))
+        }
     }
 
-    private var current: VideoStill.Loaded? {
-        guard problem == nil, let loaded, loaded.request == still else { return nil }
-        return loaded.value
-    }
-
-    private var consequence: String? {
-        if let problem { return problem }
-        guard let still, failed == still else { return nil }
-        return String(localized: "The video is missing, changed or cannot be opened. Restore the original file.")
-    }
-
-    private var picture: FilmTileView.Picture {
-        if consequence != nil { return .unavailable }
-        guard still != nil else { return .missing }
-        return current.map { .image($0.image) } ?? .loading
-    }
-
-    private var time: String? {
+    private func visibleLength(_ shown: VideoStill.Shown) -> String? {
         if problem != nil { return nil }
         return switch length {
         case .hidden: nil
-        case .wholeVideo: current.flatMap { FilmTileView.duration($0.seconds) }
+        case .wholeVideo: shown.loaded.flatMap { FilmTileView.duration($0.seconds) }
         case .seconds(let value): FilmTileView.duration(value)
         }
     }
 
-    var body: some View {
-        control
-            .help(described.joined(separator: "\n"))
-            .accessibilityLabel(spoken.joined(separator: ", "))
-            .onScrollVisibilityChange(threshold: 0.01) { if $0 { visible = true } }
-            .task(id: LoadKey(request: still, revision: editor.engineStateRevision, visible: visible)) { if visible { await load() } }
-            .background {
-                if let probe { AppTheme.Background.clearColor.reviewAcceptanceProbe(probe, state: current != nil, text: evidence) }
-            }
-    }
-
-    private var described: [String] { consequence.map { details + [$0] } ?? details }
-
-    private var spoken: [String] {
-        let line: [String?] = [context, title, time]
-        return line.compactMap { $0 } + described
-    }
-
-    @ViewBuilder private var control: some View {
-        let face = FilmTileView(title: title, time: time, picture: picture, mark: mark, selected: selected, maxHeight: maxHeight)
+    @ViewBuilder private func control(_ shown: VideoStill.Shown, time: String?) -> some View {
+        let face = FilmTileView(title: title, time: time, picture: shown.picture, mark: mark, selected: selected, maxHeight: maxHeight)
         if let action {
             Button(action: action) { face }
                 .buttonStyle(FilmTileButtonStyle())
                 .accessibilityAddTraits(selected ? .isSelected : [])
         } else {
             face.accessibilityElement(children: .ignore)
-        }
-    }
-
-    private var evidence: String {
-        if consequence != nil { return "unavailable" }
-        guard let still else { return "missing" }
-        guard let current else { return "loading" }
-        return "\(still.sha256)|\(still.startValue)/\(still.startTimescale)|\(current.image.width)x\(current.image.height)"
-            + String(format: "|read=%.4f|decode=%.4f", current.readSeconds, current.decodeSeconds)
-    }
-
-    private func load() async {
-        guard problem == nil, let still else { return }
-        do {
-            let value = try await VideoStill.load(still)
-            guard !Task.isCancelled else { return }
-            loaded = (still, value); failed = nil
-        } catch {
-            guard !Task.isCancelled else { return }
-            loaded = nil; failed = still
         }
     }
 }

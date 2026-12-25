@@ -145,6 +145,7 @@ enum ProductionV2PreRenderAcceptance {
                 let id = "render-review.preview." + shot.shotID + "." + ref.id
                 try await driver.reveal(id, in: window)
                 guard driver.text(id, in: window) == ref.sha256 else { throw GateBlocked("The visible pre-render media differs from its exact source.") }
+                try await driver.wait("pre-render input decoded", seconds: 30) { driver.state(id, in: window) == true }
                 try driver.visible([id], in: window)
                 try driver.capture("pre-render-input-" + shot.shotID, target: window)
             }

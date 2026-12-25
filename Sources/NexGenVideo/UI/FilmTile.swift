@@ -34,7 +34,7 @@ struct FilmTileView: View {
 
     var body: some View {
         StoryboardTileStack(maxHeight: maxHeight, spacing: AppTheme.Spacing.xs) {
-            AssetThumbnailFrame { content }
+            AssetThumbnailFrame { FilmTilePicture(picture: picture) }
                 .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
                     .strokeBorder(selected ? palette.accent : AppTheme.Background.clearColor, lineWidth: AppTheme.BorderWidth.thick))
                 .overlay(alignment: .topTrailing) {
@@ -66,7 +66,19 @@ struct FilmTileView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private var content: some View {
+    /// Whole seconds without decimals, a fraction with one digit, less than a tenth with two.
+    nonisolated static func duration(_ seconds: Double) -> String? {
+        guard seconds.isFinite, seconds >= 0 else { return nil }
+        let text = String(format: seconds > 0 && seconds < 0.1 ? "%.2f" : "%.1f", locale: Locale(identifier: "en_US_POSIX"), seconds)
+        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + " s"
+    }
+}
+
+/// The picture of a tile, or the Storyboard Board's symbol for one that is not made yet or cannot be shown.
+struct FilmTilePicture: View {
+    let picture: FilmTileView.Picture
+
+    var body: some View {
         switch picture {
         case .loading: ProgressView().controlSize(.small)
         case .missing: symbol(.notMade)
@@ -81,13 +93,6 @@ struct FilmTileView: View {
                 .interfaceFont(size: AppTheme.Typography.title)
                 .foregroundStyle(StoryboardBoardPresentation.color(sketch))
         }
-    }
-
-    /// Whole seconds without decimals, a fraction with one digit, less than a tenth with two.
-    static func duration(_ seconds: Double) -> String? {
-        guard seconds.isFinite, seconds >= 0 else { return nil }
-        let text = String(format: seconds > 0 && seconds < 0.1 ? "%.2f" : "%.1f", locale: Locale(identifier: "en_US_POSIX"), seconds)
-        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + " s"
     }
 }
 
