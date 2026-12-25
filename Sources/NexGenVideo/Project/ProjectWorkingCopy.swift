@@ -79,23 +79,30 @@ enum ProjectWorkingCopy {
             || ProjectPackMigration.authorizesRecoveredUpgrade(projectURL: packageURL, recoveryURL: existing, workingCopyKey: key)
         let matchingProduction = ProjectPluginSettings.productionContractResolution(projectURL: packageURL)
             == ProjectPluginSettings.productionContractResolution(projectURL: existing)
-            || holdsUnsavedProductionStart(existing, packageURL: packageURL, key: key)
-        guard matchingPack && matchingProduction else { throw PersistError.recoveredFormatMismatch }
+        guard (matchingPack && matchingProduction)
+                || holdsUnsavedProductionStart(existing, packageURL: packageURL, key: key) else {
+            throw PersistError.recoveredFormatMismatch
+        }
     }
 
     /// A production without a format pack that was started after the last save exists only in the Recovery copy.
+    /// The saved project may still name a format pack that was removed before the start.
     static func holdsUnsavedProductionStart(_ existing: URL, packageURL: URL, key: String) -> Bool {
         guard ProjectIdentity.existingKey(for: packageURL) == key, ProjectIdentity.existingKey(for: existing) == key,
-              ProjectPluginSettings.bindingResolution(projectURL: packageURL) == .absent,
               ProjectPluginSettings.bindingResolution(projectURL: existing) == .absent,
               ProjectPluginSettings.productionContractResolution(projectURL: packageURL) == .absent,
               ProjectPluginSettings.productionContractResolution(projectURL: existing) == .bound(.current),
               DataRootResolver.dataRoot(of: packageURL) == nil else { return false }
-        // The contract is declared just before its pipeline appears; a crash in between leaves an unstarted production.
-        guard let dataRoot = DataRootResolver.dataRoot(of: existing) else { return true }
         do {
+            guard let dataRoot = DataRootResolver.dataRoot(of: existing) else {
+                // The contract is declared just before its pipeline appears; a crash in between leaves an empty folder.
+                let pipeline = existing.appendingPathComponent(pipelineDir, isDirectory: true)
+                return try !FileManager.default.fileExists(atPath: pipeline.path)
+                    || FileManager.default.contentsOfDirectory(at: pipeline, includingPropertiesForKeys: nil,
+                                                               options: .skipsHiddenFiles).isEmpty
+            }
             try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: dataRoot, workflow: .core(.current))
-            return true
+            return try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot) != nil
         } catch { return false }
     }
 
