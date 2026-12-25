@@ -27,6 +27,7 @@ SEALED_TESTS = "sealed-release-tests/v1"
 CONTINUATION_INPUTS = ("signed_build_run_id", "notary_progress_run_id")
 NOTARY_MODES = ("dmg-only", "app-and-dmg")
 SEAL_JOB, SEAL_ARTIFACT, SEAL_RECORD = "candidate-seal", "release-candidate-seal", "release-candidate-seal.json"
+RESTORE_STEP = "Restore exact signed build"
 SIGNING_STEPS = ("Record signed build before notarization", "Retain signed build input", "Retain signed build proof")
 
 
@@ -396,6 +397,13 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
     else:
         require(tests['schema'] == 'fresh-release-tests/v1' and tests.get('origin', {}).get('runID') == signed_run_id,
                 'Fresh Release tests of the exact signed build run required')
+    mounted = original('release', 'release-workspace-producer', 'release-workspace-producer.json', 100_000)
+    packaged = {step.get('name'): step.get('conclusion') for job in jobs['jobs'] if job['name'] == 'release'
+                for step in job.get('steps', [])}
+    signed_here = [packaged.get(name) == 'success' for name in SIGNING_STEPS]
+    restored = packaged.get(RESTORE_STEP) == 'success'
+    require(all(signed_here) and not restored if signed_run_id == run_id else restored and not any(signed_here),
+            'Sealed build run contradicts what the image run signed or restored')
     proof = 'release-signed-input-' + source + '-proof', 'manifest.json', SIGNED_MANIFEST_MAX_BYTES
     if signed_run_id == run_id:
         manifest = original('release', *proof)
@@ -407,13 +415,12 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
         require(tester['id'] == tests['origin']['jobID']
                 and {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}.get(TEST_STEP) == 'success',
                 'Sealed Release tests differ from the signed build run')
-        manifest = evidence(signed_run, signed_builder(signed_jobs, source), inventory(signed_run_id), *proof)
+        manifest = evidence(signed_run, signed_builder(signed_jobs, source, signed_run_id), inventory(signed_run_id), *proof)
     manifest = verify_manifest(manifest, source, signed_run_id)
     require(manifest['identity'] == seal['identity']
             and hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
             == seal['signedManifestSHA256'], 'Sealed candidate differs from its signed build record')
     identity = seal['identity']
-    mounted = original('release', 'release-workspace-producer', 'release-workspace-producer.json', 100_000)
     app = mounted.get('app', {})
     require(mounted.get('schema') == 'nexgenvideo/release-workspace-producer/1'
             and mounted.get('sourceSHA') == source == app.get('NGVSourceCommit')
@@ -506,11 +513,11 @@ def require_saved_notary(producer, jobs, inventory, root):
                             "Saved continuation lost an original Apple submission")
 
 
-def signed_builder(jobs, source):
+def signed_builder(jobs, source, run_id):
     signers = [job for job in jobs if job.get("name") == "release" and job.get("conclusion") != "skipped"]
     require(len(signers) == 1 and signers[0].get("head_sha") == source and signers[0].get("labels") == ["macrunner"]
-            and signers[0].get("status") == "completed" and signers[0].get("run_attempt") == 1,
-            "Original signed build did not pass")
+            and signers[0].get("status") == "completed" and signers[0].get("run_attempt") == 1
+            and signers[0].get("run_id") == run_id, "Original signed build did not pass")
     steps = {step.get("name"): step.get("conclusion") for step in signers[0].get("steps", [])}
     require(all(steps.get(name) == "success" for name in SIGNING_STEPS), "Original signed build did not pass")
     return signers[0]
@@ -553,7 +560,7 @@ def prepare(run_id, root):
             "Signed input producer differs")
     jobs = api(f"actions/runs/{run_id}/attempts/1/jobs?per_page=100")
     require(jobs.get("total_count") == len(jobs.get("jobs", [])), "Incomplete signed build job inventory")
-    builder = signed_builder(jobs["jobs"], source)
+    builder = signed_builder(jobs["jobs"], source, run_id)
     artifacts = api(f"actions/runs/{run_id}/artifacts?per_page=100")
     require(artifacts.get("total_count") == len(artifacts.get("artifacts", [])), "Incomplete signed artifact inventory")
     require_saved_notary(producer, jobs["jobs"], artifacts["artifacts"], root)

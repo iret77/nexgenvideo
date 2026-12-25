@@ -73,7 +73,7 @@ def matching_shell_lines(step, prefix):
 
 def condition_enabled(condition, artifact_only, dry_run, resumed=False, *, needs_results=None, ancestry_success=True, continuation=False,
                       defer_private_audio=False, internal_image_only=False, two_submissions=False,
-                      tests_only=False, test_run="", proof=""):
+                      tests_only=False, test_run="", proof="", signed_run=None, notary_run=""):
     expression = str(condition or "true").removeprefix("${{").removesuffix("}}").strip()
     if not ancestry_success and not re.search(r"\b(?:always|cancelled|success|failure)\(\)", expression):
         return False
@@ -93,8 +93,8 @@ def condition_enabled(condition, artifact_only, dry_run, resumed=False, *, needs
         "needs.diagnostic-acceptance.result": "success",
         "needs.bpy-runtime.result": "success",
         "needs.external-user-acceptance.result": "success",
-        "inputs.signed_build_run_id": "42" if continuation else "",
-        "inputs.notary_progress_run_id": "",
+        "inputs.signed_build_run_id": ("42" if continuation else "") if signed_run is None else signed_run,
+        "inputs.notary_progress_run_id": notary_run,
         "inputs.notarize_app_separately": two_submissions,
         "needs.release-gate.outputs.pipeline": "legacy" if continuation else "parallel",
         "needs.release-tests.result": "skipped" if continuation else "success",

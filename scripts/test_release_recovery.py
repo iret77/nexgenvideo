@@ -203,7 +203,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
         return manifest, archive_path
 
     def signer(self, steps=checkpoint.SIGNING_STEPS):
-        return {"name": "release", "head_sha": SOURCE, "run_attempt": 1, "status": "completed", "conclusion": "failure",
+        return {"name": "release", "head_sha": SOURCE, "run_id": 123, "run_attempt": 1, "status": "completed", "conclusion": "failure",
                 "labels": ["macrunner"], "started_at": "2026-11-02T10:00:00Z", "completed_at": "2026-11-02T12:00:00Z",
                 "steps": [{"name": name, "conclusion": "success"} for name in steps]}
 
@@ -440,8 +440,8 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 continuation = pipeline == "legacy"
                 builders = [name for name in ("release-tests", "release") for step in jobs[name]["steps"]
                             if step.get("name") == "Build file dialog XCTest"
-                            and condition_enabled(jobs[name]["if"], True, True, continuation=continuation, internal_image_only=True)
-                            and condition_enabled(step["if"], True, True, continuation=continuation, internal_image_only=True)]
+                            and all(condition_enabled(condition, True, True, continuation=continuation, internal_image_only=True,
+                                                      signed_run=signed, notary_run=notary) for condition in (jobs[name]["if"], step["if"]))]
                 self.assertEqual(builders, ["release" if continuation else "release-tests"])
         steps = {step.get("name"): step for step in jobs["release-tests"]["steps"]}
         for name in ("Build the exact release test configuration", "Stage release test runtime inputs",
@@ -761,10 +761,11 @@ class ReleaseRecoveryTests(unittest.TestCase):
                        sourceSHA=SOURCE, runID='12', runAttempt='1', notarization=summary(sample_proof('a' * 64)))
         variants = ('valid', 'seal-on-macrunner', 'embedded-tests', 'tests-from-other-run', 'other-dmg',
                     'other-mode', 'no-diagnostic-tree', 'no-notarization', 'full-proof', 'other-manifest', 'failed-seal',
-                    'foreign-builder', 'wrong-attempt', 'different-pack', 'wrong-digest')
+                    'foreign-builder', 'restored-build', 'unrecorded-build', 'build-of-another-run', 'wrong-attempt', 'different-pack', 'wrong-digest')
         for variant in variants:
             seal_record, mounted_record = copy.deepcopy(seal), copy.deepcopy(mounted)
             if variant == 'embedded-tests': seal_record['tests'] = {'schema': 'fresh-release-tests/v1', 'embedded': True}
+            if variant == 'build-of-another-run': seal_record['signedManifestRunID'] = seal_record['tests']['origin']['runID'] = 11
             if variant == 'tests-from-other-run': seal_record['tests']['origin']['runID'] = 11
             if variant == 'other-dmg': seal_record['dmgSHA256'] = 'c' * 64
             if variant == 'other-mode': mounted_record['notarization']['mode'] = 'app-and-dmg'
@@ -784,6 +785,9 @@ class ReleaseRecoveryTests(unittest.TestCase):
                     jobs.append(dict(id=number, name=role, labels=labels,
                                      conclusion='failure' if variant == 'failed-seal' and number == 1 else 'success',
                                      status='completed', run_attempt=1, run_id=12, head_sha=SOURCE,
+                                     steps=[{'name': name, 'conclusion': 'success'} for name in
+                                            (() if variant == 'unrecorded-build' else checkpoint.SIGNING_STEPS)
+                                            + ((checkpoint.RESTORE_STEP,) if variant == 'restored-build' else ())],
                                      started_at='2025-01-01T00:00:00Z', completed_at='2025-01-01T00:05:00Z'))
                 archive = io.BytesIO()
                 with zipfile.ZipFile(archive, 'w') as bundle:
@@ -885,7 +889,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
                             sourceSHA=SOURCE, runID='456', runAttempt='1', notarization=summary(proof))
             image = {'schema': 'nexgenvideo/release-image-check/1', 'passed': True, 'dmgSHA256': digest,
                      'expected': {'build': info['build'], 'version': info['version'], 'sourceSHA': SOURCE, 'notaryMode': 'dmg-only'}}
-            jobs = [job(6, 'release', 456), job(7, 'candidate-seal', 456, labels=('ubuntu-24.04',))]
+            jobs = [job(6, 'release', 456, steps=(checkpoint.RESTORE_STEP,)), job(7, 'candidate-seal', 456, labels=('ubuntu-24.04',))]
             run = add_run(456, jobs)
             add_artifact(456, 200, 'release-candidate-binding', {'manifest.json': restored, 'release-image-check.json': image,
                          'release-workspace-producer.json': producer, 'notarization-proof.json': proof})
@@ -908,12 +912,12 @@ class ReleaseRecoveryTests(unittest.TestCase):
             finally:
                 for current, original in zip((responses, listed), kept):
                     current.clear(); current.update(original)
-        return bind, sealed
+        return bind, sealed, jobs
 
     def test_continued_internal_image_binds_to_the_run_that_signed_and_tested_it(self):
         for selector in checkpoint.CONTINUATION_INPUTS:
             with self.subTest(selector=selector), tempfile.TemporaryDirectory() as directory:
-                bind, sealed = self.continued_image(Path(directory), selector)
+                bind, sealed, _ = self.continued_image(Path(directory), selector)
                 self.assertEqual((sealed['runID'], sealed['signedManifestRunID'], sealed['tests']['origin']['runID']), (456, 123, 123))
                 image = bind()
                 self.assertEqual((image['runID'], image['dmgSHA256']), ('456', 'd' * 64))
@@ -940,7 +944,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
             'tests-of-the-image-run': (seal_change(('tests', 'origin', 'runID'), 456), tests),
             'tests-of-another-job': (seal_change(('tests', 'origin', 'jobID'), 99), 'tests differ from the signed build run'),
             'no-build-run': (seal_change(('signedManifestRunID',), None), 'names no signed build run'),
-            'image-run-as-builder': (image_run_as_builder, 'Missing or ambiguous internal image evidence'),
+            'image-run-as-builder': (image_run_as_builder, 'contradicts what the image run'),
             'foreign-source': (run_change(head_sha='b' * 40), run), 'second-attempt': (run_change(run_attempt=2), run),
             'foreign-workflow': (run_change(path='.github/workflows/ci.yml'), run),
             'foreign-branch': (run_change(head_branch='main'), foreign),
@@ -950,15 +954,24 @@ class ReleaseRecoveryTests(unittest.TestCase):
             'tests-on-another-runner': (job_change(0, labels=['ubuntu-24.04']), jobs),
             'skipped-test-step': (job_change(0, steps=[]), 'tests differ from the signed build run'),
             'unrecorded-signature': (job_change(1, steps=[]), signer),
+            'signed-in-another-run': (job_change(1, run_id=456), signer),
             'signed-on-another-runner': (job_change(1, labels=['ubuntu-24.04']), signer),
             'proof-outside-the-signing-job': (job_change(1, completed_at='2026-11-02T10:30:00Z'), 'attempt or expiry differs'),
             'other-manifest': (lambda seal, responses, manifest: manifest.update(appTreeSHA256='f' * 64), 'differs from its signed build record'),
             'manifest-of-another-run': (lambda seal, responses, manifest: manifest.update(runID=456), manifests)}
         with tempfile.TemporaryDirectory() as directory:
-            bind, _ = self.continued_image(Path(directory), 'signed_build_run_id')
+            bind, _, image_jobs = self.continued_image(Path(directory), 'signed_build_run_id')
             for name, (change, reason) in changes.items():
                 with self.subTest(name), self.assertRaisesRegex(ValueError, reason):
                     bind(change)
+            for name, steps in {'signed-itself': checkpoint.SIGNING_STEPS, 'neither': (),
+                                'both': (checkpoint.RESTORE_STEP, *checkpoint.SIGNING_STEPS)}.items():
+                def packaged(seal, responses, manifest):
+                    image_jobs[0]['steps'] = [{'name': step, 'conclusion': 'success'} for step in steps]
+                kept = image_jobs[0]['steps']
+                with self.subTest(name), self.assertRaisesRegex(ValueError, 'contradicts what the image run'):
+                    bind(packaged)
+                image_jobs[0]['steps'] = kept
             bind()
 
     def test_release_stages_keep_all_acceptance_and_publication_guards(self):
@@ -972,6 +985,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
         package = {step.get("name"): step for step in jobs["release"]["steps"]}
         for name in checkpoint.SIGNING_STEPS:
             self.assertEqual(package[name]["if"], "env.NGV_PARALLEL_CANDIDATE == 'true'")
+        self.assertEqual(package[checkpoint.RESTORE_STEP]["if"], "env.NGV_PARALLEL_CANDIDATE != 'true'")
         names = [step.get("name") for step in jobs["release"]["steps"]]
         self.assertLess(names.index("Resolve version + mode"), names.index("Restore exact signed build"))
         self.assertIn('echo "NOTARY_STATE_DIR=$RUNNER_TEMP/release-notary-state" >> "$GITHUB_ENV"',
