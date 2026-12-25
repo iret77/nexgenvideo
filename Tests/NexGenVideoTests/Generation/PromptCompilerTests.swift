@@ -32,6 +32,20 @@ struct PromptCompilerTests {
         }
     }
 
+    /// Praise is removed before the model reads the prompt, so an intent of nothing else would send an empty subject.
+    @Test func anIntentThatNamesNothingIsRefusedAndAShortOneCompiles() async throws {
+        let models: [(String, PromptComposer.Modality)] = [("openai/gpt-image-2", .image), ("fal-ai/veo3", .video)]
+        for (model, modality) in models {
+            _ = try await PromptCompiler.compile(intent: "a red fox", modelId: model, modality: modality, editor: nil)
+            do {
+                _ = try await PromptCompiler.compile(intent: "a stunning, cinematic masterpiece", modelId: model, modality: modality, editor: nil)
+                Issue.record("\(model) compiled a prompt without a subject")
+            } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
+                #expect(code == "PROMPT_WITHOUT_SUBJECT")
+            }
+        }
+    }
+
     @Test func runwayLengthCapIsEnforced() async {
         // A very long intent composes past Runway's 1000-char cap → compile throws.
         let long = String(repeating: "a very long lit description of a lantern-lit hall ", count: 40)

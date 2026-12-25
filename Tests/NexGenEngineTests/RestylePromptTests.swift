@@ -31,7 +31,6 @@ struct RestylePromptTests {
     @Test("the clause carries no negation — it would trip PROMPT_CONTAINS_NEGATION on every restyle")
     func clauseIsPositivelyPhrased() {
         let findings = PromptLinter.lintPrompt(
-            // Pad past the min-length floor so we isolate the negation rule.
             RestylePrompt.instruction(style: "charcoal drawing with heavy paper grain and muted tones"))
         #expect(!findings.contains { $0.code == "PROMPT_CONTAINS_NEGATION" })
         // And nothing in the clause blocks a render.
