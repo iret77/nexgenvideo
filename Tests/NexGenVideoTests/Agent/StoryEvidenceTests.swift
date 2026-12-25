@@ -444,14 +444,14 @@ struct StoryEvidenceTests {
                 subject: .init(kind: .look, entityID: "Night street light", name: "Night street light"), mismatch: "The light is wrong."))
             try document.save(dataRoot: root)
 
-            func compile(_ references: [String: Any]) async -> ToolResult {
+            @MainActor func compile(_ references: [String: Any]) async -> ToolResult {
                 var args = references
                 args["intent"] = "A wet street under lamps at night."
                 args["shotId"] = "none"
                 args["model"] = model
                 return await executor.execute(name: "compile_prompt", args: args)
             }
-            func compiled(_ result: ToolResult) throws -> (prompt: String, token: String, references: [String]) {
+            @MainActor func compiled(_ result: ToolResult) throws -> (prompt: String, token: String, references: [String]) {
                 try #require(!result.isError, "\(ToolHarness.textOf(result))")
                 let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(result).utf8)) as? [String: Any])
                 let prompt = try #require(value["compiledPrompt"] as? String), token = try #require(value["compileToken"] as? String)
