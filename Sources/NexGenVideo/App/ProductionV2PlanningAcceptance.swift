@@ -369,7 +369,9 @@ enum ProductionV2PlanningAcceptance {
         }
         let fingerprint = try await Task.detached { GateArtifactFingerprint(path: artifact,
             sha256: try FileDigest.sha256(of: root.appendingPathComponent(artifact)),
-            lineageSHA256: try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile)), phase: phase) }.value
+            lineageSHA256: try? FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile)), phase: phase) }.value
+        // Project setup has no inputs, so a new project records its first lineage after this gate.
+        guard phase == "project_init" || fingerprint.lineageSHA256 != nil else { throw failed("The \(phase) request has no recorded lineage.") }
         let request = try context.editor.agentService.requestGateApproval(.init(phase: phase, dataRoot: root,
             declaredPack: context.editor.declaredPluginName, declaredBinding: context.editor.declaredPluginBinding,
             declaredProductionContract: context.editor.declaredProductionContract,

@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import unittest
 
-from workspace_ui_acceptance import owner_evidence
+from workspace_ui_acceptance import owner_evidence, valid_v2_gates
 from test_production_frames_owner_evidence import auto_sketch_fixture
 from test_pattern_recommendations_evidence import pattern_fixture
 from test_musicvideo_intake_evidence import intake_fixture
@@ -255,6 +255,16 @@ class V2OwnerEvidenceTests(unittest.TestCase):
                 changed = copy.deepcopy(rows)
                 changed[0]["nativeGateApprovals"][-1][key] = value
                 self.assertFalse(owner_evidence(changed, self.output, 1.0, "musicvideo")[0])
+
+    def test_only_project_setup_may_have_no_recorded_lineage(self):
+        for kind in ("core", "musicvideo"):
+            gates = self.fixture(kind=kind)[0]["nativeGateApprovals"]
+            self.assertTrue(valid_v2_gates(gates, kind))
+            for index, gate in enumerate(gates):
+                with self.subTest(kind=kind, phase=gate["phase"]):
+                    changed = copy.deepcopy(gates)
+                    changed[index]["lineageSHA256"] = None
+                    self.assertIs(valid_v2_gates(changed, kind), gate["phase"] == "project_init")
 
     def test_sketch_approval_cannot_be_preceded_by_an_unrelated_generation(self):
         for kind in ("core", "musicvideo"):
