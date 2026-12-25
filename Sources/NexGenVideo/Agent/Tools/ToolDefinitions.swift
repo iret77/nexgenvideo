@@ -519,11 +519,6 @@ enum ToolDefinitions {
                         ],
                     ],
                     "rewriteOf": ["type": "string", "description": "Only after compile_prompt refused a prompt: the refusal id it returned, sent with the one rewrite. If the rewrite is still ambiguous, the host asks the user which reading is meant. There is no second rewrite."],
-                    "techniqueCandidate": [
-                        "type": "string",
-                        "enum": ProductionTechniqueV1.allCases.map(\.rawValue),
-                        "description": "Only for a comparison already requested in an older project. Omit for production or automatic decisions. Never offer a technique comparison.",
-                    ],
                 ],
                 required: ["intent", "model", "shotId"]
             )

@@ -33,21 +33,54 @@ struct TreatmentCausalityV2Tests {
         #expect(throws: ProductionPlanningError.self) { try value.validate(treatmentBody: "Event A. Event B. Event C.") }
     }
 
-    private func plan(relations: [TreatmentCausalityV2.TemporalRelation]) -> TreatmentCausalityV2 {
-        let refs = [reference("treatment", PipelineLayout.treatmentVersionFile(1)),
+    @Test func aBeatMustQuoteTheTreatment() {
+        #expect(throws: ProductionPlanningError.invalid("treatmentCausality.beat.exactExcerpt")) {
+            try plan(relations: []).validate(treatmentBody: "Event A. Event B. Something else.")
+        }
+    }
+
+    @Test func anOpenDecisionStaysADraftButNeverPassesApproval() throws {
+        let value = plan(relations: [], decisions: [.init(id: "ending", affectedBeatIDs: ["c"], question: "Which ending?", alternatives: ["Open", "Closed"])])
+        try value.validate(treatmentBody: "Event A. Event B. Event C.")
+        #expect(throws: ProductionPlanningError.invalid("treatmentCausality.unresolvedDecisions")) {
+            try value.validate(treatmentBody: "Event A. Event B. Event C.", approval: true)
+        }
+    }
+
+    @Test func aChangeReachesEveryConsequenceAndTheReviewMustCoverIt() throws {
+        let edges: [TreatmentCausalityV2.CausalEdge] = [
+            .init(cause: "a", consequence: "b", relation: .therefore, reason: "A leads to B"),
+            .init(cause: "b", consequence: "c", relation: .therefore, reason: "B leads to C")]
+        let previous = plan(relations: [], edges: edges)
+        func revised(reviewed: [String]) -> TreatmentCausalityV2 {
+            plan(relations: [], edges: edges, revision: 2, firstExcerpt: "New event A.", reviewed: reviewed)
+        }
+        #expect(revised(reviewed: []).affectedBeats(comparedWith: previous) == ["a", "b", "c"])
+        try revised(reviewed: ["a", "b", "c"]).validate(treatmentBody: "New event A. Event B. Event C.", previous: previous)
+        #expect(throws: ProductionPlanningError.invalid("treatmentCausality.review.rippleCoverage")) {
+            try revised(reviewed: ["a"]).validate(treatmentBody: "New event A. Event B. Event C.", previous: previous)
+        }
+    }
+
+    private func plan(
+        relations: [TreatmentCausalityV2.TemporalRelation], edges: [TreatmentCausalityV2.CausalEdge] = [],
+        decisions: [StoryCausalityDraftV1.Decision] = [], revision: Int = 1, firstExcerpt: String = "Event A.",
+        reviewed: [String] = ["a", "b", "c"]
+    ) -> TreatmentCausalityV2 {
+        let refs = [reference("treatment", PipelineLayout.treatmentVersionFile(revision)),
                     reference("brief", PipelineLayout.briefFile), reference("source", StorySourceV1.currentPath)]
-        let header = PlanningArtifactHeaderV1(projectID: "fixture", revision: 1, origin: .agentProposal, inputs: refs)
+        let header = PlanningArtifactHeaderV1(projectID: "fixture", revision: revision, origin: .agentProposal, inputs: refs)
         let review = StoryCausalityDraftV1.ChangeReview(reviewer: "fixture", upstreamCause: "Approved source",
-            downstreamConsequence: "Preserved events", affectedBeatIDs: ["a", "b", "c"],
+            downstreamConsequence: "Preserved events", affectedBeatIDs: reviewed,
             checks: StoryCausalityDraftV1.ReviewQuestion.allCases.map {
                 .init(question: $0, verdict: .satisfied, explanation: "Explicitly checked")
             })
         return TreatmentCausalityV2(header: header, treatmentReference: refs[0], briefReference: refs[1], storySourceReference: refs[2],
             mode: .abstract, applicationReason: "Independent imagery", beats: [
-                .init(id: "a", sceneID: "scene-a", excerpt: "Event A.", elementIDs: []),
+                .init(id: "a", sceneID: "scene-a", excerpt: firstExcerpt, elementIDs: []),
                 .init(id: "b", sceneID: "scene-b", excerpt: "Event B.", elementIDs: []),
                 .init(id: "c", sceneID: "scene-c", excerpt: "Event C.", elementIDs: []),
-            ], edges: [], temporalRelations: relations, elements: [], stateChanges: [], unresolvedDecisions: [], changeReview: review)
+            ], edges: edges, temporalRelations: relations, elements: [], stateChanges: [], unresolvedDecisions: decisions, changeReview: review)
     }
 
     private func reference(_ id: String, _ path: String) -> CanonicalArtifactReferenceV1 {

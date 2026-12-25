@@ -8,15 +8,9 @@ struct SchemaVersionsTests {
     func matrixContents() {
         #expect(SchemaVersions.matrix["bible"]?.current == "bible/v5")
         #expect(SchemaVersions.matrix["bible"]?.supported == ["bible/v4", "bible/v5"])
-        #expect(SchemaVersions.matrix["shotlist"]?.current == "shotlist/v4")
-        #expect(
-            SchemaVersions.matrix["shotlist"]?.supported
-                == ["shotlist/v1", "shotlist/v2", "shotlist/v3", "shotlist/v4"]
-        )
         #expect(SchemaVersions.matrix["brief"]?.current == "brief/v1")
         #expect(SchemaVersions.matrix["ledger"]?.current == "ledger/v1")
         #expect(SchemaVersions.matrix["frame_audit"]?.current == "frame_audit/v1")
-        #expect(SchemaVersions.matrix["storyboard"]?.current == "storyboard/v1")
         // Treatment has no versioned `schema` field — not in the matrix.
         #expect(SchemaVersions.matrix["treatment"] == nil)
     }
@@ -63,11 +57,11 @@ struct SchemaVersionsTests {
     func anyAheadDetection() {
         let findings: [SchemaVersions.Finding] = [
             .init(artifact: "a", schemaField: "bible", projectVersion: "bible/v5", skillCurrent: "bible/v5", status: .match, message: ""),
-            .init(artifact: "b", schemaField: "shotlist", projectVersion: "shotlist/v1", skillCurrent: "shotlist/v4", status: .behind, message: ""),
+            .init(artifact: "b", schemaField: "bible", projectVersion: "bible/v4", skillCurrent: "bible/v5", status: .behind, message: ""),
         ]
         #expect(SchemaVersions.anyAhead(findings) == false)
         let withAhead = findings + [
-            .init(artifact: "c", schemaField: "storyboard", projectVersion: "storyboard/v2", skillCurrent: "storyboard/v1", status: .ahead, message: ""),
+            .init(artifact: "c", schemaField: "brief", projectVersion: "brief/v2", skillCurrent: "brief/v1", status: .ahead, message: ""),
         ]
         #expect(SchemaVersions.anyAhead(withAhead) == true)
     }
@@ -80,7 +74,7 @@ struct SchemaVersionsTests {
         defer { try? FileManager.default.removeItem(at: tmp) }
 
         let findings = SchemaVersions.checkProjectVersions(dataRoot: tmp)
-        #expect(findings.count == 4)
+        #expect(findings.count == 2)
         #expect(findings.allSatisfy { $0.status == .missing })
         #expect(SchemaVersions.anyAhead(findings) == false)
     }

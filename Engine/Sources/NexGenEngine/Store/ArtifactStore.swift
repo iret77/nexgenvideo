@@ -32,7 +32,6 @@ public enum PipelineLayout {
     // MARK: Directories (relative to the data root)
 
     public static let treatmentDir = "treatment"
-    public static let storyboardDir = "storyboard"
     public static let shotlistDir = "shotlist"
     public static let framesDir = "frames"
     public static let framesManifestFile = "frames/manifest.json"

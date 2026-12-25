@@ -55,10 +55,9 @@ struct PromptBinding: Codable, Sendable, Equatable {
     private(set) var promptIRSHA256: String
     let frameRole: String?
     /// Schema v2 compile identity: the digest of the projection a video prompt was compiled
-    /// under (revision, steering, technique and technique-candidate status;
+    /// under (revision, steering and technique;
     /// `ProductionCompiledPromptStore.projectionSHA256`). It binds the compile token and the compiled
-    /// record's address, so a candidate and a production compile of the same text stay apart. Nil,
-    /// and absent from the encoded bytes, for every image and audio compile.
+    /// record's address. Nil, and absent from the encoded bytes, for every image and audio compile.
     private(set) var projectionSHA256: String?
     /// Lyrics, style instructions and references this request was compiled with; absent from the encoded bytes without any.
     private(set) var requestInputs: CompileRequestInputsV1?
@@ -192,7 +191,6 @@ enum PromptCompiler {
         let preserveComposition: Bool
         let binding: PromptBinding
         var steering: [PromptSteeringV1] = []
-        var techniqueCandidate: ProductionTechniqueV1? = nil
         var referencePlan: FrameReferencePlanV1? = nil
         var subjects: [LedgerDirectives.ShotRefs] = []
     }
@@ -241,7 +239,6 @@ enum PromptCompiler {
         frameRole requestedFrameRole: String? = nil,
         beforePublication: (@MainActor @Sendable () async throws -> Void)? = nil,
         steering: [PromptSteeringV1] = [],
-        techniqueCandidate: ProductionTechniqueV1? = nil,
         referencePlan: FrameReferencePlanV1? = nil,
         subjects: [LedgerDirectives.ShotRefs] = [],
         requestInputs: CompileRequestInputsV1? = nil
@@ -362,7 +359,6 @@ enum PromptCompiler {
             imageContext: imageContext,
             capturesImageIR: workflowBefore != nil,
             steering: steering,
-            techniqueCandidate: techniqueCandidate,
             subjects: subjects
         )
         try await beforePublication?()
@@ -420,7 +416,6 @@ enum PromptCompiler {
                 preserveComposition: preserveComposition,
                 binding: compiledBinding,
                 steering: steering,
-                techniqueCandidate: techniqueCandidate,
                 referencePlan: referencePlan,
                 subjects: subjects
             )
@@ -476,7 +471,7 @@ enum PromptCompiler {
             shot: try currentShotProjection(editor: editor, shotId: recipe.binding.shotId),
             preserveCompositionOverride: preserveCompositionOverride,
             modelCatalog: modelCatalog, frameRole: recipe.binding.frameRole,
-            steering: recipe.steering, techniqueCandidate: recipe.techniqueCandidate,
+            steering: recipe.steering,
             referencePlan: referencePlan ?? recipe.referencePlan,
             subjects: recipe.subjects,
             requestInputs: recipe.binding.requestInputs
@@ -490,8 +485,7 @@ enum PromptCompiler {
         return GenerationCompileRecipe(intent: recipe.intent, setting: recipe.setting, lighting: recipe.lighting,
             style: recipe.style, preserveComposition: recipe.preserveComposition, styleFingerprint: recipe.binding.styleFingerprint,
             medium: recipe.medium.isEmpty ? nil : recipe.medium,
-            steering: recipe.steering.isEmpty ? nil : recipe.steering,
-            techniqueCandidate: recipe.techniqueCandidate)
+            steering: recipe.steering.isEmpty ? nil : recipe.steering)
     }
 
     @MainActor

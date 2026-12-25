@@ -97,7 +97,6 @@ enum PromptComposer {
         let spec: ComplianceLinter.ShotSpec
         let ledgerReferences: LedgerDirectives.ShotRefs
         /// The deterministic cut-handle timing for this shot (#213), empty when it carries no handle.
-        /// `forceHandles` is the project-wide override (brief.cut_handles_mode == with_overlap).
         let temporalStructure: String
         init(execution: ExecutionShotV1, intent: ShotPlanningDraftV1.ShotIntent, bible: Bible,
              entityIDs: [String] = [], boundaryRole: String? = nil, visualDirectives: [String] = [],
@@ -162,17 +161,10 @@ enum PromptComposer {
         imageContext: ImageContext? = nil,
         capturesImageIR: Bool = false,
         steering: [PromptSteeringV1] = [],
-        techniqueCandidate: ProductionTechniqueV1? = nil,
         subjects: [LedgerDirectives.ShotRefs] = []
     ) async throws -> Composition {
         let trimmed = normalize(intent)
         guard !trimmed.isEmpty else { throw ComposeError.emptyIntent }
-        if techniqueCandidate != nil {
-            guard case .video = modality else {
-                throw ComposeError.lintBlocked(code: "TECHNIQUE_CANDIDATE_WITHOUT_VIDEO",
-                    message: "A technique candidate compiles only a video prompt.")
-            }
-        }
         if !steering.isEmpty {
             guard case .video = modality else {
                 throw ComposeError.lintBlocked(code: "STEERING_WITHOUT_PLANNED_VIDEO",
@@ -239,13 +231,12 @@ enum PromptComposer {
         case .video:
             let revision = try knowledgeRevision(projectDir: projectDir)
             let videoContext = try videoContext ?? freeVideoContext(modelId: modelId)
-            let technique = try projectionTechnique(projectDir: projectDir, candidate: techniqueCandidate)
+            let technique = try promptTechnique(projectDir: projectDir)
             // Without a production there is no approved camera to state: a free prompt carries it in its own words.
             let hasProduction = shot != nil || projectDir.flatMap { DataRootResolver.dataRoot(of: $0) } != nil
             let projection = try VideoPromptProjectionV1(
                 revision: revision, steering: steering, technique: technique,
-                cameraDuty: hasProduction && VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect),
-                techniqueCandidate: techniqueCandidate != nil)
+                cameraDuty: hasProduction && VideoPromptCameraDutyV1.requiresCameraLine(dialect: videoContext.dialect))
             videoProjection = projection
             let filmLight = try lightingFragment(projectDir: projectDir)
             let projectsCamera = projection.projects(.camera)
@@ -434,22 +425,6 @@ enum PromptComposer {
     static func promptTechnique(projectDir: URL?) throws -> ProductionTechniqueV1? {
         guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir) else { return nil }
         return try ProductionTechniqueStoreV1.requireForCompile(dataRoot: root)
-    }
-
-    /// Only a legacy answer explicitly requested a candidate comparison.
-    static func projectionTechnique(
-        projectDir: URL?,
-        candidate: ProductionTechniqueV1?
-    ) throws -> ProductionTechniqueV1? {
-        let recorded = try promptTechnique(projectDir: projectDir)
-        guard let candidate else { return recorded }
-        guard let projectDir, let root = DataRootResolver.dataRoot(of: projectDir),
-              let current = try ProductionTechniqueStoreV1.load(dataRoot: root)?.current,
-              current.status == .assumed, current.answer != nil else {
-            throw ComposeError.lintBlocked(code: "TECHNIQUE_CANDIDATE_NOT_ASSUMED",
-                message: "Candidate comparisons require an existing director test request. Omit techniqueCandidate to compile with the recorded technique.")
-        }
-        return candidate
     }
 
     static func frameReferenceHints(

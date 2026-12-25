@@ -20,17 +20,14 @@ struct PromptEconomyComposeTests {
               continuityLocks: ["red jacket remains zipped"], transitionIntent: nil)
     }
 
-    private static func project(
-        technique: ProductionTechniqueV1?,
-        status: ProductionTechniqueStatusV1 = .confirmed
-    ) throws -> URL {
+    private static func project(technique: ProductionTechniqueV1?) throws -> URL {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("prompt-economy-\(UUID().uuidString)", isDirectory: true)
         let root = try ProjectScaffold.initProject(home: home, name: "economy-test")
         if let technique {
             try ProductionTechniqueStoreV1.record(
                 technique: technique,
-                status: status,
+                status: .confirmed,
                 recommended: technique,
                 reason: "One steered axis at most.",
                 phase: "brief",
@@ -52,7 +49,6 @@ struct PromptEconomyComposeTests {
         home: URL,
         modelId: String = "fal/seedance-2.0",
         steering: [PromptSteeringV1] = [],
-        techniqueCandidate: ProductionTechniqueV1? = nil,
         videoContext: PromptComposer.VideoContext? = nil
     ) async throws -> PromptComposer.Composition {
         try await PromptComposer.compose(
@@ -62,8 +58,7 @@ struct PromptEconomyComposeTests {
             projectDir: home,
             shot: shot,
             videoContext: videoContext,
-            steering: steering,
-            techniqueCandidate: techniqueCandidate
+            steering: steering
         )
     }
 
@@ -146,97 +141,27 @@ struct PromptEconomyComposeTests {
             phase: "treatment", dataRoot: root, input: nil)
         let first = try await Self.compose(shot, home: undecided)
         #expect(first.projection?.technique == .captionSpine)
-        #expect(first.projection?.techniqueCandidate == false)
-        await #expect(throws: PromptComposer.ComposeError.self) {
-            _ = try await Self.compose(shot, home: undecided, techniqueCandidate: .blockStructure)
-        }
     }
 
-    @Test("a technique candidate compiles only while the technique is ASSUMED and never counts as a production compile")
-    func techniqueCandidate() async throws {
+    @Test("the technique lays the prompt out and binds its record; an image prompt has no projection")
+    func techniqueBindsTheRecord() async throws {
         let shot = try Self.shot()
-        let home = try Self.project(technique: .blockStructure, status: .assumed)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let root = try #require(DataRootResolver.dataRoot(of: home))
-
-        let production = try await Self.compose(shot, home: home)
-        let candidate = try await Self.compose(shot, home: home, techniqueCandidate: .captionSpine)
-        let productionProjection = try #require(production.projection)
-        let candidateProjection = try #require(candidate.projection)
-        #expect(productionProjection.technique == ProductionTechniqueV1.blockStructure)
-        #expect(!productionProjection.techniqueCandidate)
-        #expect(candidateProjection.technique == ProductionTechniqueV1.captionSpine)
-        #expect(candidateProjection.techniqueCandidate)
-        #expect(production.text.contains("ACTION: "))
-        #expect(!candidate.text.contains("ACTION: "))
-        #expect(candidate.text.contains("the performer raises one hand"))
-
-        // The candidate is recorded first; it carries its origin and takes no production P number.
-        let candidateRecord = try Self.recordAndLoad(candidate, root: root)
-        let productionRecord = try Self.recordAndLoad(production, root: root)
-        #expect(candidateRecord.techniqueCandidate == true)
-        #expect(candidateRecord.technique == ProductionTechniqueV1.captionSpine)
-        #expect(productionRecord.techniqueCandidate == nil)
-        #expect(productionRecord.technique == ProductionTechniqueV1.blockStructure)
-        #expect(productionRecord.promptRevision == 1)
-
-        // A confirmed technique admits no candidate.
-        let confirmed = try Self.project(technique: .blockStructure)
-        defer { try? FileManager.default.removeItem(at: confirmed) }
-        do {
-            _ = try await Self.compose(shot, home: confirmed, techniqueCandidate: .captionSpine)
-            Issue.record("a candidate compiled against a confirmed technique")
-        } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
-            #expect(code == "TECHNIQUE_CANDIDATE_NOT_ASSUMED")
+        var bindings: [String] = []
+        for technique in [ProductionTechniqueV1.blockStructure, .captionSpine] {
+            let home = try Self.project(technique: technique)
+            defer { try? FileManager.default.removeItem(at: home) }
+            let compiled = try await Self.compose(shot, home: home)
+            #expect(compiled.text.contains("ACTION: ") == (technique == .blockStructure))
+            let record = try Self.recordAndLoad(compiled, root: try #require(DataRootResolver.dataRoot(of: home)))
+            #expect(record.technique == technique)
+            #expect(record.promptRevision == 1)
+            bindings.append(try #require(record.binding.projectionSHA256))
         }
-    }
+        #expect(Set(bindings).count == 2)
 
-    @Test("a candidate compile of the assumed technique and the production compile after confirming it are two records")
-    func candidateThenConfirmedTechnique() async throws {
-        let shot = try Self.shot()
-        let home = try Self.project(technique: .blockStructure, status: .assumed)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let root = try #require(DataRootResolver.dataRoot(of: home))
-
-        // B is ASSUMED; the director's draft-batch test compiles B as the candidate.
-        let candidate = try await Self.compose(shot, home: home, techniqueCandidate: .blockStructure)
-        let candidateRecord = try Self.recordAndLoad(candidate, root: root)
-        #expect(candidateRecord.techniqueCandidate == true)
-
-        // The director confirms B; the production compile states the same text.
-        try ProductionTechniqueStoreV1.record(
-            technique: .blockStructure, status: .confirmed, recommended: .blockStructure,
-            reason: "One steered axis at most.", phase: "brief",
-            answer: .init(sectionID: "production_technique", question: "Which prompting technique?",
-                          optionIDs: ["A", "B", "C"], selectedOptionIDs: ["B"],
-                          answer: ProductionTechniqueV1.blockStructure.title),
-            dataRoot: root
-        )
-        let production = try await Self.compose(shot, home: home)
-        #expect(production.text == candidate.text)
-        let productionRecord = try Self.recordAndLoad(production, root: root)
-        #expect(productionRecord.techniqueCandidate == nil)
-        #expect(productionRecord.promptRevision == 1)
-        #expect(productionRecord.binding.projectionSHA256 != candidateRecord.binding.projectionSHA256)
-
-        // Address and token are bound to the projection: two files, two tokens, the candidate intact.
-        let candidatePath = try ProductionCompiledPromptStore.path(
-            binding: candidateRecord.binding, modelID: candidateRecord.modelID, text: candidateRecord.text)
-        let productionPath = try ProductionCompiledPromptStore.path(
-            binding: productionRecord.binding, modelID: productionRecord.modelID, text: productionRecord.text)
-        #expect(candidatePath != productionPath)
-        let candidateToken = PromptCompiler.token(for: candidate.text, modelId: "fal/seedance-2.0", binding: candidateRecord.binding)
-        let productionToken = PromptCompiler.token(for: production.text, modelId: "fal/seedance-2.0", binding: productionRecord.binding)
-        #expect(candidateToken != productionToken)
-        let reloaded = try ProductionCompiledPromptStore.recorded(
-            binding: candidateRecord.binding, modelID: candidateRecord.modelID, text: candidateRecord.text, dataRoot: root)
-        #expect(reloaded == candidateRecord)
-
-        // An image prompt has no projection: its binding carries no projection field.
         #expect(try ProductionCompiledPromptStore.projectionSHA256(nil) == nil)
         let image = PromptBinding(projectKey: "economy-test", shotId: "none", shotFingerprint: "none")
-        let imageData = try JSONEncoder().encode(image)
-        #expect(!String(decoding: imageData, as: UTF8.self).contains("projectionSHA256"))
+        #expect(!String(decoding: try JSONEncoder().encode(image), as: UTF8.self).contains("projectionSHA256"))
     }
 
     @Test("Veo states the approved camera line in every 3.6.0 prompt and never invents one")
