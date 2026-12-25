@@ -46,13 +46,6 @@ extension ToolExecutor {
         throw ToolError("project_dir must name the open project's working copy.")
     }
 
-    /// The active format pack for a project given its DATA ROOT. `ngv.json` lives in the project
-    /// PACKAGE (parent of `pipeline`), so the data root must be lifted to its home before the lookup —
-    /// reading `activePlugin(projectURL: dataRoot)` directly always resolves nil in the v2 layout.
-    private func activePluginFor(dataRoot: URL) -> String? {
-        ProjectPluginSettings.activePlugin(projectURL: FrameInventory.projectHome(of: dataRoot))
-    }
-
     /// The production workflow the project declares; the pipeline tools work on nothing else.
     func resolvedWorkflow(dataRoot: URL, editor: EditorViewModel) throws -> HostWorkflowKey {
         try resolvedWorkflow(dataRoot: dataRoot, declaration: mutationPackDeclaration(editor, dataRoot: dataRoot))
@@ -389,7 +382,7 @@ extension ToolExecutor {
     /// The active pack's pattern provider, or an actionable error when this pack ships none.
     private func patternProvider(_ args: [String: Any], editor: EditorViewModel) throws -> any PatternProviding {
         let root = try resolveDataRoot(args, editor: editor)
-        guard let provider = PackCatalog.registry(activePack: activePluginFor(dataRoot: root)).patternProvider else {
+        guard let provider = try PackCatalog.registry(activePack: resolvedWorkflow(dataRoot: root, editor: editor).packID).patternProvider else {
             throw ToolError("This project's format pack has no director patterns "
                 + "(suggest_patterns/get_pattern are a musicvideo feature).")
         }

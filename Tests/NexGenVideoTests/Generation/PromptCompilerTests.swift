@@ -266,19 +266,8 @@ struct PromptCompilerTests {
     }
 
     @Test func shotBoundImageCompilationRejectsNonGeneratedSourcesBeforeBinding() async throws {
-        var shot = try Shot(
-            id: "s001",
-            timeStart: 0,
-            timeEnd: 4,
-            durationS: 4,
-            type: .performance,
-            description: "Performance",
-            visualPrompt: "A performer holds a measured opening pose.",
-            mood: "focused"
-        )
-        for sourceMode in [SourceMode.imported, .aiEnhanced] {
-            shot.sourceMode = sourceMode
-            let projection = PromptComposer.ShotProjection(shot)
+        for sourceMode in [ExecutionSourceModeV1.imported, .aiEnhanced] {
+            let projection = try PromptComposerShotTests.projection(sourceMode: sourceMode)
             await #expect(throws: ToolError.self) {
                 _ = try await PromptCompiler.compile(
                     intent: "A performer holds a measured opening pose.",

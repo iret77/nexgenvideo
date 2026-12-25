@@ -177,32 +177,20 @@ enum ToolName: String, CaseIterable, Sendable {
         }
     }
 
-    func writesPhaseArtifact(args: [String: Any], dataRoot: URL) -> Bool {
-        guard isDurableWrite else { return false }
+    var writesPhaseArtifact: Bool {
         switch self {
-        case .runPhase:
-            guard let phase = advancingPhase(args: args) else { return false }
-            let registry = PackCatalog.registry(
-                activePack: ProjectPluginSettings.activePlugin(
-                    projectURL: FrameInventory.projectHome(of: dataRoot)
-                )
-            )
-            return registry.phases[phase] != nil
-                || !registry.deterministicSteps(forPhase: phase).isEmpty
         case .recordRender, .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment,
              .writeBible, .writeShotlist, .writeScript, .writeStoryboardBundle,
              .writeShotPlanningDraft, .runSanity, .saveFrameAudit:
-            return true
+            true
         default:
-            return false
+            false
         }
     }
 
-    func invalidatesPhaseState(args: [String: Any], dataRoot: URL) -> Bool {
-        self == .attachSong
-            || self == .recordAffect
-            || writesPhaseArtifact(args: args, dataRoot: dataRoot)
+    var invalidatesPhaseState: Bool {
+        self == .attachSong || self == .recordAffect || writesPhaseArtifact
     }
 }
 
@@ -517,7 +505,7 @@ enum ToolDefinitions {
                     "steering": [
                         "type": "array",
                         "maxItems": PromptSteeringAxisV1.allCases.count,
-                        "description": "Video prompts only. The prompt states the approved action, scene, blocking and end state; camera, continuity locks, match-action cue and rescue cut are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. A planned shot takes each steered value from its plan. A free compile (shotId \"none\") steers only the camera, with the camera line in `camera`; Veo writes a camera line in every prompt, so a free Veo compile inside a production needs this entry.",
+                        "description": "Video prompts only. The prompt states the approved action, scene, blocking and end state; camera and continuity locks are model-owned axes, stated only when listed here with a recorded reason. One entry per axis. A planned shot takes each steered value from its plan. A free compile (shotId \"none\") steers only the camera, with the camera line in `camera`; Veo writes a camera line in every prompt, so a free Veo compile inside a production needs this entry.",
                         "items": [
                             "type": "object",
                             "additionalProperties": false,

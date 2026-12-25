@@ -192,7 +192,7 @@ struct AgentResultSummaryTests {
         #expect(!tool.isCanonicalArtifactWriter)
         #expect(!tool.usesCurrentPipelinePhase)
         #expect(tool.advancingPhase(args: Self.args()) == nil)
-        #expect(!tool.writesPhaseArtifact(args: Self.args(), dataRoot: URL(fileURLWithPath: "/nonexistent")))
+        #expect(!tool.writesPhaseArtifact)
         #expect(ToolDefinitions.core.contains(tool))
         #expect(PipelineAgentContract.currentPhaseCapabilities.values.allSatisfy { !$0.contains(tool) })
     }

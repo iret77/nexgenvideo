@@ -39,51 +39,13 @@ struct HardGateTests {
 
     @Test("only canonical artifact writers can capture phase lineage")
     func phaseMutationClassification() {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-
-        #expect(
-            ToolName.writeBrief.writesPhaseArtifact(
-                args: [:],
-                dataRoot: root
-            )
-        )
-        #expect(
-            ToolName.recordRender.writesPhaseArtifact(
-                args: ["phase": "final"],
-                dataRoot: root
-            )
-        )
-        #expect(
-            !ToolName.assembleTimeline.writesPhaseArtifact(
-                args: [:],
-                dataRoot: root
-            )
-        )
-        #expect(
-            ToolName.attachSong.invalidatesPhaseState(
-                args: [:],
-                dataRoot: root
-            )
-        )
-        #expect(
-            !ToolName.attachSong.writesPhaseArtifact(
-                args: [:],
-                dataRoot: root
-            )
-        )
-        #expect(
-            ToolName.recordAffect.invalidatesPhaseState(
-                args: [:],
-                dataRoot: root
-            )
-        )
-        #expect(
-            !ToolName.recordAffect.writesPhaseArtifact(
-                args: [:],
-                dataRoot: root
-            )
-        )
+        #expect(ToolName.writeBrief.writesPhaseArtifact)
+        #expect(ToolName.recordRender.writesPhaseArtifact)
+        #expect(!ToolName.assembleTimeline.writesPhaseArtifact)
+        #expect(ToolName.attachSong.invalidatesPhaseState)
+        #expect(!ToolName.attachSong.writesPhaseArtifact)
+        #expect(ToolName.recordAffect.invalidatesPhaseState)
+        #expect(!ToolName.recordAffect.writesPhaseArtifact)
     }
 
     private func scaffold(

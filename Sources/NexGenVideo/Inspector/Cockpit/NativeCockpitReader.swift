@@ -377,7 +377,7 @@ enum NativeCockpitReader {
                 return ["kind": kind, "id": id]
             }
             var result: [String: Any] = ["id": shot.id, "source_mode": shot.sourceMode.rawValue,
-                "description": shot.primaryAction, "production_plan": true,
+                "description": shot.primaryAction,
                 "duration_s": plan.timing(for: shot.id).map { plan.timebase.seconds(for: $0.durationTicks) } ?? 0]
             result["entity_refs"] = entities
             if let framing = shot.camera.framingID { result["framing"] = framing }

@@ -76,7 +76,7 @@ extension ToolExecutor {
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }), let key = editor.openWorkingCopyKey else {
             throw ToolError(String(localized: "Reopen the project, then answer again."))
         }
-        guard let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2,
+        guard let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor),
               let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: PhaseContractRuntime.order(workflow: workflow)).nextPhase
         else { return }
         let lease = try reservePipelineMutation(label: "Story decision", dataRoot: root, editor: editor)

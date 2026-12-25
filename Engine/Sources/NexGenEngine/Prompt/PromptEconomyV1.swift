@@ -6,8 +6,6 @@ public enum PromptSteeringAxisV1: String, Codable, Sendable, CaseIterable, Compa
     /// The camera line: planned camera movement and the structured camera setup (lens and height).
     case camera
     case continuityLocks = "continuity_locks"
-    case matchActionCue = "match_action_cue"
-    case rescueCut = "rescue_cut"
 
     public static func < (lhs: Self, rhs: Self) -> Bool {
         allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
@@ -138,8 +136,6 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
     public func projects(_ axis: PromptSteeringAxisV1) -> Bool {
         (axis == .camera && cameraDuty) || steering.contains { $0.axis == axis }
     }
-
-    public var steeredAxes: Set<PromptSteeringAxisV1> { Set(steering.map(\.axis)) }
 }
 
 /// The dialect duty to state the approved camera (skill rule 4, video-prompting 12g): Veo 3.1 writes

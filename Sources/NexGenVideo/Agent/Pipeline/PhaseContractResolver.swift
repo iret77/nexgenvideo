@@ -202,7 +202,6 @@ struct PhaseContractHostRegistry: Sendable {
             "host.production_design": "production_design",
             "host.treatment": "treatment",
             "host.script": "script",
-            "host.storyboard": "storyboard",
             "host.storyboard_bundle": "storyboard",
             "host.shot_planning_draft": "shot_planning",
             "host.bible": "bible",

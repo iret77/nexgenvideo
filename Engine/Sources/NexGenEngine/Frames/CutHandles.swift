@@ -19,26 +19,12 @@ public enum CutHandles {
     /// duration unorderable. The agent still rounds the gross up to the model's nearest valid duration.
     public static let handleSeconds = 1.0
 
-    /// The pre/post handle seconds for a shot. A side is handled when its planned transition needs one
-    /// (`fade`/`crossfade`), or when `forceAll` is set (the global override — the user keeps every shot's
-    /// options open at the cost of more billed seconds and looser model inference over the gross time).
-    public static func handles(for shot: Shot, forceAll: Bool) -> (pre: Double, post: Double) {
-        let pre = (forceAll || shot.transitionIn.needsHandle) ? handleSeconds : 0
-        let post = (forceAll || shot.transitionOut.needsHandle) ? handleSeconds : 0
-        return (pre, post)
-    }
-
     /// The gross duration as a whole second that can actually be ORDERED. Video models take discrete
     /// whole-second durations, and a beat-derived net is often fractional (e.g. 3.5s), so the raw gross
     /// is frequently unorderable. Any slack from the round-up lands in the handle material, which
     /// is exactly what it is for. The timeline still trims to the net, so the extra never shows.
     public static func orderableGrossDuration(net: Double, pre: Double, post: Double) -> Int {
         max(1, Int((net + pre + post).rounded(.up)))
-    }
-
-    public static func orderableGrossDuration(for shot: Shot, forceAll: Bool) -> Int {
-        let h = handles(for: shot, forceAll: forceAll)
-        return orderableGrossDuration(net: shot.durationS, pre: h.pre, post: h.post)
     }
 
     /// The length to order for a shot handled on both sides, on a route that offers only `lengths`.
@@ -58,11 +44,6 @@ public enum CutHandles {
     /// model front-/back-loads held micro-motion instead of spreading the action across the gross time.
     /// nil when the shot carries no handle (a plain hard-cut shot renders its net action as before).
     /// Phrased the way a director calls it — "hold … then … and hold".
-    public static func temporalStructure(for shot: Shot, forceAll: Bool) -> String? {
-        let h = handles(for: shot, forceAll: forceAll)
-        return temporalStructure(pre: h.pre, post: h.post)
-    }
-
     public static func temporalStructure(pre: Double, post: Double) -> String? {
         guard pre > 0 || post > 0 else { return nil }
         func secs(_ v: Double) -> String {

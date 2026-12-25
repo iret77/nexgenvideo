@@ -162,8 +162,7 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   conditional fields and sanity checks apply. Legacy shot lists remain readable without invented
   values and are explicitly warned until revised. The approval gate enforces plan ownership for the
   canonical agent writer while preserving that explicit legacy tolerance. Prompt compilation projects the approved action, states,
-  blocking and Production Design look; camera move, continuity locks, match-action cue and rescue
-  cut enter a video prompt only through a recorded steering entry with its reason, except where a
+  blocking and Production Design look; camera move and continuity locks enter a video prompt only through a recorded steering entry with its reason, except where a
   model's container requires them (the Veo camera line).
 - A required spatial blockout binds stable location-local camera setups, metric layouts, entity
   shapes, State Ladder IDs, camera paths, internal shot ranges, cut kinds, and shot-owned timed

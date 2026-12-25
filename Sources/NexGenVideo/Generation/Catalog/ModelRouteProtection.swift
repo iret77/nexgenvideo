@@ -24,7 +24,7 @@ enum ModelRouteProtection {
             .union(editor.agentService.oneTimeModelChoices.map(\.modelID))
     }
 
-    /// Current shot-planning routes, legacy per-shot route files and the brief's image model choices.
+    /// Shot-planning routes, the production plan's routes and the brief's image model choices.
     @MainActor
     static func projectModelIDs(dataRoot: URL, models: [ImageModelConfig] = ImageModelConfig.allModels) -> Set<String> {
         var ids = Set<String>()
@@ -42,8 +42,8 @@ enum ModelRouteProtection {
         ) {
             paths += promotion.routes.map(\.route.path)
         }
-        let legacy = dataRoot.appendingPathComponent(PipelineLayout.referencePlansDir, isDirectory: true)
-        if let shotIDs = try? FileManager.default.contentsOfDirectory(atPath: legacy.path) {
+        let plannedRoutes = dataRoot.appendingPathComponent(PipelineLayout.referencePlansDir, isDirectory: true)
+        if let shotIDs = try? FileManager.default.contentsOfDirectory(atPath: plannedRoutes.path) {
             paths += shotIDs.sorted().map { PipelineLayout.productionRouteFile(shotID: $0) }
         }
         return ids.union(paths.compactMap { path in

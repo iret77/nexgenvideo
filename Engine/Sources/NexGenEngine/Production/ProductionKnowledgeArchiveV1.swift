@@ -15,10 +15,8 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
         public let kind: String
         public let archiveSHA256: String
         public let path: String
-        public let startLine: Int
         public let endLine: Int
         public let sha256: String
-        public let localDocument: String
     }
 
     public struct Record: Codable, Sendable, Equatable {
@@ -33,9 +31,7 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
         /// Unicode scalar offsets into the governing section (units and medium rows only).
         public let startCharacter: Int?
         public let endCharacter: Int?
-        public let applicationContract: String
         public let consumers: [String]
-        public let intendedConsumers: [String]
         public let disposition: String
     }
 
@@ -178,11 +174,6 @@ public struct ProductionKnowledgeArchiveV1: Codable, Sendable {
 
     public func technique(_ id: String) -> Technique? {
         techniques.first { $0.id == id }
-    }
-
-    /// The medium rows technique C can select from.
-    public var mediumRows: [Record] {
-        records.filter { $0.kind == "medium-row" }
     }
 
     /// The reads of one prompting technique: its own entries (for C the chosen medium row and the

@@ -161,38 +161,6 @@ public enum ProductionPromptPolicy {
         return []
     }
 
-    public static func cameraMovementDetailViolations(
-        _ detail: String,
-        expectedMovement: CameraMovement
-    ) -> [String] {
-        let detected = detectedMovementOccurrences(in: detail)
-        if expectedMovement == .other {
-            let count = detected.reduce(0) { $0 + $1.count }
-            return detected.count <= 1 && count <= 1
-                ? []
-                : ["camera movement detail contains multiple movements"]
-        }
-        let expectedCategory: String?
-        switch expectedMovement {
-        case .static: expectedCategory = nil
-        case .pan: expectedCategory = "pan"
-        case .tilt: expectedCategory = "tilt"
-        case .dollyIn: expectedCategory = "dolly_in"
-        case .dollyOut: expectedCategory = "dolly_out"
-        case .tracking: expectedCategory = "tracking"
-        case .handheld: expectedCategory = "handheld"
-        case .crane: expectedCategory = "crane"
-        case .orbit: expectedCategory = "orbit"
-        case .zoom: expectedCategory = "zoom"
-        case .other: expectedCategory = nil
-        }
-        let unexpected = detected.filter { $0.category != expectedCategory }
-        let repeated = detected.contains { $0.count > 1 }
-        return unexpected.isEmpty && !repeated
-            ? []
-            : ["camera movement detail conflicts with the declared movement"]
-    }
-
     private static func detectedMovementOccurrences(
         in prompt: String
     ) -> [(category: String, count: Int)] {

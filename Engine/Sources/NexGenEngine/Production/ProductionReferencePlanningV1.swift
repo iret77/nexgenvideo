@@ -102,46 +102,6 @@ public enum ProductionSheetOrderPolicyV1 {
 
     static let subjectKinds: Set<ShotPlanningDraftV1.Obligation.Kind> = [.characterIdentity, .prop, .stateVariant]
 
-    /// Character and prop appearances per shot of a shot-planning draft, keyed by the canonical obligation
-    /// subject.
-    public static func appearances(in draft: ShotPlanningDraftV1) -> [String: Set<String>] {
-        var out: [String: Set<String>] = [:]
-        for shot in draft.shots {
-            for obligation in shot.obligations where subjectKinds.contains(obligation.kind) {
-                let key = canonical(obligation.subject)
-                guard !key.isEmpty else { continue }
-                out[key, default: []].insert(shot.shotID)
-            }
-        }
-        return out
-    }
-
-    /// Entity appearances per shot of an execution plan, from each shot's blocking.
-    public static func appearances(in plan: ExecutionPlanV1) -> [String: Set<String>] {
-        var out: [String: Set<String>] = [:]
-        for shot in plan.shots {
-            for blocking in shot.blocking {
-                let key = canonical(blocking.entityID)
-                guard !key.isEmpty else { continue }
-                out[key, default: []].insert(shot.id)
-            }
-        }
-        return out
-    }
-
-    /// Character and prop requests per step of a storyboard v1 (Music Video's step-level asset demand).
-    public static func appearances(in storyboard: Storyboard) -> [String: Set<String>] {
-        var out: [String: Set<String>] = [:]
-        for step in storyboard.allSteps() {
-            for id in Array(step.characterViewRequest.keys) + step.propRequest {
-                let key = canonical(id)
-                guard !key.isEmpty else { continue }
-                out[key, default: []].insert(step.id)
-            }
-        }
-        return out
-    }
-
     /// One decision per element: a sheet only for an element in two or more shots.
     public static func decisions(appearances: [String: Set<String>]) -> [ProductionSheetDecisionV1] {
         appearances.keys.sorted().map { entity -> ProductionSheetDecisionV1 in
@@ -153,26 +113,6 @@ public enum ProductionSheetOrderPolicyV1 {
             return .init(entityID: entity, shotIDs: shots, ordersSheet: false,
                          reason: "Appears in one shot only: use a single reference still or text, no sheet.")
         }
-    }
-
-    /// Bible characters and props that carry a multi-view sheet but appear in fewer than two shots.
-    /// Elements absent from `appearances` count as appearing in no shot.
-    public static func unrecurringSheets(bible: Bible, appearances: [String: Set<String>]) -> [String] {
-        func shotCount(id: String, name: String) -> Int {
-            Set([canonical(id), canonical(name)].filter { !$0.isEmpty })
-                .reduce(into: Set<String>()) { result, key in result.formUnion(appearances[key] ?? []) }
-                .count
-        }
-        var out: [String] = []
-        for character in bible.characters where !character.sheets.isEmpty
-            && shotCount(id: character.id, name: character.name) < minimumRecurringShots {
-            out.append(character.id)
-        }
-        for prop in bible.props where !prop.sheets.isEmpty
-            && shotCount(id: prop.id, name: prop.name) < minimumRecurringShots {
-            out.append(prop.id)
-        }
-        return out.sorted()
     }
 
     static func canonical(_ value: String) -> String {

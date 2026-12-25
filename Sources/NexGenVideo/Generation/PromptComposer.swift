@@ -99,47 +99,6 @@ enum PromptComposer {
         /// The deterministic cut-handle timing for this shot (#213), empty when it carries no handle.
         /// `forceHandles` is the project-wide override (brief.cut_handles_mode == with_overlap).
         let temporalStructure: String
-        /// Legacy shot-list plan, kept to project its directives.
-        let legacyShot: Shot?
-
-        /// The plan directives this shot's video prompt states under `projection`. V2 plans
-        /// carry locks and cues through the video context.
-        func videoDirectives(projection: VideoPromptProjectionV1) -> [String] {
-            guard let legacyShot, let plan = legacyShot.productionPlan else {
-                return videoDirectives
-            }
-            return plan.providerDirectives(projection: projection) + legacyShot.productionBlockingDirectives
-        }
-
-        init(_ shot: Shot, forceHandles: Bool = false) {
-            let productionPlan = shot.productionPlan
-            sourceMode = shot.sourceMode
-            frameRole = nil
-            camera = shot.cameraSetup?.promptProse() ?? ""
-            cameraMovement = productionPlan?.cameraMovement.promptProse(
-                detail: productionPlan?.cameraMovementDetail
-            ) ?? ""
-            cameraMovementKind = productionPlan?.cameraMovement
-            cameraMovementDetail = productionPlan?.cameraMovementDetail
-            composition = shot.framing?.compositionProse ?? ""
-            videoSubject = productionPlan?.primaryAction
-            videoDirectives = shot.productionBlockingDirectives
-            imageDirectives = (productionPlan?.stillProviderDirectives ?? [])
-                + shot.productionBlockingDirectives
-            ledgerReferences = LedgerDirectives.ShotRefs(
-                id: shot.id,
-                characterRefs: shot.characterRefs,
-                locationRef: shot.locationRef,
-                propRefs: shot.propRefs
-            )
-            spec = ComplianceLinter.ShotSpec(
-                framing: shot.framing?.rawValue,
-                cameraHeight: shot.cameraSetup?.height.rawValue,
-                blockingGazes: shot.characterBlocking.map(\.gaze),
-                notes: shot.notes ?? "")
-            temporalStructure = CutHandles.temporalStructure(for: shot, forceAll: forceHandles) ?? ""
-            legacyShot = shot
-        }
         init(execution: ExecutionShotV1, intent: ShotPlanningDraftV1.ShotIntent, bible: Bible,
              entityIDs: [String] = [], boundaryRole: String? = nil, visualDirectives: [String] = [],
              endBoundary: ProductionFrameBoundaryV1? = nil, cutHandles: PipelineProductionCutHandles.Planned? = nil) {
@@ -177,7 +136,6 @@ enum PromptComposer {
             spec = .init(framing: boundary?.framing ?? intent.camera.framing.scale, cameraHeight: boundary?.cameraHeight,
                 blockingGazes: boundary.map { $0.gaze.isEmpty ? [] : [$0.gaze] } ?? [], notes: boundary?.cameraAngle ?? intent.camera.framing.cameraView)
             temporalStructure = cutHandles.flatMap { CutHandles.temporalStructure(pre: $0.pre, post: $0.post) } ?? ""
-            legacyShot = nil
         }
     }
 
@@ -304,7 +262,7 @@ enum PromptComposer {
                 light: acceptsFreeContext ? normalize(lighting) : "",
                 durationS: durationSeconds,
                 aspectRatio: aspectRatio,
-                directives: directives.all + (shot?.videoDirectives(projection: projection) ?? [])
+                directives: directives.all + (shot?.videoDirectives ?? [])
                     + [projectsCamera && !cameraLineCarriesMovement ? shot?.cameraMovement ?? "" : ""]
                         .filter { !$0.isEmpty }
             )

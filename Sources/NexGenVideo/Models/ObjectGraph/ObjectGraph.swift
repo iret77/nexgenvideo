@@ -69,22 +69,7 @@ extension ObjectGraph {
             for (index, shot) in shotlist.shots.enumerated() {
                 shotLabels[shot.id] = "Shot \(index + 1)"
                 orderedShotIDs.append(shot.id)
-                var refs = shot.entityRefs.filter { entityNames[$0] != nil }
-                for id in shot.characterRefs {
-                    // A character_ref may name a character or an ensemble; resolve against both.
-                    let character = BibleEntityRef(kind: .character, id: id)
-                    let ensemble = BibleEntityRef(kind: .ensemble, id: id)
-                    if entityNames[character] != nil { refs.append(character) }
-                    else if entityNames[ensemble] != nil { refs.append(ensemble) }
-                }
-                if let loc = shot.locationRef {
-                    let ref = BibleEntityRef(kind: .location, id: loc)
-                    if entityNames[ref] != nil { refs.append(ref) }
-                }
-                for id in shot.propRefs {
-                    let ref = BibleEntityRef(kind: .prop, id: id)
-                    if entityNames[ref] != nil { refs.append(ref) }
-                }
+                let refs = shot.entityRefs.filter { entityNames[$0] != nil }
                 if !refs.isEmpty {
                     var seen = Set<BibleEntityRef>()
                     shotEntities[shot.id] = refs.filter { seen.insert($0).inserted }

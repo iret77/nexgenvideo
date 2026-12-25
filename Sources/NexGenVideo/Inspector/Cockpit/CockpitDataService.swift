@@ -169,7 +169,6 @@ enum CockpitDataService {
     /// router) answer without a data root; state/brief/treatment resolve `<projectDir>/pipeline`
     /// first and report `.notInitialized` (the calm "no pipeline yet" state) when it isn't a project.
     private static func nativeRun(kind: String, projectDir: URL, declaration: ProjectPackGate.MutationDeclaration? = nil) -> Result<Data, CockpitError> {
-        let activePack = ProjectPluginSettings.activePlugin(projectURL: projectDir)
         do {
             let workflow: HostWorkflowKey?
             do {
@@ -188,7 +187,7 @@ enum CockpitDataService {
             }
             switch kind {
             case "contract":
-                return .success(try NativeCockpitReader.contractJSON(activePack: activePack, workflow: workflow))
+                return .success(try NativeCockpitReader.contractJSON(activePack: workflow?.packID, workflow: workflow))
             case "router":
                 return .success(try NativeCockpitReader.routerJSON(dataRoot: NativeCockpitReader.dataRoot(of: projectDir)))
             default:

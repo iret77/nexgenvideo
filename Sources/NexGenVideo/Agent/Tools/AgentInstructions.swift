@@ -238,9 +238,8 @@ enum AgentInstructions {
         - PROMPT GATE (mandatory): never send your own phrasing to generate_video/image/audio. \
           For free generation and Frames, prepare a concrete English intent; Frames describe only \
           the static t=0 subject. For a planned video shot, compile_prompt ignores all caller action/context \
-          slots and projects the current production plan's action, states and blocking (camera, continuity \
-          locks, match-action cue and rescue cut only through its recorded steering entries), and \
-          project truth. For Frames pass only the concrete static t=0 subject; setting, lighting, and style \
+          slots and projects the current production plan's action, states and blocking (camera and \
+          continuity locks only through its recorded steering entries), and project truth. For Frames pass only the concrete static t=0 subject; setting, lighting, and style \
           are ignored for every planned shot. If essential information is missing, ask the user \
           FIRST — never guess and spend money. Write a view as camera and orientation ("seen from behind, \
           the camera behind the fox, its face not visible"), never as "painted from behind", and say \
@@ -479,11 +478,11 @@ enum AgentInstructions {
           state each beat ends in, and which reference carries which single job. Composition inside \
           the shot size, cut timing, body mechanics, materials, light behaviour and transitions are \
           left to the model.
-        - The camera line (movement, lens, FOV), continuity locks, the match-action cue and the \
-          rescue cut enter a prompt only with a recorded reason: the canon says it in so many words, \
+        - The camera line (movement, lens, FOV) and the continuity locks enter a prompt only with a \
+          recorded reason: the canon says it in so many words, \
           a deliberate look needs exactly that control, or a failed batch of this take showed the \
-          model failing on that axis. Pass each as a compile_prompt steering entry: axis camera, \
-          continuity_locks, match_action_cue or rescue_cut; reason canon, deliberate_look or \
+          model failing on that axis. Pass each as a compile_prompt steering entry: axis camera or \
+          continuity_locks; reason canon, deliberate_look or \
           failed_batch; basis with the canon line, the look decision or the failed batch. Other \
           numeric look controls (Kelvin, percentages) come only from the approved Production Design \
           look. Distrust of the model is not a reason.

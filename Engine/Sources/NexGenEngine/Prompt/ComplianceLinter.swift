@@ -5,7 +5,7 @@ import Foundation
 /// plus `lint_locked_directives`.
 ///
 /// Python duck-types `shot` with `getattr`; Swift models the read surface as a
-/// small protocol so callers can pass a real `Shot` or a lightweight stand-in.
+/// small protocol filled from the planned shot.
 public enum ComplianceLinter {
     /// Read surface the compliance linter needs from a shot. Field names/values
     /// map to Python's `_enum_val(...)` normalization: framing/height are the

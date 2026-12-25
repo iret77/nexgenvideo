@@ -576,7 +576,7 @@ final class ToolExecutor {
                result.turnDisposition == .continueTurn,
                let phase = guardedPhase,
                let root = guardedRoot,
-               tool.invalidatesPhaseState(args: resolved, dataRoot: root) {
+               tool.invalidatesPhaseState {
                 if mutationLease == nil {
                     try requirePhaseIdle(editor, dataRoot: root)
                 }
@@ -590,7 +590,7 @@ final class ToolExecutor {
                     )
                 }
                 do {
-                    let captureLineage = tool.writesPhaseArtifact(args: resolved, dataRoot: root)
+                    let captureLineage = tool.writesPhaseArtifact
                     // Render lineage needs the assembled film; the assembly writer captures it.
                     try await phaseMutationRecorder(editor, phase, root, captureLineage && phase != "render",
                         declaration.packName, declaration.binding, declaration.productionContract)

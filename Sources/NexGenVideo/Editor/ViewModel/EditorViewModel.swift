@@ -278,7 +278,7 @@ final class EditorViewModel {
             return "the project's Look guide"
         case .shot(let id):
             if let shot = shotlist?.shots.first(where: { $0.id == id }) {
-                let summary = shot.summaryText
+                let summary = shot.description
                 return summary.isEmpty
                     ? "shot \(id) from the shotlist"
                     : "shot \(id) from the shotlist (\(String(summary.prefix(80))))"
