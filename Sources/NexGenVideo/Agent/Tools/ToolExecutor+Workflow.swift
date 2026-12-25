@@ -87,7 +87,7 @@ extension ToolExecutor {
             )
         } catch {
             throw ToolError(
-                "Couldn't read gates.yaml. Repair or restore the project before continuing: \(error)"
+                "Couldn't read gates.yaml. Repair or restore the project before continuing: \(error.agentMessage)"
             )
         }
     }
@@ -103,7 +103,7 @@ extension ToolExecutor {
         } catch {
             throw ToolError(
                 "Couldn't read the frame audit for \(shotId)-\(role). "
-                    + "Repair or restore it before continuing: \(error)"
+                    + "Repair or restore it before continuing: \(error.agentMessage)"
             )
         }
     }
@@ -766,7 +766,7 @@ extension ToolExecutor {
             )
         } catch {
             throw ToolError(
-                "Couldn't read \(scope) generation provenance: \(error)"
+                "Couldn't read \(scope) generation provenance: \(error.agentMessage)"
             )
         }
         let proof = document.proof
@@ -840,7 +840,7 @@ extension ToolExecutor {
             try document.save(dataRoot: dataRoot)
         } catch {
             throw ToolError(
-                "Couldn't save \(scope) generation provenance: \(error)"
+                "Couldn't save \(scope) generation provenance: \(error.agentMessage)"
             )
         }
         return entry != nil
@@ -1327,7 +1327,7 @@ extension ToolExecutor {
             try store.save(gates, to: PipelineLayout.gatesFile)
             return gates
         } catch {
-            throw ToolError("Couldn't update gates: \(error)")
+            throw ToolError("Couldn't update gates: \(error.agentMessage)")
         }
     }
 
@@ -1668,7 +1668,7 @@ extension ToolExecutor {
             manifest = try loadFramesManifest(dataRoot: root)
         } catch {
             throw ToolError(
-                "Couldn't read frames/manifest.json. Repair or restore it before continuing: \(error)"
+                "Couldn't read frames/manifest.json. Repair or restore it before continuing: \(error.agentMessage)"
             )
         }
         let home = FrameInventory.projectHome(of: root)
@@ -1844,7 +1844,7 @@ extension ToolExecutor {
                 try saveFrameAudit(audit, dataRoot: root)
             }
         } catch {
-            throw ToolError("Couldn't save frame audit: \(error)")
+            throw ToolError("Couldn't save frame audit: \(error.agentMessage)")
         }
         return try jsonResult(frameAuditJSON(audit, exists: true, dataRoot: root))
     }
@@ -2093,7 +2093,7 @@ extension ToolExecutor {
                 try FrameRasterizer.generateCrop(masterPath: master, dest: dest, targetAspect: aspect, anchor: anchor)
             }.value
         } catch {
-            throw ToolError("crop_to_aspect failed: \(error)")
+            throw ToolError("crop_to_aspect failed: \(error.agentMessage)")
         }
         let cropped = try await requiredDurableAsset(
             for: dest,

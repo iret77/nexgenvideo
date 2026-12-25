@@ -190,14 +190,20 @@ extension OwnerFlowData {
     }
 
     /// The headless decision: the call the batch card's approve button makes.
+    /// The card checks the inputs when it appears; that check replaces the one inside an approval in progress, which then ends
+    /// undecided and without a reason. The button is disabled meanwhile, so the decision is made again once the check is over.
     static func approveBatch(_ editor: EditorViewModel) -> @MainActor (String, () throws -> Void) async throws -> Void {
         { batchID, ready in
-            try ready()
             let coordinator = editor.generationBatchCoordinator
-            guard let pending = coordinator.pending, pending.id == batchID else { throw GateBlocked("The generation batch is no longer pending.") }
-            guard await coordinator.approve(editor: editor, expectedBatchID: batchID,
-                approval: pending.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices) else {
-                throw GateBlocked(coordinator.error ?? "The generation batch approval was refused.")
+            let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(30))
+            while true {
+                try ready()
+                guard let pending = coordinator.pending, pending.id == batchID else { throw GateBlocked("The generation batch is no longer pending.") }
+                if await coordinator.approve(editor: editor, expectedBatchID: batchID,
+                    approval: pending.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices) { return }
+                if let reason = coordinator.error ?? coordinator.preflightIssue { throw GateBlocked(reason) }
+                guard clock.now < deadline else { throw GateBlocked("The generation batch approval was refused without a reason for 30 seconds.") }
+                try await clock.sleep(for: .milliseconds(50))
             }
         }
     }

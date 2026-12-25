@@ -126,7 +126,7 @@ enum PipelinePhaseAccess {
             )
         } catch {
             throw GateBlocked(
-                "The pipeline state is unreadable. Repair or restore the project before continuing: \(error)"
+                "The pipeline state is unreadable. Repair or restore the project before continuing: \(error.agentMessage)"
             )
         }
         guard snapshot.nextPhase == phase else {
@@ -1072,7 +1072,7 @@ final class PipelineAgentHarness {
             return Context(contract: contract, manifest: contract.hardSteps, phase: snapshot.nextPhase)
         } catch {
             throw ToolError(
-                "The pipeline state is unreadable. Repair or restore the project before continuing: \(error)"
+                "The pipeline state is unreadable. Repair or restore the project before continuing: \(error.agentMessage)"
             )
         }
     }
@@ -1085,7 +1085,7 @@ final class PipelineAgentHarness {
             )
         } catch {
             throw ToolError(
-                "Couldn't read gates.yaml. Repair or restore the project before continuing: \(error)"
+                "Couldn't read gates.yaml. Repair or restore the project before continuing: \(error.agentMessage)"
             )
         }
     }

@@ -10,14 +10,14 @@ enum PipelineBriefArtifactWriter {
         let store = YAMLArtifactStore(dataRoot: dataRoot)
         let project: ProjectMeta
         do { project = try store.load(ProjectMeta.self, at: PipelineLayout.projectFile) }
-        catch { throw ToolError("Couldn't synchronize the brief with project.yaml: \(error)") }
+        catch { throw ToolError("Couldn't synchronize the brief with project.yaml: \(error.agentMessage)") }
         guard project.project == brief.project else {
             throw ToolError("brief rejected — project.yaml belongs to '\(project.project)', not '\(brief.project)'.")
         }
         let synchronized = ProjectMeta(project: project.project, mode: mode,
             budgetEur: brief.budgetEur, created: project.created)
         do { try synchronized.validate() }
-        catch { throw ToolError("brief rejected — project metadata would be invalid: \(error)") }
+        catch { throw ToolError("brief rejected — project metadata would be invalid: \(error.agentMessage)") }
         let briefURL = dataRoot.appendingPathComponent(PipelineLayout.briefFile)
         let projectURL = dataRoot.appendingPathComponent(PipelineLayout.projectFile)
         let previousChoice = try PipelinePatternSelectionEvidence.read(dataRoot: dataRoot)
@@ -30,7 +30,7 @@ enum PipelineBriefArtifactWriter {
                 do {
                     try FileManager.default.copyItem(at: source,
                         to: history.appendingPathComponent("brief-\(stamp)-\(UUID().uuidString).yaml"))
-                } catch { throw ToolError("Couldn't preserve the previous \(PipelineLayout.briefFile): \(error)") }
+                } catch { throw ToolError("Couldn't preserve the previous \(PipelineLayout.briefFile): \(error.agentMessage)") }
             }
             try store.save(brief, to: PipelineLayout.briefFile)
             try store.save(synchronized, to: PipelineLayout.projectFile)
