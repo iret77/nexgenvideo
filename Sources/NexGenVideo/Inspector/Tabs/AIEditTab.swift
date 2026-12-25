@@ -340,23 +340,20 @@ struct AIEditTab: View {
         case .generateSFX:
             presentVideoAudio(kind: .sfx)
         case .rerun:
-            do { if try editor.startProductionRerun(asset: asset, clipId: clipId) { return } }
-            catch { rerunError = error.localizedDescription; return }
-            let modelId = asset.generationInput?.model ?? ""
-            if UpscaleModelConfig.allIds.contains(modelId) {
-                let replacement = replacementTarget()
-                Task { @MainActor in
-                    do {
+            Task { @MainActor in
+                do {
+                    if try await editor.startProductionRerun(asset: asset, clipId: clipId) { return }
+                    if UpscaleModelConfig.allIds.contains(asset.generationInput?.model ?? "") {
                         _ = try await EditSubmitter.rerun(
                             asset: asset, editor: editor,
-                            replacementTarget: replacement, services: services
+                            replacementTarget: replacementTarget(), services: services
                         )
-                    } catch {
-                        rerunError = error.localizedDescription
+                    } else if let stored = asset.generationInput {
+                        seedPanel(stored: stored, trimmed: nil)
                     }
+                } catch {
+                    rerunError = error.localizedDescription
                 }
-            } else if let stored = asset.generationInput {
-                seedPanel(stored: stored, trimmed: nil)
             }
         }
     }
