@@ -50,7 +50,7 @@ enum PipelineProductionRuntimeContext {
             instructions: prompt, packRevision: revision, source: source, mediaURLs: mediaURLs, media: media)
     }
 
-    static func instructions(dataRoot: URL, workflow: HostWorkflowKey, phase: String, videoModel: String?,
+    static func instructions(dataRoot: URL, workflow: HostWorkflowKey, phase: String, videoModel: String? = nil,
                              timeline: Timeline? = nil, resolver: MediaResolver? = nil) throws -> String {
         guard workflow.isProductionV2 else { throw changed() }
         let contract = try PhaseContractRuntime.contract(workflow: workflow)
