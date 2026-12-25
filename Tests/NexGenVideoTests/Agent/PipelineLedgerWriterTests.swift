@@ -12,7 +12,12 @@ struct PipelineLedgerWriterTests {
         let target: [String: Any] = ["kind": "film", "key": "lighting"]
         try await ProductionPlanningAcceptanceFixture.run("set_ledger_attribute", args: target.merging([
             "tag": "Hard side light", "directive": "Leave the opposite wall dark.", "source": "Actual director note", "locked": true]) { _, new in new }, in: context)
-        try await ProductionPlanningAcceptanceFixture.run("set_ledger_attribute", args: ["kind": "look", "key": "palette", "tag": "Pale walls", "locked": true], in: context)
+        let set = try answer(await ProductionPlanningAcceptanceFixture.run("set_ledger_attribute", args: ["kind": "look", "key": "palette", "tag": "Pale walls"], in: context))
+        #expect(set["tag"] as? String == "Pale walls")
+        #expect(set["directive"] as? String == "Pale walls")
+        #expect(set["locked"] as? Bool == false)
+        let locked = try answer(await ProductionPlanningAcceptanceFixture.run("lock_ledger_attribute", args: ["kind": "look", "key": "palette"], in: context))
+        #expect(locked["locked"] as? Bool == true)
         let before = try Data(contentsOf: context.dataRoot.appendingPathComponent(PipelineLayout.ledgerFile))
         let refused = await context.executor.execute(name: "remove_ledger_attribute", args: target)
         #expect(refused.isError)
@@ -27,10 +32,20 @@ struct PipelineLedgerWriterTests {
         #expect(ledger.objects["film"]?["lighting"]?.locked == false)
         #expect(ledger.objects["look"]?["palette"]?.tag == "Pale walls")
         #expect(ledger.objects["look"]?["palette"]?.locked == true)
-        try await ProductionPlanningAcceptanceFixture.run("remove_ledger_attribute", args: target, in: context)
+        let removed = try answer(await ProductionPlanningAcceptanceFixture.run("remove_ledger_attribute", args: target, in: context))
+        #expect(removed["removed"] as? Bool == true)
         let remaining = try YAMLArtifactStore(dataRoot: context.dataRoot).load(Ledger.self, at: PipelineLayout.ledgerFile)
         #expect(remaining.objects["film"] == nil)
         #expect(remaining.objects["look"]?["palette"]?.tag == "Pale walls")
+        let read = try answer(await ProductionPlanningAcceptanceFixture.run("get_ledger", args: [:], in: context))
+        #expect(read["schema"] as? String == "ledger/v1")
+        let objects = try #require(read["objects"] as? [String: Any])
+        #expect(objects["film"] == nil)
+        #expect(objects["look"] != nil)
+    }
+
+    private func answer(_ text: String) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
     }
 
     @Test func savedProjectPathWritesTheOpenWorkingCopy() async throws {

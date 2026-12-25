@@ -348,6 +348,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
                 self.assertEqual([name for _, name, _ in calls], list(SECTIONS["filmreview"]))
 
     def test_scope_rejects_retained_evidence_before_launch(self):
+        (self.output / "film.mp4").write_bytes(b"retained")
         with patch("workspace_ui_acceptance.subprocess.run") as process, self.assertRaises(ValueError):
             main(["fixture-app", str(self.output), "--scope", "filmreview"])
         process.assert_not_called()
