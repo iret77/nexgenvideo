@@ -273,7 +273,7 @@ struct GenerationRetakeTests {
         }
         func check(_ id: String, view: String, mismatch: String?, answered: Bool = false) throws {
             var document = try ImageVerdictDocument.load(dataRoot: project.root)
-            var verdict = ImageVerdictFixture.verdict(media: id, sha256: project.sha(id),
+            var verdict = try ImageVerdictFixture.verdict(media: id, sha256: project.sha(id),
                 subject: .init(kind: .prop, entityID: "lamp", name: "Brass lamp", view: view), mismatch: mismatch)
             verdict.answered = answered
             try document.record(verdict)
@@ -335,7 +335,7 @@ struct GenerationRetakeTests {
         }
         func check(_ id: String, mismatch: String?, answered: Bool = false) throws {
             var document = try ImageVerdictDocument.load(dataRoot: project.root)
-            var verdict = ImageVerdictFixture.verdict(media: id, sha256: project.sha(id),
+            var verdict = try ImageVerdictFixture.verdict(media: id, sha256: project.sha(id),
                 subject: .init(kind: .look, entityID: "Night street light", name: "Night street light"), mismatch: mismatch)
             verdict.answered = answered
             try document.record(verdict)
