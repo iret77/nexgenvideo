@@ -180,10 +180,18 @@ jobs:
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
       - name: Build the test products
+        id: build_tests
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
         run: swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --build-tests
+      # The build above cancels the remaining files at the first failing batch; as one unit the compiler checks them all.
+      - name: List every compile error of the tests
+        if: ${{ failure() && steps.build_tests.outcome == 'failure' }}
+        env:
+          HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+        run: swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --build-tests --disable-index-store -Xswiftc -whole-module-optimization
       - name: Stage the test runtime
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
