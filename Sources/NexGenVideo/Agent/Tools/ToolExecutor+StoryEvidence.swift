@@ -15,6 +15,8 @@ extension ToolExecutor {
               let phase = try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root) else {
             return .ready(Array(repeating: nil, count: requests.count))
         }
+        if phase == "production_design" { return .ready(try requests.map { try designRequest(.parse($0)) }) }
+        guard requests.allSatisfy({ $0["look"] == nil }) else { throw ToolError("look names an image of Production Design. Leave it out in this phase.") }
         guard phase == "bible" else {
             return .ready(try requests.map { request in
                 try expectedLine(request, phase: phase, editor: editor, dataRoot: root).map { StoryImageRequestV1(expected: StoryContext.collapsed($0)) }
@@ -26,6 +28,15 @@ extension ToolExecutor {
         for question in outcomes.flatMap(\.questions) where !questions.contains(where: { $0.isSame(as: question) }) { questions.append(question) }
         guard !questions.isEmpty else { return .ready(outcomes.map(\.request)) }
         return .asked(try presentStoryDecision(.init(context: check.context, phase: phase, questions: questions), editor: editor, origin: origin))
+    }
+
+    /// A Production Design image names the look it sets, so that another run for the same look is recognised.
+    private func designRequest(_ input: StoryImageRequestInput) throws -> StoryImageRequestV1 {
+        guard let look = input.look, look.count <= StoryImageRequestInput.maximumLookLength, !StoryNameMatcher.lookKey(look).isEmpty else {
+            throw ToolError("look: name the look this image sets in at most \(StoryImageRequestInput.maximumLookLength) characters, for example Night street light. "
+                + "Another try keeps the name; a number or a word such as new makes no other look.")
+        }
+        return .init(expected: input.expected, look: look)
     }
 
     /// A sketch shows what its moment says, a planned frame its start or end state; for any other image the agent says it.
