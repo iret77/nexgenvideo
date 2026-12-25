@@ -21,7 +21,7 @@ struct GenerationRetake: Codable, Sendable, Equatable {
     /// The inspect_media receipt for a video the user has not reviewed; the host verified it when the request arrived.
     var observationReceiptID: String? = nil
     /// The user picked another route in the approval, so the agent's own comparison no longer describes this request.
-    var routeChosenByUser: Bool? = nil
+    var routeChosenByUser = false
 
     var approvalLine: String { change ?? String(localized: "Same prompt, new attempt") }
 }
@@ -227,7 +227,7 @@ extension GenerationRetake {
             throw refused("Media \(retake.previousAssetID) changed after it was checked. Look at it again. " + lookInstruction(target))
         }
         try requireLook(retake, target: target, dataRoot: history.dataRoot)
-        guard retake.routeChosenByUser != true else { return }
+        guard !retake.routeChosenByUser else { return }
         let changes = TakeRepairPlan.changes(from: checked.run.input, to: input)
         let actual = [(changes.wording, "wording"), (changes.references != 0, "references"), (changes.model, "model")].filter { $0.0 }.map { $0.1 }
         let isTrue = switch retake.cause {
@@ -292,7 +292,7 @@ extension GenerationRetake {
                 throw refused(unseen)
             }
         case .take(let shotID):
-            let take = try takes(shotID: shotID, dataRoot: dataRoot).first {
+            let take = try TakeRepairPlan.recordedTakes(shotID: shotID, dataRoot: dataRoot).first {
                 $0.generationEventID == retake.previousAssetID && $0.output.sha256 == retake.previousSHA256
             }
             guard let review = try take.flatMap({ try TakeReview.load(take: $0, dataRoot: dataRoot) }) else {
@@ -313,15 +313,6 @@ extension GenerationRetake {
         case .frame: "Look at it with inspect_media and record the result with save_frame_audit, with path set to this file."
         case .take: "Look at it with inspect_media and pass its observationReceipt; if the user reviewed the take, quote the rejected finding from get_render_manifest."
         }
-    }
-
-    private static func takes(shotID: String, dataRoot: URL) throws -> [PipelineRenderTakeV1] {
-        let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
-        return try ["preview", "final"].flatMap { phase in
-            try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: phase).takeIDs.map {
-                try PipelineRenderTakeStore.take(id: $0, dataRoot: dataRoot, phase: phase)
-            }
-        }.filter { $0.shotID == shotID }
     }
 
     /// The final render of the draft the user approved is the next step, not a repeat.

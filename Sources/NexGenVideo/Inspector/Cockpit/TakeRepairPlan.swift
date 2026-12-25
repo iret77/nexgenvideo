@@ -105,15 +105,21 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         return (id, plan)
     }
 
-    static func assessment(input: GenerationInput, dataRoot: URL, policy: TakeIterationPolicyV1) throws -> TakeIterationAssessmentV1 {
-        guard let shotID = input.promptShotId else { throw ToolError("Iteration review requires a planned shot.") }
-        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
+    /// The draft and final takes recorded for a shot.
+    static func recordedTakes(shotID: String, dataRoot: URL) throws -> [PipelineRenderTakeV1] {
         let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
-        let takes = try ["preview", "final"].flatMap { phase in
+        return try ["preview", "final"].flatMap { phase in
             try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: phase).takeIDs.map {
                 try PipelineRenderTakeStore.take(id: $0, dataRoot: dataRoot, phase: phase)
             }
-        }.filter { $0.shotID == shotID && $0.generationInput.promptShotFingerprint == input.promptShotFingerprint }
+        }.filter { $0.shotID == shotID }
+    }
+
+    static func assessment(input: GenerationInput, dataRoot: URL, policy: TakeIterationPolicyV1) throws -> TakeIterationAssessmentV1 {
+        guard let shotID = input.promptShotId else { throw ToolError("Iteration review requires a planned shot.") }
+        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
+        let takes = try recordedTakes(shotID: shotID, dataRoot: dataRoot)
+            .filter { $0.generationInput.promptShotFingerprint == input.promptShotFingerprint }
             .sorted { $0.recordedAt < $1.recordedAt }
         let rolls: [TakeIterationRollV1] = try takes.map { take in
             let review = try TakeReview.load(take: take, dataRoot: dataRoot)
@@ -129,12 +135,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
     /// Prompt revisions of a shot that hold more rolls than one batch of `policy`, with the number of
     /// extra rolls. A lowered roll limit is reported here; it never blocks generation of another revision.
     static func excessRolls(shotID: String, dataRoot: URL, policy: TakeIterationPolicyV1) throws -> [String: Int] {
-        let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
-        let rolls = try ["preview", "final"].flatMap { phase in
-            try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: phase).takeIDs.map {
-                try PipelineRenderTakeStore.take(id: $0, dataRoot: dataRoot, phase: phase)
-            }
-        }.filter { $0.shotID == shotID }.map {
+        let rolls = try recordedTakes(shotID: shotID, dataRoot: dataRoot).map {
             TakeIterationRollV1(eventID: $0.generationEventID, promptRevisionID: $0.promptRevisionID, reviewed: false, rejectedAxis: nil)
         }
         return TakeIterationAssessmentV1.excessRolls(rolls: rolls, policy: policy)

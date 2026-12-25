@@ -10,7 +10,7 @@ extension ToolExecutor {
         /// `routeChosenByUser` is true when the approval runs another model or route than the agent asked for.
         func recorded(routeChosenByUser: Bool) -> GenerationRetake? {
             var value = retake
-            if routeChosenByUser { value?.routeChosenByUser = true }
+            value?.routeChosenByUser = routeChosenByUser
             return value
         }
     }
