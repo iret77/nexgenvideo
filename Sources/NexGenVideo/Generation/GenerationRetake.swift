@@ -79,12 +79,36 @@ enum GenerationRetakeTarget: Sendable, Equatable {
         }
     }
 
+    /// The result for the agent, with its identifiers.
     var label: String {
         switch self {
         case .moment(let shotID, let momentID): "the sketch of moment \(momentID) in shot \(shotID)"
         case .frame(let shotID, let role): "the \(role) frame of shot \(shotID)"
         case .take(let shotID): "the video of shot \(shotID)"
         case .reference(let value): "the \(value.kind) reference \(value.name), view \(value.view)"
+        }
+    }
+
+    /// The result for the user, by numbers and names.
+    func selections(dataRoot: URL) -> [AgentChoiceRecord.Selection] {
+        func number(_ shotID: String) -> Int? {
+            (try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot))?.shots.firstIndex { $0.id == shotID }.map { $0 + 1 }
+        }
+        switch self {
+        case .moment(let shotID, let momentID):
+            let shots = (try? PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false))?.timing.shots ?? []
+            let shot = shots.firstIndex { $0.id == shotID }
+            let sketch = shot.flatMap { shots[$0].moments.firstIndex { $0.id == momentID } }
+            var result: [AgentChoiceRecord.Selection] = [.shot(shot.map { $0 + 1 })]
+            if let sketch { result.append(.numbered("Sketch", [sketch + 1])) }
+            return result
+        case .frame(let shotID, let role):
+            return [.shot(number(shotID)), .init(label: "Frame", values: [role.capitalized])]
+        case .take(let shotID):
+            return [.shot(number(shotID)), .init(label: "Result", values: ["Video"])]
+        case .reference(let value):
+            let names = (try? ProductionReferenceNames.bible(dataRoot: dataRoot)) ?? .init()
+            return [.init(label: "Reference", values: [names.subject(value.name)]), .init(label: "View", values: [FramingDisplay.value(value.view)])]
         }
     }
 
@@ -194,9 +218,10 @@ struct GenerationRunHistory: Sendable {
         return made.map { startedRepeats(of: target, plan: $0.input.promptShotFingerprint) } ?? 0
     }
 
-    /// Provider runs started after the first result of this target under the same shot plan.
+    /// Provider runs started after the first result of this target, for a shot under the same plan.
     func startedRepeats(of target: GenerationRetakeTarget, plan: String?) -> Int {
-        let attempts = runs(for: target).filter { $0.input.promptShotFingerprint == plan }
+        var attempts = runs(for: target)
+        if case .reference = target {} else { attempts.removeAll { $0.input.promptShotFingerprint != plan } }
         guard let first = attempts.filter({ !$0.outputs.isEmpty }).min(by: { $0.createdAt < $1.createdAt }) else { return 0 }
         return attempts.filter { $0.started && $0.order != first.order && $0.createdAt > first.createdAt }.count
     }
@@ -243,39 +268,56 @@ extension GenerationRetake {
     }
 
     /// Whether an approval that covers a whole phase or an amount is not enough: the user decides about each of these requests.
-    /// Two repeats of a frame whose checked result has a blocking finding may start on their own; a sketch is never repeated without the user.
+    /// Two repeats of a frame or reference whose checked result has an open finding may start on their own; a sketch is never repeated without the user.
     @MainActor
-    static func needUserDecision(_ packages: [GenerationPackageV1], editor: EditorViewModel) async -> Bool {
+    static func needUserDecision(_ requests: [(package: GenerationPackageV1, batch: GenerationBatchAuthorization?)], editor: EditorViewModel) async -> Bool {
         guard let history = GenerationRunHistory(editor: editor) else { return false }
         return await Task.detached(priority: .utility) {
-            let requests = packages.compactMap { package -> (target: GenerationRetakeTarget, plan: String?, checked: String?)? in
-                let input = package.payload.generationInput
-                guard let type = ClipType(rawValue: package.payload.modality),
-                      let target = GenerationRetakeTarget(type: type, input: input, frameRole: package.payload.binding.frameRole,
-                        story: nil, dataRoot: history.dataRoot) else { return nil }
-                return (target, input.promptShotFingerprint, input.retake?.previousSHA256)
+            let planned = requests.compactMap { request -> (target: GenerationRetakeTarget, plan: String?, retake: GenerationRetake?)? in
+                let payload = request.package.payload, input = payload.generationInput
+                guard let type = ClipType(rawValue: payload.modality),
+                      let target = GenerationRetakeTarget(type: type, input: input, frameRole: payload.binding.frameRole,
+                        story: try? StoryEvidenceStore.imageRequest(packageID: request.package.id, batch: request.batch, dataRoot: history.dataRoot),
+                        dataRoot: history.dataRoot) else { return nil }
+                return (target, input.promptShotFingerprint, input.retake)
             }
-            return needUserDecision(requests, history: history)
+            return needUserDecision(planned, history: history)
         }.value
     }
 
-    static func needUserDecision(_ requests: [(target: GenerationRetakeTarget, plan: String?, checked: String?)], history: GenerationRunHistory) -> Bool {
+    static func needUserDecision(_ requests: [(target: GenerationRetakeTarget, plan: String?, retake: GenerationRetake?)], history: GenerationRunHistory) -> Bool {
         var planned: [GenerationRetakeTarget] = []
         for request in requests where !history.newestResults(for: request.target).isEmpty {
-            if case .moment = request.target { return true }
-            guard case .frame(let shotID, let role) = request.target else { continue }
-            guard let checked = request.checked,
-                  var audit = try? loadFrameAudit(dataRoot: history.dataRoot, shotId: shotID, role: role, sha256: checked) else { return true }
-            audit.autoRerenderAttempt = history.startedRepeats(of: request.target, plan: request.plan)
-                + planned.filter { $0 == request.target }.count
-            guard audit.needsRerender, !isAccepted(shotID: shotID, role: role, dataRoot: history.dataRoot) else { return true }
+            if case .take = request.target { continue }
+            let repeats = history.startedRepeats(of: request.target, plan: request.plan) + planned.filter { $0.isSame(as: request.target) }.count
+            guard repeats < maxAutoRerenderAttempts, let retake = request.retake,
+                  (try? hasOpenFinding(retake, target: request.target, dataRoot: history.dataRoot)) == true else { return true }
             planned.append(request.target)
         }
         return false
     }
 
-    /// The user chose the active candidate of this frame.
+    /// Whether the checked result has a finding that the agent may repair without asking.
+    private static func hasOpenFinding(_ retake: GenerationRetake, target: GenerationRetakeTarget, dataRoot: URL) throws -> Bool {
+        switch target {
+        case .moment, .take: return false
+        case .frame(let shotID, let role):
+            return try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role, sha256: retake.previousSHA256)?.hasBlocking == true
+                && !isAccepted(shotID: shotID, role: role, dataRoot: dataRoot)
+        case .reference:
+            let review = try ImageVerdictReview.load(dataRoot: dataRoot)
+            let own = review.document.verdicts.filter { $0.mediaID == retake.previousAssetID && $0.sha256 == retake.previousSHA256 }
+            return try review.deciding(own)?.matches == false
+        }
+    }
+
+    /// The user accepted the findings of the image this frame shows, or chose its active candidate.
+    /// Auditing that image again reopens its approval, not the question whether it may be repeated unasked.
     private static func isAccepted(shotID: String, role: String, dataRoot: URL) -> Bool {
+        if let frame = (try? loadFramesManifest(dataRoot: dataRoot))?.shot(shotID)?.frames.first(where: { $0.role == role }),
+           let image = try? FileDigest.sha256(of: ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot)),
+           FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(
+               FrameAuditFile.acceptance.path(shotId: shotID, role: role, sha256: image)).path) { return true }
         guard let project = try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot).header.projectID else { return false }
         guard let index = try? PipelineProductionFrameCandidates.load(shotID: shotID, role: role, project: project, dataRoot: dataRoot) else { return true }
         return index.active != nil && index.decisions.last?.candidateID == index.active

@@ -69,7 +69,7 @@ enum ProductionPlanToolContract {
         "requires_first_frame": boolean, "requires_last_frame": boolean, "source_video_asset_id": text,
         "duration": object(["preferred_seconds": number, "minimum_seconds": number, "maximum_seconds": number,
             "allows_automatic": boolean], required: ["allows_automatic"]),
-        "resolution": text, "aspect_ratio": text, "requires_output_audio": boolean,
+        "resolution": text, "aspect_ratio": described(text, "Omit it: the host orders the picture format of the Brief and refuses another one."), "requires_output_audio": boolean,
         "production_profile_requirement_ids": strings, "quality_target": text, "maximum_latency_seconds": number,
     ], required: ["modality_id", "mode_ids", "visible_entity_count", "identity_lock_asset_ids", "reference_demand_ids", "requires_first_frame", "requires_last_frame", "requires_output_audio", "production_profile_requirement_ids"]) }
 

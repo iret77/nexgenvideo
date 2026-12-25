@@ -350,7 +350,9 @@ final class GenerationBatchCoordinator {
             guard let self else { return }
             defer { if self.autoApprovingPhase == phase { self.autoApprovingPhase = nil } }
             guard let editor, let manifest = self.pending, manifest.id == expectedBatchID,
-                  await !GenerationRetake.needUserDecision(manifest.payload.items.map(\.package), editor: editor),
+                  await !GenerationRetake.needUserDecision(manifest.payload.items.map {
+                      (package: $0.package, batch: GenerationBatchAuthorization(batchID: manifest.id, itemID: $0.id))
+                  }, editor: editor),
                   self.pending?.id == expectedBatchID,
                   PhaseSpendApprovalController.covers(grant, priceKnown: manifest.totalEUR != nil),
                   editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }

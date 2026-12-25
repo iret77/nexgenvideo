@@ -409,7 +409,8 @@ enum PipelineProductionRouting {
               params.prompt == genInput.prompt,
               videoMatchesGenerationInput(params, genInput: genInput),
               videoMatchesRequirement(params, requirement: proof.requirement),
-              model.videoSendsAspectRatio || params.aspectRatio.isEmpty,
+              // An endpoint without a ratio input takes the format of its start image.
+              model.videoSendsAspectRatio || params.aspectRatio.isEmpty || params.startFrameURL != nil,
               model.videoSendsResolution || params.resolution == nil,
               model.videoGeneratesAudio || !params.generateAudio,
               proof.providerID == GenerationProvider.fal.rawValue else {

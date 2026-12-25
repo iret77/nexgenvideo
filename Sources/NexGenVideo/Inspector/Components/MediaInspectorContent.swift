@@ -130,7 +130,7 @@ struct MediaInspectorContent: View {
                         .reviewAcceptanceProbe("asset.\(asset.id).relink", text: "Relink…")
                 case .retryDownload:
                     Button("Retry Download", systemImage: "arrow.clockwise") {
-                        editor.generationService.retryDownload(asset: asset, editor: editor)
+                        editor.generationService.retryDownloads([asset], editor: editor)
                     }
                     .buttonStyle(.capsule(.secondary, size: .small))
                     .reviewAcceptanceProbe("asset.\(asset.id).retryDownload", text: "Retry Download")

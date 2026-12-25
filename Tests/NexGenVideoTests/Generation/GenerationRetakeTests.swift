@@ -149,7 +149,7 @@ struct GenerationRetakeTests {
                         project.run("never-sent", minute: 3, input: input(), started: false, finished: false),
                         project.run("third", minute: 4, input: input())]
         func asks(_ count: Int, plan: String = "plan-1", requests: Int = 1) -> Bool {
-            let request = (target: frame, plan: Optional(plan), checked: Optional(project.sha(count == 4 ? "third" : "first")))
+            let request = (target: frame, plan: Optional(plan), retake: Optional(project.retake(count == 4 ? "third" : "first", .chance)))
             return GenerationRetake.needUserDecision(Array(repeating: request, count: requests), history: project.history(Array(runs.prefix(count))))
         }
         #expect(!asks(0))
@@ -167,6 +167,71 @@ struct GenerationRetakeTests {
         #expect(asks(1))
     }
 
+    @Test func aFrameWhoseDeviationTheUserAcceptedIsNotRepeatedUnasked() throws {
+        let project = try Project()
+        defer { project.remove() }
+        let run = try project.run("first", minute: 1, input: input()), path = "frames/first.png"
+        try FileManager.default.createDirectory(at: project.root.appendingPathComponent("frames"), withIntermediateDirectories: true)
+        try Data("first".utf8).write(to: project.root.appendingPathComponent(path))
+        try JSONArtifactStore(dataRoot: project.root).save(FramesManifest(project: "fixture", generated: "2026-12-25",
+            shots: [.init(shotId: "s001", keyframeStrategy: "start", frames: [.init(role: "start", path: path)])]), to: PipelineLayout.framesManifestFile)
+        func audit(observed: String) throws -> FrameAudit {
+            let audit = try FrameAudit(shotId: "s001", renderPath: path, renderSha256: project.sha("first"), generated: "2026-12-25T12:00:00+00:00",
+                auditor: "fixture", checks: ["framing": AuditCheck(status: .blocking, observed: observed)], overall: .blocking)
+            try saveFrameAudit(audit, dataRoot: project.root)
+            return audit
+        }
+        func asks() -> Bool {
+            GenerationRetake.needUserDecision([(target: frame, plan: "plan-1", retake: project.retake("first", .chance))], history: project.history([run]))
+        }
+        let shown = try audit(observed: "A close-up.")
+        #expect(!asks())
+        try FrameAuditAcceptanceStoreV1.accept(audit: shown, expectedSnapshot: FrameAuditAcceptanceStoreV1.snapshot(audit: shown, dataRoot: project.root),
+            reason: "The close-up works.", dataRoot: project.root)
+        #expect(asks())
+        _ = try audit(observed: "A tight close-up.")
+        #expect(asks())
+    }
+
+    @Test func aReferenceRepeatsTwiceOnItsOwnAndThenTheUserDecides() throws {
+        let project = try Project()
+        defer { project.remove() }
+        func story(_ view: String) -> StoryImageRequestV1 {
+            .init(expected: "A lamp.", referenceShotID: "s001", obligationID: "lamp", subject: "Brass lamp", name: "Brass lamp", kind: "prop", view: view)
+        }
+        func target(_ view: String) throws -> GenerationRetakeTarget { .reference(try #require(.init(story(view)))) }
+        func run(_ id: String, minute: Int, plan: String, view: String = "front", finished: Bool = true) throws -> GenerationRunHistory.Run {
+            var made = input(plan: plan)
+            made.promptShotId = "none"; made.generationPackageID = "package-" + id
+            try project.save(story(view), as: "package-" + id)
+            return try project.run(id, minute: minute, input: made, finished: finished)
+        }
+        let runs = try [run("first", minute: 1, plan: "none"), run("back", minute: 2, plan: "none", view: "back"),
+                        run("lost", minute: 3, plan: "plan-2", finished: false), run("third", minute: 4, plan: "none")]
+        func look(_ id: String, mismatch: String?) throws {
+            var document = try ImageVerdictDocument.load(dataRoot: project.root)
+            try document.record(ImageVerdictFixture.verdict(media: id, sha256: project.sha(id),
+                subject: .init(kind: .prop, entityID: "lamp", name: "Brass lamp", view: "front"), mismatch: mismatch))
+            try document.save(dataRoot: project.root)
+        }
+        func asks(_ count: Int, checked: String = "first", requests: Int = 1) throws -> Bool {
+            let request = (target: try target("front"), plan: Optional("none"), retake: Optional(project.retake(checked, .chance)))
+            return GenerationRetake.needUserDecision(Array(repeating: request, count: requests), history: project.history(Array(runs.prefix(count))))
+        }
+        #expect(try !asks(0))
+        #expect(try asks(1))
+        try look("first", mismatch: "The lamp is silver.")
+        #expect(try !asks(2))
+        #expect(try !asks(2, requests: 2))
+        #expect(try asks(2, requests: 3))
+        #expect(try !asks(3))
+        #expect(try asks(3, requests: 2))
+        try look("third", mismatch: "The lamp is silver.")
+        #expect(try asks(4, checked: "third"))
+        try look("first", mismatch: nil)
+        #expect(try asks(2))
+    }
+
     @Test func theUserDecidesAboutEveryRepeatOfASketch() throws {
         let project = try Project()
         defer { project.remove() }
@@ -176,7 +241,7 @@ struct GenerationRetakeTests {
         let moment = GenerationRetakeTarget.moment(shotID: "s001", momentID: "m1")
         let run = try project.run("sketch", minute: 1, input: sketch)
         func asks(_ target: GenerationRetakeTarget, _ runs: [GenerationRunHistory.Run]) -> Bool {
-            GenerationRetake.needUserDecision([(target: target, plan: "plan-1", checked: project.sha("sketch"))], history: project.history(runs))
+            GenerationRetake.needUserDecision([(target: target, plan: "plan-1", retake: project.retake("sketch", .chance))], history: project.history(runs))
         }
         #expect(!asks(moment, []))
         #expect(asks(moment, [run]))
@@ -251,6 +316,8 @@ struct GenerationRetakeTests {
         let chance = GenerationRetake(previousAssetID: "lamp-one", previousSHA256: project.sha("lamp"), cause: .chance,
             finding: "The lamp is cut off.", change: nil)
         let repeated = try await quote(prepare(story, retake: chance, editor: editor).get())
+        // The approval knows which reference a single request repeats, and this one passed its check.
+        #expect(await GenerationRetake.needUserDecision([(repeated, nil)], editor: editor))
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: repeated.payload.binding.projectKey, phase: "bible", items: [
             .init(id: UUID().uuidString, purpose: "Lamp", package: package), .init(id: UUID().uuidString, purpose: "Lamp", package: repeated)]))
         #expect(GenerationBatchReviewProjection(batch: batch).sections.flatMap(\.items).map(\.retakeLine) == [nil, "Same prompt, new attempt"])
@@ -282,6 +349,8 @@ struct GenerationRetakeTests {
             return nil
         }.joined()
         #expect(text.contains("media frame") && text.contains(GenerationRetake.instruction))
+        // The user reads shot and frame, not the media or shot ID; this project has no Shot List to number the shot from.
+        #expect(sent.userPresentation?.choiceRecord?.summary == "Action: Regenerate · Shot: No longer in the Shot List · Frame: Start")
         #expect(editor.pendingPanelSeed == nil && editor.mediaAssets.count == 2 && editor.generationLog.spendEvents.isEmpty)
         // While the agent works, a second click is refused with a reason instead of being dropped.
         #expect(throws: ToolError.self) { try editor.startProductionRerun(asset: assets[1]) }
