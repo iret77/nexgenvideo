@@ -14,7 +14,7 @@ Keep the host's approved-execution journal independently of the discardable edit
 keyed by the project UUID and a stable host identity. It contains immutable batch/package identity,
 single-use consumption, retained input references, central spend transaction identity and provider
 receipts. It is execution recovery, not another pricing or budget ledger. The existing central spend
-boundary still owns reservations, charges, releases and budget stops; missing monetary evidence
+boundary still owns reservations, charges and releases; missing monetary evidence
 must be reconciled before another budget-constrained dispatch.
 
 Save portable package/history projections inside the project as before. A project copy, older save

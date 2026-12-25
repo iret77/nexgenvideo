@@ -262,7 +262,7 @@ extension ToolExecutor {
 
     func estimateCostTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        return try jsonResult(NativeCockpitReader.costDictionary(dataRoot: root, activePack: activePluginFor(dataRoot: root)))
+        return try jsonResult(NativeCockpitReader.costDictionary(dataRoot: root, workflow: resolvedWorkflow(dataRoot: root, editor: editor)))
     }
 
     // MARK: - Director patterns (#185) — the agent-callable path to the pack's pattern library.
@@ -387,7 +387,7 @@ extension ToolExecutor {
         value: Any,
         packContract: Int
     ) -> String? {
-        guard ["frame_image_model", "bible_image_model", "composite_image_model"].contains(key),
+        guard ["frame_image_model", "bible_image_model"].contains(key),
               let raw = value as? String,
               let model = FrameImageModel(rawValue: raw),
               model.minimumEngineContract > packContract else { return nil }
@@ -581,7 +581,7 @@ extension ToolExecutor {
         let name = try args.requireString("name")
         let modeRaw = args.string("mode") ?? "beat"
         guard let mode = Mode(rawValue: modeRaw) else {
-            throw ToolError("Unknown mode '\(modeRaw)'. Expected beat/phrase/section/multicam.")
+            throw ToolError("Unknown mode '\(modeRaw)'. Expected beat/section/multicam.")
         }
         let budget = args.double("budget_eur") ?? 50.0
         let declaration = try mutationPackDeclaration(
@@ -1714,7 +1714,7 @@ extension ToolExecutor {
                 "done": false, "source_mode": pending.shot.sourceMode.rawValue,
                 "visual_prompt": PipelineProductionFramesWriter.boundaryIntent(shot: pending.shot, role: pending.role,
                     endBoundary: projection.endFrameBoundaries[pending.shot.id]),
-                "instruction": "Compile this exact visual_prompt for this shot with compile_prompt (image), passing frameRole equal to this role. Generate one image through phase cost approval, inspect the actual image, record_render its completed media with this role, then save_frame_audit."])
+                "instruction": "Compile this exact visual_prompt for this shot with compile_prompt (image), passing frameRole equal to this role. Generate one image through phase cost approval, open the actual image with inspect_media, record_render its completed media with this role, then save_frame_audit with the observationReceipt of that inspection."])
         }
         if phase == "final", try resolvedWorkflow(dataRoot: root, editor: editor)?.isProductionV2 == true {
             let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "render")
@@ -1748,9 +1748,11 @@ extension ToolExecutor {
                 throw ToolError("The actual final request changed after Render Review. Rewind and review it before generation.")
             }
             try access.revalidate()
+            let promptReview = FinishedPromptGate.review(compiled.text, modality: .video, modelID: approved.modelID,
+                source: .plan(step: "Shot Planning or Shot List"))
             return try jsonResult(["phase": phase, "shot_id": shot.id, "done": false,
                 "source_mode": shot.sourceMode.rawValue, "generation_model": approved.modelID,
-                "compiled_prompt": compiled.text, "compileToken": compiled.token,
+                "compiled_prompt": compiled.text, "compileToken": compiled.token, "readingTasks": promptReview.readingTasks,
                 "visual_prompt": shot.primaryAction, "video_generation_required": true,
                 "instruction": "Submit this exact compiled prompt, compileToken, shot_id and generation_model through generate_video and phase cost approval. Its ordered inputs are supplied by the host. Record the completed media with record_render, review its six native take passes, then select that take before assembly."])
         }
@@ -3140,12 +3142,9 @@ extension ToolExecutor {
         guard overall == worst else {
             throw ToolError("The overall verdict must match the most severe concrete check finding. Record the corresponding observed finding before assigning minor or blocking.")
         }
-        var observation: ImageObservationCache.Entry?
+        let observation = try imageObservations.require(try args.requireString("observation_receipt"),
+                                                        project: home, sourceSHA256: sha)
         if style != nil {
-            let entry = try imageObservations.require(try args.requireString("observation_receipt"),
-                                                      project: home, sourceSHA256: sha)
-            observation = entry
-            let receipt = entry.receipt
             for criterion in styleCriteria {
                 guard let check = checks[criterion.auditKey], check.status != .notApplicable,
                       !check.observed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -3156,9 +3155,9 @@ extension ToolExecutor {
             guard checks.keys.filter({ $0.hasPrefix("style.") }).allSatisfy(allowed.contains) else {
                 throw ToolError("A frame audit cannot attest temporal, sequence, or audio style criteria.")
             }
-            checks[FrameObservationStoreV1.auditKey] = AuditCheck(status: .clean, expected: receipt.sourceSHA256,
-                observed: receipt.id, note: receipt.transmittedImageSHA256)
         }
+        checks[FrameObservationStoreV1.auditKey] = AuditCheck(status: .clean, expected: observation.receipt.sourceSHA256,
+            observed: observation.receipt.id, note: observation.receipt.transmittedImageSHA256)
         let missing = standardAuditCheckKeys.filter { checks[$0] == nil }
         guard missing.isEmpty else {
             throw ToolError("`checks` is missing required standard keys: \(missing.joined(separator: ", ")). "
@@ -3175,14 +3174,10 @@ extension ToolExecutor {
             throw ToolError("Frame audit rejected: \(frameAuditViolation(e)). Fix and re-call.")
         }
         do {
-            var paths = [frameAuditPath(dataRoot: root, shotId: shotId, role: role)]
-            if let observation {
-                paths += [".json", ".image"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
-            }
+            let paths = [frameAuditPath(dataRoot: root, shotId: shotId, role: role)]
+                + [".json", ".image"].map { root.appendingPathComponent("frames/observations/" + observation.receipt.id + $0) }
             try ArtifactTransaction.perform(paths: paths, dataRoot: root) {
-                if let observation {
-                    _ = try FrameObservationStoreV1.persist(observation.receipt, transmittedImage: observation.bytes, dataRoot: root)
-                }
+                _ = try FrameObservationStoreV1.persist(observation.receipt, transmittedImage: observation.bytes, dataRoot: root)
                 try saveFrameAudit(audit, dataRoot: root)
             }
         } catch {
@@ -3318,10 +3313,10 @@ extension ToolExecutor {
             body["restyle"] = [
                 "style": style,
                 "instruction": RestylePrompt.instruction(style: style),
-                "note": "Each POV is a style-NEUTRAL clay view cut from one panorama — that shared origin "
+                "note": "Each POV is cut from one panorama — that shared origin "
                     + "is what keeps the room's geometry identical across angles. Restyle each one with "
                     + "this instruction as the intent (it already carries the preservation rule), passing "
-                    + "the clay POV as the reference image, then record the result as "
+                    + "the POV as the reference image, then record the result as "
                     + "Location.sheets[<pov name>]. Never regenerate a view from scratch: that throws the "
                     + "geometry away and the walls stop agreeing.",
             ]
@@ -3859,8 +3854,7 @@ extension ToolExecutor {
                 }
                 if action == .adopt {
                     let finished = try await PipelineDeliveryStore.adoptCurrentTimeline(
-                        editor: editor,
-                        requireSequenceReview: false
+                        editor: editor
                     )
                     return try jsonResult([
                         "status": "adopted_for_finish",
@@ -5533,8 +5527,8 @@ private func briefDecodeViolation(_ error: DecodingError, args: [String: Any]) -
 /// Enforce the contract's enum options in the EXECUTOR, not just in the advertised schema. The JSON
 /// schema's `enum` only tells the model what to send — nothing rejects a bad value on arrival. For most
 /// fields the `Brief` decoder catches it anyway (they decode into Swift enums), but `project_mode` and
-/// any future contract enum over a plain `String` property would sail straight through: `phrase` (which
-/// no phase can execute) and outright typos were persisted. Gate every enum field here so enforcement
+/// any future contract enum over a plain `String` property would sail straight through, so typos
+/// were persisted. Gate every enum field here so enforcement
 /// never depends on what the underlying stored type happens to be.
 private func briefEnumViolation(_ field: BriefWriteContract.Field, value: Any) -> String? {
     guard let options = field.enumOptions else { return nil }
@@ -5560,8 +5554,6 @@ private func briefValidationViolation(_ error: Brief.ValidationError) -> String 
     switch error {
     case .budgetNotPositive(let value):
         return "field `budget_eur`: must be greater than 0 (got \(value))."
-    case .budgetStopNotPositive(let value):
-        return "field `budget_stop_eur`: must be greater than 0 when set (got \(value)); the field is ignored; omit it."
     case .visualMediumNotesRequired(let medium):
         return "field `visual_medium_notes` is required when `visual_medium` is `\(medium.rawValue)` (a stylized medium — give a concrete style note)."
     }

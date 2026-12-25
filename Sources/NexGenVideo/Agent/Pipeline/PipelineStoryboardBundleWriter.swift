@@ -21,6 +21,8 @@ enum PipelineStoryboardBundleWriter {
         let shots: [ShotProposal]
         /// One row per moment. Omitted rows keep those of the current Storyboard.
         var continuity: [ContinuityRowV1]? = nil
+        /// One reason per Script event no step uses. Omitted reasons keep those of the current Storyboard.
+        var unusedEvents: [StoryboardUnusedEventsV1.Entry]? = nil
     }
 
     struct ShotProposal: Codable, Sendable {
@@ -170,6 +172,9 @@ enum PipelineStoryboardBundleWriter {
             try PipelineContinuityStore.requireSketchesMatch(continuity.rows, previous: previousRows, before: previousTiming, after: shots)
         }
         if let continuity { timingInputs.append(continuity.reference) }
+        let unusedEvents = try StoryboardUnusedEventsV1.file(supplied: proposal.unusedEvents, script: script, board: board,
+            scriptReference: scriptReference, boardReference: boardReference, previousTiming: previousTiming, dataRoot: root)
+        if let unusedEvents { timingInputs.append(unusedEvents.reference) }
         let timing = StoryboardTimingV1(header: .init(projectID: header.projectID, revision: revision,
             origin: origin, inputs: timingInputs),
             timebase: proposal.timebase, mode: proposal.mode, rangeStartTicks: proposal.rangeStartTicks,
@@ -192,6 +197,7 @@ enum PipelineStoryboardBundleWriter {
             }
         }
         let files = bundleFiles + reassignmentFiles + (continuity.map { [$0.file] } ?? [])
+            + (unusedEvents.map { [$0.file] } ?? [])
         guard Set(files.map { $0.0 }).count == files.count else { throw GateBlocked("Storyboard publication paths must be unique.") }
         try access.publish(files) {
             let snapshot = try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false)

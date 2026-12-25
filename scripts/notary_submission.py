@@ -73,10 +73,6 @@ def execute(artifact, env):
     require(re.fullmatch(r'[1-9][0-9]*', budget) is not None, 'NOTARY_WAIT_BUDGET_SECONDS must be a positive integer')
     require(re.fullmatch(r'[0-9]+', interval) is not None, 'NOTARY_POLL_INTERVAL_SECONDS must be non-negative')
     source = env.get('GITHUB_SHA', '')
-    if env.get('RETAINED_PACKAGING_ROOT') or env.get('RETAINED_PACKAGING_INPUT_SHA256'):
-        from retained_packaging import notary_product_source
-        checkpoint = env.get('RETAINED_PACKAGING_DMG_CHECKPOINT')
-        source = notary_product_source(artifact, Path(checkpoint) if checkpoint else None)
     sha256 = payload_sha(artifact)
     if artifact.name == 'NexGenVideo.zip' and env.get('NGV_SIGNED_APP_ARCHIVE_SHA256'):
         require(sha256 == env['NGV_SIGNED_APP_ARCHIVE_SHA256'], 'Signed App archive differs from its verified input')

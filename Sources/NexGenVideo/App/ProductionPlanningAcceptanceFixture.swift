@@ -125,12 +125,9 @@ enum ProductionPlanningAcceptanceFixture {
                     resolutions: nil, aspectRatios: ["16:9"], qualities: nil, supportsImageReference: false, maxImages: 1
                 )), offers: [ProviderOffer(provider: .fal, providerRef: modelID)])
             ModelCatalog.shared.load(entries: ModelCatalog.launchEntries + [image])
-            briefArguments["model_preference"] = "other"
-            briefArguments["model_preference_other"] = "Seedance 2.5"
             briefArguments["frame_image_model"] = "other"
             briefArguments["frame_image_model_other"] = modelID
             briefArguments["bible_image_model"] = "other"
-            briefArguments["composite_image_model"] = "other"
             briefArguments["notes"] = "## Delivery notes\n\n- Keep the warm ending.\n- Preserve the original lyrics."
         }
         try await run("write_brief", args: briefArguments, in: context)
@@ -352,8 +349,9 @@ enum ProductionPlanningAcceptanceFixture {
         return context
     }
 
-    static func makePromotion(withLookObligation: Bool = false, attachingSketches: Bool = true, agentService: AgentService? = nil,
-                              presentation: Presentation = .nativeWindow) async throws -> Context {
+    /// `withPerformer` shows one Bible character in the first shot and blocks it at the approved Design image.
+    static func makePromotion(withLookObligation: Bool = false, withPerformer: Bool = false, attachingSketches: Bool = true,
+                              agentService: AgentService? = nil, presentation: Presentation = .nativeWindow) async throws -> Context {
         let context = try await makeScript(agentService: agentService, presentation: presentation)
         var ready = false
         defer { if !ready { context.document.close() } }
@@ -361,7 +359,9 @@ enum ProductionPlanningAcceptanceFixture {
         _ = try await writeStoryboard(in: context)
         if attachingSketches { _ = try await attachSketches(in: context) }
         try await approve("storyboard", in: context)
-        let initialDraft = try await writeShotPlanning(in: context)
+        let initialDraft = try await writeShotPlanning(in: context, continuity: { shots in
+            withPerformer ? OwnerFlowData.continuity(shots, variant: .core) : emptyContinuity(shots)
+        })
         if withLookObligation {
             let intents = initialDraft.shots.map { shot in
                 ShotPlanningDraftV1.ShotIntent(shotID: shot.shotID, sourceMode: shot.sourceMode, camera: shot.camera,
@@ -372,8 +372,15 @@ enum ProductionPlanningAcceptanceFixture {
         }
         try await approve("shot_planning", in: context)
         try await writeBible(in: context)
-        let preparation = try await prepareAssets(in: context, includeDesignReference: withLookObligation)
-        if withLookObligation {
+        if withPerformer {
+            try await OwnerFlowData.writeTypedEntities(in: context, sheet: try await OwnerFlowData.importedSheet(in: context))
+            try await OwnerFlowData.prepareReferences(in: context)
+            try await OwnerFlowData.resolveObligations(in: context, includingLook: true)
+        } else {
+            _ = try await prepareAssets(in: context, includeDesignReference: withLookObligation)
+        }
+        let preparation = try PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: context.dataRoot)
+        if withLookObligation, !withPerformer {
             for shot in initialDraft.shots {
                 let shown = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: context.dataRoot)
                 guard shown.canAssign, let asset = shown.eligibleAssets(shotID: shot.shotID, obligationID: "look").first else {
@@ -387,8 +394,9 @@ enum ProductionPlanningAcceptanceFixture {
         try await approve("bible", in: context)
         let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot)
         let steps = Dictionary(uniqueKeysWithValues: board.storyboard.steps.map { ($0.id, $0) })
-        let referenceAsset = try PipelineShotPlanningPromotionStore.availableAssets(dataRoot: context.dataRoot).first
-        let shots = try board.timing.shots.map { planned -> PipelineProductionPlanWriter.ShotProposal in
+        let referenceAsset = try PipelineShotPlanningPromotionStore.availableAssets(dataRoot: context.dataRoot)
+            .first { !withPerformer || $0.path == "production_design/refs/lighting.png" }
+        let shots = try board.timing.shots.enumerated().map { index, planned -> PipelineProductionPlanWriter.ShotProposal in
             let action = try planned.stepIDs.map { id -> String in
                 guard let step = steps[id] else { throw GateBlocked("The fixture lost a canonical story step.") }
                 return step.action
@@ -400,10 +408,12 @@ enum ProductionPlanningAcceptanceFixture {
                     inputSlotID: CoreReferenceInputSlotIDV1.referenceImage,
                     modeID: ShotDeliveryModeResolverV1.timelineAnimatedStillModeID)]
             } else { demands = [] }
+            let shown = withPerformer && index == 0 ? [ProductionBibleEntityAcceptance.performerID] : []
             let shot = ExecutionShotV1(id: planned.id, sourceMode: .generated,
-                startState: .init(summary: "The pale background is unobstructed."),
-                endState: .init(summary: "The approved coloured shape fills its planned composition."),
+                startState: .init(summary: "The pale background is unobstructed.", entityStateIDs: shown),
+                endState: .init(summary: "The approved coloured shape fills its planned composition.", entityStateIDs: shown),
                 primaryAction: action, camera: .init(movementID: "static", framingID: planned.framing.scale),
+                blocking: shown.map { .init(entityID: $0, anchorAssetID: referenceAsset?.id, relation: "Beside the wall") },
                 renderability: .green,
                 acceptance: [.init(id: "composition", requirement: "Preserve the approved shape, colour and framing.", severity: "error")],
                 generationRequirement: .init(modalityID: "image", modeIDs: [ShotDeliveryModeResolverV1.timelineAnimatedStillModeID],

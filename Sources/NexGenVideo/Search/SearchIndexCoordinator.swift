@@ -122,12 +122,6 @@ final class SearchIndexCoordinator {
         }
     }
 
-    static func clearIndexGlobally() async {
-        await resetAll()
-        EmbeddingStore.clearAll()
-        sweepAll()
-    }
-
     static func clearIndexGloballyChecked() async throws {
         await resetAll()
         defer { sweepAll() }

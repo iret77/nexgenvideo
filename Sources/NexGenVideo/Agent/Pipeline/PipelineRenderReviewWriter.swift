@@ -52,7 +52,6 @@ enum PipelineRenderReviewWriter {
         let findings: [RenderReviewV1.Finding]
         let submittedFindings: [RenderReviewV1.Finding]
         let previousReview: CanonicalArtifactReferenceV1?
-        let agentEvidence: HostAgentReviewEvidence?
         let context: CanonicalArtifactReferenceV1?
         let reviewedAt: String
         let aggregate: CanonicalArtifactReferenceV1?
@@ -329,13 +328,8 @@ enum PipelineRenderReviewWriter {
         return try await publishTransaction(snapshot: snapshot, access: access, lease: lease, editor: editor) { writer in
             try publishValue(snapshot: snapshot, findings: findings,
                 reviewer: .init(kind: .nativeUser, reviewerID: "nexgenvideo.native-render-review/v1"),
-                agentEvidence: nil, aggregate: nil, verifiedAggregate: nil, access: writer)
+                aggregate: nil, verifiedAggregate: nil, access: writer)
         }
-    }
-
-    static func recordAgentReview(snapshot: Snapshot, findings: [RenderReviewV1.Finding],
-                                  evidence: HostAgentReviewEvidence, editor: EditorViewModel) throws -> RenderReviewV1 {
-        throw GateBlocked("New model reviews must complete the host-owned page review and synthesis. Prepare the review in its workspace.")
     }
 
     static func recordAggregateReview(snapshot: Snapshot, aggregate: CanonicalArtifactReferenceV1,
@@ -353,7 +347,7 @@ enum PipelineRenderReviewWriter {
                 let verified = try PipelineRenderReviewRunVerification.verify(aggregate, snapshot: snapshot, dataRoot: writer.dataRoot)
                 return try publishValue(snapshot: snapshot, findings: verified.aggregate.findings,
                     reviewer: .init(kind: .model, reviewerID: verified.responseID, modelID: verified.modelID),
-                    agentEvidence: nil, aggregate: aggregate, verifiedAggregate: verified, access: writer)
+                    aggregate: aggregate, verifiedAggregate: verified, access: writer)
             }
     }
 
@@ -488,7 +482,7 @@ enum PipelineRenderReviewWriter {
         try requireSnapshot(receipt.snapshot, root: root)
         if let aggregate = receipt.aggregate {
             let verified = try PipelineRenderReviewRunVerification.verify(aggregate, snapshot: receipt.snapshot, dataRoot: root)
-            guard receipt.agentEvidence == nil, receipt.context == verified.aggregate.manifest,
+            guard receipt.context == verified.aggregate.manifest,
                   try PlanningWriterIO.json(receipt.submittedFindings) == PlanningWriterIO.json(verified.aggregate.findings),
                   receipt.reviewer.kind == .model, receipt.reviewer.modelID == verified.modelID,
                   receipt.reviewer.reviewerID == verified.responseID,
@@ -501,32 +495,6 @@ enum PipelineRenderReviewWriter {
                   (verified.references + [aggregate]).allSatisfy({ reference in
                       review.header.inputs.contains { $0.path == reference.path && $0.sha256 == reference.sha256 }
                   }) else { throw GateBlocked("The model review has no complete host-bound page and synthesis evidence.") }
-        } else if let model = receipt.agentEvidence {
-            guard let arguments = try JSONSerialization.jsonObject(with: Data(model.response.toolInputJSON.utf8)) as? [String: Any],
-                  let rawFindings = arguments["findings"], model.response.matchesHostTool("write_render_review") else {
-                throw GateBlocked("The review has no actual structured model response.")
-            }
-            let proposed = try JSONDecoder().decode([RenderReviewV1.Finding].self,
-                from: JSONSerialization.data(withJSONObject: rawFindings))
-            guard model.response.toolInputSHA256 == (try AgentModelResponseEvidence.inputHash(model.response.toolInputJSON)),
-                  arguments["expected_fingerprint"] as? String == receipt.snapshot.fingerprint,
-                  proposed == receipt.submittedFindings else { throw GateBlocked("The review findings do not match the actual model tool response.") }
-            guard receipt.reviewer.kind == .model, model.response.messageID == receipt.reviewer.reviewerID,
-                  model.response.modelID == receipt.reviewer.modelID,
-                  model.chatSessionID == model.response.sessionID, model.logicalTurnID == model.response.turnID else {
-                throw GateBlocked("The review does not bind its actual model response.")
-            }
-            guard let context = receipt.context, review.reviewer.promptPath == context.path,
-                  review.reviewer.promptSHA256 == context.sha256 else { throw GateBlocked("The model review lost its actual delivered inputs.") }
-            let delivered = try PipelineRenderReviewContextDelivery.verify(context, snapshot: receipt.snapshot,
-                evidence: model, dataRoot: root)
-            guard delivered.allSatisfy({ ref in review.header.inputs.contains { $0.path == ref.path && $0.sha256 == ref.sha256 } }) else {
-                throw GateBlocked("The review does not bind every actual delivered input byte.")
-            }
-            guard review.reviewer.kind == .model, review.reviewer.reviewerID == receipt.reviewer.reviewerID,
-                  review.reviewer.modelID == receipt.reviewer.modelID,
-                  review.reviewer.responsePath == review.reviewEvidence.path,
-                  review.reviewer.responseSHA256 == review.reviewEvidence.sha256 else { throw GateBlocked("The review model provenance changed.") }
         } else {
             guard receipt.context == nil, receipt.reviewer.kind == .nativeUser, review.reviewer == receipt.reviewer else {
                 throw GateBlocked("The native review cannot claim a model execution.")
@@ -569,7 +537,7 @@ enum PipelineRenderReviewWriter {
     }
 
     nonisolated private static func publishValue(snapshot: Snapshot, findings: [RenderReviewV1.Finding], reviewer: SequenceReviewerProvenanceV1,
-                                agentEvidence: HostAgentReviewEvidence?, aggregate: CanonicalArtifactReferenceV1?,
+                                aggregate: CanonicalArtifactReferenceV1?,
                                 verifiedAggregate: PipelineRenderReviewRunVerification.Verified?,
                                 access: PipelinePlanningWriteAccess) throws -> RenderReviewV1 {
         let root = access.dataRoot
@@ -606,14 +574,10 @@ enum PipelineRenderReviewWriter {
         if let aggregate, let verifiedAggregate {
             context = verifiedAggregate.aggregate.manifest
             delivered = verifiedAggregate.references + [aggregate]
-        } else if let agentEvidence {
-            let actual = try PipelineRenderReviewContextDelivery.reference(snapshot: snapshot, evidence: agentEvidence, dataRoot: root)
-            context = actual
-            delivered = try PipelineRenderReviewContextDelivery.verify(actual, snapshot: snapshot, evidence: agentEvidence, dataRoot: root)
         } else { context = nil; delivered = [] }
         let receipt = Receipt(schema: "render-review-receipt/\(version)", id: id, snapshot: snapshot,
             reviewer: reviewer, findings: mergedFindings, submittedFindings: findings, previousReview: previousReview,
-            agentEvidence: agentEvidence, context: context, reviewedAt: currentTimestamp(), aggregate: aggregate)
+            context: context, reviewedAt: currentTimestamp(), aggregate: aggregate)
         let receiptBytes = try PlanningWriterIO.json(receipt)
         let receiptRef = PlanningWriterIO.reference(receiptPath, id: id, role: "host.render-review-receipt", bytes: receiptBytes)
         guard let planRef = snapshot.references.first(where: { $0.path == ProductionPlanProjectionV1.versionPath(snapshot.projection.header.revision) }) else {

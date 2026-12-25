@@ -18,17 +18,12 @@ struct BriefImageModelBindingTests {
         let expected: [FrameImageModel: String?] = [
             .googleGemini3Pro: "google/gemini-3-pro-image",
             .googleGemini31Flash: "google/gemini-3.1-flash-image",
-            .googleImagen4Ultra: nil,
-            .openaiGptImage2: nil,
-            .openaiGptImage1: nil,
             .runwayGemini3Pro: "runway/gemini_image3_pro",
             .runwayGemini31Flash: "runway/gemini_image3.1_flash",
             .runwayGemini25Flash: "runway/gemini_2.5_flash",
             .runwayGen4Image: "runway/gen4_image",
             .runwayGen4ImageTurbo: "runway/gen4_image_turbo",
             .falNanoBanana: "fal-ai/nano-banana",
-            .falImagen4Ultra: "fal-ai/imagen4/preview/ultra",
-            .falGptImage1: "fal-ai/gpt-image-1",
             .falFluxPro11: "fal-ai/flux-pro/v1.1",
             .other: nil,
             .falGptImage25Flare: "fal-ai/gpt-image-2.5/flare/text-to-image",
@@ -165,11 +160,11 @@ struct BriefImageModelBindingTests {
         ) == nil)
         #expect(binding.unmappedReason(in: catalog)?.contains("not in the live model catalog") == true)
 
-        let openAI = BriefImageModelBinding.productionDesign(
-            try brief(frame: .falGptImage25Sunburst, bible: .openaiGptImage2)
+        let unnamed = BriefImageModelBinding.productionDesign(
+            try brief(frame: .falGptImage25Sunburst, bible: .other)
         )
-        #expect(openAI.catalogModelID == nil)
-        #expect(openAI.unmappedReason(in: catalog) != nil)
+        #expect(unnamed.catalogModelID == nil)
+        #expect(unnamed.unmappedReason(in: catalog) == "The brief names no specific model.")
     }
 
     @Test("The brief model is recommended regardless of offering order; absent, nothing is")

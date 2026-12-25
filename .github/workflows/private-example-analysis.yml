@@ -16,15 +16,6 @@ on:
         description: Exact original successful native report and pointer selectors; verify data without running the app
         type: string
         default: ''
-      packaging_producer_source_sha:
-        type: string
-        default: ''
-      packaging_provenance_artifact_id:
-        type: string
-        default: ''
-      packaging_provenance_artifact_sha256:
-        type: string
-        default: ''
       dataset:
         description: "Dataset id from the private fixture manifest"
         required: true
@@ -57,15 +48,6 @@ on:
         default: false
       report_reuse_json:
         description: Exact original successful native report and pointer selectors; verify data without running the app
-        type: string
-        default: ''
-      packaging_producer_source_sha:
-        type: string
-        default: ''
-      packaging_provenance_artifact_id:
-        type: string
-        default: ''
-      packaging_provenance_artifact_sha256:
         type: string
         default: ''
       dataset:
@@ -103,9 +85,6 @@ permissions:
 env:
   REPORT_REUSE_JSON: ${{ inputs.report_reuse_json }}
   GH_TOKEN: ${{ github.token }}
-  PACKAGING_PRODUCER_SOURCE: ${{ inputs.packaging_producer_source_sha }}
-  PACKAGING_PROVENANCE_ARTIFACT_ID: ${{ inputs.packaging_provenance_artifact_id }}
-  PACKAGING_PROVENANCE_ARTIFACT_SHA256: ${{ inputs.packaging_provenance_artifact_sha256 }}
   VERIFIED_PR_RUN: ${{ inputs.verified_pr_run_id }}
   ORIGINAL_RUN: ${{ inputs.runtime_run_id }}
   ORIGINAL_SOURCE: ${{ inputs.runtime_source_sha }}
@@ -172,18 +151,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ -n "$PACKAGING_PRODUCER_SOURCE$PACKAGING_PROVENANCE_ARTIFACT_ID$PACKAGING_PROVENANCE_ARTIFACT_SHA256" ]; then
-            [[ "$VERIFIED_PR_RUN" =~ ^[1-9][0-9]*$ ]] || { echo 'Retained packaging requires complete current PR source proof'; exit 1; }
-          fi
           if [ -z "$ORIGINAL_RUN" ]; then
-            test -z "$ORIGINAL_SOURCE$ORIGINAL_ARTIFACT$ORIGINAL_DIGEST$PACKAGING_PRODUCER_SOURCE$PACKAGING_PROVENANCE_ARTIFACT_ID$PACKAGING_PROVENANCE_ARTIFACT_SHA256"
+            test -z "$ORIGINAL_SOURCE$ORIGINAL_ARTIFACT$ORIGINAL_DIGEST"
           else
             if [ -z "$VERIFIED_PR_RUN" ]; then
               python3 -m unittest discover -s scripts -p 'test_retained_release_runtime.py'
             fi
             python3 scripts/retained_release_runtime.py bind --run-id "$ORIGINAL_RUN" \
               --source-sha "$ORIGINAL_SOURCE" --artifact-id "$ORIGINAL_ARTIFACT" \
-              --packaging-producer-source "$PACKAGING_PRODUCER_SOURCE" --packaging-provenance-artifact-id "$PACKAGING_PROVENANCE_ARTIFACT_ID" --packaging-provenance-artifact-sha256 "$PACKAGING_PROVENANCE_ARTIFACT_SHA256" \
               --artifact-sha256 "$ORIGINAL_DIGEST" --receipt "$RUNNER_TEMP/retained-audio-input.json"
           fi
 
@@ -239,14 +214,6 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/source-fixture-package" "$RUNNER_TEMP/source-fixture-data"
           rm -f "$RUNNER_TEMP/oras-auth.json"
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-private-example-analysis-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90
 
   build-runtime-harness:
     name: Build Private Analysis Harness
@@ -376,9 +343,6 @@ jobs:
         run: |
           python3 scripts/retained_release_runtime.py restore --run-id "$ORIGINAL_RUN" \
             --source-sha "$ORIGINAL_SOURCE" --artifact-id "$ORIGINAL_ARTIFACT" \
-            --packaging-producer-source "$PACKAGING_PRODUCER_SOURCE" \
-            --packaging-provenance-artifact-id "$PACKAGING_PROVENANCE_ARTIFACT_ID" \
-            --packaging-provenance-artifact-sha256 "$PACKAGING_PROVENANCE_ARTIFACT_SHA256" \
             --artifact-sha256 "$ORIGINAL_DIGEST" --destination .build \
             --receipt "$RUNNER_TEMP/analysis-runtime/execution-provenance.json"
 
@@ -524,14 +488,6 @@ jobs:
           rm -rf "$RUNNER_TEMP/file-dialog-ui" "$RUNNER_TEMP/dialog-diagnostic.tar.gz"
           rm -rf "$RUNNER_TEMP/runtime-harness" .build/NexGenVideo.app .build/plugins
           rm -f "$RUNNER_TEMP/oras-auth.json"
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-private-example-analysis-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90
 
   verify-report:
     name: Verify Private Report Without App Execution

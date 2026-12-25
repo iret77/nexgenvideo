@@ -91,14 +91,7 @@ struct AgentServiceRuntimeContractTests {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporary) }
         let package = temporary.appendingPathComponent("project.ngv")
-        try Fixtures.prepareProjectPackage(at: package)
-        let root = try ProjectScaffold.initProject(home: package, name: "fixture", mode: .beat)
-        let store = YAMLArtifactStore(dataRoot: root)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in coreGatePhases.prefix(while: { $0 != "bible" }) {
-            GatesOperations.approve(&gates, phase: phase)
-        }
-        try store.save(gates, to: PipelineLayout.gatesFile)
+        _ = try CurrentProductionProjectFixture.create(at: package, name: "fixture")
         let runtime = FakeRuntimeAdapter(backend: .claudeCode)
         let service = makeService(backend: .claudeCode, adapter: runtime)
         let editor = EditorViewModel(agentService: service)
@@ -106,26 +99,26 @@ struct AgentServiceRuntimeContractTests {
         editor.projectURL = package
         await editor.refreshEngineState()
         let liveRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
-        #expect(service.sendWorkOrder(.init(title: "Complete Bible images", systemImage: "photo",
-            prompt: "Complete the Bible.", phase: "bible"), direction: "", mentions: []))
+        #expect(service.sendWorkOrder(.init(title: "Set up the project", systemImage: "folder",
+            prompt: "Complete the project setup.", phase: "project_init"), direction: "", mentions: []))
         await waitUntil { runtime.sendRequests.count == 1 }
-        #expect(service.currentTaskPhase == "bible")
+        #expect(service.currentTaskPhase == "project_init")
         service.cancel()
         service.isStreaming = true
         let origin = ToolCallOrigin.inAppChat(sessionID: try #require(service.currentSessionId))
-        _ = try service.requestGateApproval(GateApproval(phase: "bible", dataRoot: liveRoot, declaredProductionContract: nil), origin: origin)
+        _ = try service.requestGateApproval(GateApproval(phase: "project_init", dataRoot: liveRoot, declaredProductionContract: .current), origin: origin)
         let result = await service.resolveGate(.approved, approvalID: service.pendingGateApproval?.id ?? "missing")
         #expect(result?.isError == false)
-        #expect(try YAMLArtifactStore(dataRoot: liveRoot).load(Gates.self, at: PipelineLayout.gatesFile).get("bible").approved)
+        #expect(try YAMLArtifactStore(dataRoot: liveRoot).load(Gates.self, at: PipelineLayout.gatesFile).get("project_init").approved)
         await editor.refreshEngineState()
-        #expect(editor.projectState?.nextPhaseName == "shotlist")
+        #expect(editor.projectState?.nextPhaseName == "brief")
         service.isStreaming = false
         service.noteRevisionRequest(origin: origin)
-        #expect(service.resumePendingGateFollowUp(nextPhasePrompt: "Write the Shot List from the approved Bible."))
-        #expect(service.currentTaskPhase == "shotlist")
+        #expect(service.resumePendingGateFollowUp(nextPhasePrompt: "Write the Brief."))
+        #expect(service.currentTaskPhase == "brief")
         let presentation = AgentTaskActivityPresentation(task: service.currentTaskActivity)
-        #expect(presentation.title == "Continue production · Shot List")
-        #expect(presentation.expectedResult == "Prepare Shot List for review")
+        #expect(presentation.title == "Continue production · Brief")
+        #expect(presentation.expectedResult == "Prepare Brief for review")
         let followUp = try #require(service.messages.last)
         #expect(followUp.hidden)
         #expect(followUp.userPresentation == nil)
@@ -481,9 +474,8 @@ struct AgentServiceRuntimeContractTests {
 
     @Test("runtime descriptor keeps host capabilities before startup and after rotation")
     func runtimeDescriptorIsStableWithoutAnActiveAdapter() async throws {
-        let toolNames = Set(ToolDefinitions.all.filter { $0.name != .writeRenderReview }.map { $0.name.rawValue })
+        let toolNames = Set(ToolDefinitions.all.map { $0.name.rawValue })
         let context = AgentRuntimeHostContext.hostOwned(tools: ToolDefinitions.all)
-        #expect(!context.toolSchemas.contains { $0.name == "write_render_review" })
 
         for backend in AgentBackend.allCases {
             let extensions = configuredProviderExtensions(for: backend)

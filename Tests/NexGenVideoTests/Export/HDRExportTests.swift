@@ -243,8 +243,6 @@ struct HDRExportTests {
             colorSpace: "bt2020-hlg",
             hdr: true,
             audioLayout: "none",
-            captionMode: "none",
-            disclosureMode: "project-record",
             requirements: [
                 .init(
                     id: "core.hdr-conversion",

@@ -106,7 +106,6 @@ enum ToolName: String, CaseIterable, Sendable {
     case writeStoryboardBundle = "write_storyboard_bundle"
     case writeShotPlanningDraft = "write_shot_planning_draft"
     case prepareProductionAssets = "prepare_production_assets"
-    case writeRenderReview = "write_render_review"
     case getRenderReviewInputs = "get_render_review_inputs"
     case writeBible = "write_bible"
     case writeShotlist = "write_shotlist"
@@ -123,7 +122,7 @@ enum ToolName: String, CaseIterable, Sendable {
              .recoverConfirmedIdentityProvenance,
              .writeAnalysisInterpretation,
              .writeProductionDesign, .writeTreatment, .writeStoryboard, .writeBible,
-             .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview,
+             .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft,
              .writeShotlist, .writePhaseExtension, .cropToAspect, .assembleTimeline, .runSanity,
              .recordStoryVariants, .recordPromptTechnique, .recordImageVerdict:
             return true
@@ -150,7 +149,6 @@ enum ToolName: String, CaseIterable, Sendable {
         case .writeScript:                return "script"
         case .writeStoryboardBundle:      return "storyboard"
         case .writeShotPlanningDraft:     return "shot_planning"
-        case .writeRenderReview:          return "render_review"
         case .writeBible:                 return "bible"
         case .writeShotlist:              return "shotlist"
         case .writePhaseExtension:
@@ -182,7 +180,7 @@ enum ToolName: String, CaseIterable, Sendable {
         switch self {
         case .writeAnalysisInterpretation, .writeBrief, .writeProductionDesign,
              .writeTreatment, .writeStoryboard, .writeBible, .writeShotlist,
-             .writePhaseExtension, .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft, .writeRenderReview:
+             .writePhaseExtension, .writeScript, .writeStoryboardBundle, .writeShotPlanningDraft:
             true
         default:
             false
@@ -207,7 +205,7 @@ enum ToolName: String, CaseIterable, Sendable {
         case .writeAnalysisInterpretation, .writeBrief,
              .writeProductionDesign, .writeTreatment, .writeStoryboard,
              .writeBible, .writeShotlist, .writePhaseExtension, .writeScript, .writeStoryboardBundle,
-             .writeShotPlanningDraft, .writeRenderReview, .runSanity, .saveFrameAudit:
+             .writeShotPlanningDraft, .runSanity, .saveFrameAudit:
             return true
         default:
             return false
@@ -500,7 +498,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .compilePrompt,
-            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, one camera movement, structured camera/blocking, continuity, and project truth. For Frames, intent is the concrete static t=0 subject; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes }. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
+            description: "Compile the final model prompt before generate_* calls. For Storyboard v2 moments, use compile_storyboard_sketch instead and pass its exact output and storyboardCompileReceipt to generate_image. NGV never sends raw prompts to content models. For shotId=\"none\", intent plus optional setting, lighting, and style are free English context. For a planned video shot, the engine ignores all caller action/context slots and projects the current production plan's single primary action, one camera movement, structured camera/blocking, continuity, and project truth. For Frames, intent is the concrete static t=0 subject; all other caller context slots are ignored. The tool merges applicable locked directives, rejects production-plan conflicts, enforces model limits, and returns { compiledPrompt, compileToken, shotId, notes, readingTasks }. readingTasks are open checks: read the prompt against each one before generating. Pass compiledPrompt as prompt, compileToken, AND shotId to the generate tool unchanged. The token also binds lyrics, style instructions and the references of a request without a shot: pass them here with the same field names as in the generate call, and compile again when one changes. shotId is REQUIRED: use the current shotlist id from next_render_shot, or literal \"none\" only when the prompt belongs to no shot.",
             inputSchema: objectSchema(
                 properties: [
                     "intent": ["type": "string", "description": "English free intent for shotId=\"none\"; a concrete static t=0 subject for Frames. Planned video action/camera wording is ignored and replaced by the current structured production plan."],
@@ -508,6 +506,23 @@ enum ToolDefinitions {
                     "setting": ["type": "string", "description": "Optional English environment context for shotId=\"none\"; ignored for a planned shot."],
                     "lighting": ["type": "string", "description": "Optional English lighting context for shotId=\"none\"; ignored for a planned shot."],
                     "style": ["type": "string", "description": "Optional English visual-style context for shotId=\"none\"; ignored for a planned shot."],
+                    "lyrics": ["type": "string", "description": "Lyrics the audio request will send, in any language. Bound literally, never translated or reworded; pass the same text to generate_audio."],
+                    "styleInstructions": ["type": "string", "description": "Delivery instructions the audio request will send. Bound literally; pass the same text to generate_audio."],
+                    "startFrameMediaRef": ["type": "string", "description": "shotId=\"none\" only, like every reference field here: bind each reference the generate call will send, with the same field, value and order. Production Design references are bound by the host."],
+                    "endFrameMediaRef": ["type": "string", "description": "Bound last frame of a free video."],
+                    "sourceVideoMediaRef": ["type": "string", "description": "Bound source video of a free video."],
+                    "sourceClipId": ["type": "string", "description": "Clip whose trimmed range of sourceVideoMediaRef is bound."],
+                    "referenceImageMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Bound image references of a free video."],
+                    "referenceVideoMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Bound video references of a free video."],
+                    "referenceAudioMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Bound audio references of a free video."],
+                    "referenceMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Bound reference images of a free image."],
+                    "referenceProjectPaths": ["type": "array", "items": ["type": "string"], "description": "Bound project-local reference images of a free image."],
+                    "maskMediaRef": ["type": "string", "description": "Bound edit mask of a free image."],
+                    "referenceShotID": ["type": "string", "minLength": 1, "description": "References images: the shot whose obligation the image fulfils, as in generate_image. With obligationID the prompt states the user's locked decisions about that subject."],
+                    "obligationID": ["type": "string", "minLength": 1, "description": "References images: that obligation, as in generate_image."],
+                    "videoSourceMediaRef": ["type": "string", "description": "Bound video source of an audio request."],
+                    "videoSourceStartFrame": ["type": "integer", "minimum": 0, "maximum": ToolIntegerArgument.maximumFrame, "description": "Bound start frame of the timeline span an audio request scores."],
+                    "videoSourceEndFrame": ["type": "integer", "minimum": 1, "maximum": ToolIntegerArgument.maximumFrame, "description": "Bound end frame of that span."],
                     "model": ["type": "string", "description": "Target model id from list_models — limits and dialect are model-specific."],
                     "shotId": ["type": "string", "description": "REQUIRED. The shotlist shot being rendered (e.g. 's003'), or \"none\" when this prompt belongs to no shot. A shot id projects the shot's structured camera + framing into the prompt from the spec and runs the compliance drift linter; \"none\" does neither."],
                     "steering": [
@@ -526,6 +541,7 @@ enum ToolDefinitions {
                             "required": ["axis", "reason", "basis"],
                         ],
                     ],
+                    "rewriteOf": ["type": "string", "description": "Only after compile_prompt refused a prompt: the refusal id it returned, sent with the one rewrite. If the rewrite is still ambiguous, the host asks the user which reading is meant. There is no second rewrite."],
                     "techniqueCandidate": [
                         "type": "string",
                         "enum": ProductionTechniqueV1.allCases.map(\.rawValue),
@@ -983,7 +999,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .generateVideo,
-            description: "Generates an AI video and returns only after the provider result is imported and usable in add_clips, or returns the provider failure. Costs real money and is not undoable. PROMPT GATE: prompt, compileToken, and shotId must be passed unchanged from compile_prompt. A shot-bound token cannot be reused for another shot or project. Raw prompts work only for shotId=none when the user enabled the pro setting.",
+            description: "Generates an AI video and returns only after the provider result is imported and usable in add_clips, or returns the provider failure. Costs real money and is not undoable. PROMPT GATE: prompt, compileToken, and shotId must be passed unchanged from compile_prompt. A shot-bound token cannot be reused for another shot or project. Raw prompts work only for shotId=none when the user enabled the pro setting. In Render a video without a shot is a free test: the user confirms each one, and it stays a library item.",
             inputSchema: objectSchema(
                 properties: [
                     "compileToken": ["type": "string", "description": "Token from compile_prompt proving 'prompt' is the compiled prompt. Required unless rawPrompt=true."],
@@ -1002,7 +1018,7 @@ enum ToolDefinitions {
                     "aspectRatio": ["type": "string", "description": "Aspect ratio (e.g. '16:9', '9:16', '1:1')"],
                     "resolution": ["type": "string", "description": "Resolution (e.g. '720p', '1080p', '4k')"],
                     "startFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the first frame (image-to-video)"],
-                    "endFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the last frame (supported by some models)"],
+                    "endFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the last frame, together with startFrameMediaRef (supported by some models)"],
                     "sourceVideoMediaRef": ["type": "string", "description": "Media asset ID of a source video. For an AI-enhanced pipeline shot this must be the exact source_video_media_ref returned by next_render_shot; the host rejects substitutions before generation."],
                     "sourceClipId": ["type": "string", "description": "Optional. Clip id (from get_timeline) referencing sourceVideoMediaRef. When set and the clip is trimmed, only the clip's visible range is sent to the model, not the full source — matches the UI's 'Use trimmed portion only'."],
                     "referenceImageMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs of image references. See the selected runnable offering in list_models for its exact maxReferenceImages and input mode."],
@@ -1017,7 +1033,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .generateImage,
-            description: "Generates an AI image and returns only after the provider result is imported, including the completed image for inspection, or returns the provider failure. Costs real money and is not undoable. PROMPT GATE: pass compiledPrompt as prompt, compileToken, and shotId unchanged from compile_prompt, or from compile_storyboard_sketch for a Storyboard v2 moment. Storyboard generation also requires that exact request's storyboardCompileReceipt, the same compiled model, and numImages=1. A shot-bound token cannot be reused for another shot or project. For a format-pack Frames shot, the host derives and submits the complete ordered semantic reference plan for the selected model; omit referenceMediaRefs and referenceProjectPaths. Raw prompts work only for shotId=none through the explicit pro escape hatch. expected is required for every image except Storyboard sketches and planned Frames. In References, also name the approved Shot Planning obligation the image fulfils (referenceShotID, obligationID, referenceSubject); an image that fulfils none is refused, except a look image that sends an approved Production Design image along.",
+            description: "Generates an AI image and returns only after the provider result is imported, including the completed image for inspection, or returns the provider failure. Costs real money and is not undoable. PROMPT GATE: pass compiledPrompt as prompt, compileToken, and shotId unchanged from compile_prompt, or from compile_storyboard_sketch for a Storyboard v2 moment. Storyboard generation also requires that exact request's storyboardCompileReceipt, the same compiled model, and numImages=1. A shot-bound token cannot be reused for another shot or project. For a format-pack Frames shot, the host derives and submits the complete ordered semantic reference plan for the selected model; omit referenceMediaRefs and referenceProjectPaths. Raw prompts work only for shotId=none through the explicit pro escape hatch. In Frames and Render an image without a shot is a free test: the user confirms each one, and it stays a library item. expected is required for every image except Storyboard sketches and planned Frames. In References, also name the approved Shot Planning obligation the image fulfils (referenceShotID, obligationID, referenceSubject); an image that fulfils none is refused, except a look image that sends an approved Production Design image along.",
             inputSchema: objectSchema(
                 properties: [
                     "expected": ["type": "string", "minLength": 1, "maxLength": StoryImageRequestInput.maximumExpectedLength, "description": "One sentence in the interface language that the user reads and the result is checked against: the object, what is depicted on it if it carries a picture, and from where it is seen. Use the subject name of referenceSubject."],
@@ -1039,11 +1055,11 @@ enum ToolDefinitions {
                     "aspectRatio": ["type": "string", "description": "Aspect ratio (e.g. '16:9', '9:16')"],
                     "resolution": ["type": "string", "description": "Resolution (e.g. '2K', '4K')"],
                     "quality": ["type": "string", "description": "Image quality (e.g. 'low', 'medium', 'high'). Only supported by some models — see list_models."],
-                    "numImages": ["type": "integer", "minimum": 1, "maximum": 10, "description": "Number of outputs. Must not exceed the selected model's maxImages."],
+                    "numImages": ["type": "integer", "minimum": 1, "maximum": 10, "description": "Number of outputs of a free image, up to the selected model's maxImages. A production frame is always one image."],
                     "background": ["type": "string", "description": "Background mode from list_models, such as auto, transparent, or opaque."],
                     "outputFormat": ["type": "string", "description": "Output format from list_models, such as png, jpeg, or webp."],
                     "outputCompression": ["type": "integer", "minimum": 0, "maximum": 100, "description": "JPEG/WebP compression quality when supported. Omit for PNG."],
-                    "maskMediaRef": ["type": "string", "description": "Optional image mask asset for an edit model that reports supportsMask=true."],
+                    "maskMediaRef": ["type": "string", "description": "Free images only. Mask asset for an edit model that reports supportsMask=true."],
                     "referenceMediaRefs": ["type": "array", "items": ["type": "string"], "description": "Media asset IDs to use as reference images for free generation. Omit for format-pack Frames shots and Storyboard sketches; the host supplies their plan."],
                     "storyboardCompileReceipt": ["type": "string", "description": "Required for every image in Shot List: this request's exact host receipt path returned by compile_storyboard_sketch. Pass its compiledPrompt as prompt, compileToken and shotId unchanged, use the same model, and set numImages=1."],
                     "referenceProjectPaths": ["type": "array", "items": ["type": "string"], "description": "Project-local image paths under pipeline/ for free or design-sheet generation. A look image in References without a look obligation needs the approved Production Design image here. Production Design and format-pack Frames shots attach their host-owned sets automatically; omit this field there."],
@@ -1064,7 +1080,7 @@ enum ToolDefinitions {
                     "shotId": ["type": "string", "description": "The exact shotId returned by compile_prompt; use the literal 'none' for audio that belongs to no pipeline shot."],
                     "name": ["type": "string", "description": "Display name for the asset in the media library. Defaults to first 30 chars of prompt."],
                     "model": ["type": "string", "description": "Model ID. Use list_models with type='audio' to see options and their 'inputs'. The use case is speech with voice, music with lyrics or instrumental, otherwise that of the model the prompt was compiled for. Defaults to the user's This Time Only choice for it in this chat, else the project's preferred model, then the first model of that setup (name the model you picked by fit from list_models); without a use case to the first audio model, so name the model."],
-                    "voice": ["type": "string", "description": "TTS only. Voice preset name. list_models shows voicesSample (first 3) + voiceCount; any voice supported by the model is accepted. Defaults to the model's defaultVoice. Ignored by music models."],
+                    "voice": ["type": "string", "description": "TTS only. Voice preset name. list_models shows voicesSample (first 3) + voiceCount; any voice supported by the model is accepted. Defaults to the model's defaultVoice. A model without voices refuses it."],
                     "lyrics": ["type": "string", "description": "MiniMax Music only. Lyrics with optional [Verse]/[Chorus] section tags. If omitted and instrumental=false, MiniMax auto-writes lyrics from the prompt."],
                     "styleInstructions": ["type": "string", "description": "Gemini TTS only. Optional delivery instructions (e.g. 'warm and slow', 'British accent')."],
                     "voiceStability": ["type": "number", "description": "ElevenLabs TTS only, on the ElevenLabs API. A performance control, not a quality setting: lower values give a more expressive, varied delivery, higher values keep it closer to a fixed baseline. The value is the director's: set it in the direction of the performance the director wants for this character or line (voice profile, script note, or one question), name it in your crew choices and reuse it for that voice across scenes. Omit it to keep the voice's stored settings."],
@@ -1081,7 +1097,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .upscaleMedia,
-            description: "Upscales an existing video or image asset and returns only after the provider result is imported, including a completed image for inspection, or returns the provider failure. Use list_models with type='upscale' to pick a model that supports the asset's type. Costs real money and is not undoable.",
+            description: "Upscales an existing video or image asset and returns only after the provider result is imported, including a completed image for inspection, or returns the provider failure. In Frames, upscaling a recorded frame candidate yields a new candidate of the same shot and role: record it with record_render and audit it. Any other upscale in Frames or Render is a free request the user confirms. Use list_models with type='upscale' to pick a model that supports the asset's type. Costs real money and is not undoable.",
             inputSchema: objectSchema(
                 properties: [
                     "mediaRef": ["type": "string", "description": "ID of the video or image asset to upscale"],
@@ -1589,9 +1605,6 @@ enum ToolDefinitions {
         AgentTool(name: .getRenderReviewInputs,
             description: "Prepare the complete current Render Review manifest and its native usage decision. The host performs page reviews and synthesis in separate bounded contexts and preserves every finding. This tool returns text only and suspends the conversation; do not submit a replacement model review in this turn.",
             inputSchema: objectSchema(properties: ["project_dir": projectDirProperty], required: [])),
-        AgentTool(name: .writeRenderReview,
-            description: "Unavailable for new model reviews. Call get_render_review_inputs to prepare the host-owned page review and native usage decision.",
-            inputSchema: ProductionPlanningToolContract.renderReview),
         AgentTool(
             name: .writeBible,
             description: "For legacy Storyboard settings without an exact location ID, list the unmatched setting IDs under storyboard_settings on their actual location. Preserve every required view. Write bible/bible.yaml and its versioned identity-variant contract through the engine models. Use this instead of authoring YAML or JSON. The host owns schema/project/generated/generator and variant revision; validates globally unique ids, exact generated or explicitly user-confirmed Canon provenance, every Storyboard-requested entity/view, synchronized Production Design style/lighting, and variant inheritance. Represent a real outfit/state variant as its own Bible entity plus identity_variants entry; unchanged attributes must equal the base and inherited_identity_paths must name the base Canon inherited by the variant. Declare every state of a recurring prop in entity_states: state_id is the exact Bible entity whose approved sheet shows it (the prop itself for its initial state, otherwise its variant), entity_id is the base prop, holder_entity_id a holder that belongs to the state. Omitted entity_states keep the saved ones. The previous artifacts are preserved in history.",
@@ -1625,7 +1638,7 @@ enum ToolDefinitions {
                 properties: [
                     "home_dir": ["type": "string", "description": "Optional. Directory to scaffold under; omit to use the open project."],
                     "name": ["type": "string", "description": "Project name."],
-                    "mode": ["type": "string", "description": "Cut mode: beat/phrase/section/multicam (default beat)."],
+                    "mode": ["type": "string", "description": "Cut mode: beat/section/multicam (default beat)."],
                     "budget_eur": ["type": "number", "description": "Planning budget in EUR (default 50); display only, never a limit."],
                 ],
                 required: ["name"]
@@ -1739,14 +1752,14 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .recordRender,
-            description: "Record a completed shot artifact into the phase manifest. WRITES.\n\nFor `status=rendered`, `output` must resolve to completed project media on disk produced by a schema-validated generation call: an image for `frames`, a video for provider-video delivery, or the exact accepted Frames start image for `timeline_animated_still`. Animated-still delivery rejects substitutions, video routing, take-history records, added render cost, and unaudited image bytes. Imported shots never enter a provider render manifest; place their source footage on the timeline. The host stores a project-relative path, exact output hash, compiled provider prompt, generation model, shot status/cost, and `updated_at`. For frames, pass `role=start|end`; the host also records the exact compiled provider prompt in `frames/manifest.json`, which the Frames gate binds to a vision audit of the exact file. Reported cost is a production note; provider charges remain the authoritative ledger. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Record one completed shot artifact. WRITES.\n\nFor `phase=frames`, `output` is the completed generated keyframe for `shot_id` and `role`. `selected` tells whether it is now the shot's current frame or a further candidate. For `phase=final`, `output` is the completed generated video; the host keeps it as a take, returns its `take_id`, and leaves the selection to the user's native take review. A shot with `delivery_mode=timeline_animated_still` needs no `output` and no further generation: the host reuses its exact approved Frames image. Imported shots are never recorded; assemble_timeline places their approved source footage. Only completed media can be recorded: a failed or pending generation stays in its generation job. The host stores the exact file hash, compiled provider prompt, model and references. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
                     "phase": ["type": "string", "enum": ["frames", "preview", "final"], "description": "The render phase."],
                     "shot_id": ["type": "string", "description": "The shot id to record."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "Frame role for phase=frames (default start). Omit for video phases."],
-                    "output": ["type": "string", "description": "Completed project media asset id or project path (omit if not done)."],
+                    "output": ["type": "string", "description": "Completed project media asset id or project path. Omit for a timeline_animated_still shot."],
                     "expected_take_id": ["type": "string", "description": "When selecting an existing take, require this exact generation-event/output identity and its accepted native review."],
                     "cost_eur": ["type": "number", "minimum": 0, "description": "Reported EUR cost for production notes (default 0)."],
                     "status": ["type": "string", "enum": ["rendered", "pending", "failed"], "description": "Render status (default rendered)."],
@@ -1777,10 +1790,10 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .saveFrameAudit,
-            description: "Record a vision-audit verdict for a rendered keyframe and get the routing decision. WRITES.\n\nCall this AFTER record_render for a keyframe and BEFORE surfacing it to the user: inspect the rendered image against the shot spec (framing, character count, gaze, blocking at t=0, forbidden elements, visible zones, proportion anchor) and report one status per audit point. The result's `verdict` routes deterministically — APPROVE (clean) → surface for approval; RERENDER (blocking, budget left) → repair the owning artifact when the patch identifies a spec defect, otherwise recompile the unchanged current shot and rerender; USER_DECIDES (minor, or blocking with budget spent) → surface the findings and let the user decide. Never inject the patch into a provider prompt and never exceed 2 auto re-renders per shot+role: after two started repeats, or for a frame the user chose, the host asks the user about each further run.\n\nYou judge; the machine measures. Supply only `status`/`observed`/`note` per check plus `overall`, `auditor`, and (when blocking) `auto_rerender_patch`. The executor fills `render_sha256`, `generated`, each `expected` (from the shot spec), and the `auto_rerender_attempt` counter — values you pass for those are ignored. All 10 standard check keys are required; extra keys are allowed. Strictly validated: `overall` must match the worst check status (a blocking check with a non-blocking overall is rejected), `pending` is never a valid end state — fix and re-call on any violation. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Record a vision-audit verdict for a rendered keyframe and get the routing decision. WRITES.\n\nCall this AFTER record_render for a keyframe and BEFORE surfacing it to the user: open the rendered image with inspect_media, pass its observationReceipt as `observation_receipt`, compare the image with the shot spec (framing, character count, gaze, blocking at t=0, forbidden elements, visible zones, proportion anchor) and report one status per audit point. The result's `verdict` routes deterministically — APPROVE (clean) → surface for approval; RERENDER (blocking, budget left) → repair the owning artifact when the patch identifies a spec defect, otherwise recompile the unchanged current shot and rerender; USER_DECIDES (minor, or blocking with budget spent) → surface the findings and let the user decide. Never inject the patch into a provider prompt and never exceed 2 auto re-renders per shot+role: after two started repeats, or for a frame the user chose, the host asks the user about each further run.\n\nYou judge; the machine measures. Supply only `status`/`observed`/`note` per check plus `overall`, `auditor`, and (when blocking) `auto_rerender_patch`. The executor fills `render_sha256`, `generated`, each `expected` (from the shot spec), and the `auto_rerender_attempt` counter — values you pass for those are ignored. All 10 standard check keys are required; extra keys are allowed. Strictly validated: `overall` must match the worst check status (a blocking check with a non-blocking overall is rejected), `pending` is never a valid end state — fix and re-call on any violation. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
-                    "observation_receipt": ["type": "string", "description": "Receipt returned with the current image by inspect_media. Required when the project has a selected production style."],
+                    "observation_receipt": ["type": "string", "description": "observationReceipt that inspect_media returned with exactly this image in this session."],
                     "project_dir": projectDirProperty,
                     "shot_id": ["type": "string", "description": "The audited shot id."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "Keyframe role (default \"start\")."],
@@ -1793,7 +1806,7 @@ enum ToolDefinitions {
                     "path": ["type": "string", "description": "Explicit image path (project-home-relative or absolute) to audit — only needed when the frame isn't in the frames manifest yet."],
                     "checks": frameAuditChecksSchema,
                 ],
-                required: ["shot_id", "auditor", "overall", "checks"]
+                required: ["shot_id", "observation_receipt", "auditor", "overall", "checks"]
             )
         ),
         AgentTool(
@@ -1825,13 +1838,13 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .extractScene3dPovs,
-            description: "Cut perspective camera views out of a location's 360\u{00B0} panorama. WRITES. Deterministic local resample \u{2014} no model, no provider, no cost. All views come from the same panorama, so their geometry agrees across angles.\n\nInput: a project-local equirectangular (2:1) panorama; anything else is refused rather than silently skewed. Default set: the four cardinal walls (wide_front / wide_right / wide_back / wide_left), 75\u{00B0} lens tilted 5\u{00B0} down, 1280\u{00D7}720. Output: style-neutral clay POVs under `bible/<location_id>/scene3d/povs_clay/`; each POV `name` is the `Location.sheets` key a shot's `locationView` names. Returns `{location_id, panorama, povs: {name: path}, size, scene3d}` plus `restyle` when a look style is known; `scene3d` is the exact block to record on the location. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Cut perspective camera views out of a location's 360\u{00B0} panorama. WRITES. Deterministic local resample \u{2014} no model, no provider, no cost. All views come from the same panorama, so their geometry agrees across angles.\n\nInput: a project-local equirectangular (2:1) panorama; anything else is refused rather than silently skewed. Default set: the four cardinal walls (wide_front / wide_right / wide_back / wide_left), 75\u{00B0} lens tilted 5\u{00B0} down, 1280\u{00D7}720. The views carry the panorama's own look. Each call writes them to a new project folder and returns their paths; each view's `name` is the `Location.sheets` key a shot's `locationView` names. Returns `{location_id, panorama, povs: {name: path}, size, scene3d}` plus `restyle` when a look style is known; `scene3d` is the exact block to record on the location. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
                     "location_id": ["type": "string", "description": "Bible location id the views belong to."],
                     "panorama": ["type": "string", "description": "Equirectangular panorama, relative to the pipeline data root. Omit to use the location's recorded scene3d.panorama."],
-                    "style": ["type": "string", "description": "Restyle target for the clay POVs. Omit to use the bible's look.style. The response's `restyle.instruction` is the ready composition-preserving prompt — use it as-is."],
+                    "style": ["type": "string", "description": "Restyle target for the views. Omit to use the bible's look.style. The response's `restyle.instruction` is the ready composition-preserving prompt — use it as-is."],
                     "povs": [
                         "type": "array",
                         "description": "Custom camera set. Omit for the four cardinal walls.",
@@ -1853,7 +1866,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .assembleTimeline,
-            description: "Apply the current reviewed shot selections to the timeline. WRITES.\n\nBuilds a canonical AssemblyPlan and applies it through the generic timeline assembler. Every required source must be present and exact-byte current before the timeline changes. Use `reviewed_ranges` to assign separately reviewed frame ranges from a multi-shot take; the original take remains untrimmed. Music Video projects resolve their pack policy to beat/downbeat cuts and place the approved song at frame 0. Generic and fixture projects use their shot timings without requiring Song, BPM or analysis. Re-running the same plan is idempotent. If the previously assembled region was edited, choose `drift_action` explicitly: `rebuild` replaces it from the canonical plan; `adopt` preserves it for explicit Finish-source adoption and does not misreport it as an applied AssemblyPlan. Returns exact source ranges, placements and the AssemblyManifest path. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Build the final timeline from the approved production plan. WRITES.\n\nEvery generated shot needs its natively selected take, every animated still its recorded delivery, and every imported shot its approved source, all unchanged on disk. The host places them at the plan's exact times and source ranges; Music Video projects also get the approved song. The timeline frame rate must match the plan. Use `reviewed_ranges` to assign separately reviewed frame ranges from a multi-shot take; the original take remains untrimmed. Repeating the call on an unchanged assembly changes nothing. If the assembled tracks were edited, the call is refused and the edits stay; pass `drift_action=rebuild` only to replace those tracks from the plan. Returns `shots_placed` and `assembly`, the path of the assembly proof. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1872,7 +1885,7 @@ enum ToolDefinitions {
                     "drift_action": [
                         "type": "string",
                         "enum": ["adopt", "rebuild"],
-                        "description": "Required only after edits to the previously assembled region.",
+                        "description": "Pass `rebuild` to replace edited assembled tracks from the plan.",
                     ],
                 ]
             )
@@ -1958,14 +1971,14 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .runProviderTool,
-            description: "Run a NON-generative WORKFLOW tool exposed by an activated provider's MCP (e.g. background removal, reframe, roto, reference upload, a character lookup). NGV resolves which activated provider offers the named tool (cheapest first) and drives its MCP as the client on the user's subscription — you never call the provider directly. The user confirms the call before it runs (spend approval), same as a paid render.\n\nNOT for content generation: to make a video/image/audio, use generate_video / generate_image / generate_audio (they enforce the prompt engine and the compile gate) and upscale_media for upscaling — those paths are refused here. If a tool returns media URLs, import them with import_media. Only works when the user has configured a provider MCP in Settings → Providers.",
+            description: "Run one of the provider operations NGV has checked: \(ProviderOperation.names). Every other operation is refused, also when the provider offers it. NGV drives the connected provider's MCP on the user's subscription; the operation runs only while its live input schema matches the checked one, and after the user's spend approval.\n\nFor new media use generate_video / generate_image / generate_audio, for upscaling upscale_media. If an operation returns media URLs, import them with import_media. Only works when the user has configured a provider MCP in Settings → Providers.",
             inputSchema: objectSchema(
                 properties: [
-                    "tool": ["type": "string", "description": "Exact tool name to run (as the provider's MCP exposes it). If unsure, the error lists the tools offered by the configured provider MCPs."],
+                    "tool": ["type": "string", "description": "Exact operation name. If it can't run, the error lists the operations the connected providers can run."],
                     "arguments": [
                         "type": "object",
                         "additionalProperties": ["type": "string"],
-                        "description": "Arguments for the tool, as string values (the provider's MCP defines the schema). E.g. { \"image_url\": \"https://…\" }.",
+                        "description": "Arguments as string values; pass an object or list as JSON text, e.g. { \"params\": \"{\\\"media_id\\\":\\\"…\\\",\\\"media_type\\\":\\\"image\\\"}\" }.",
                     ],
                 ],
                 required: ["tool"]

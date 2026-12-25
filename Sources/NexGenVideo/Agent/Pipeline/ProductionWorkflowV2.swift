@@ -8,7 +8,7 @@ enum ProductionWorkflowV2 {
     ]
     static let musicvideoPhases = ["project_init", "analysis"] + Array(corePhases.dropFirst())
     static let newWriterNames: Set<String> = [
-        "write_script", "write_storyboard_bundle", "assign_storyboard_sketch", "write_shot_planning_draft", "write_render_review",
+        "write_script", "write_storyboard_bundle", "assign_storyboard_sketch", "write_shot_planning_draft",
     ]
 
     static let sketchPassTools: Set<String> = [
@@ -21,7 +21,7 @@ enum ProductionWorkflowV2 {
         case "script": return ["write_script"]
         case "storyboard": return superseded ? ["write_storyboard_bundle", "assign_storyboard_sketch"] : ["write_storyboard_bundle"]
         case "shot_planning": return ["write_shot_planning_draft"]
-        case "render_review": return ["write_render_review"]
+        case "render_review": return []
         default: return Set((PipelineAgentContract.executableTools[phase] ?? []).map(\.rawValue))
         }
     }

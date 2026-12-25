@@ -15,7 +15,6 @@ let musicvideoMinAppVersion = "0.8.0"
 /// Shot/sanity logic stays format-neutral. Port of `pack.py::_DURATION_BANDS`.
 private let musicDurationBands: [String: (min: Double, max: Double)] = [
     "beat": (4.0, 15.0),
-    "phrase": (4.0, 15.0),
     "section": (6.0, 60.0),
     "multicam": (30.0, 600.0),
 ]

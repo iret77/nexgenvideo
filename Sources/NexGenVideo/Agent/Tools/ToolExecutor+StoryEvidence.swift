@@ -43,6 +43,18 @@ extension ToolExecutor {
         return role == "end" ? shot.endState.summary : shot.startState.summary
     }
 
+    /// The Shot Planning obligation a free image names. compile_prompt states its subject's locked decisions and binds it.
+    func imageObligation(_ args: [String: Any], editor: EditorViewModel)
+        throws -> (value: ShotPlanningDraftV1.Obligation, subjects: [LedgerDirectives.ShotRefs])? {
+        guard args.string("shotId") == "none", let shotID = args.string("referenceShotID"), let id = args.string("obligationID"),
+              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        let context = try StoryContext.load(dataRoot: root)
+        guard let value = context.draft.shots.first(where: { $0.shotID == shotID })?.obligations.first(where: { $0.id == id }) else {
+            throw ToolError("referenceShotID and obligationID name no obligation of the current Shot Planning.")
+        }
+        return (value, try context.ledgerSubjects(of: value, dataRoot: root))
+    }
+
     func presentStoryDecision(_ plan: StoryDecisionPlan, editor: EditorViewModel, origin: ToolCallOrigin) throws -> ToolResult {
         try requireDialogOrigin(origin)
         let dialog = plan.dialog

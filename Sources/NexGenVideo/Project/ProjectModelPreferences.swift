@@ -25,6 +25,12 @@ struct ProjectModelPreferences: Sendable, Equatable {
 
     func modelID(for task: GenerationTask) -> String? { entries[task.rawValue] }
 
+    /// The first preferred model of a task that renders shots, nil while the project prefers none.
+    var shotVideoModelID: String? {
+        let tasks: [GenerationTask] = [.videoFromStartFrame, .videoFromFirstLastFrame, .videoFromReferences, .videoFromText]
+        return tasks.lazy.compactMap { modelID(for: $0) }.first
+    }
+
     /// Unreadable saved preferences stay; only `replacingUnreadable()` drops them, after the user agreed.
     mutating func setModelID(_ id: String?, for task: GenerationTask) {
         guard unreadable == nil else { return }

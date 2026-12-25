@@ -157,9 +157,10 @@ struct ExportWorkspaceView: View {
             Text("\(qc.width) × \(qc.height) · \(qc.fpsNumerator)/\(qc.fpsDenominator) fps · \(qc.videoCodec)")
             Text("Duration: \(PackSurfaceFormat.totalDuration(value: qc.durationValue, timescale: qc.durationTimescale))")
             Text(qc.audioCodec.map { "Audio: \($0) · \(qc.audioChannels) channels" } ?? "No audio track")
-            Text(attempt.sequenceReviewSHA256 != nil || attempt.spec.requirements.contains(where: { $0.id == "core.production-output-range" && $0.required })
-                ? "The reviewed film was bound to this export." : "Sequence review was optional.")
-                .foregroundStyle(AppTheme.Text.secondaryColor)
+            if attempt.spec.requirements.contains(where: { $0.id == "core.production-output-range" && $0.required }) {
+                Text("The reviewed film was bound to this export.")
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
             if let artwork {
                 Text("Poster image · \(artwork.width) × \(artwork.height)").fontWeight(AppTheme.FontWeight.medium)
                     .reviewAcceptanceProbe("export.artwork.verified", text: artwork.pngSHA256)
