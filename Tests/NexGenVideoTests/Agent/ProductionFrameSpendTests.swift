@@ -124,8 +124,8 @@ struct ProductionFrameSpendTests {
         #expect(editor.generationBatchCoordinator.autoApprovingPhase == "frames")
         let frameID = try await finishedOutput(editor, known: known)
         #expect(submissions == 1)
-        try await Fixture.run("record_render", args: ["phase": "frames", "shot_id": shotID, "role": role, "status": "rendered",
-            "output": frameID], in: context)
+        try await Fixture.run("record_render", args: ["phase": "frames", "shot_id": shotID, "role": role, "output": frameID],
+            in: context)
 
         // Its upscale is bound to the recorded candidate; a library image is not one.
         #expect(PipelineProductionFrameUpscale.source(reference, editor: editor) == nil)
@@ -158,8 +158,8 @@ struct ProductionFrameSpendTests {
         _ = try service.presentGenerationBatch(upscaleBatch, recoveries: [item.id: GenerationBatchRecovery(options: []) { _, _ in package }],
             origin: .direct, editor: editor)
         let upscaledID = try await finishedOutput(editor, known: known)
-        try await Fixture.run("record_render", args: ["phase": "frames", "shot_id": shotID, "role": role, "status": "rendered",
-            "output": upscaledID], in: context)
+        try await Fixture.run("record_render", args: ["phase": "frames", "shot_id": shotID, "role": role, "output": upscaledID],
+            in: context)
         let snapshot = try #require(try await PipelineProductionFrameCandidates.capture(home: home).first {
             $0.shotID == shotID && $0.role == role
         })
