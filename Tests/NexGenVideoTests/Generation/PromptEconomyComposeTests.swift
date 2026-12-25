@@ -67,11 +67,13 @@ struct PromptEconomyComposeTests {
 
     private static func recordAndLoad(
         _ composition: PromptComposer.Composition,
-        root: URL
+        root: URL,
+        modelID: String = "fal/seedance-2.0",
+        dialectID: String = "seedance"
     ) throws -> ProductionCompiledPromptStore.Record {
         let binding = PromptBinding(
             projectKey: "economy-test", shotId: "none", shotFingerprint: "none",
-            promptDialectID: "seedance", promptDialectVersion: 1,
+            promptDialectID: dialectID, promptDialectVersion: 1,
             promptIRSHA256: try #require(composition.sourceIRSHA256),
             projectionSHA256: try ProductionCompiledPromptStore.projectionSHA256(composition.projection)
         )
@@ -80,7 +82,7 @@ struct PromptEconomyComposeTests {
             sourceIRData: composition.sourceIRData, projection: composition.projection
         )
         let reference = try ProductionCompiledPromptStore.record(
-            compiled, modelID: "fal/seedance-2.0", modality: "video", projectID: "economy-test", dataRoot: root
+            compiled, modelID: modelID, modality: "video", projectID: "economy-test", dataRoot: root
         )
         return try ProductionCompiledPromptStore.load(reference, dataRoot: root)
     }
@@ -289,6 +291,12 @@ struct PromptEconomyComposeTests {
         )
         #expect(withoutProduction.text.contains("the performer raises one hand"))
         #expect(!withoutProduction.text.contains("OPTICS / CAMERA"))
+
+        // Recorded in a production, the same prompt lacks its camera line and never passes the store's recompile.
+        let root = try #require(DataRootResolver.dataRoot(of: home))
+        #expect(throws: VideoPromptContainerErrorV1.veoCameraLineMissing) {
+            try Self.recordAndLoad(withoutProduction, root: root, modelID: "fal-ai/veo3.1/fast", dialectID: "veo")
+        }
     }
 
     @Test("a free 3.6.0 compile states a camera only from one camera steering entry, recorded with the prompt")

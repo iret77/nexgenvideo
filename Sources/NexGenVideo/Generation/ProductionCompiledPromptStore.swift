@@ -248,6 +248,7 @@ enum ProductionCompiledPromptStore {
             let projection = try VideoPromptProjectionV1(revision: revision,
                                                          steering: value.steering ?? [],
                                                          technique: value.technique,
+                                                         cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(dialect: dialect),
                                                          techniqueCandidate: value.techniqueCandidate == true)
             actual = try PromptGenerator.buildVideoPrompt(ir: ir, dialect: dialect, projection: projection)
         } else { throw GateBlocked("The production prompt has no supported visual compiler.") }

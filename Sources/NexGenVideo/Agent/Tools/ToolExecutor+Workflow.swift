@@ -4345,7 +4345,6 @@ extension ToolExecutor {
                 providerPrompt,
                 expectedMovement: shot.productionPlan?.cameraMovement,
                 expectedMovementDetail: shot.productionPlan?.cameraMovementDetail,
-                revision: projection.revision,
                 projectsCamera: projection.projects(.camera)
             )
         guard policyViolations.isEmpty else {
