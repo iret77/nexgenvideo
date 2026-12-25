@@ -8,8 +8,8 @@ import Testing
 struct InstructionReferenceTests {
     private func texts() throws -> [(source: String, text: String)] {
         let contract = try CurrentMusicvideoFixture.load()
-        return try [("manual", AgentInstructions.serverInstructions)]
-            + contract.order.map { ($0, try contract.instructions(for: $0)) }
+        return [(source: "manual", text: AgentInstructions.serverInstructions)]
+            + (try contract.order.map { (source: $0, text: try contract.instructions(for: $0)) })
     }
 
     @Test("every written-out tool call is one the tool accepts")

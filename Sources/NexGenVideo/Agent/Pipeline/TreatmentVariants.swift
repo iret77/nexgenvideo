@@ -64,7 +64,7 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
                 title: try text(item["title"], path: "\(path).title", maxLength: maxTitleLength),
                 logline: try text(item["logline"], path: "\(path).logline", maxLength: maxLoglineLength),
                 approach: try text(item["approach"], path: "\(path).approach", maxLength: maxApproachLength),
-                songUse: hasSong ? try text(item["song_use"], path: "\(path).song_use", maxLength: maxSongUseLength) : nil,
+                songUse: try hasSong ? text(item["song_use"], path: "\(path).song_use", maxLength: maxSongUseLength) : nil,
                 keyImages: try images.enumerated().map { try text($1, path: "\(path).key_images[\($0)]", maxLength: maxKeyImageLength) }
             )
         }
