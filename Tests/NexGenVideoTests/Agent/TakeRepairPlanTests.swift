@@ -132,6 +132,33 @@ struct TakeRepairPlanTests {
         #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: longer, operation: .revisePrompt, revision: .v3_6_0) }
     }
 
+    @Test func aRepeatedTakeQuotesTheUsersFindingOrRestsOnItsOwnLook() throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try YAMLArtifactStore(dataRoot: fixture.root).save(ProjectMeta(project: "demo", mode: .generic), to: PipelineLayout.projectFile)
+        let bytes = Data("a filmed turn".utf8)
+        let take = try fixture.take(input(), bytes: bytes)
+        let history = GenerationRunHistory(home: fixture.root, dataRoot: fixture.root, runs: [.init(order: "one", createdAt: Date(), type: .video,
+            input: input(), package: nil, started: true,
+            outputs: [.init(assetID: take.generationEventID, url: fixture.root.appendingPathComponent(take.output.path))])])
+        func refusal(_ finding: String, receipt: String? = nil) -> String? {
+            var next = input()
+            next.retake = .init(previousAssetID: take.generationEventID, previousSHA256: take.output.sha256, cause: .chance, finding: finding,
+                change: nil, observationReceiptID: receipt)
+            do { try GenerationRetake.requireChecked(target: .take(shotID: "s001"), input: next, history: history); return nil }
+            catch { return error.localizedDescription }
+        }
+        #expect(refusal("The mouse turns too late.")?.contains("not recorded") == true)
+        #expect(refusal("The mouse turns too late.", receipt: "inspected") == nil)
+        try fixture.review(take)
+        #expect(refusal("The mouse turns too late.", receipt: "inspected")?.contains("The face changes.") == true)
+        #expect(refusal("The user saw this: the face changes.") == nil)
+        // A finding longer than the field is quoted as far as the field reaches.
+        let long = String(repeating: "The face changes again. ", count: 20)
+        try fixture.review(take, observation: long)
+        #expect(refusal(String(long.prefix(GenerationRetake.maximumFindingLength))) == nil)
+    }
+
     private struct Fixture {
         let root: URL
         init() throws {
@@ -143,12 +170,13 @@ struct TakeRepairPlanTests {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url)
         }
-        func take(_ input: GenerationInput) throws -> PipelineRenderTakeV1 {
+        func take(_ input: GenerationInput, bytes video: Data? = nil) throws -> PipelineRenderTakeV1 {
             let event = UUID().uuidString
             var manifest = RenderManifest(project: "demo", phase: "final")
             record(&manifest, shotId: "s001", output: "media/\(event).mp4", costEur: 1, phase: "final")
             let entry = try #require(manifest.entries["s001"])
-            let output = RenderPublishedArtifactV1(path: "media/\(event).mp4", sha256: String(repeating: "b", count: 64))
+            let output = RenderPublishedArtifactV1(path: "media/\(event).mp4", sha256: video.map { FileDigest.sha256(of: $0) } ?? String(repeating: "b", count: 64))
+            if let video { try write(video, at: output.path) }
             let proof = RenderShotProvenanceProofV1(project: "demo", phase: "final", shotID: "s001", renderEntry: entry,
                 renderProofEntry: .init(shotId: "s001", output: output.path, outputSha256: output.sha256,
                     providerPrompt: input.prompt, generationModel: input.model), routingProofEntry: nil,
@@ -161,14 +189,18 @@ struct TakeRepairPlanTests {
             for file in prepared.files { try write(file.data, at: file.path) }
             return try PipelineRenderTakeStore.take(id: #require(prepared.takeID), dataRoot: root)
         }
-        func decision(take: PipelineRenderTakeV1, operation: TakeRepairPlan.Operation) throws -> String {
+        @discardableResult func review(_ take: PipelineRenderTakeV1, observation: String = "The face changes.") throws -> String {
             let review = TakeReview(schema: "take-review/v1", takeID: take.id, outputSHA256: take.output.sha256,
                 durationValue: 4, durationTimescale: 1, reviewer: "native-user", findings: [
-                    .init(pass: .identity, verdict: .rejected, observation: "The face changes.", startSeconds: 0, endSeconds: 4)
+                    .init(pass: .identity, verdict: .rejected, observation: observation, startSeconds: 0, endSeconds: 4)
                 ], reviewedAt: "fixture")
-            let reviewBytes = try JSONEncoder().encode(review)
-            let reviewHash = FileDigest.sha256(of: reviewBytes)
-            try write(reviewBytes, at: "renders/takes/reviews/\(take.id)/\(reviewHash).v1.json")
+            let bytes = try JSONEncoder().encode(review)
+            let hash = FileDigest.sha256(of: bytes)
+            for path in ["renders/takes/reviews/\(take.id)/\(hash).v1.json", TakeReview.path(takeID: take.id)] { try write(bytes, at: path) }
+            return hash
+        }
+        func decision(take: PipelineRenderTakeV1, operation: TakeRepairPlan.Operation) throws -> String {
+            let reviewHash = try review(take)
             let plan = TakeRepairPlan(schema: "take-repair-plan/v1", takeID: take.id, reviewSHA256: reviewHash,
                 operation: operation, reason: "Observed identity drift.", policy: .init(), decidedBy: "native-user", decidedAt: "fixture")
             let bytes = try JSONEncoder().encode(plan)

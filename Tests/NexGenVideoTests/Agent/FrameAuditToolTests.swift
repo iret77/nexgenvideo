@@ -44,32 +44,40 @@ struct FrameAuditToolTests {
         for key in standardAuditCheckKeys { #expect(checks[key]?["expected"] as? String == expected[key], "\(key)") }
     }
 
-    @Test("only a new image raises the attempt counter, and a saved audit outlives an unreadable plan")
+    @Test("every started repeat raises the attempt counter, audited or not, and a saved audit outlives an unreadable plan")
     func attemptsAndSavedAudit() async throws {
         let fixture = try await ProductionFramesFixture.make()
         defer { fixture.context.document.close() }
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: fixture.root)
         let shotID = try #require(projection.shots.first?.id)
-        let image = try fixture.addImage(width: 320, name: "attempt.png")
-        func attempt() async throws -> Int? {
+        func render(_ name: String, width: Int, minute: Double) throws -> MediaAsset {
+            var input = GenerationInput(prompt: "A marker.", model: "fixture-image", duration: 0, aspectRatio: "16:9")
+            input.promptShotId = shotID; input.promptShotFingerprint = "plan"; input.createdAt = Date(timeIntervalSince1970: minute * 60)
+            return try fixture.addImage(width: width, name: name + ".png", input: input)
+        }
+        func audit(_ image: MediaAsset) async throws -> [String: Any] {
             let result = try await fixture.audit(shotID: shotID, image: image, overall: "blocking") {
                 $0["framing"]?["status"] = "blocking"
             }
             #expect(!result.isError, "\(ToolHarness.textOf(result))")
-            let stored = try await fixture.object("get_frame_audit", ["shot_id": shotID])
-            #expect(stored["verdict"] as? String == "RERENDER")
-            return stored["auto_rerender_attempt"] as? Int
+            return try await fixture.object("get_frame_audit", ["shot_id": shotID])
         }
-        #expect(try await attempt() == 0)
-        #expect(try await attempt() == 0)
-        try ProductionFramesFixture.writeImage(width: 480, to: image.url)
-        #expect(try await attempt() == 1)
+        let image = try render("first", width: 320, minute: 1)
+        for _ in 1...2 {
+            let first = try await audit(image)
+            #expect(first["verdict"] as? String == "RERENDER")
+            #expect(first["auto_rerender_attempt"] as? Int == 0)
+        }
+        _ = try render("second", width: 480, minute: 2)
+        let third = try await audit(render("third", width: 640, minute: 3))
+        #expect(third["auto_rerender_attempt"] as? Int == 2)
+        #expect(third["verdict"] as? String == "USER_DECIDES")
 
         let plan = fixture.root.appendingPathComponent(ProductionPlanProjectionV1.versionPath(projection.header.revision))
         try Data("unreadable plan".utf8).write(to: plan)
         let kept = try await fixture.object("get_frame_audit", ["shot_id": shotID])
         #expect(kept["exists"] as? Bool == true)
-        #expect(kept["auto_rerender_attempt"] as? Int == 1)
+        #expect(kept["auto_rerender_attempt"] as? Int == 2)
         #expect(kept["current_expected_available"] as? Bool == false)
     }
 }

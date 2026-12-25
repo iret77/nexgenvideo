@@ -73,6 +73,7 @@ enum PipelineProductionAssetEvidence {
         guard proof.schema == pipelineAssetProofSchemaVersion, proof.scope == "bible", proof.project == project.project,
               bible.project == project.project else { throw GateBlocked("Bible provenance belongs to another project or scope.") }
         let panoramaEvidence = try PipelinePanoramaStore.purposeEvidence(dataRoot: dataRoot)
+        var nativeImages: Set<String> = []
         func requireSheet(_ path: String, role: ConfirmedIdentityAssetRoleV1?, id: String, name: String,
                           nativeGeometry: Bool = false) throws {
             let url = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
@@ -106,6 +107,7 @@ enum PipelineProductionAssetEvidence {
                 let native = try PipelineSpatialDerivationWriter.bibleViewReferences(location: location,
                     viewID: viewID, dataRoot: dataRoot) != nil
                 try requireSheet(path, role: .location, id: location.id, name: location.name, nativeGeometry: native)
+                if native { nativeImages.insert(location.id + "\n" + path) }
             }
             if !location.scene3d.panorama.isEmpty || PipelinePanoramaStore.hasNativeSelection(location) {
                 let references = try PipelinePanoramaStore.references(location: location, dataRoot: dataRoot)
@@ -113,9 +115,15 @@ enum PipelineProductionAssetEvidence {
                     try requireSheet(location.scene3d.panorama, role: .location, id: location.id, name: location.name)
                 } else {
                     _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(location.scene3d.panorama, dataRoot: dataRoot))
+                    nativeImages.insert(location.id + "\n" + location.scene3d.panorama)
                 }
             }
         }
+        let verdicts = try BibleImageVerdictGate(dataRoot: dataRoot)
+        let refusals = try BibleImageVerdictGate.anchors(bible, dataRoot: dataRoot).filter { anchor in
+            anchor.kind != .location || anchor.view == nil || !nativeImages.contains(anchor.entityID + "\n" + anchor.path)
+        }.compactMap(verdicts.refusal)
+        guard refusals.isEmpty else { throw BibleImageVerdictGate.blocked(refusals) }
         if validateVariants, let variants = try BibleIdentityVariantStoreV1.loadIfPresent(dataRoot: dataRoot) {
             try BibleIdentityVariantStoreV1.validate(variants, bible: bible, dataRoot: dataRoot)
             if let states = try BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot) {

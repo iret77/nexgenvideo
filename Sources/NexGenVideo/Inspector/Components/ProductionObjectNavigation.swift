@@ -193,9 +193,12 @@ enum ProductionObjectNavigation {
 struct ProductionObjectLinksView: View {
     enum Target: Equatable { case shot(String), media(String) }
     let target: Target
+    /// Shows nothing without a link; a project may have no cut, and most media is placed nowhere.
+    var hidesWithoutLinks = false
     @Environment(EditorViewModel.self) private var editor
     @State private var loaded: (ProductionObjectNavigation.Context, ProductionObjectNavigation.Snapshot)?
     @State private var failure: String?
+    @State private var openFailure: String?
     @State private var busy = false
 
     private var context: ProductionObjectNavigation.Context? { ProductionObjectNavigation.Context(editor) }
@@ -220,28 +223,15 @@ struct ProductionObjectLinksView: View {
         }
     }
 
+    private var isShown: Bool { !hidesWithoutLinks || !links.isEmpty || hasUnavailableLink || openFailure != nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            Text(target.isShot ? "On timeline" : "Production shots").foregroundStyle(AppTheme.Text.secondaryColor)
-            if let snapshot {
-                ForEach(links) { link in
-                    Button(linkTitle(link, snapshot: snapshot)) {
-                        open(link)
-                    }.buttonStyle(InlineActionButtonStyle()).disabled(busy)
-                        .reviewAcceptanceProbe(target.isShot ? "production.object.clip." + link.clipID : "production.object.shot." + link.shotID,
-                            state: !busy, text: linkTitle(link, snapshot: snapshot))
-                }
-                if links.isEmpty {
-                    Text(hasUnavailableLink ? "The original assembled clip or its media is no longer available." : "No current production link for this object.")
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                }
-            } else if failure == nil { ProgressView("Reading production links…") }
-            if let failure { Text(failure).foregroundStyle(AppTheme.Status.errorColor).textSelection(.enabled)
-                .reviewAcceptanceProbe("production.object.error", text: failure) }
+            if isShown { content }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .task(id: context) {
-            loaded = nil; failure = nil
+            loaded = nil; failure = nil; openFailure = nil
             guard let context else { return }
             do {
                 let work = Task.detached(priority: .utility) { try ProductionObjectNavigation.read(context) }
@@ -250,6 +240,25 @@ struct ProductionObjectLinksView: View {
                 loaded = (context, value)
             } catch { if !Task.isCancelled, self.context == context { failure = error.localizedDescription } }
         }
+    }
+
+    @ViewBuilder private var content: some View {
+        Text(target.isShot ? "On timeline" : "Production shots").foregroundStyle(AppTheme.Text.secondaryColor)
+        if let snapshot {
+            ForEach(links) { link in
+                Button(linkTitle(link, snapshot: snapshot)) {
+                    open(link)
+                }.buttonStyle(InlineActionButtonStyle()).disabled(busy)
+                    .reviewAcceptanceProbe(target.isShot ? "production.object.clip." + link.clipID : "production.object.shot." + link.shotID,
+                        state: !busy, text: linkTitle(link, snapshot: snapshot))
+            }
+            if links.isEmpty {
+                Text(hasUnavailableLink ? "The original assembled clip or its media is no longer available." : "No current production link for this object.")
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
+        } else if failure == nil { ProgressView("Reading production links…") }
+        if let message = openFailure ?? failure { Text(message).foregroundStyle(AppTheme.Status.errorColor).textSelection(.enabled)
+            .reviewAcceptanceProbe("production.object.error", text: message) }
     }
 
     private func linkTitle(_ link: ProductionObjectNavigation.Link, snapshot: ProductionObjectNavigation.Snapshot) -> String {
@@ -261,7 +270,7 @@ struct ProductionObjectLinksView: View {
 
     private func open(_ link: ProductionObjectNavigation.Link) {
         guard !busy, let context, let loaded, loaded.0 == context else { return }
-        busy = true; failure = nil
+        busy = true; openFailure = nil
         Task { @MainActor in
             defer { busy = false }
             do {
@@ -283,9 +292,10 @@ struct ProductionObjectLinksView: View {
                     editor.setWorkspaceFocus(.production)
                     editor.revealCockpit(.shotlist)
                     editor.productionPlanSelection = .init(home: context.home, snapshot: current.planning, shotID: link.shotID)
+                    editor.inspectProductionShot()
                     editor.revealInspector()
                 }
-            } catch { failure = error.localizedDescription }
+            } catch { openFailure = error.localizedDescription }
         }
     }
 }
