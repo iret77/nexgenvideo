@@ -50,6 +50,7 @@ struct PluginGateTests {
         PluginBundleInfo(plist: [
             PluginBundleInfo.Key.id: id,
             PluginBundleInfo.Key.version: version,
+            PluginBundleInfo.Key.projectSchema: "\(id)/1.0.0",
             PluginBundleInfo.Key.minAppVersion: minApp,
             PluginBundleInfo.Key.principalClass: principal,
             PluginBundleInfo.Key.engineContract: EngineContract.current,
@@ -122,6 +123,13 @@ struct PluginGateTests {
         ) {} else {
             Issue.record("a schema owned by another pack should be malformed")
         }
+        invalidSchema[PluginBundleInfo.Key.projectSchema] = nil
+        if case .malformedMetadata = PluginGate.evaluate(
+            info: PluginBundleInfo(plist: invalidSchema),
+            appVersion: "1.0.0"
+        ) {} else {
+            Issue.record("a pack without a project schema should be malformed")
+        }
         invalidSchema[PluginBundleInfo.Key.projectSchema] = "musicvideo/1.0.0"
         invalidSchema[PluginBundleInfo.Key.migratesFrom] = ["musicvideo/1.0.0"]
         if case .malformedMetadata = PluginGate.evaluate(
@@ -148,6 +156,7 @@ struct PluginGateTests {
         let plist: [String: Any] = [
             PluginBundleInfo.Key.id: "musicvideo",
             PluginBundleInfo.Key.version: "0.0.1",
+            PluginBundleInfo.Key.projectSchema: "musicvideo/1.0.0",
             PluginBundleInfo.Key.minAppVersion: "0.1.0",
             PluginBundleInfo.Key.principalClass: "MusicvideoPackEntry",
             PluginBundleInfo.Key.engineContract: EngineContract.current,
@@ -161,7 +170,7 @@ struct PluginGateTests {
         let read = try #require(PluginBundleInfo(bundleURL: bundleURL))
         #expect(read.id == "musicvideo")
         #expect(read.version == "0.0.1")
-        #expect(read.projectSchema == "musicvideo/legacy")
+        #expect(read.projectSchema == "musicvideo/1.0.0")
         #expect(read.minAppVersion == "0.1.0")
         #expect(read.principalClass == "MusicvideoPackEntry")
         #expect(read.displayName == "Music Video Studio")
@@ -182,12 +191,6 @@ struct PluginGateTests {
         #expect(!PluginPaths.isValidID("../evil"))
         #expect(!PluginPaths.isValidID("Music Video"))
         #expect(!PluginPaths.isValidID("dots.here"))
-    }
-
-    @Test func installURLStaysInsideDirectory() {
-        let url = PluginPaths.installURL(id: "musicvideo")
-        #expect(url.lastPathComponent == "musicvideo.ngvpack")
-        #expect(url.deletingLastPathComponent().standardizedFileURL == PluginPaths.installDirectory.standardizedFileURL)
     }
 
     @Test func versionedInstallURLKeepsVersionsSideBySide() {

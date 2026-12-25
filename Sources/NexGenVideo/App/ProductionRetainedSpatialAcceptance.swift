@@ -161,7 +161,7 @@ enum ProductionRetainedSpatialAcceptance {
             try bytes.write(to: root.appendingPathComponent(source), options: .atomic)
             try ConfirmedIdentityAssetStoreV1.recordIntake(role: .location, identityName: locationName,
                 identitySlug: locationID, paths: [source], dataRoot: root)
-            return try ProductionWorkflowRecoveryMigration.outputPath(area: "bible",
+            return try ProductionOutputNamespace.outputPath(area: "bible",
                 leaf: "fixture-appearance-" + UUID().uuidString.lowercased() + ".png", dataRoot: root)
         }.value
         try await ProductionPlanningAcceptanceFixture.run("copy_project_file", args: ["from": source, "to": target], in: context)

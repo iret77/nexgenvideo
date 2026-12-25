@@ -91,9 +91,9 @@ final class EmbeddedProductionToolsTransport {
         let names = Set(tools.compactMap { $0["name"] as? String })
         let required = Set(["write_shotlist", "prepare_production_assets", "get_render_review_inputs",
             "write_script", "write_shot_planning_draft", "write_storyboard_bundle"])
-        guard required.isSubset(of: names), !names.contains("write_render_review"),
+        guard required.isSubset(of: names),
               required.isSubset(of: Set(request.hostContext.toolSchemas.map(\.name))) else {
-            throw ToolError("The actual embedded session lost a supported production tool or exposed the direct review writer.")
+            throw ToolError("The actual embedded session lost a supported production tool.")
         }
         for operation in operations {
             try Task.checkCancellation()

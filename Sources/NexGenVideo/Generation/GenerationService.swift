@@ -17,12 +17,19 @@ final class FirstOnlyFlag {
 /// A post-submission failure that states whether the provider confirmed the run ended.
 protocol ProviderRunEndReporting: Error {
     var providerRunEnded: Bool { get }
+    /// The provider finished, but reading the result failed for now; the same job can be read again.
+    var resultUnread: Bool { get }
+}
+
+extension ProviderRunEndReporting {
+    var resultUnread: Bool { false }
 }
 
 /// The provider confirmed this run reached a terminal state, or answered without a run continuing.
 struct ProviderRunEndedError: LocalizedError, ProviderRunEndReporting {
     let message: String
     var cost: GenerationProviderCost?
+    var resultUnread = false
 
     var errorDescription: String? { message }
     var providerRunEnded: Bool { true }
@@ -187,6 +194,7 @@ final class GenerationService {
                 if validatesVideoGeneration {
                     try PipelineProductionRouting.validateSubmission(
                         genInput: authorizedGenInput,
+                        binding: authorization.generationPackage?.payload.binding,
                         target: target,
                         references: references,
                         editor: editor
@@ -293,7 +301,9 @@ final class GenerationService {
                     uploadedReferences: uploaded
                 )
 
-                let currentRepairPlan = try await TakeRepairPlan.requireForGeneration(input: finalGenInput, home: projectURL)
+                let currentRepairPlan = try await TakeRepairPlan.requireForGeneration(input: finalGenInput, type: assetType,
+                    frameRole: authorization.generationPackage?.payload.binding.frameRole,
+                    packageID: authorization.generationPackage?.id, batch: authorization.batchItem, editor: editor)
                 guard currentRepairPlan == authorization.takeRepairPlanID else {
                     throw ToolError("The iteration decision changed before submission. Review the current request again.")
                 }
@@ -315,7 +325,8 @@ final class GenerationService {
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
                 try authorization.generationPackage?.payload.destination.requireCurrent(editor: editor)
                 if validatesVideoGeneration {
-                    try PipelineProductionRouting.validateSubmission(genInput: finalGenInput, target: target, references: references, editor: editor)
+                    try PipelineProductionRouting.validateSubmission(genInput: finalGenInput,
+                        binding: authorization.generationPackage?.payload.binding, target: target, references: references, editor: editor)
                 }
                 await self.runJob(
                     placeholders: placeholders,
@@ -329,7 +340,7 @@ final class GenerationService {
                 )
             } catch is CancellationError {
                 guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
-                let message = "Generation cancelled."
+                let message = MediaAsset.GenerationStatus.generationCanceledMessage
                 for placeholder in placeholders {
                     placeholder.generationStatus = .failed(message)
                 }
@@ -354,6 +365,9 @@ final class GenerationService {
                 onFailure?()
             }
             guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
+            if authorization.reportsFailures, authorization.batchItem == nil, !Task.isCancelled {
+                await editor.reportGenerationFailures(placeholders)
+            }
             do { try await authorization.batchItem?.settle(editor: editor) }
             catch { Log.generation.error("could not settle generation batch: \(error.localizedDescription)") }
         }
@@ -512,6 +526,9 @@ final class GenerationService {
                         }
                     }
                     try GenerationBatchExecutionLifetime.requireActive()
+                    guard !urls.isEmpty || !inlineOutput.isEmpty else {
+                        throw ProviderRunEndedError(message: "\(target.provider.displayName) returned no output", cost: recoveredCost)
+                    }
                     providerFinished = true
                     try scope.requireCurrent(editor: editor)
                     if inlineOutput.isEmpty {
@@ -555,6 +572,9 @@ final class GenerationService {
                     }
                     self.recordResumedRunFailure(error, providerFinished: providerFinished, cost: recoveredCost,
                         billed: billed, authorization: resumedAuthorization(transaction), editor: editor)
+                }
+                if !providerFinished {
+                    self.endBatchItem(item, after: error, message: error.localizedDescription, editor: editor)
                 }
                 self.failJob(placeholders, error.localizedDescription, nil)
             }
@@ -694,8 +714,10 @@ final class GenerationService {
         }
     }
 
-    func retryDownload(asset: MediaAsset, editor: EditorViewModel) {
-        guard let remoteURL = asset.pendingDownloadURL else { return }
+    /// Fetches existing results again, one after another, so the outputs of one job settle in order.
+    func retryDownloads(_ assets: [MediaAsset], editor: EditorViewModel) {
+        let failed = assets.filter(\.hasFailedDownload)
+        guard !failed.isEmpty else { return }
         let mutationScope: GenerationProjectMutationScope?
         do {
             if let workingRoot = editor.workingRoot {
@@ -707,31 +729,37 @@ final class GenerationService {
                 mutationScope = nil
             }
         } catch {
-            asset.generationStatus = .failed(error.localizedDescription)
+            for asset in failed { asset.generationStatus = .failed(error.localizedDescription) }
             return
         }
+        for asset in failed { asset.generationStatus = .downloading }
         Task { @MainActor in
-            do {
-                var batchItem: GenerationBatchAuthorization?
-                if let home = editor.workingRoot, let transaction = asset.generationInput?.spendTransactionId,
-                   asset.generationInput?.generationPackageID != nil {
-                    let assetID = asset.id
-                    batchItem = try await Task.detached(priority: .utility) {
-                        let candidates = try GenerationBatchStore.all(home: home).flatMap { snapshot in
-                            snapshot.journal.executions.filter {
-                                $0.transactionID == transaction && $0.placeholders.contains(where: { $0.id == assetID })
-                            }.map { GenerationBatchAuthorization(batchID: snapshot.batch.id, itemID: $0.itemID) }
-                        }
-                        guard candidates.count <= 1 else { throw GenerationRequestError.storage("This output belongs to conflicting batch executions.") }
-                        return candidates.first
-                    }.value
-                    try mutationScope?.requireCurrent(editor: editor)
-                }
-                await downloadAndFinalize(asset: asset, remoteURL: remoteURL, editor: editor,
-                    mutationScope: mutationScope, batchItem: batchItem)
-                try await batchItem?.settle(editor: editor)
-            } catch { asset.generationStatus = .failed(error.localizedDescription) }
+            for asset in failed { await retryDownload(asset, editor: editor, mutationScope: mutationScope) }
         }
+    }
+
+    private func retryDownload(_ asset: MediaAsset, editor: EditorViewModel, mutationScope: GenerationProjectMutationScope?) async {
+        guard let remoteURL = asset.pendingDownloadURL else { return }
+        do {
+            var batchItem: GenerationBatchAuthorization?
+            if let home = editor.workingRoot, let transaction = asset.generationInput?.spendTransactionId,
+               asset.generationInput?.generationPackageID != nil {
+                let assetID = asset.id
+                batchItem = try await Task.detached(priority: .utility) {
+                    let candidates = try GenerationBatchStore.all(home: home).flatMap { snapshot in
+                        snapshot.journal.executions.filter {
+                            $0.transactionID == transaction && $0.placeholders.contains(where: { $0.id == assetID })
+                        }.map { GenerationBatchAuthorization(batchID: snapshot.batch.id, itemID: $0.itemID) }
+                    }
+                    guard candidates.count <= 1 else { throw GenerationRequestError.storage("This output belongs to conflicting batch executions.") }
+                    return candidates.first
+                }.value
+                try mutationScope?.requireCurrent(editor: editor)
+            }
+            await downloadAndFinalize(asset: asset, remoteURL: remoteURL, editor: editor,
+                mutationScope: mutationScope, batchItem: batchItem)
+            try await batchItem?.settle(editor: editor)
+        } catch { asset.generationStatus = .failed(error.localizedDescription) }
     }
 
     /// #244 — host references on RUNWAY for Runway's own models, so image-to-video and Aleph restyle
@@ -1290,17 +1318,27 @@ final class GenerationService {
             resumable: pending.resumable, editor: editor)
     }
 
-    private func failSubmittedJob(
+    func failSubmittedJob(
         _ placeholders: [MediaAsset],
         _ message: String,
         after error: any Error,
+        billed: GenerationMoney? = nil,
         authorization: GenerationAuthorization,
         editor: EditorViewModel,
         onFailure: (@MainActor () -> Void)?
     ) {
         guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
-        recordSubmittedRunFailure(error, message: message, authorization: authorization, editor: editor)
+        recordSubmittedRunFailure(error, message: message, billed: billed, authorization: authorization, editor: editor)
+        if let item = authorization.batchItem { endBatchItem(item, after: error, message: message, editor: editor) }
         failJob(placeholders, message, onFailure)
+    }
+
+    /// A provider-confirmed end closes the batch item, so its job is never asked again.
+    private func endBatchItem(_ item: GenerationBatchAuthorization, after error: any Error, message: String, editor: EditorViewModel) {
+        guard Self.providerRunEnded(after: error),
+              (error as? any ProviderRunEndReporting)?.resultUnread != true else { return }
+        do { try item.recordFailure(detail: message, editor: editor) }
+        catch { Log.generation.error("could not record a failed batch job: \(error.localizedDescription)") }
     }
 
     /// Only a typed, provider-confirmed end settles a run; anything else keeps it in flight.
@@ -1367,16 +1405,11 @@ final class GenerationService {
               !editor.generationLog.spendEvents.contains(where: {
                   $0.transactionId == transaction && ($0.kind == .charged || $0.kind == .settled)
               }) else { return }
-        if let billed, providerFinished || Self.providerRunEnded(after: error) {
-            markFinished(authorization: authorization, billed: billed, providerCost: cost,
-                note: "The provider job ended without a result: \(error.localizedDescription)", editor: editor)
-            return
-        }
         var outcome: any Error = error
         if providerFinished {
             outcome = ProviderRunEndedError(message: error.localizedDescription, cost: cost)
         }
-        recordSubmittedRunFailure(outcome, message: error.localizedDescription, authorization: authorization, editor: editor)
+        recordSubmittedRunFailure(outcome, message: error.localizedDescription, billed: billed, authorization: authorization, editor: editor)
     }
 
     /// A real Runway task id can later be queried for its status; a synthetic ledger id cannot.
@@ -1402,6 +1435,7 @@ final class GenerationService {
     func recordSubmittedRunFailure(
         _ error: any Error,
         message: String,
+        billed: GenerationMoney? = nil,
         authorization: GenerationAuthorization,
         editor: EditorViewModel
     ) {
@@ -1411,7 +1445,7 @@ final class GenerationService {
             return
         }
         let cost = (error as? RunwayClient.TaskFailure)?.cost ?? (error as? ProviderRunEndedError)?.cost
-        markFinished(authorization: authorization, providerCost: cost,
+        markFinished(authorization: authorization, billed: billed, providerCost: cost,
             note: "The provider job ended without a result: \(message)", editor: editor)
     }
 
@@ -1526,22 +1560,17 @@ final class GenerationService {
         } catch is CancellationError {
             if requestId == nil {
                 failBeforeSubmission(
-                    placeholders, "Generation cancelled.",
+                    placeholders, MediaAsset.GenerationStatus.generationCanceledMessage,
                     authorization: authorization, editor: editor, onFailure: onFailure)
             } else {
-                failSubmittedJob(placeholders, "Generation cancelled.", after: CancellationError(), authorization: authorization, editor: editor, onFailure: onFailure)
+                failSubmittedJob(placeholders, MediaAsset.GenerationStatus.generationCanceledMessage, after: CancellationError(), authorization: authorization, editor: editor, onFailure: onFailure)
             }
         } catch {
             if let requestId {
                 // fal reports money only through its billing record, never in a status response.
-                if Self.providerRunEnded(after: error),
-                   let billed = await currentBatchFalCharge(requestId, endpoint, apiKey) {
-                    markFinished(authorization: authorization, billed: billed,
-                        note: "The provider job ended without a result: \(error.localizedDescription)", editor: editor)
-                    failJob(placeholders, error.localizedDescription, onFailure)
-                } else {
-                    failSubmittedJob(placeholders, error.localizedDescription, after: error, authorization: authorization, editor: editor, onFailure: onFailure)
-                }
+                var billed: GenerationMoney?
+                if Self.providerRunEnded(after: error) { billed = await currentBatchFalCharge(requestId, endpoint, apiKey) }
+                failSubmittedJob(placeholders, error.localizedDescription, after: error, billed: billed, authorization: authorization, editor: editor, onFailure: onFailure)
             } else {
                 failBeforeSubmission(
                     placeholders, error.localizedDescription,
@@ -1756,7 +1785,7 @@ final class GenerationService {
     ) -> MCPFailureHandling {
         let message: String
         if error is CancellationError {
-            message = "Generation cancelled."
+            message = MediaAsset.GenerationStatus.generationCanceledMessage
         } else if error is MCPGenerationArguments.MappingError {
             message = "NexGenVideo cannot map \(providerName) MCP tool '\(toolName)' for model '\(modelName)': \(error.localizedDescription) The generation request was not sent."
         } else if error is MCPMediaUpload.UploadError, !didDispatch {
@@ -1887,7 +1916,7 @@ final class GenerationService {
             )
             failSubmittedJob(placeholders, error.localizedDescription, after: error, authorization: authorization, editor: editor, onFailure: onFailure)
         } catch is CancellationError {
-            let message = "Generation cancelled."
+            let message = MediaAsset.GenerationStatus.generationCanceledMessage
             if taskId == nil {
                 failBeforeSubmission(
                     placeholders,

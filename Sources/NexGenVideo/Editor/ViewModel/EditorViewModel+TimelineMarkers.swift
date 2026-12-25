@@ -126,12 +126,6 @@ extension EditorViewModel {
         seekToFrame(marker.startFrame)
     }
 
-    func applyTimelineMarkerOffset(atFrame frame: Int, delta: Int, actionName: String) {
-        withTimelineSwap(actionName: actionName) {
-            timeline.markers = RippleEngine.rippleMarkers(timeline.markers, openingAt: frame, by: delta)
-        }
-    }
-
     private func replaceTimelineMarkers(_ markers: [TimelineMarker], actionName: String) throws {
         let normalized = try validatedTimelineMarkers(markers)
         withTimelineSwap(actionName: actionName) {

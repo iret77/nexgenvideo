@@ -65,7 +65,6 @@ def film_delivery_evidence(directory, delivery):
                 and attempt.get('schema') == 'delivery-attempt/v1' and attempt.get('status') == 'succeeded'
                 and attempt.get('output_sha256') == movie_sha and attempt.get('output_byte_count') == movie.stat().st_size
                 and qc.get('passed') is True and type(qc.get('audio_channels')) is int and qc['audio_channels'] > 0
-                and 'sequence_review_sha256' not in attempt
                 and finished['schema'] == 'production-finished-evidence/v1'
                 and digest_string(finished['timelineSHA256'])
                 and finished['timelineSHA256'] == attempt['finished_timeline_sha256']
@@ -405,10 +404,6 @@ def export_formats_evidence(rows, output, scale):
         if row['viewport'] != [960, 640] or row['effectiveScale'] != scale or len(row['deliveries']) != len(VARIANTS): return False, []
         native = interactions(directory, 'export-owner'); actions = native['interactions']
         if row['interactions'] != actions or row['screenshots'] != native['screenshots']: return False, []
-        clicks = [a.get('id') for a in actions if a.get('kind') == 'pointer']
-        if clicks.count('export.require-sequence') != 2 or not exact_save(actions, 'Review required.mp4') or local(directory, 'Review required.mp4').exists(): return False, []
-        if not any(a.get('label') == 'explicit review requirement blocks publication' and a.get('evidence', {}).get('outputExists') is False
-                   and a.get('evidence', {}).get('jobCount') == 0 for a in actions): return False, []
         if not any(a.get('label') == 'application-menu' and a.get('evidence', {}).get('path') == ['File', 'Export…'] for a in actions): return False, []
         for item, variant in zip(row['deliveries'], VARIANTS):
             name, codec, resolution, target, subtype, width, height, extension = variant; filename = name + '.' + extension

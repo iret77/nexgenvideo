@@ -76,11 +76,6 @@ enum TakeTilePresentation {
         }
     }
 
-    /// Projects without a recorded film selection: the shot's current render is this take, and its review accepted it.
-    static func isInFilm(output: String, accepted: Bool, entry: RenderEntry?) -> Bool {
-        accepted && entry?.status == .rendered && entry?.output == output
-    }
-
     /// The range chosen for the film; nil when the whole take was chosen. A choice that no longer fits the take throws.
     static func selectedRange(of take: PipelineRenderTakeV1, dataRoot: URL) throws -> ReviewedTakeRange.Range? {
         let path = PipelineProductionRenderWriter.selectionPath(take.shotID)
@@ -105,10 +100,5 @@ enum TakeTilePresentation {
     static func date(_ recordedAt: String) -> String {
         guard let date = try? Date(recordedAt, strategy: .iso8601) else { return recordedAt }
         return date.formatted(date: .abbreviated, time: .shortened)
-    }
-
-    static func day(_ recordedAt: String) -> String {
-        guard let date = try? Date(recordedAt, strategy: .iso8601) else { return recordedAt }
-        return date.formatted(date: .abbreviated, time: .omitted)
     }
 }

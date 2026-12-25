@@ -5,14 +5,11 @@ import Testing
 
 @Suite("Audio analysis runtime")
 struct AudioAnalysisRuntimeTests {
-    @Test("macOS 26 production runtime keeps the future system adapter dormant")
+    @Test("the running system decides whether Apple's music analyzer is used")
     func registersPlatformCapabilities() {
         let registry = EngineRegistry()
 
-        AudioAnalysisRuntime.configure(
-            registry,
-            distributionMinimumSystemVersion: "26.0"
-        )
+        AudioAnalysisRuntime.configure(registry)
 
         #expect(registry.audioDecoder != nil)
         #expect(registry.transcriber != nil)
@@ -21,41 +18,10 @@ struct AudioAnalysisRuntimeTests {
         #expect(registry.stemSeparator != nil)
         #expect(registry.beatDetector != nil)
         #expect(registry.chordRecognizer != nil)
-        #expect(registry.musicUnderstandingAnalyzer == nil)
-    }
-
-    @Test("system adapter requires both a released distribution floor and runtime")
-    func musicUnderstandingReleasePolicy() {
-        let macOS26 = OperatingSystemVersion(
-            majorVersion: 26,
-            minorVersion: 0,
-            patchVersion: 0
-        )
-        let macOS27 = OperatingSystemVersion(
-            majorVersion: 27,
-            minorVersion: 0,
-            patchVersion: 0
-        )
-
-        #expect(!AudioAnalysisRuntime.enablesMusicUnderstanding(
-            distributionMinimumSystemVersion: "26.0",
-            runtime: macOS27
-        ))
-        #expect(!AudioAnalysisRuntime.enablesMusicUnderstanding(
-            distributionMinimumSystemVersion: "27.0",
-            runtime: macOS26
-        ))
-        #expect(AudioAnalysisRuntime.enablesMusicUnderstanding(
-            distributionMinimumSystemVersion: "27.0",
-            runtime: macOS27
-        ))
-        #expect(!AudioAnalysisRuntime.enablesMusicUnderstanding(
-            distributionMinimumSystemVersion: nil,
-            runtime: macOS27
-        ))
-        #expect(!AudioAnalysisRuntime.enablesMusicUnderstanding(
-            distributionMinimumSystemVersion: "preview",
-            runtime: macOS27
-        ))
+        if #available(macOS 27.0, *) {
+            #expect(registry.musicUnderstandingAnalyzer != nil)
+        } else {
+            #expect(registry.musicUnderstandingAnalyzer == nil)
+        }
     }
 }

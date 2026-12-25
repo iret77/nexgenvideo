@@ -1,15 +1,23 @@
 import copy
+import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+import zipfile
 
 
 DIRECTORY = Path(__file__).parent / 'external-gui'
 sys.path.insert(0, str(DIRECTORY))
 try:
     import transport
+    import transport_fixture
 finally:
     sys.path.pop(0)
 
@@ -217,6 +225,56 @@ class ExternalTransportTests(unittest.TestCase):
         self.assertEqual(after['sourceSHA256'], before['sourceSHA256'])
         with self.assertRaises(ValueError):
             transport.verify_working_project(project, expected, before, after)
+
+    def test_original_validator_runs_in_the_context_of_the_image_when_the_harness_is_newer(self):
+        journey, repository = transport.journey, self.root / 'repository'
+        def git(*arguments):
+            return subprocess.run(['git', '-C', repository, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', *arguments],
+                                  check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30).stdout.strip()
+        for name in {'scripts/external-gui/' + name for name in journey.TEST_INPUTS} | set(journey.SHARED_INPUTS):
+            target = repository / name; target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(journey.REPOSITORY / name, target)
+        validator = repository / 'scripts/external-gui/acceptance.py'
+        text = validator.read_text()
+        self.assertEqual(text.count('\ndef main():\n'), 1)
+        # The original validator keeps its real source check; the captured journey itself is not part of this fixture.
+        validator.write_text(text.replace('\ndef main():\n', '\ndef validate(args):\n    print(test_source_identity(args.source_sha)[0])\n'
+                                          '\n\ndef main():\n'))
+        git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'image')
+        source = git('rev-parse', 'HEAD')
+        (repository / 'scripts/external-gui/transport.py').write_text('# newer checking code\n')
+        git('commit', '-q', '-a', '-m', 'harness')
+        harness = git('rev-parse', 'HEAD')
+        project, media, _, _ = self.fixture()
+        evidence, dmg = self.root / 'journey.zip', 'd' * 64
+        with zipfile.ZipFile(evidence, 'w') as archive:
+            archive.writestr('result.json', json.dumps({'completed': True, 'dmgSHA256': dmg, 'export': {'sourceSHA256': journey.sha256(media)}}))
+            archive.writestr('identity.json', json.dumps({'app': {'NGVSourceCommit': source, 'treeSHA256': 'e' * 64},
+                                                          'runID': '12', 'runAttempt': '1'}))
+            for path in sorted(project.rglob('*')):
+                archive.write(path, path.relative_to(self.root).as_posix())
+        digest = hashlib.sha256(evidence.read_bytes()).hexdigest()
+        records = {'/actions/runs/12': {'head_sha': source, 'run_attempt': 1, 'path': '.github/workflows/release.yml',
+                       'actor': {'login': 'iret77'}, 'repository': {'full_name': 'iret77/nexgenvideo'}},
+                   '/actions/jobs/34': {'run_id': 12, 'head_sha': source, 'run_attempt': 1, 'labels': ['macrunner'], 'status': 'completed',
+                       'name': 'external-user-acceptance / Normal app at 1 text size', 'conclusion': 'success'},
+                   '/actions/artifacts/56': {'id': 56, 'name': 'external-gui-dmg-1-1', 'expired': False, 'digest': 'sha256:' + digest,
+                       'size_in_bytes': evidence.stat().st_size, 'workflow_run': {'id': 12, 'head_sha': source}}}
+        probe = {'streams': [{'codec_type': 'video', 'nb_frames': '120', 'r_frame_rate': '30/1', 'width': 320, 'height': 180}],
+                 'format': {'duration': '4.000000'}}
+        output = self.root / 'fixture'
+        arguments = SimpleNamespace(run_id=12, job_id=34, artifact_id=56, artifact_sha256=digest, source_sha=source, dmg_sha256=dmg, output=output)
+        (self.root / 'work').mkdir()
+        with patch.dict(os.environ, GITHUB_ACTIONS='true', GITHUB_REPOSITORY='iret77/nexgenvideo', GITHUB_SHA=harness,
+                        GITHUB_OUTPUT=str(self.root / 'output')), \
+                patch.object(journey, 'REPOSITORY', repository), patch.object(tempfile, 'tempdir', str(self.root / 'work')), \
+                patch.object(transport_fixture.test_bundle, 'api', side_effect=records.__getitem__), \
+                patch.object(transport_fixture.test_bundle, 'download', side_effect=lambda item, path: shutil.copyfile(evidence, path)), \
+                patch.object(journey, 'output', return_value=json.dumps(probe).encode()):
+            transport_fixture.prepare(arguments)
+            self.assertEqual(os.environ['GITHUB_SHA'], harness)
+        self.assertIn(source, (output / 'original-journey-validation.log').read_text().splitlines())
+        self.assertEqual(json.loads((output / 'fixture.json').read_text())['sourceSHA'], source)
 
     def test_public_maximize_requires_measured_growth_restoration_and_independent_viewport(self):
         record = self.sequence()

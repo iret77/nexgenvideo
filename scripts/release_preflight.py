@@ -11,11 +11,9 @@ import validate_pipeline_contract as validate_pipeline_contract_module
 ROOT = Path(__file__).resolve().parent.parent
 KNOWN_ATTACH_AS = {"song", "lyrics", "script", "character", "location", "style"}
 ENGINE_REGISTRY_STORED_PROPERTIES = [
-    "checkRegistry",
     "phases",
     "phasePlacements",
     "durationPolicy",
-    "libraries",
     "projectDirs",
     "uiContracts",
     "gateRequirements",
@@ -27,8 +25,6 @@ ENGINE_REGISTRY_STORED_PROPERTIES = [
     "beatDetector",
     "chordRecognizer",
     "patternProvider",
-    "referencePlanProvider",
-    "cockpitSurfaces",
     "phaseLineageProviders",
     "projectSchemaMigrations",
     "progressPhaseRunners",
@@ -38,11 +34,10 @@ ENGINE_REGISTRY_STORED_PROPERTIES = [
     "declarativeCockpitSurface",
     "phaseArtifactProviders",
     "productionKnowledgeConsumers",
-    "frameReferencePlanProvider",
     "artifactCandidateRequirements",
 ]
-ENGINE_BOUNDARY_LAYOUT_CONTRACT = 13
-ENGINE_BOUNDARY_COMPATIBILITY_FLOOR = 2
+ENGINE_BOUNDARY_LAYOUT_CONTRACT = 14
+ENGINE_BOUNDARY_COMPATIBILITY_FLOOR = 14
 ENGINE_AUDIO_BOUNDARY_FILES = [
     "Engine/Sources/NexGenEngine/Audio/PCM.swift",
     "Engine/Sources/NexGenEngine/Audio/AudioML.swift",
@@ -63,14 +58,6 @@ ENGINE_BOUNDARY_LAYOUTS = {
             "sceneVideoProvider", "seedanceInputMode", "referenceImageRefs",
             "chainWithPreviousEnd", "transitionIn", "transitionOut", "notes",
             "sourcePath",
-        ],
-    },
-    "AuditContext": {
-        "path": "Engine/Sources/NexGenEngine/Sanity/Audit.swift",
-        "start": "public struct AuditContext: Sendable {",
-        "end": "    public init(",
-        "properties": [
-            "shotlist", "brief", "bible", "extra",
         ],
     },
 }
@@ -145,15 +132,6 @@ ENGINE_BOUNDARY_VALUE_LAYOUTS = {
             "let beats: [Double]", "let bars: [Double]", "let bpm: Double?",
             "let sections: [MeasuredMusicRange]", "let segments: [MeasuredMusicRange]",
             "let phrases: [MeasuredMusicRange]",
-        ],
-    },
-    "CockpitSurface": {
-        "path": "Engine/Sources/NexGenEngine/Packs/EngineRegistry.swift",
-        "start": "public struct CockpitSurface: Sendable, Equatable {",
-        "end": "    public init(",
-        "members": [
-            "let id: String", "let title: String", "let symbol: String",
-            "let phase: String", "let kind: String",
         ],
     },
     "DeclarativeCockpitSurface": {
@@ -241,7 +219,7 @@ ENGINE_BOUNDARY_VALUE_LAYOUTS = {
         "end": "    public init(",
         "members": [
             "var level: Level", "var code: String", "var shotId: String?",
-            "var message: String",
+            "var relatedShotIds: [String]", "var message: String",
         ],
     },
     "ProductionProfileID": {
@@ -343,21 +321,19 @@ ENGINE_BOUNDARY_VALUE_LAYOUTS = {
             "var generator: String", "var mission: Mission", "var missionOther: String?",
             "var targetPlatform: String", "var targetAudience: String?",
             "var aspectRatio: AspectRatio", "var aspectRatioOther: String?",
-            "var lengthMode: String", "var projectMode: String",
-            "var modelPreference: ModelPreference", "var modelPreferenceOther: String?",
+            "var projectMode: String",
             "var frameImageModel: FrameImageModel", "var frameImageModelOther: String?",
-            "var bibleImageModel: FrameImageModel?", "var compositeImageModel: FrameImageModel?",
-            "var budgetEur: Double", "var budgetStopEur: Double?",
+            "var bibleImageModel: FrameImageModel?",
+            "var budgetEur: Double",
             "var conceptType: ConceptType", "var conceptTypeOther: String?",
             "var visualMedium: VisualMedium", "var visualMediumOther: String?",
             "var visualMediumNotes: String?", "var tone: [ToneTag]",
             "var toneOther: String?", "var styleReferences: [String]",
             "var figures: FigurePresence", "var figuresOther: String?",
             "var figureCountHint: String?", "var lyricsIntegration: LyricsIntegration",
-            "var lyricsIntegrationOther: String?", "var enableChordAnalysis: Bool",
-            "var stemsProvider: StemsProvider", "var finalResolution: VideoResolution",
-            "var previewMode: PreviewMode", "var cutHandlesMode: CutHandlesMode",
-            "var directorPattern: String?", "var allowGenreCrossPatterns: Bool",
+            "var lyricsIntegrationOther: String?", "var finalResolution: VideoResolution",
+            "var cutHandlesMode: CutHandlesMode",
+            "var directorPattern: String?",
             "var allowTextOverlays: Bool", "var notes: String?",
         ],
     },
@@ -423,7 +399,7 @@ ENGINE_BOUNDARY_ENUM_LAYOUTS = {
         "path": "Engine/Sources/NexGenEngine/Artifacts/ProjectMeta.swift",
         "start": "public enum Mode: String, Codable, Sendable, CaseIterable {",
         "end": "/// Project metadata",
-        "cases": ["beat", "phrase", "section", "multicam", "generic  // Swift-side follow-up (issue #99); Python modes.py has no such case yet."],
+        "cases": ["beat", "section", "multicam", "generic  // Swift-side follow-up (issue #99); Python modes.py has no such case yet."],
     },
     "ShotType": {
         "path": "Engine/Sources/NexGenEngine/Artifacts/Shotlist.swift",
@@ -572,17 +548,12 @@ ENGINE_BOUNDARY_ENUM_LAYOUTS = {
         "cases": [
             "googleGemini3Pro = \"google:gemini-3-pro-image-preview\"",
             "googleGemini31Flash = \"google:gemini-3.1-flash-image-preview\"",
-            "googleImagen4Ultra = \"google:imagen-4.0-ultra-generate-001\"",
-            "openaiGptImage2 = \"openai:gpt-image-2\"",
-            "openaiGptImage1 = \"openai:gpt-image-1\"",
             "runwayGemini3Pro = \"runway:gemini_image3_pro\"",
             "runwayGemini31Flash = \"runway:gemini_image3.1_flash\"",
             "runwayGemini25Flash = \"runway:gemini_2.5_flash\"",
             "runwayGen4Image = \"runway:gen4_image\"",
             "runwayGen4ImageTurbo = \"runway:gen4_image_turbo\"",
             "falNanoBanana = \"fal:fal-ai/nano-banana\"",
-            "falImagen4Ultra = \"fal:fal-ai/imagen4/preview/ultra\"",
-            "falGptImage1 = \"fal:fal-ai/gpt-image-1\"",
             "falFluxPro11 = \"fal:fal-ai/flux-pro/v1.1\"",
             "other",
             "falGptImage25Flare = \"fal:fal-ai/gpt-image-2.5/flare/text-to-image\"",
@@ -1129,7 +1100,6 @@ def validate_plugin_version(release_version: str, published_catalog: Path) -> No
     migrates_from = manifest.get("migratesFrom")
     if (
         not isinstance(migrates_from, list)
-        or not migrates_from
         or not all(
             isinstance(value, str)
             and re.fullmatch(

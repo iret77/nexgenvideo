@@ -206,14 +206,13 @@ struct ProductionPlanConsumerV1Tests {
         }
     }
 
-    @Test func coverageKeepsExistingInformationalGapPolicy() throws {
+    @Test func uncoveredTimeIsAWarning() throws {
         let plan = projection(start: 24)
         let report = try ProductionPlanAuditV1.run(projection: plan, timing: timing(start: 24, range: 120),
                                                   profileIDs: [], routes: .init(routesByShotID: [:]))
-        #expect(report.findings.filter { $0.code == "UNCOVERED_GAP" }.map(\.level) == [.info])
-        #expect(report.findings.filter { $0.code == "UNCOVERED_TAIL" }.map(\.level) == [.info])
+        #expect(report.findings.filter { $0.code == "UNCOVERED_GAP" }.map(\.level) == [.warn])
+        #expect(report.findings.filter { $0.code == "UNCOVERED_TAIL" }.map(\.level) == [.warn])
         #expect(report.errors.isEmpty)
-        #expect(!report.findings.contains { $0.code == "SOURCE_MODE_NEEDS_FOOTAGE" })
     }
 
     @Test func narrativeProfileRejectsMissingExplicitBeat() throws {
@@ -289,7 +288,7 @@ struct ProductionPlanConsumerV1Tests {
     @Test func immutableContextAndGraphPathsDoNotBroadenLegacyValidators() throws {
         let plan = projection()
         #expect(throws: ExecutionPlanValidationError.invalidCreativeContextReference) {
-            try ExecutionPlanValidator.validate(plan.executionPlan)
+            try ExecutionPlanValidator.validate(plan.executionPlan, creativeContextPath: PipelineLayout.creativeContextFile)
         }
         try ExecutionPlanValidator.validate(plan.executionPlan,
             creativeContextPath: ShotPlanningPromotionV1.creativeContextPath(revision: 1))
@@ -510,7 +509,7 @@ extension ProductionPlanConsumerV1Tests {
 }
 
 extension ProductionPlanConsumerV1Tests {
-    @Test func renderabilityFindingsJoinTheAuditOnlyForKnowledge360() throws {
+    @Test func renderabilityFindingsJoinTheAudit() throws {
         let base = projection(), imported = base.shots[0]
         let shot = ExecutionShotV1(id: shotID, sourceMode: .generated, startState: imported.startState,
             endState: imported.endState, primaryAction: imported.primaryAction, camera: .init(movementID: "static"),
@@ -522,18 +521,15 @@ extension ProductionPlanConsumerV1Tests {
             executionPlan: .init(id: "plan", projectID: "fixture", creativeContext: base.executionPlan.creativeContext, shots: [shot]),
             timings: base.timings, sourceBindings: [], draftReference: base.draftReference,
             storyboardReference: base.storyboardReference, editorialBindings: base.editorialBindings)
-        let unpinned = try ProductionPlanAuditV1.run(projection: plan, timing: timing(),
+        let plain = try ProductionPlanAuditV1.run(projection: plan, timing: timing(),
             profileIDs: [.generativeFilm], routes: .init(routesByShotID: [:]))
-        let legacy = try ProductionPlanAuditV1.run(projection: plan, timing: timing(),
-            profileIDs: [.generativeFilm], routes: .init(routesByShotID: [:]),
-            renderability: .init(revision: .v3_1_1, lightingFragment: "bright and fully lit"))
-        #expect(legacy == unpinned)
         let current = try ProductionPlanAuditV1.run(projection: plan, timing: timing(),
             profileIDs: [.generativeFilm], routes: .init(routesByShotID: [:]),
-            renderability: .init(revision: .v3_6_0, lightingFragment: "bright and fully lit"))
-        #expect(Array(current.findings.prefix(unpinned.findings.count)) == unpinned.findings)
-        #expect(current.findings.dropFirst(unpinned.findings.count).map(\.code)
-            == ["EMPTY_SPACE_OCCUPANCY", "LIGHTING_FRAGMENT_LINT", "LIGHTING_FRAGMENT_LINT", "LIGHTING_FRAGMENT_LINT"])
-        #expect(current.errors == unpinned.errors)
+            renderability: .init(lightingFragment: "bright and fully lit"))
+        #expect(plain.findings.last?.code == "EMPTY_SPACE_OCCUPANCY")
+        #expect(Array(current.findings.prefix(plain.findings.count)) == plain.findings)
+        #expect(current.findings.dropFirst(plain.findings.count).map(\.code)
+            == ["LIGHTING_FRAGMENT_LINT", "LIGHTING_FRAGMENT_LINT", "LIGHTING_FRAGMENT_LINT"])
+        #expect(current.errors == plain.errors)
     }
 }

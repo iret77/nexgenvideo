@@ -41,6 +41,7 @@ enum PipelineStoryboardSketchGeneration {
         let references: [FrameReferenceBindingV1]
         let look: String
         let pronounCharacters: [String: String]
+        let families: ContinuityFamiliesV1
     }
 
     struct GenerationReceipt: Codable, Sendable, Equatable {
@@ -107,7 +108,8 @@ enum PipelineStoryboardSketchGeneration {
         let previous = try previousSketches(context, board: board)
         return MomentPlan(board: board, shot: shot, moment: moment, context: context,
             references: try StoryboardSketchReferences.wanted(context, previous: previous, dataRoot: dataRoot),
-            look: try projectLook(bible: bible, dataRoot: dataRoot), pronounCharacters: pronounCharacters)
+            look: try projectLook(bible: bible, dataRoot: dataRoot), pronounCharacters: pronounCharacters,
+            families: ContinuityFamiliesV1(variants: variants))
     }
 
     /// The accepted sketches this moment continues. An open one blocks the moment, so it can never be sent before them.
@@ -214,7 +216,8 @@ enum PipelineStoryboardSketchGeneration {
                         hasReferences: !references.bindings.isEmpty, detail: detail),
                     style: resolved.isEmpty ? StoryboardSketchContext.shortened(plan.look, detail: detail == .names ? .minimal : detail) : "",
                     medium: detail == .names ? "Storyboard sketch." : "Storyboard sketch, simply rendered in the project's own look.",
-                    shotId: "none", modelCatalog: catalog, referencePlan: references)
+                    shotId: "none", modelCatalog: catalog, referencePlan: references,
+                    subjects: StoryboardSketchContext.ledgerSubjects(plan.context, families: plan.families))
             } catch PromptComposer.ComposeError.tooLong(_, _, _) where detail != .names {
                 continue
             }
@@ -310,8 +313,10 @@ enum PipelineStoryboardSketchGeneration {
         let source = try ProjectLocalFile.requireHash(completed.output.sha256, at: completed.output.path, dataRoot: home)
         guard source.standardizedFileURL == media.url.standardizedFileURL else { throw changed() }
         _ = try FrameRasterizer.loadImage(at: source)
+        try ImageVerdictReview.load(dataRoot: root).requireSketch(sha256: completed.output.sha256, mediaID: media.id,
+            shotID: selection.shotID, momentID: selection.momentID)
         let imageBytes = try Data(contentsOf: source)
-        let imagePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
+        let imagePath = try ProductionOutputNamespace.outputPath(area: "storyboard/sketches",
             leaf: UUID().uuidString.lowercased() + "." + source.pathExtension.lowercased(), dataRoot: root)
         let image = PlanningWriterIO.reference(imagePath, id: "sketch-" + completed.output.sha256,
             role: "core.storyboard-sketch", bytes: imageBytes)
@@ -367,7 +372,7 @@ enum PipelineStoryboardSketchGeneration {
         _ = try ProjectLocalFile.requireHash(receiptRef.sha256, at: receiptRef.path, dataRoot: dataRoot)
         let home = FrameInventory.projectHome(of: dataRoot)
         guard receiptRef.path == "storyboard/sketch-generation-receipts/" + FileDigest.sha256(of: try PlanningWriterIO.json(receipt)) + ".v1.json",
-              receipt.schema == "storyboard-sketch-generation/v1", receipt.projectKey == ProjectIdentity.existingUUID(for: home),
+              receipt.schema == "storyboard-sketch-generation/v1", ProjectIdentity.recognizesEvidence(of: receipt.projectKey, in: home),
               receipt.shotID == proof.shotID, receipt.momentID == proof.momentID,
               receipt.intentSHA256 == proof.intentSHA256, receipt.framingSHA256 == proof.framingSHA256,
               receipt.image == proof.image, receipt.inputs == inputs,
@@ -408,7 +413,7 @@ enum PipelineStoryboardSketchGeneration {
         }
     }
 
-    nonisolated private static func recordedSelection(path: String, dataRoot: URL) throws -> CompileSelection {
+    nonisolated static func recordedSelection(path: String, dataRoot: URL) throws -> CompileSelection {
         let value = try PlanningWriterIO.read(CompileSelection.self, at: path, dataRoot: dataRoot)
         guard path == "storyboard/sketch-compilations/" + FileDigest.sha256(of: try PlanningWriterIO.json(value)) + ".v1.json" else { throw changed() }
         return value

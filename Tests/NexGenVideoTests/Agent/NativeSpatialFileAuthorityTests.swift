@@ -19,18 +19,17 @@ struct NativeSpatialFileAuthorityTests {
     func refusesNativePublicationDestinations() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
-        let root = try ProjectScaffold.initProject(home: home, name: "Authority", mode: .generic)
+        let root = try CurrentProductionProjectFixture.create(at: home, name: "Authority")
         _ = try ProjectLocalFile.ensureDirectory("import", dataRoot: root)
         let source = root.appendingPathComponent("import/candidate.png")
         let original = Data("candidate bytes; publication must be refused before copying".utf8)
         try original.write(to: source)
         let harness = ToolHarness()
         let id = UUID().uuidString.lowercased()
-        let allowed = "bible/authority/candidate.png"
-        let positive = await harness.runRaw("copy_project_file", args: ["project_dir": root.path,
-            "from": "import/candidate.png", "to": allowed])
-        #expect(!positive.isError, "\(ToolHarness.textOf(positive))")
-        #expect(try Data(contentsOf: root.appendingPathComponent(allowed)) == original)
+        let positive = try #require(try await harness.runOK("copy_project_file", args: ["project_dir": root.path,
+            "from": "import/candidate.png", "to": "bible/authority/candidate.png"]) as? [String: Any])
+        let copied = try #require(positive["to"] as? String)
+        #expect(try Data(contentsOf: root.appendingPathComponent(copied)) == original)
         let destinations = ["spatial-adoptions/\(id).v1.json", "pipeline/spatial-adoptions/\(id).v1.json",
             "shot-planning/spatial-states/\(id)/state.v1.json", "shot-planning/spatial-states/\(id)/selection.v1.json",
             "storyboard/sketches/\(id)/spatial-\(id)/proof.v1.json", "storyboard/sketches/\(id)/spatial-\(id)/frame.png",

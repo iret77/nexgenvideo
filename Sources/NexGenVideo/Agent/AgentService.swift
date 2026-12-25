@@ -537,7 +537,7 @@ final class AgentService {
         var dialog = dialog
         if dialog.purpose == .chatClarification, let batchID = dialog.imageBatchID, let editor {
             guard dialog.fileIntake == nil, dialog.workflowDecision == nil,
-                  let question = try GeneratedImageQuestion.latest(editor: editor, batchID: batchID) else {
+                  let question = dialog.generatedImageQuestion, question.batchID == batchID else {
                 throw ToolError("This image question needs a completed image batch in the current project and phase.")
             }
             dialog = AgentDialog(id: dialog.id, title: dialog.title, symbol: dialog.symbol, intro: dialog.intro,
@@ -552,6 +552,9 @@ final class AgentService {
         dialogActivities[dialog.id] = taskActivity(from: origin)
         suspendToolCalls(from: origin)
         pendingDialog = dialog
+        if let preselected = dialog.generatedImageQuestion?.preselected, !preselected.isEmpty {
+            dialogChoiceSelections[GeneratedImageQuestion.selectionKey] = preselected
+        }
         if let intakeKey, let saved, saved.intakeKey == intakeKey,
            saved.dialog.hasSameControls(as: dialog), origin == .direct {
             dialogDraft = saved.draft
@@ -641,44 +644,6 @@ final class AgentService {
     private(set) var dialogSubmissionError: String?
     private(set) var submittingDialogID: String?
 
-    func previousWorkflowMaterialScope(for dialog: AgentDialog) -> PreviousWorkflowMaterialScope? {
-        guard let editor, editor.usesProductionPlanningV2, pendingDialog?.id == dialog.id,
-              dialog.purpose == .workflowIntake,
-              let rawRole = dialog.fileIntake?.attachAs, let role = PreviousWorkflowMaterialRole(rawValue: rawRole),
-              let projectID = editor.projectId, let root = editor.workingRoot,
-              let key = editor.openWorkingCopyKey, let generation = editor.openWorkingCopyGeneration else { return nil }
-        return .init(projectID: projectID, workingRoot: root, workingCopyKey: key,
-            workingCopyGeneration: generation, dialogID: dialog.id, role: role)
-    }
-
-    func previousWorkflowMaterials(scope: PreviousWorkflowMaterialScope) async throws -> PreviousWorkflowMaterialCatalog {
-        guard let dialog = pendingDialog, previousWorkflowMaterialScope(for: dialog) == scope else {
-            throw PipelinePreviousWorkflowMaterial.changed()
-        }
-        let catalog = try await Task.detached(priority: .userInitiated) {
-            try PipelinePreviousWorkflowMaterial.load(scope: scope)
-        }.value
-        try Task.checkCancellation()
-        guard previousWorkflowMaterialScope(for: dialog) == scope else { throw PipelinePreviousWorkflowMaterial.changed() }
-        return catalog
-    }
-
-    private func resolvePreviousWorkflowInput(_ dialog: AgentDialog, result: AgentDialogResult) throws -> AgentDialogResult {
-        let scope = previousWorkflowMaterialScope(for: dialog)
-        let hasText = !result.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if scope?.role == .script,
-           [!result.fileURLs.isEmpty, result.previousWorkflowSelection != nil, hasText].filter({ $0 }).count > 1 {
-            throw ToolError("Choose one story source: a file, previous workflow material, or pasted text.")
-        }
-        guard let selection = result.previousWorkflowSelection else { return result }
-        guard let scope, result.fileURLs.isEmpty else { throw PipelinePreviousWorkflowMaterial.changed() }
-        let material = try PipelinePreviousWorkflowMaterial.resolve(selection, scope: scope)
-        var resolved = result
-        resolved.previousWorkflowSelection = material.selection
-        resolved.fileURLs = try PipelinePreviousWorkflowMaterial.verifiedURLs(material.selection)
-        return resolved
-    }
-
     @MainActor
     struct IdentityIntakeContext {
         private let editor: EditorViewModel
@@ -746,22 +711,36 @@ final class AgentService {
     /// existing path); `.generationIntent` composes the result into an intent line and hands it to the
     /// generation handler (the music-shaping dialog is this purpose — its bespoke path collapses into
     /// this one). Kept on `AgentService` so no surface re-implements dialog submission.
-    func submitDialog(_ dialog: AgentDialog, result submittedResult: AgentDialogResult) {
+    func submitDialog(_ dialog: AgentDialog, result: AgentDialogResult) {
         if dialog.purpose == .generationIntent {
-            submitGenerationIntent(dialog, result: submittedResult)
+            submitGenerationIntent(dialog, result: result)
             return
         }
         guard submittingDialogID == nil, pendingDialog?.id == dialog.id else { return }
-        let result: AgentDialogResult
-        do { result = try resolvePreviousWorkflowInput(dialog, result: submittedResult) }
-        catch {
-            dialogSubmissionError = error.localizedDescription
+        if dialog.purpose == .workflowIntake, dialog.fileIntake?.attachAs == "script", !result.fileURLs.isEmpty,
+           !result.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            dialogSubmissionError = "Choose one story source: a file or pasted text."
             return
         }
-        if let question = dialog.generatedImageQuestion, let editor {
-            do { try question.validate(editor: editor, selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []) }
-            catch { dialogSubmissionError = error.localizedDescription; return }
+        guard let question = dialog.generatedImageQuestion, let editor else {
+            submitVerifiedDialog(dialog, result: result)
+            return
         }
+        submittingDialogID = dialog.id
+        let context = IdentityIntakeContext(editor: editor, service: self)
+        Task { [weak self] in
+            var failure: String?
+            do { try await question.validate(editor: editor, selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []) }
+            catch { failure = error.localizedDescription }
+            guard let self, self.submittingDialogID == dialog.id else { return }
+            let isCurrent = context.matches(self)
+            self.submittingDialogID = nil
+            guard isCurrent else { return }
+            if let failure { self.dialogSubmissionError = failure } else { self.submitVerifiedDialog(dialog, result: result) }
+        }
+    }
+
+    private func submitVerifiedDialog(_ dialog: AgentDialog, result: AgentDialogResult) {
         if dialog.purpose == .captionRevision {
             guard let plan = dialog.captionRevision, let editor else { return }
             let session = currentSessionId
@@ -830,6 +809,16 @@ final class AgentService {
             } catch { dialogSubmissionError = error.localizedDescription }
             return
         }
+        if dialog.purpose == .storyDecision {
+            guard let plan = dialog.storyDecision, let editor, let toolExecutor else { return }
+            do {
+                let context = try toolExecutor.applyStoryDecision(plan, selections: result.selectedOptionIDs, editor: editor)
+                dialogSubmissionError = nil
+                pendingDialog = nil
+                sendDialogResponse(dialog, result: result, agentContext: context)
+            } catch { dialogSubmissionError = error.localizedDescription }
+            return
+        }
         if dialog.purpose == .workflowIntake,
            let role = dialog.fileIntake?.attachAs,
            let conflict = intakeRoleConflict(role, urls: result.fileURLs) {
@@ -861,7 +850,15 @@ final class AgentService {
                 )
                 var answered = result
                 answered.selectedOptionIDs = selectedOptionIDs
+                if dialog.sections.contains(where: { $0.picture != nil }) {
+                    guard let toolExecutor else { return }
+                    try toolExecutor.recordPictureAnswers(dialog, result: answered, editor: editor)
+                }
                 try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
+                if let question = dialog.generatedImageQuestion,
+                   let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+                    try question.recordAnswered(dataRoot: root)
+                }
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return
@@ -909,7 +906,7 @@ final class AgentService {
                     agentContext: imported.failureContext
                 )
             }
-        case .generationIntent, .mediaOrganization, .captionRevision, .modelChoice:
+        case .generationIntent, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision:
             break
         case .workflowIntake:
             completeWorkflowIntake(
@@ -931,7 +928,7 @@ final class AgentService {
               dialog.purpose == .workflowIntake,
               dialog.fileIntake?.required != true,
               dialog.fileIntake?.completionLabel != nil else { return }
-        guard dialog.permitsCompletion(hasFiles: !dialogDraft.fileURLs.isEmpty || dialogDraft.previousWorkflowSelection != nil,
+        guard dialog.permitsCompletion(hasFiles: !dialogDraft.fileURLs.isEmpty,
                                        direction: dialogDraft.direction, isSubmitting: false) else {
             dialogSubmissionError = "Attach or clear the current item before continuing."
             return
@@ -942,28 +939,7 @@ final class AgentService {
 
     /// Write a copied text-sidecar intake into its deterministic project location.
     private func attachTextSidecar(_ kind: String, dialog: AgentDialog, result: AgentDialogResult) {
-        var snapshotDirectory: URL?
-        defer { if let snapshotDirectory { try? FileManager.default.removeItem(at: snapshotDirectory) } }
-        let sourceURL: URL?
-        do {
-            if let selection = result.previousWorkflowSelection {
-                guard selection.role == .script, let file = selection.expectedFiles.first,
-                      selection.expectedFiles.count == 1,
-                      previousWorkflowMaterialScope(for: dialog) == selection.scope else { throw PipelinePreviousWorkflowMaterial.changed() }
-                let bytes = try PipelinePreviousWorkflowMaterial.verifiedBytes(file, scope: selection.scope)
-                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                    attributes: [.posixPermissions: 0o700])
-                snapshotDirectory = directory
-                let snapshot = directory.appendingPathComponent((file.relativePath as NSString).lastPathComponent)
-                try bytes.write(to: snapshot, options: .atomic)
-                guard try FileDigest.sha256(of: snapshot) == file.sha256 else { throw PipelinePreviousWorkflowMaterial.changed() }
-                sourceURL = snapshot
-            } else { sourceURL = result.fileURLs.first }
-        } catch {
-            sendDialogFailure(dialog, result: result, notice: error.localizedDescription)
-            return
-        }
+        let sourceURL = result.fileURLs.first
         // Resolve the pipeline DATA ROOT the same way the workflow tools do (workingRoot may be the
         // package home; the sidecar dirs live under <home>/pipeline). No project ⇒ don't drop the answer.
         guard let editor, let workingRoot = editor.workingRoot,
@@ -1035,8 +1011,7 @@ final class AgentService {
         sendDialogResponse(
             dialog,
             result: result,
-            presentedAttachmentNames: result.previousWorkflowSelection.map { [$0.displayName] }
-                ?? result.fileURLs.map { userFacingFilename(for: $0) }
+            presentedAttachmentNames: result.fileURLs.map { userFacingFilename(for: $0) }
         )
     }
 
@@ -1103,17 +1078,12 @@ final class AgentService {
                 }.value
                 do {
                     try Task.checkCancellation()
-                    guard context.matches(self) else { throw PipelinePreviousWorkflowMaterial.changed() }
+                    guard context.matches(self) else { throw Self.identityIntakeChanged() }
                     if dialog.purpose == .workflowIntake {
                         try editor.pipelineAgentHarness.validateWorkflowIntake(
                             dialogID: dialog.id, editor: editor, materialAlreadyApplied: true
                         )
-                        guard self.intakeRoleConflict(kind, urls: urls) == nil else { throw PipelinePreviousWorkflowMaterial.changed() }
-                    }
-                    if let selection = result.previousWorkflowSelection {
-                        guard self.previousWorkflowMaterialScope(for: dialog) == selection.scope else { throw PipelinePreviousWorkflowMaterial.changed() }
-                        _ = try PipelinePreviousWorkflowMaterial.resolve(selection, scope: selection.scope)
-                        try Self.verifyPreviousWorkflowCopy(selection, receipt: receipt, directory: dir)
+                        guard self.intakeRoleConflict(kind, urls: urls) == nil else { throw Self.identityIntakeChanged() }
                     }
                 } catch {
                     try receipt.removeCreatedFiles()
@@ -1378,18 +1348,8 @@ final class AgentService {
         }
     }
 
-    nonisolated static func verifyPreviousWorkflowCopy(_ selection: PreviousWorkflowMaterialSelection,
-                                                      receipt: CopyReceipt, directory: URL) throws {
-        _ = try PipelinePreviousWorkflowMaterial.verifiedURLs(selection)
-        let home = selection.scope.workingRoot.standardizedFileURL
-        let destination = directory.standardizedFileURL
-        guard destination.path.hasPrefix(home.appendingPathComponent("pipeline").path + "/"),
-              receipt.names.count == selection.expectedFiles.count else { throw PipelinePreviousWorkflowMaterial.changed() }
-        let relativeDirectory = String(destination.path.dropFirst(home.path.count + 1))
-        for (name, file) in zip(receipt.names, selection.expectedFiles) {
-            let url = try ProjectLocalFile.requireHash(file.sha256, at: relativeDirectory + "/" + name, dataRoot: home)
-            guard url.standardizedFileURL == directory.appendingPathComponent(name).standardizedFileURL else { throw PipelinePreviousWorkflowMaterial.changed() }
-        }
+    private nonisolated static func identityIntakeChanged() -> ToolError {
+        ToolError("The project or this request changed while the reference images were added. Add them again.")
     }
 
     nonisolated static func copyFilesWithReceipt(
@@ -2069,7 +2029,7 @@ final class AgentService {
         dialogSubmissionError = nil
         pendingDialog = nil
         if dialog?.purpose == .captionRevision, origin == .direct { return }
-        if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice].contains(dialog.purpose) {
+        if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision].contains(dialog.purpose) {
             sendDialogTurn(
                 text: dialog.purpose == .mediaOrganization
                     ? "The user dismissed the media organization proposal. Do not propose it again unless the user asks."
@@ -2197,7 +2157,8 @@ final class AgentService {
         }
 
         suspendToolCalls(from: origin)
-        if let phase = batch.payload.phase, let grant = editor.phaseSpendApproval.active(phase: phase, editor: editor) {
+        if !recoveries.values.contains(where: \.requiresConfirmation),
+           let phase = batch.payload.phase, let grant = editor.phaseSpendApproval.active(phase: phase, editor: editor) {
             editor.generationBatchCoordinator.approveUnderPhaseApproval(editor: editor, expectedBatchID: batch.id, grant: grant)
         }
         return .suspended(marker)
@@ -2379,7 +2340,7 @@ final class AgentService {
         )
         if let phase = pipelineScope?.phase,
            let grant = editor.phaseSpendApproval.active(phase: phase, editor: editor),
-           approval.modelRequirement?.unavailableReason == nil,
+           approval.modelRequirement?.unavailableReason == nil, !approval.requiresConfirmation,
            let option = approval.options.first(where: { $0.id == approval.recommendedOptionId }) {
             startPhaseApprovedSpend(option: option, grant: grant, editor: editor)
         }
@@ -2406,6 +2367,7 @@ final class AgentService {
                       prepared.generationPackage != nil else { return }
                 selected = prepared
             }
+            if let package = selected.generationPackage, await GenerationRetake.needUserDecision([(package, nil)], editor: editor) { return }
             // The grant may have ended while this task waited, or not cover an unknown price; then the card decides.
             guard self.pendingSpendApproval?.id == approvalID,
                   PhaseSpendApprovalController.covers(grant, priceKnown: selected.generationPackage?.payload.estimate != nil),
@@ -3773,7 +3735,7 @@ final class AgentService {
         if let runtimeAdapter { return runtimeAdapter.descriptor }
         let toolNames: Set<String> = toolExecutor == nil
             ? []
-            : Set(ToolDefinitions.all.filter { $0.name != .writeRenderReview }.map { $0.name.rawValue })
+            : Set(ToolDefinitions.all.map { $0.name.rawValue })
         let pluginDirectories = backend == .claudeCode ? configuredPluginDirectories() : []
         let externalMCPServers = backend == .claudeCode
             ? ClaudeCodeRuntime.externalMcpServers()
@@ -4299,12 +4261,12 @@ final class AgentService {
             return .hostOwned(interfaceLanguage: language, tools: toolExecutor == nil ? [] : ToolDefinitions.all)
         }
         let resolved: PipelineAgentHarness.RuntimeContext
-        var knowledgeRevision = ProductionKnowledgeRevisionV1.legacy
         if let dataRoot = DataRootResolver.dataRoot(of: workingRoot) {
-            do { knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
+            do { _ = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
             catch { throw ToolError("The project's production knowledge pin is unreadable. Reopen the project before continuing.") }
             let timeline = editor.timeline
             let resolver = editor.mediaResolver.snapshot()
+            let videoModel = editor.projectModelPreferences.shotVideoModelID
             let prepared: PipelineProductionRuntimeContext.Prepared?
             if editor.declaredProductionContract != nil
                 || editor.declaredPluginBinding?.projectSchema == HostWorkflowKey.musicvideoV2Schema {
@@ -4314,7 +4276,7 @@ final class AgentService {
                 catch { throw ToolError("The production project context is unavailable. Reopen the project before continuing.") }
                 let preparation = Task.detached(priority: .userInitiated) {
                     try PipelineProductionRuntimeContext.prepare(dataRoot: dataRoot,
-                        declaration: context.declaration, timeline: timeline, resolver: resolver)
+                        declaration: context.declaration, videoModel: videoModel, timeline: timeline, resolver: resolver)
                 }
                 prepared = try await withTaskCancellationHandler {
                     try await preparation.value
@@ -4328,9 +4290,9 @@ final class AgentService {
             } else { prepared = nil }
             resolved = try editor.pipelineAgentHarness.runtimeContext(
                 dataRoot: dataRoot,
-                declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract,
+                videoModel: videoModel,
                 timeline: timeline,
                 resolver: resolver,
                 preparedProduction: prepared
@@ -4361,7 +4323,6 @@ final class AgentService {
         }
         return .hostOwned(
             interfaceLanguage: language,
-            knowledgeRevision: knowledgeRevision,
             pack: pack,
             phaseInstructions: resolved.instructions
         )
@@ -4969,7 +4930,7 @@ final class AgentService {
     private func restoreDecision(for id: UUID) {
         guard pendingDialog == nil,
               let saved = sessions.first(where: { $0.id == id })?.decision,
-              saved.belongs(to: id), [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice].contains(saved.dialog.purpose) else { return }
+              saved.belongs(to: id), [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision].contains(saved.dialog.purpose) else { return }
         let wasRestoring = isRestoringComposer
         isRestoringComposer = true
         defer { isRestoringComposer = wasRestoring }

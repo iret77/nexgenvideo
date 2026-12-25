@@ -48,12 +48,6 @@ enum PipelineReadinessPresentation {
             case "shotlist": "Shot List is incomplete: finish its shots and production routes using the current approved plan and References."
             default: "\(name) is incomplete: finish its required content using the current approved inputs."
             }
-        case .productionStyle: "Production Design needs a complete style record."
-        case .treatment: "Treatment needs current story relationships."
-        case .storyboard: "Storyboard needs current story relationships."
-        case .frames: "Frames needs review against the approved production style."
-        case .render: "Render needs approved takes for the current shots."
-        case .executionPlan: "Shot List needs a matching execution plan."
         }
     }
 }

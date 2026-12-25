@@ -23,7 +23,6 @@ struct TakeRangeReviewView: View {
 
     private struct Saved {
         var ranges: [ReviewedTakeRange.Stored] = []
-        var productionWorkflow = false
         var selectedRangeID: String?
     }
 
@@ -103,7 +102,7 @@ struct TakeRangeReviewView: View {
                         .reviewAcceptanceProbe("take.range.audio", state: includeAudio)
                 }
                 if let reviewID {
-                    if saved.productionWorkflow { useForShotButton(reviewID) }
+                    useForShotButton(reviewID)
                     Button("Add reviewed range at playhead") {
                         let withAudio = includeAudio
                         busy = true
@@ -129,7 +128,7 @@ struct TakeRangeReviewView: View {
                                 ForEach(stored.review.findings, id: \.pass) { finding in
                                     Text("\(finding.pass.label): \(finding.observation)")
                                 }
-                                if saved.productionWorkflow { useForShotButton(stored.id) }
+                                useForShotButton(stored.id)
                                 Button("Add this reviewed range at playhead") {
                                     let withAudio = includeAudio
                                     busy = true
@@ -167,17 +166,12 @@ struct TakeRangeReviewView: View {
         do {
             saved.ranges = try await ReviewedTakeRange.saved(takeID: snapshot.take.id, home: snapshot.home)
             guard editor.workingRoot == snapshot.home, let root = DataRootResolver.dataRoot(of: snapshot.home) else { return }
-            let binding = editor.declaredPluginBinding
-            let contract = editor.declaredProductionContract
             let shotID = snapshot.take.shotID
-            let state = try await Task.detached(priority: .utility) {
-                let production = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: binding,
-                    expectedProductionContract: contract)?.isProductionV2 == true
-                let selection = production ? try? PipelineProductionRenderWriter.requireSelected(shotID: shotID, dataRoot: root) : nil
-                return (production, selection?.selection.nativeRange?.id)
+            let selectedRangeID = await Task.detached(priority: .utility) {
+                (try? PipelineProductionRenderWriter.requireSelected(shotID: shotID, dataRoot: root))?.selection.nativeRange?.id
             }.value
             guard editor.workingRoot == snapshot.home else { return }
-            saved.productionWorkflow = state.0; saved.selectedRangeID = state.1
+            saved.selectedRangeID = selectedRangeID
         } catch { message = error.localizedDescription }
     }
 

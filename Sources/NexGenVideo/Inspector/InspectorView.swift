@@ -19,13 +19,12 @@ struct InspectorView: View {
 
     @State private var preferredTab: ClipTab = .video
     @State private var preferredAssetTab: AssetTab = .details
+    @State private var assetDetailsRevision = 0
     @State private var contextualPromptDraft = ""
     @State private var entityEditTarget: String?
     @State private var entityEditName = ""
     @State private var entityEditPrompt = ""
     @State private var transformExpanded = true
-    @State private var shotSourceModeMutationID: String?
-    @State private var shotSourceModeAvailableID: String?
     @State var lutMutationID: UUID?
     @State var lutLoadError: String?
     @State var collapsedAdjustSections: Set<String> = ["Curves", "Color Wheels", "Hue Curves", "LUTs", "Effects"]
@@ -36,8 +35,9 @@ struct InspectorView: View {
     var body: some View {
         let selectionContext = AgentTaskSelectionContext.capture(editor: editor)
         VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
-            if editor.workspaceFocus != .media || !isMediaAssetInspected { breadcrumbHeader }
-            if [.edit, .postproduction].contains(editor.workspaceFocus),
+            // A media item names itself once and carries its own Revise Selection.
+            if !presentsMedia { breadcrumbHeader }
+            if !presentsMedia, [.edit, .postproduction].contains(editor.workspaceFocus),
                let context = editor.selectedObjectRevisionTask,
                selectionContext.timelineRange != nil || selectionContext.source != nil
                 || !editor.selectedClipIds.isEmpty {
@@ -76,6 +76,12 @@ struct InspectorView: View {
             collapsedAdjustSections.remove("LUTs")
             editor.requestedLUTClipID = nil
         }
+        .onChange(of: editor.requestedMediaDetailsID, initial: true) { _, id in
+            guard let id, editor.selectedMediaAssetIds == [id] || editor.inspectedObject == .mediaAsset(id) else { return }
+            preferredAssetTab = .details
+            assetDetailsRevision += 1
+            editor.requestedMediaDetailsID = nil
+        }
         .onChange(of: preferredTab) { _, newTab in
             if newTab != .video { editor.cropEditingActive = false }
         }
@@ -84,9 +90,13 @@ struct InspectorView: View {
         }
     }
 
-    private var isMediaAssetInspected: Bool {
-        if case .mediaAsset? = editor.inspectedObject { return true }
-        return false
+    private var presentsMedia: Bool {
+        guard !editor.isMarqueeSelecting, !isMultiClipSelection else { return false }
+        switch editor.inspectedObject {
+        case .mediaAsset(let id)?: return mediaAsset(id: id) != nil
+        case .projectReference(let id)?: return editor.projectReferenceImage(id) != nil
+        default: return false
+        }
     }
 
     /// A multi-clip timeline selection — the one documented exception to the single-inspected-object
@@ -152,21 +162,17 @@ struct InspectorView: View {
     }
 
     private func projectReferenceInspectorContent(_ image: ProjectReferenceImage, id: String) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
-                metadataSection(title: "File") {
-                    plainMetadataRow(label: "Type", value: ClipType.image.trackLabel)
-                    plainMetadataRow(label: "Filename", value: image.name, stacked: true)
-                    plainMetadataRow(label: "Project Path", value: image.path, stacked: true)
-                    if let sha256 = image.expectedSHA256 {
-                        plainMetadataRow(label: "Source SHA-256", value: sha256, stacked: true)
-                    }
-                }
-                if editor.usesProductionPlanningV2 { ProductionObjectLinksView(target: .media(id)) }
+        VStack(spacing: AppTheme.Spacing.none) {
+            mediaName(image.name)
+                .reviewAcceptanceProbe("asset.\(id).identity", text: image.name)
+                .padding(.horizontal, AppTheme.Spacing.lg)
+                .padding(.vertical, AppTheme.Spacing.md)
+            ScrollView {
+                ProjectReferenceInspectorContent(image: image, id: id)
+                    .padding(.horizontal, AppTheme.Spacing.lg)
+                    .padding(.bottom, AppTheme.Spacing.md)
             }
-            .padding(.horizontal, AppTheme.Spacing.lg)
-            .padding(.vertical, AppTheme.Spacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .id(id)
         }
     }
 
@@ -239,7 +245,7 @@ struct InspectorView: View {
                     if shot.durationS > 0 {
                         plainMetadataRow(label: "Duration", value: String(format: "%.1fs", shot.durationS))
                     }
-                    shotSourceModeRow(shot)
+                    plainMetadataRow(label: "Source", value: shot.sourceModeTag.label)
                 }
                 if !shot.summaryText.isEmpty {
                     metadataSection(title: "Description") {
@@ -266,82 +272,6 @@ struct InspectorView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .reviewAcceptanceProbe("inspector.shot." + shot.id, text: shot.id)
-    }
-
-    private func shotSourceModeRow(_ shot: ShotSummary) -> some View {
-        let current = shot.sourceModeTag
-        return HStack(spacing: AppTheme.Spacing.sm) {
-            Text("Source")
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-                .fixedSize()
-            Spacer()
-            Menu {
-                ForEach(SourceModeTag.allCases) { option in
-                    let supported = option == .imported
-                        && current != .imported
-                        && shotSourceModeMutationID == nil
-                        && shotSourceModeAvailableID == shot.id
-                    Button {
-                        shotSourceModeMutationID = shot.id
-                        Task {
-                            _ = await editor.setShotSourceMode(
-                                shotId: shot.id,
-                                to: option.engineMode
-                            )
-                            shotSourceModeMutationID = nil
-                        }
-                    } label: {
-                        Label(option.label, systemImage: option.symbol)
-                    }
-                    .disabled(!supported)
-                    .help(supported
-                        ? "Switch to Imported and rebuild this shot's execution plan."
-                        : sourceModeHelp(option: option, current: current))
-                }
-            } label: {
-                HStack(spacing: AppTheme.Spacing.xxs) {
-                    Image(systemName: current.symbol)
-                        .interfaceFont(
-                            size: AppTheme.Typography.metadata,
-                            weight: AppTheme.FontWeight.medium
-                        )
-                    Text(current.label)
-                        .interfaceFont(
-                            size: AppTheme.Typography.ui,
-                            weight: AppTheme.FontWeight.medium
-                        )
-                }
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .fixedSize()
-            }
-            .menuStyle(.borderlessButton)
-            .tint(AppTheme.Text.secondaryColor)
-            .fixedSize()
-        }
-        .interfaceControlHeight()
-        .task(id: "\(shot.id)|\(shot.sourceMode)|\(editor.pipelinePhaseRunCoordinator.hasRunningJobs)") {
-            shotSourceModeAvailableID = nil
-            if await editor.canSetShotSourceMode(
-                shotId: shot.id,
-                to: .imported
-            ), !Task.isCancelled {
-                shotSourceModeAvailableID = shot.id
-            }
-        }
-    }
-
-    private func sourceModeHelp(
-        option: SourceModeTag,
-        current: SourceModeTag
-    ) -> String {
-        if option == current {
-            return "This is the current source."
-        }
-        if option == .imported {
-            return "Ask the assistant to resolve this shot's execution dependencies."
-        }
-        return "Ask the assistant to re-plan this source change."
     }
 
     /// Shot↔entity provenance: which shots use this entity (click → inspect the shot).
@@ -464,25 +394,30 @@ struct InspectorView: View {
 
     private func applyEntityEdit(_ entity: any BiblePanelEntity) {
         var changes: [String] = []
-        func diff(_ field: String, new: String, old: String, clearable: Bool) {
+        var shown: [AgentChoiceRecord.Selection] = []
+        func diff(_ field: String, label: String, new: String, old: String, clearable: Bool) {
             let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed != old.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             if trimmed.isEmpty {
                 // An emptied field is an explicit decision, not a no-op (names must stay non-empty).
-                if clearable { changes.append("clear \(field)") }
+                if clearable {
+                    changes.append("clear \(field)")
+                    shown.append(.init(label: label, values: [String(localized: "Cleared")]))
+                }
             } else {
                 changes.append("\(field) → \u{201C}\(trimmed)\u{201D}")
+                shown.append(.init(label: label, values: [trimmed]))
             }
         }
-        diff("name", new: entityEditName, old: entity.name, clearable: false)
-        diff("visual_prompt", new: entityEditPrompt, old: entity.visualPrompt, clearable: true)
+        diff("name", label: "Name", new: entityEditName, old: entity.name, clearable: false)
+        diff("visual_prompt", label: "Visual prompt", new: entityEditPrompt, old: entity.visualPrompt, clearable: true)
         guard !changes.isEmpty else { entityEditTarget = nil; return }
         let kind = entityKind(of: entity).rawValue
         let accepted = editor.agentService.send(controlTurn: AgentControlTurn(
             command: "Update the Bible \(kind) \u{201C}\(entity.id)\u{201D}: "
                 + changes.joined(separator: "; ")
                 + ". Apply it through the bible tooling (keep schema + sheets consistent) and confirm the diff.",
-            selections: [.init(label: "Object", values: [entity.name]), .init(label: "Changes", values: changes)]
+            selections: [.init(label: kind.capitalized, values: [entity.name])] + shown
         ))
         if accepted { entityEditTarget = nil }
         editor.agentPanelVisible = true
@@ -686,20 +621,16 @@ struct InspectorView: View {
 
     private func plainMetadataRow(
         label: String,
-        value: String,
-        valueHelp: String? = nil,
-        stacked: Bool = false
+        value: String
     ) -> some View {
-        InspectorFormRow(label: label, stacked: stacked) {
+        InspectorFormRow(label: label) {
             Text(value)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .multilineTextAlignment(.trailing)
-                .lineLimit(stacked ? 3 : nil)
-                .truncationMode(stacked ? .middle : .tail)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-                .help(valueHelp ?? value)
+                .help(value)
         }
         .frame(minHeight: AppTheme.IconSize.md)
     }
@@ -1266,213 +1197,42 @@ struct InspectorView: View {
 
     private func mediaAssetInspectorContent(_ asset: MediaAsset) -> some View {
         VStack(spacing: AppTheme.Spacing.none) {
-            if editor.workspaceFocus != .edit || !asset.type.isPlaceable {
-                Self.assetIdentityHeader(asset, editor: editor)
-                    .padding(.horizontal, AppTheme.Spacing.lg)
-                    .padding(.vertical, AppTheme.Spacing.md)
-            }
-            if asset.type.isVisual {
-                assetTabBar([.details, .ai])
-                if preferredAssetTab == .ai {
-                    AIEditTab(asset: asset)
-                } else {
-                    assetDetailsContent(asset)
-                }
+            mediaName(asset.libraryDisplayName)
+                .reviewAcceptanceProbe("asset.\(asset.id).identity", state: editor.isMediaOffline(asset.id), text: asset.libraryDisplayName)
+                .padding(.horizontal, AppTheme.Spacing.lg)
+                .padding(.vertical, AppTheme.Spacing.md)
+            if asset.type.isVisual { assetTabBar([.details, .ai]) }
+            if asset.type.isVisual, preferredAssetTab == .ai {
+                AIEditTab(asset: asset)
             } else {
                 assetDetailsContent(asset)
             }
         }
     }
 
-    @ViewBuilder
     private func assetDetailsContent(_ asset: MediaAsset) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 if editor.workspaceFocus == .edit, asset.type.isPlaceable {
                     SourceRangeInspector(asset: asset)
                 }
-
-                if editor.workspaceFocus == .media {
-                    if asset.type == .image { MediaInspectorImagePreview(asset: asset) }
-                    AssetProvenanceSection(asset: asset, mediaDetails: true)
-                } else {
-                    fileSection(asset)
-                    AssetProvenanceSection(asset: asset)
-                }
-
-                if editor.workspaceFocus != .media, let origin = asset.origin {
-                    metadataSection(title: "Source") {
-                        plainMetadataRow(label: "Derived From", value: origin.sourceFilename)
-                        plainMetadataRow(label: "Audio Track", value: origin.audioTrackLabel)
-                    }
-                }
-
-                if editor.workspaceFocus != .media, let gen = asset.generationInput {
-                    if GenerationReferencesStrip.hasResolvableReferences(gen, in: editor.mediaAssets) {
-                        metadataSection(title: "References") {
-                            GenerationReferencesStrip(generationInput: gen)
-                        }
-                    }
-
-                    metadataSection(title: "Generation Parameters") {
-                        if !gen.aspectRatio.isEmpty {
-                            plainMetadataRow(label: "Aspect Ratio", value: gen.aspectRatio)
-                        }
-                        if let resolution = gen.resolution {
-                            plainMetadataRow(label: "Resolution", value: resolution)
-                        }
-                        if gen.duration > 0 {
-                            plainMetadataRow(label: "Duration", value: formatDuration(Double(gen.duration)))
-                        }
-                    }
-
-                    if !gen.prompt.isEmpty {
-                        promptSection(prompt: gen.prompt, subject: asset.id)
-                    }
-                }
+                MediaInspectorContent(asset: asset)
             }
             .padding(.horizontal, AppTheme.Spacing.lg)
             .padding(.vertical, AppTheme.Spacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .id(editor.workspaceFocus == .media ? asset.id : nil)
+        .id("\(asset.id)#\(assetDetailsRevision)")
     }
 
-    @ViewBuilder
-    private func fileSection(_ asset: MediaAsset) -> some View {
-        metadataSection(title: "File") {
-            plainMetadataRow(label: "Type", value: asset.type.trackLabel)
-            plainMetadataRow(label: "Filename", value: asset.userFacingFilename, stacked: true)
-            if asset.type != .audio, let width = asset.sourceWidth, let height = asset.sourceHeight {
-                plainMetadataRow(label: "Dimensions", value: "\(width) × \(height)")
-            }
-            if asset.duration > 0 && asset.type != .image {
-                plainMetadataRow(label: "Duration", value: formatDuration(asset.duration))
-            }
-            if let fileSize = fileSize(for: asset.url) {
-                plainMetadataRow(label: "Size", value: fileSize)
-            }
-            if editor.isMediaOffline(asset.id) {
-                Button("Relink…", systemImage: "link") { editor.presentRelinkPanel(for: asset) }
-                    .buttonStyle(.inlineAction())
-                    .disabled(asset.isGenerating)
-                    .background { Self.assetAcceptanceProbe(asset, part: "relink", enabled: !asset.isGenerating) }
-            }
-            Button("Reveal in Finder", systemImage: "folder") {
-                NSWorkspace.shared.activateFileViewerSelecting([asset.url])
-            }
-            .buttonStyle(.inlineAction())
-            .disabled(editor.isMediaOffline(asset.id) || asset.isGenerating)
-            .background { Self.assetAcceptanceProbe(asset, part: "reveal", enabled: !editor.isMediaOffline(asset.id) && !asset.isGenerating) }
-        }
+    private func mediaName(_ name: String) -> some View {
+        Text(name)
+            .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+            .foregroundStyle(AppTheme.Text.primaryColor)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    static func assetIdentityHeader(_ asset: MediaAsset, editor: EditorViewModel) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            Text(asset.libraryDisplayName)
-                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                .foregroundStyle(AppTheme.Text.primaryColor)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            if editor.workspaceFocus != .media, asset.libraryDisplayName != asset.userFacingFilename {
-                Text(asset.userFacingFilename)
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if editor.workspaceFocus == .media {
-                WrapLayout(spacing: AppTheme.Spacing.sm) {
-                    Button("Reveal in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([asset.url]) }
-                        .buttonStyle(.capsule(.secondary, size: .small))
-                        .disabled(editor.isMediaOffline(asset.id) || asset.isGenerating)
-                        .background { Self.assetAcceptanceProbe(asset, part: "reveal", enabled: !editor.isMediaOffline(asset.id) && !asset.isGenerating) }
-                    if let context = editor.selectedObjectRevisionTask {
-                        Button("Revise Selection…", systemImage: "pencil") { _ = editor.agentService.stageTask(context) }
-                            .buttonStyle(.capsule(.secondary, size: .small))
-                            .disabled(editor.agentService.isStreaming || editor.agentService.isComposerBlocked)
-                            .reviewAcceptanceProbe("inspector.task.stage", state: !editor.agentService.isStreaming && !editor.agentService.isComposerBlocked,
-                                text: context.title)
-                    }
-                    if editor.isMediaOffline(asset.id) {
-                        Button("Relink…", systemImage: "link") { editor.presentRelinkPanel(for: asset) }
-                            .buttonStyle(.capsule(.secondary, size: .small)).disabled(asset.isGenerating)
-                            .background { Self.assetAcceptanceProbe(asset, part: "relink", enabled: !asset.isGenerating) }
-                    }
-                }
-            }
-            HStack(spacing: AppTheme.Spacing.sm) {
-                Text(asset.type.trackLabel)
-                    .interfaceFont(size: AppTheme.Typography.metadata)
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                if asset.generationInput != nil { aiBadge }
-                if editor.isMediaOffline(asset.id) {
-                    Label("Offline", systemImage: "exclamationmark.triangle")
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                }
-                Spacer(minLength: AppTheme.Spacing.none)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { Self.assetAcceptanceProbe(asset, part: "identity", enabled: editor.isMediaOffline(asset.id)) }
-    }
-
-    @ViewBuilder
-    private static func assetAcceptanceProbe(_ asset: MediaAsset, part: String, enabled: Bool) -> some View {
-        if WorkspaceUIAcceptance.isRequested {
-            AppRelaunchClickProbe(identifier: "asset.\(asset.id).\(part)", acceptanceState: enabled,
-                acceptanceText: asset.libraryDisplayName)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .allowsHitTesting(false)
-        }
-    }
-
-    private static var aiBadge: some View {
-        Text("AI")
-            .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.bold)
-            .tracking(AppTheme.Tracking.wide)
-            .foregroundStyle(AppTheme.aiGradient)
-            .padding(.horizontal, AppTheme.Spacing.sm)
-            .padding(.vertical, AppTheme.Spacing.xxs)
-            .overlay(
-                RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                    .strokeBorder(AppTheme.Text.primaryColor.opacity(AppTheme.Opacity.muted), lineWidth: AppTheme.BorderWidth.hairline)
-            )
-    }
-
-    private func promptSection(prompt: String, subject: String) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            HStack(spacing: AppTheme.Spacing.sm) {
-                Text("PROMPT")
-                    .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                    .tracking(AppTheme.Tracking.wide)
-                    .foregroundStyle(AppTheme.Text.mutedColor)
-                Spacer()
-                PromptCopyButton(text: prompt)
-            }
-            PromptTextBlock(text: prompt, subject: subject)
-        }
-    }
-
-    private func metadataRow(_ icon: String, label: String, value: String) -> some View {
-        HStack(spacing: AppTheme.Spacing.sm) {
-            Image(systemName: icon)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.mutedColor)
-                .frame(width: AppTheme.IconSize.xs)
-            Text(label)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.tertiaryColor)
-            Spacer()
-            Text(value)
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .lineLimit(2)
-                .multilineTextAlignment(.trailing)
-        }
-    }
-
 
     // MARK: - Helpers
 
@@ -1500,25 +1260,6 @@ struct InspectorView: View {
 
     private var selectedVisualClip: Clip? { selectedVisualClips.first }
     private var selectedAudioClip: Clip? { selectedAudioClips.first }
-
-    private func fileSize(for url: URL) -> String? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let bytes = attrs[.size] as? Int64 else { return nil }
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: bytes)
-    }
-
-    private func formatDuration(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
-        let hours = total / 3600
-        let mins = (total % 3600) / 60
-        let secs = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, mins, secs)
-        }
-        return String(format: "%d:%02d", mins, secs)
-    }
 }
 
 func sharedClipValue<T: Equatable>(_ clips: [Clip], _ extract: (Clip) -> T) -> T? {

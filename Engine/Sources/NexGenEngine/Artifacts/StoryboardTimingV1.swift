@@ -280,7 +280,7 @@ public enum StoryboardBundleValidator {
             try PlanningValidation.require(header.projectID == storyboard.header.projectID
                 && header.revision == storyboard.header.revision, "storyboard.bundle.header")
         }
-        try PlanningValidation.require(timing.mode != .phrase && !timing.shots.isEmpty, "storyboard.timing.mode")
+        try PlanningValidation.require(!timing.shots.isEmpty, "storyboard.timing.mode")
         let rangeEnd = try PlanningValidation.end(start: timing.rangeStartTicks, duration: timing.rangeDurationTicks)
         try PlanningValidation.unique(timing.shots.map(\.id), "storyboard.shotIDs")
         try PlanningValidation.unique(timing.shots.flatMap(\.moments).map(\.id), "storyboard.momentIDs")

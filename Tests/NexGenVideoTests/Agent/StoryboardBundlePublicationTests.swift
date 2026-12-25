@@ -68,6 +68,59 @@ struct StoryboardBundlePublicationTests {
         #expect(try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false).fingerprint == written.fingerprint)
     }
 
+    @Test func aScriptEventNoStepUsesNeedsOneReasonAndShowsItInTheApproval() async throws {
+        typealias Fixture = ProductionPlanningAcceptanceFixture
+        let context = try await Fixture.makeScript()
+        defer { context.document.close() }
+        let root = context.dataRoot
+        let first = try PlanningWriterIO.script(dataRoot: root)
+        let scenes = first.scenes.map { scene in
+            scene.id != "red" ? scene : ScriptV1.Scene(id: scene.id, title: scene.title, adaptation: scene.adaptation,
+                events: scene.events + [.init(id: "event-dust", action: "Dust settles behind the circle.", treatmentBeatIDs: ["beat-red"])])
+        }
+        try await Fixture.run("write_script", args: ["origin": "agentRevision", "summary": first.summary,
+            "scenes": try Fixture.object(scenes)], in: context)
+        try await Fixture.approve("script", in: context)
+
+        let mode = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile).mode
+        let steps = scenes.map { scene in
+            StoryboardV2.StoryStep(id: "step-\(scene.id)", sceneID: scene.id, eventIDs: [scene.events[0].id], function: .story,
+                action: scene.events[0].action)
+        }
+        let bindings = scenes.map { scene in
+            StoryboardCausalityV2.Binding(stepID: "step-\(scene.id)", beatIDs: scene.events[0].treatmentBeatIDs,
+                reason: "Shows the same composition.")
+        }
+        let shots = steps.enumerated().map { index, step in
+            PipelineStoryboardBundleWriter.ShotProposal(id: nil, primaryStepID: step.id, additionalStepIDs: [],
+                startTicks: Int64(index) * 2_400, durationTicks: 2_400, cameraID: nil,
+                framing: .init(scale: "wide", composition: "centered", cameraView: "frontal"),
+                moments: [.init(id: "moment-\(index + 1)", offsetTicks: 0, intent: step.action)])
+        }
+        func arguments(_ unused: [StoryboardUnusedEventsV1.Entry]?, origin: String) throws -> [String: Any] {
+            let proposal = PipelineStoryboardBundleWriter.Proposal(summary: first.summary, steps: steps, bindings: bindings,
+                timebase: Fixture.timebase, mode: mode, rangeStartTicks: 0, rangeDurationTicks: 4_800, audio: nil, shots: shots,
+                continuity: shots.flatMap(\.moments).map { .init(targetID: $0.id, shows: []) }, unusedEvents: unused)
+            return ["origin": origin, "proposal": try Fixture.object(proposal)]
+        }
+        let refused = await context.executor.execute(name: "write_storyboard_bundle", args: try arguments(nil, origin: "agentProposal"))
+        #expect(refused.isError)
+        #expect(ToolHarness.textOf(refused).contains("No Storyboard step uses these Script events: event-dust."))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(StoryboardTimingV1.currentPath).path))
+        let twice = await context.executor.execute(name: "write_storyboard_bundle", args: try arguments(["One reason.", "Another reason."]
+            .map { StoryboardUnusedEventsV1.Entry(eventID: "event-dust", reason: $0) }, origin: "agentProposal"))
+        #expect(twice.isError && ToolHarness.textOf(twice).contains("names an event twice"))
+
+        try await Fixture.run("write_storyboard_bundle", args: arguments([.init(eventID: "event-dust",
+            reason: "The circle already carries the scene.")], origin: "agentProposal"), in: context)
+        #expect(try StoryboardUnusedEventsV1.approvalLine(dataRoot: root)
+            == "Not shown from the Script: Dust settles behind the circle. (The circle already carries the scene.)")
+
+        let invented = await context.executor.execute(name: "write_storyboard_bundle",
+            args: try arguments([.init(eventID: "event-red", reason: "Not needed.")], origin: "agentRevision"))
+        #expect(invented.isError && ToolHarness.textOf(invented).contains("unusedEvents names event-red"))
+    }
+
     @Test func preparedSketchIntentOrFramingMismatchRollsBackAllNewReceiptFiles() async throws {
         let (context, initial) = try await fixture(sketches: true)
         defer { context.document.close() }

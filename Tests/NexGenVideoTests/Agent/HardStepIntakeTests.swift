@@ -358,34 +358,6 @@ struct HardStepIntakeTests {
         #expect(IntakeLedger.load(dataRoot: root).declined.isEmpty)
     }
 
-    @Test("declines from the former Project Init cards migrate to their Brief ids")
-    func formerCreativeDeclinesSurviveUpgrade() throws {
-        let root = try makeDataRoot()
-        try write(
-            IntakeLedger.filename,
-            in: root,
-            contents: """
-            {
-              "schema": "intake/1.0",
-              "declined": [
-                "project_init.script",
-                "project_init.characters",
-                "project_init.locations",
-                "project_init.style"
-              ]
-            }
-            """
-        )
-
-        let ledger = IntakeLedger.load(dataRoot: root)
-        #expect(ledger.declined == Set([
-            "brief.script",
-            "brief.characters",
-            "brief.locations",
-            "brief.style",
-        ]))
-    }
-
     // MARK: - Ordering
 
     @Test("pending steps come in declared order")
@@ -569,7 +541,7 @@ struct HardStepIntakeTests {
         #expect(editor.agentService.pendingDialog?.title == "Existing story")
         #expect(editor.agentService.pendingDialog?.fileIntake?.attachAs == "script")
         let runtime = try editor.pipelineAgentHarness.runtimeContext(dataRoot: liveDataRoot,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         #expect(runtime.currentPhase == "brief")
         let prompt = try #require(runtime.instructions)
         #expect(prompt.split(whereSeparator: \.isNewline).contains { $0 == "# Brief" })

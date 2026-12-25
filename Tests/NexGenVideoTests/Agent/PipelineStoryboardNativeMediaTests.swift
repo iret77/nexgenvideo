@@ -67,7 +67,7 @@ struct PipelineStoryboardNativeMediaTests {
 
     @Test func agentFileToolsCannotPublishNativeMediaEvidence() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let root = try ProjectScaffold.initProject(home: home, name: "Native media authority", mode: .generic)
+        let root = try CurrentProductionProjectFixture.create(at: home, name: "Native media authority")
         _ = try ProjectLocalFile.ensureDirectory("import", dataRoot: root)
         let bytes = Data("File tools must reject native destinations before copying".utf8)
         try bytes.write(to: root.appendingPathComponent("import/candidate.png"))

@@ -3,15 +3,6 @@ name: Managed bpy runtime acceptance
 on:
   workflow_call:
     inputs:
-      packaging_producer_source_sha:
-        type: string
-        default: ''
-      packaging_provenance_artifact_id:
-        type: string
-        default: ''
-      packaging_provenance_artifact_sha256:
-        type: string
-        default: ''
       artifact:
         type: string
         required: true
@@ -41,9 +32,6 @@ permissions:
 
 env:
   GH_TOKEN: ${{ github.token }}
-  PACKAGING_PRODUCER_SOURCE: ${{ inputs.packaging_producer_source_sha }}
-  PACKAGING_PROVENANCE_ARTIFACT_ID: ${{ inputs.packaging_provenance_artifact_id }}
-  PACKAGING_PROVENANCE_ARTIFACT_SHA256: ${{ inputs.packaging_provenance_artifact_sha256 }}
 
 jobs:
   runtime:
@@ -66,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$ORIGINAL_RUN" ]; then
-            test -z "$ORIGINAL_SOURCE$ORIGINAL_ARTIFACT$ORIGINAL_DIGEST${PACKAGING_PRODUCER_SOURCE:-}${PACKAGING_PROVENANCE_ARTIFACT_ID:-}${PACKAGING_PROVENANCE_ARTIFACT_SHA256:-}"
+            test -z "$ORIGINAL_SOURCE$ORIGINAL_ARTIFACT$ORIGINAL_DIGEST"
           else
             [[ "$ORIGINAL_RUN" =~ ^[1-9][0-9]*$ ]] || exit 1
             [[ "$ORIGINAL_SOURCE" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -95,13 +83,14 @@ jobs:
           import json, os, sys
           from pathlib import Path
           sys.path.insert(0, 'scripts')
-          from retained_packaging import VERIFIER_INPUTS, committed_inputs
+          from bpy_runtime_acceptance import committed_inputs
           output = Path(os.environ['RUNNER_TEMP']) / 'evidence'
           output.mkdir(parents=True, exist_ok=True)
           paths = ['scripts/bpy_runtime_acceptance.py', 'scripts/file_dialog_ui.py', 'scripts/run_macos_tests.py', 'scripts/isolated_test_home.py',
-                   'scripts/app_host_zombie_diagnostic.py', 'scripts/verify_swift_test_output.py',
+                   'scripts/verify_swift_test_output.py',
                    'scripts/reuse_bpy_binary_evidence.py', 'scripts/pinned_download.py',
-                   '.github/workflows/bpy-runtime-acceptance.yml'] + list(VERIFIER_INPUTS)
+                   'scripts/consume_bpy_distributable_source.py', 'scripts/verify_bpy_distributable_source.py',
+                   'scripts/retained_app_test_products.py', '.github/workflows/bpy-runtime-acceptance.yml']
           if os.environ['ORIGINAL_ARTIFACT']:
               paths.append('scripts/bpy_metal_diagnostic.py')
           value = dict(schema='nexgenvideo/bpy-execution-provenance/1',
@@ -135,16 +124,6 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, str(Path('scripts').resolve()))
           from reuse_bpy_binary_evidence import api, download
-          from retained_packaging import environment_selectors, consumer_binding, consumer_source, consumer_harness, encoded
-          from verify_diagnostic_candidate import verify_signed_bpy, SIGNED_BPY_HARNESS_PATHS
-          selected = environment_selectors()
-          binding = consumer_binding(int(os.environ['ORIGINAL_RUN']), os.environ['ORIGINAL_SOURCE'], selected,
-              archive_root=Path(os.environ['RUNNER_TEMP']) / 'evidence/packaging-provenance')
-          producer_source = consumer_source(os.environ['ORIGINAL_SOURCE'], binding)
-          if binding is not None:
-              consumer_harness(binding, os.environ['ORIGINAL_SOURCE'], SIGNED_BPY_HARNESS_PATHS)
-          if binding is not None:
-              (Path(os.environ['RUNNER_TEMP']) / 'evidence/packaging-consumer.json').write_bytes(encoded(binding))
           identifier = int(os.environ['ORIGINAL_ARTIFACT'])
           artifact = api('/actions/artifacts/' + str(identifier))
           origin = artifact.get('workflow_run', {})
@@ -152,13 +131,8 @@ jobs:
               or artifact.get('expired') is not False
               or artifact.get('digest') != 'sha256:' + os.environ['ORIGINAL_DIGEST']
               or origin.get('id') != int(os.environ['ORIGINAL_RUN'])
-              or origin.get('head_sha') != producer_source):
+              or origin.get('head_sha') != os.environ['ORIGINAL_SOURCE']):
               raise ValueError('Original App artifact identity changed before transfer')
-          if selected is not None:
-              run = api('/actions/runs/' + os.environ['ORIGINAL_RUN'])
-              jobs = api('/actions/runs/' + os.environ['ORIGINAL_RUN'] + '/attempts/1/jobs?per_page=100')
-              verify_signed_bpy(run, jobs, artifact, int(os.environ['ORIGINAL_RUN']), os.environ['ORIGINAL_SOURCE'],
-                  identifier, os.environ['ORIGINAL_DIGEST'], [], packaging=selected)
           download(artifact, Path(os.environ['RUNNER_TEMP']) / 'original-app.zip')
           PY
           ditto -x -k "$RUNNER_TEMP/original-app.zip" "$RUNNER_TEMP/download"
@@ -177,35 +151,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ORIGINAL_SOURCE: ${{ inputs.expected_source_sha || github.sha }}
-          ORIGINAL_RUN: ${{ inputs.runtime_run_id || github.run_id }}
         run: |
           set -euo pipefail
-          if [ -z "${PACKAGING_PRODUCER_SOURCE:-}${PACKAGING_PROVENANCE_ARTIFACT_ID:-}${PACKAGING_PROVENANCE_ARTIFACT_SHA256:-}" ]; then
-            python3 scripts/consume_bpy_distributable_source.py \
-              --output-directory "$RUNNER_TEMP/source" --source-sha "$ORIGINAL_SOURCE" \
-              --receipt "$RUNNER_TEMP/download/bpy-source/bpy-source-receipt.json"
-          else
-          python3 - <<'PYTHON'
-          import json, os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          from consume_bpy_distributable_source import consume
-          from compiled_app_release import consume_packaging_source
-          from retained_packaging import environment_selectors
-          temporary = Path(os.environ['RUNNER_TEMP'])
-          parent = temporary / 'evidence/packaging-consumer.json'
-          binding = json.loads(parent.read_text()) if parent.is_file() and not parent.is_symlink() else None
-          selected = environment_selectors()
-          if selected is not None and (binding is None or binding.get('selectors') != selected
-                  or binding.get('producerRunID') != int(os.environ['ORIGINAL_RUN'])):
-              raise ValueError('Source receiver lost its exact selected packaging parent')
-          receipt = temporary / 'download/bpy-source/bpy-source-receipt.json'
-          reused = consume_packaging_source(temporary / 'source', os.environ['ORIGINAL_SOURCE'], receipt,
-              binding, context='bpy-runtime', evidence=temporary / 'evidence/bpy-source-consumer-reused.json')
-          if reused is None:
-              consume(temporary / 'source', os.environ['ORIGINAL_SOURCE'], receipt)
-          PYTHON
-          fi
+          python3 scripts/consume_bpy_distributable_source.py \
+            --output-directory "$RUNNER_TEMP/source" --source-sha "$ORIGINAL_SOURCE" \
+            --receipt "$RUNNER_TEMP/download/bpy-source/bpy-source-receipt.json"
       - name: Relocate the exact app and prepare denied resources
         id: boundary_inputs
         env:
@@ -214,7 +164,6 @@ jobs:
           APP_ZIP: ${{ inputs.app_zip }}
           DISTRIBUTION: ${{ inputs.distribution }}
           EXPECTED_SOURCE: ${{ inputs.expected_source_sha || github.sha }}
-          ORIGINAL_RUN: ${{ inputs.runtime_run_id || github.run_id }}
         run: |
           set -euo pipefail
           [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]
@@ -233,37 +182,14 @@ jobs:
           else
             scripts/verify_bpy_bundle.sh "$APP" --development
           fi
-          if [ -z "${PACKAGING_PRODUCER_SOURCE:-}${PACKAGING_PROVENANCE_ARTIFACT_ID:-}${PACKAGING_PROVENANCE_ARTIFACT_SHA256:-}" ]; then
-            if [ -f "$RUNNER_TEMP/source/bpy-source-consumer-reused.json" ]; then
-              python3 scripts/consume_bpy_distributable_source.py --verify-reuse \
-                --output-directory "$RUNNER_TEMP/source" --source-sha "$EXPECTED_SOURCE" \
-                --reuse-evidence "$RUNNER_TEMP/evidence/bpy-source-consumer-reused.json"
-            else
+          if [ -f "$RUNNER_TEMP/source/bpy-source-consumer-reused.json" ]; then
+            python3 scripts/consume_bpy_distributable_source.py --verify-reuse \
+              --output-directory "$RUNNER_TEMP/source" --source-sha "$EXPECTED_SOURCE" \
+              --reuse-evidence "$RUNNER_TEMP/evidence/bpy-source-consumer-reused.json"
+          else
             python3 scripts/verify_bpy_distributable_source.py \
               "$RUNNER_TEMP/source/NexGenVideo-bpy-5.2.2-corresponding-source.tar" \
               "$RUNNER_TEMP/source/NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json"
-            fi
-          else
-          python3 - <<'PYTHON'
-          import json, os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          from compiled_app_release import verify_received_source
-          from verify_bpy_distributable_source import validate
-          from retained_packaging import environment_selectors
-          temporary = Path(os.environ['RUNNER_TEMP'])
-          parent = temporary / 'evidence/packaging-consumer.json'
-          binding = json.loads(parent.read_text()) if parent.is_file() and not parent.is_symlink() else None
-          selected = environment_selectors()
-          if selected is not None and (binding is None or binding.get('selectors') != selected
-                  or binding.get('producerRunID') != int(os.environ['ORIGINAL_RUN'])):
-              raise ValueError('Source verification lost its exact selected packaging parent')
-          directory = temporary / 'source'
-          if not verify_received_source(directory, os.environ['EXPECTED_SOURCE'], binding,
-                  temporary / 'evidence/bpy-source-consumer-reused.json', context='bpy-runtime'):
-              validate(directory / 'NexGenVideo-bpy-5.2.2-corresponding-source.tar',
-                  directory / 'NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json')
-          PYTHON
           fi
           printf 'provider-secret' > "$RUNNER_TEMP/denied/provider-secret"
           printf 'canonical-project-truth' > "$RUNNER_TEMP/denied/canonical-artifact"
@@ -276,25 +202,6 @@ jobs:
           printf '#!/bin/sh\nexit 99\n' > "$RUNNER_TEMP/fake-bin/python3"
           printf '#!/bin/sh\nexit 99\n' > "$RUNNER_TEMP/fake-bin/blender"
           chmod +x "$RUNNER_TEMP/fake-bin/python3" "$RUNNER_TEMP/fake-bin/blender"
-      - name: Bind actual relocated App bytes before native execution
-        id: app_bytes_before
-        if: inputs.packaging_producer_source_sha != ''
-        env:
-          APP_SOURCE: ${{ inputs.expected_source_sha }}
-          PRODUCER_RUN: ${{ inputs.runtime_run_id }}
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          from retained_packaging import consumer_binding, environment_selectors, verify_app_bytes, encoded
-          root = Path(os.environ['RUNNER_TEMP'])
-          binding = consumer_binding(int(os.environ['PRODUCER_RUN']), os.environ['APP_SOURCE'], environment_selectors())
-          saved = json.loads((root / 'evidence/packaging-consumer.json').read_text())
-          if binding != saved: raise ValueError('Bpy packaging selectors changed before execution')
-          actual = verify_app_bytes(root / 'relocated/NexGenVideo.app', binding)
-          (root / 'evidence/actual-app-before.json').write_bytes(encoded(actual))
-          PY
       - name: Capture the exact scene outside the sandbox as diagnostic evidence
         if: ${{ inputs.runtime_run_id != '' && inputs.app_artifact_id != '' && !inputs.distribution }}
         timeout-minutes: 4
@@ -404,7 +311,6 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/panorama-parser"
           "$RUNNER_TEMP/panorama-parser/bin/python" -m pip install --quiet PyYAML==6.0.3
       - name: Run real bpy acceptance without ambient Blender or Python
-        id: native
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
@@ -629,7 +535,7 @@ jobs:
           [ -z "$after" ] || { echo "orphan bpy workers: $after"; exit 1; }
           du -sk "$APP" > "$EVIDENCE/app-size-kib.txt"
       - name: Prove both sandbox boundary slots using an explicitly derived fixture
-        if: ${{ !cancelled() && steps.boundary_inputs.outcome == 'success' && (inputs.packaging_producer_source_sha == '' || steps.app_bytes_before.outcome == 'success') }}
+        if: ${{ !cancelled() && steps.boundary_inputs.outcome == 'success' }}
         timeout-minutes: 12
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
@@ -638,26 +544,6 @@ jobs:
         run: |
           python3 scripts/bpy_boundary_acceptance.py "$RUNNER_TEMP/relocated/NexGenVideo.app" \
             --source-sha "$EXPECTED_SOURCE" --output "$RUNNER_TEMP/evidence/boundary"
-      - name: Bind unchanged actual App bytes after native execution
-        if: ${{ !cancelled() && steps.app_bytes_before.outcome == 'success' && inputs.packaging_producer_source_sha != '' }}
-        env:
-          APP_SOURCE: ${{ inputs.expected_source_sha }}
-          PRODUCER_RUN: ${{ inputs.runtime_run_id }}
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          from retained_packaging import consumer_binding, environment_selectors, verify_app_bytes, encoded
-          root = Path(os.environ['RUNNER_TEMP'])
-          binding = consumer_binding(int(os.environ['PRODUCER_RUN']), os.environ['APP_SOURCE'], environment_selectors())
-          saved = json.loads((root / 'evidence/packaging-consumer.json').read_text())
-          if binding != saved: raise ValueError('Bpy packaging selectors changed after execution')
-          actual = verify_app_bytes(root / 'relocated/NexGenVideo.app', binding)
-          (root / 'evidence/actual-app-after.json').write_bytes(encoded(actual))
-          before = json.loads((root / 'evidence/actual-app-before.json').read_text())
-          if actual != before: raise ValueError('Bpy acceptance changed actual App bytes')
-          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -667,11 +553,3 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           include-hidden-files: true
-      - name: Retain separately acquired original component evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: retained-origin-bpy-runtime-acceptance-${{ github.job }}-${{ strategy.job-index || 0 }}-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retained-packaging-supplements/
-          if-no-files-found: ignore
-          retention-days: 90

@@ -194,21 +194,6 @@ struct ClipBlendPipelineTests {
         }
     }
 
-    @Test func textVisibilityDetectionMatchesHiddenAndNonvisualTracks() {
-        let text = textClip()
-        let visible = CompositorFixtures.timeline([Fixtures.videoTrack(clips: [text])])
-        #expect(TextLayerStyle.hasVisibleText(in: visible))
-        var hidden = visible
-        hidden.tracks[0].hidden = true
-        #expect(!TextLayerStyle.hasVisibleText(in: hidden))
-        var empty = visible
-        empty.tracks[0].clips[0].durationFrames = 0
-        #expect(!TextLayerStyle.hasVisibleText(in: empty))
-        var audio = visible
-        audio.tracks[0].type = .audio
-        #expect(!TextLayerStyle.hasVisibleText(in: audio))
-    }
-
     @Test func previewFinalAndExportHaveMatchingTextBlendPixels() async throws {
         let source = try await CompositorFixtures.patternVideoURL()
         let lower = CompositorFixtures.patternClip(duration: 30)

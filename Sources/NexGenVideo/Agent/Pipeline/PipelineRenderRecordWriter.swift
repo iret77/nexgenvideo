@@ -99,6 +99,30 @@ enum PipelineRenderRecordWriter {
         }
     }
 
+    private final class VerifiedPublications: @unchecked Sendable {
+        private struct Key: Hashable { let url: URL; let bytes: Data }
+        private let lock = NSLock()
+        private var results: [Key: Result<RenderRecordPublicationV1, any Error>] = [:]
+
+        func result(url: URL, bytes: Data, verify: () throws -> RenderRecordPublicationV1) throws -> RenderRecordPublicationV1 {
+            let key = Key(url: url, bytes: bytes)
+            if let known = lock.withLock({ results[key] }) { return try known.get() }
+            let result = Result(catching: verify)
+            lock.withLock { results[key] = result }
+            return try result.get()
+        }
+    }
+
+    @TaskLocal private static var verifiedPublications: VerifiedPublications?
+
+    /// One read of the recorded renders: every file is hashed once and every publication verified once,
+    /// however many shots and predecessors ask for it. Never wrap a write.
+    static func reading<T>(_ body: () throws -> T) throws -> T {
+        try $verifiedPublications.withValue(VerifiedPublications()) {
+            try FileDigest.$readinessCache.withValue(FileDigestReadinessCache(capacity: 16_384), operation: body)
+        }
+    }
+
     static func publish(
         manifest: RenderManifest,
         proof: RenderProofManifest?,
@@ -168,15 +192,7 @@ enum PipelineRenderRecordWriter {
                     "A render update must identify its replaced shot."
                 )
             }
-            var updated: [String: RenderLastFrameProofV1]
-            if let previousPublication {
-                updated = previousPublication.lastFrames
-            } else {
-                updated = try rejectLegacyLastFrames(
-                    manifest: manifest,
-                    excludingShotID: replacingShotID
-                )
-            }
+            var updated = previousPublication?.lastFrames ?? [:]
             updated.removeValue(forKey: replacingShotID)
             if let preparedLastFrame {
                 updated[replacingShotID] = preparedLastFrame.proof
@@ -233,6 +249,7 @@ enum PipelineRenderRecordWriter {
                 artifact(path: PipelineLayout.framesManifestFile, data: $0)
             },
             lastFrames: lastFrames,
+            stillShotIDs: stillShotIDs.sorted(),
             committedAt: committedAt
         )
         let publicationData = try encode(publication, prettyPrinted: true)
@@ -250,16 +267,20 @@ enum PipelineRenderRecordWriter {
             prettyPrinted: true
         )
         var relativeData: [(String, Data, FailurePoint)] = []
-        if manifest.phase != "frames",
-           let replacingShotID,
-           !stillShotIDs.contains(replacingShotID) {
+        if manifest.phase != "frames" {
+            let replaced = replacingShotID.flatMap { shotProvenance[$0] }
             let take = try PipelineRenderTakeStore.prepare(completed: completedTake,
-                provenance: shotProvenance[replacingShotID]?.artifact,
-                shotProof: shotProvenance[replacingShotID]?.proof,
-                manifest: manifest, shotID: replacingShotID, dataRoot: dataRoot)
+                provenance: replaced?.artifact, shotProof: replaced?.proof,
+                manifest: manifest, shotID: replacingShotID, stillShotIDs: stillShotIDs, dataRoot: dataRoot)
             for item in take.files {
                 try requireSafeDataRootPath(item.path, dataRoot: dataRoot)
                 relativeData.append((item.path, item.data, .takeHistory))
+            }
+            if let completedTake, let preparedLastFrame {
+                let path = PipelineRenderTakeStore.lastFrameProofPath(id: PipelineRenderTakeStore.identity(
+                    eventID: completedTake.eventID, outputSHA256: preparedLastFrame.proof.sourceOutputSHA256))
+                try requireSafeDataRootPath(path, dataRoot: dataRoot)
+                relativeData.append((path, try PlanningWriterIO.json(preparedLastFrame.proof), .takeHistory))
             }
         }
         for (path, data) in additionalArtifacts.sorted(by: {
@@ -525,161 +546,6 @@ enum PipelineRenderRecordWriter {
         )
     }
 
-    @discardableResult
-    static func reconcilePhasePreparation(
-        shotlist: Shotlist,
-        phase: String,
-        dataRoot: URL,
-        declaredPack: String? = nil,
-        declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding?
-    ) throws -> RenderRecordPublicationV1 {
-        guard phase == "frames" || phase == "final" else {
-            throw PipelineRenderRecordError.invalidArtifact(
-                "Only Frames and final Render have host preparation records."
-            )
-        }
-        let snapshot = try loadMutationSnapshot(
-            dataRoot: dataRoot,
-            phase: phase,
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract
-        )
-        guard snapshot.manifest.project == shotlist.project,
-              snapshot.manifest.phase == phase else {
-            throw PipelineRenderRecordError.invalidArtifact(
-                "The \(phase) render manifest does not match the approved Shot List."
-            )
-        }
-        if phase == "frames" {
-            guard let currentFrames = snapshot.framesManifest else {
-                throw PipelineRenderRecordError.invalidArtifact(
-                    "The Frames manifest is unavailable."
-                )
-            }
-            let eligible = Set(shotlist.shots.compactMap { shot in
-                shot.sourceMode == .generated && shot.keyframeStrategy != .none
-                    ? shot.id
-                    : nil
-            })
-            let frames = try currentFrames.reconciled(
-                with: shotlist,
-                generated: currentFrames.generated
-            )
-            var manifest = snapshot.manifest
-            manifest.entries = manifest.entries.filter {
-                eligible.contains($0.key)
-            }
-            for shotFrames in frames.shots where !shotFrames.frames.isEmpty {
-                guard let entry = manifest.entries[shotFrames.shotId],
-                      entry.status == .rendered,
-                      let output = entry.output,
-                      shotFrames.frames.contains(where: { $0.path == output }) else {
-                    throw PipelineRenderRecordError.invalidArtifact(
-                        "Frames for \(shotFrames.shotId) have no matching render ledger entry."
-                    )
-                }
-            }
-            if let publication = snapshot.publication,
-               manifest == snapshot.manifest,
-               frames == currentFrames,
-               publication.lastFrames.isEmpty,
-               try hasMatchingShotProvenancePublication(
-                   publication,
-                   dataRoot: dataRoot
-               ) {
-                return publication
-            }
-            return try publish(
-                manifest: manifest,
-                proof: nil,
-                routingProof: nil,
-                framesManifest: frames,
-                replacingShotID: nil,
-                preparedLastFrame: nil,
-                reconciledLastFrames: [:],
-                expectedPublicationTransactionID: snapshot.publication?.transactionID,
-                dataRoot: dataRoot,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: declaredProductionContract
-            )
-        }
-
-        let stillShotIDs = try currentStillShotIDs(
-            dataRoot: dataRoot,
-            phase: phase
-        )
-        guard let currentProof = snapshot.proof,
-              let currentRoutingProof = snapshot.routingProof,
-              currentProof.project == shotlist.project,
-              currentProof.phase == phase,
-              currentRoutingProof.project == shotlist.project,
-              currentRoutingProof.phase == phase else {
-            throw PipelineRenderRecordError.invalidArtifact(
-                "The final render provenance does not match the approved Shot List."
-            )
-        }
-        var proof = currentProof
-        var routingProof = currentRoutingProof
-        let required = Set(
-            shotlist.shots
-                .filter { $0.sourceMode != .imported }
-                .map(\.id)
-        )
-        var manifest = snapshot.manifest
-        manifest.entries = manifest.entries.filter { required.contains($0.key) }
-        let rendered = Set(manifest.entries.compactMap { item in
-            item.value.status == .rendered ? item.key : nil
-        })
-        proof.entries = proof.entries.filter { rendered.contains($0.key) }
-        routingProof.entries = routingProof.entries.filter {
-            rendered.subtracting(stillShotIDs).contains($0.key)
-        }
-        let lastFrames = snapshot.publication?.lastFrames.filter {
-            rendered.contains($0.key)
-        } ?? [:]
-        let expectedLastFrames = Set(manifest.entries.compactMap { item in
-            item.value.lastFramePath == nil ? nil : item.key
-        })
-        let requiredLastFrames = Set(rendered.filter { shotID in
-            ChainContinuity.needsLastFrame(shotlist, shotId: shotID)
-        })
-        guard expectedLastFrames == requiredLastFrames,
-              expectedLastFrames == Set(lastFrames.keys) else {
-            throw PipelineRenderRecordError.invalidArtifact(
-                "The reconciled final render has an unproved predecessor frame. Rerender it first."
-            )
-        }
-        if let publication = snapshot.publication,
-           manifest == snapshot.manifest,
-           proof == currentProof,
-           routingProof == currentRoutingProof,
-           lastFrames == publication.lastFrames,
-           try hasMatchingShotProvenancePublication(
-               publication,
-               dataRoot: dataRoot
-           ) {
-            return publication
-        }
-        return try publish(
-            manifest: manifest,
-            proof: proof,
-            routingProof: routingProof,
-            framesManifest: nil,
-            replacingShotID: nil,
-            preparedLastFrame: nil,
-            reconciledLastFrames: lastFrames,
-            stillShotIDs: stillShotIDs,
-            expectedPublicationTransactionID: snapshot.publication?.transactionID,
-            dataRoot: dataRoot,
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract
-        )
-    }
-
     private static func requirePackMutation(
         dataRoot: URL,
         declaredPack: String?,
@@ -692,28 +558,6 @@ enum PipelineRenderRecordWriter {
             declaredBinding: declaredBinding,
             declaredProductionContract: declaredProductionContract
         )
-    }
-
-    private static func currentStillShotIDs(
-        dataRoot: URL,
-        phase: String
-    ) throws -> Set<String> {
-        guard phase != "frames" else { return [] }
-        let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: FrameInventory.projectHome(of: dataRoot))
-        if try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract)?.isProductionV2 == true {
-            let planned = try ShotDeliveryModeResolverV1.stillShotIDs(in: ProductionPlanningLineageV2.projection(dataRoot: dataRoot).executionPlan)
-            let rendered = try loadRenderManifest(dataRoot: dataRoot, phase: phase).entries.filter { $0.value.status == .rendered }
-            return planned.intersection(Set(rendered.keys))
-        }
-        let planURL = PipelineLayout.url(
-            PipelineLayout.executionPlanFile,
-            in: dataRoot
-        )
-        guard FileManager.default.fileExists(atPath: planURL.path) else {
-            return []
-        }
-        return try PipelineShotDelivery.stillShotIDs(dataRoot: dataRoot)
     }
 
     @discardableResult
@@ -860,26 +704,12 @@ enum PipelineRenderRecordWriter {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
             let before = try Data(contentsOf: url)
-            let publication = try JSONDecoder().decode(
-                RenderRecordPublicationV1.self,
-                from: before
-            )
-            guard publication.phase == phase else {
-                throw PipelineRenderRecordError.invalidArtifact(
-                    "The \(phase) render-record publication has the wrong phase identity."
-                )
+            if let verifiedPublications {
+                return try verifiedPublications.result(url: url, bytes: before) {
+                    try verifiedPublication(before, at: url, dataRoot: dataRoot, phase: phase)
+                }
             }
-            try verifyPublication(
-                publication,
-                expectedData: before,
-                dataRoot: dataRoot
-            )
-            guard try Data(contentsOf: url) == before else {
-                throw PipelineRenderRecordError.invalidArtifact(
-                    "The \(phase) render-record publication changed while it was read."
-                )
-            }
-            return publication
+            return try verifiedPublication(before, at: url, dataRoot: dataRoot, phase: phase)
         } catch let error as PipelineRenderRecordError {
             throw error
         } catch {
@@ -887,6 +717,34 @@ enum PipelineRenderRecordWriter {
                 "The \(phase) render-record publication is unreadable: \(error.localizedDescription)"
             )
         }
+    }
+
+    private static func verifiedPublication(
+        _ before: Data,
+        at url: URL,
+        dataRoot: URL,
+        phase: String
+    ) throws -> RenderRecordPublicationV1 {
+        let publication = try JSONDecoder().decode(
+            RenderRecordPublicationV1.self,
+            from: before
+        )
+        guard publication.phase == phase else {
+            throw PipelineRenderRecordError.invalidArtifact(
+                "The \(phase) render-record publication has the wrong phase identity."
+            )
+        }
+        try verifyPublication(
+            publication,
+            expectedData: before,
+            dataRoot: dataRoot
+        )
+        guard try Data(contentsOf: url) == before else {
+            throw PipelineRenderRecordError.invalidArtifact(
+                "The \(phase) render-record publication changed while it was read."
+            )
+        }
+        return publication
     }
 
     private static func validateArtifacts(
@@ -935,7 +793,8 @@ enum PipelineRenderRecordWriter {
                               } == true
                           } == true)
                   }),
-                  lastFrames.isEmpty else {
+                  lastFrames.isEmpty,
+                  stillShotIDs.isEmpty else {
                 throw PipelineRenderRecordError.invalidArtifact(
                     "Frames must publish only their render and Frames manifests."
                 )
@@ -1365,21 +1224,6 @@ enum PipelineRenderRecordWriter {
         return (publication, before)
     }
 
-    private static func hasMatchingShotProvenancePublication(
-        _ mainPublication: RenderRecordPublicationV1,
-        dataRoot: URL
-    ) throws -> Bool {
-        guard let (publication, _) = try loadShotProvenancePublication(
-            dataRoot: dataRoot,
-            phase: mainPublication.phase
-        ) else { return false }
-        try RenderShotProvenanceValidatorV1.validate(publication)
-        return publication.schema == RenderShotProvenancePublicationV1.schemaVersion
-            && publication.transactionID == mainPublication.transactionID
-            && publication.project == mainPublication.project
-            && publication.phase == mainPublication.phase
-    }
-
     @discardableResult
     private static func verifyShotProvenancePublicationIfPresent(
         mainPublication: RenderRecordPublicationV1,
@@ -1400,10 +1244,7 @@ enum PipelineRenderRecordWriter {
             routingProof: routingProof,
             framesManifest: framesManifest,
             lastFrames: mainPublication.lastFrames,
-            stillShotIDs: try currentStillShotIDs(
-                dataRoot: dataRoot,
-                phase: mainPublication.phase
-            ),
+            stillShotIDs: Set(mainPublication.stillShotIDs),
             dataRoot: dataRoot
         )
         guard publication.schema == RenderShotProvenancePublicationV1.schemaVersion,
@@ -1463,21 +1304,6 @@ enum PipelineRenderRecordWriter {
             )
         }
         return true
-    }
-
-    private static func rejectLegacyLastFrames(
-        manifest: RenderManifest,
-        excludingShotID: String
-    ) throws -> [String: RenderLastFrameProofV1] {
-        for (shotID, entry) in manifest.entries where shotID != excludingShotID {
-            guard entry.lastFramePath == nil else {
-                throw PipelineRenderRecordError.invalidArtifact(
-                    "Legacy last frame for \(shotID) has no extraction proof. "
-                        + "Rerender that predecessor before recording another shot."
-                )
-            }
-        }
-        return [:]
     }
 
     private static func verifyPublication(
@@ -1566,10 +1392,6 @@ enum PipelineRenderRecordWriter {
         let framesManifest = try publication.framesManifest.map {
             try decoder.decode(FramesManifest.self, from: dataByPath[$0.path]!)
         }
-        let stillShotIDs = try currentStillShotIDs(
-            dataRoot: dataRoot,
-            phase: publication.phase
-        )
         guard manifest.project == publication.project,
               manifest.phase == publication.phase else {
             throw PipelineRenderRecordError.invalidArtifact(
@@ -1583,7 +1405,7 @@ enum PipelineRenderRecordWriter {
             framesManifest: framesManifest,
             lastFrames: publication.lastFrames,
             preparedLastFrame: nil,
-            stillShotIDs: stillShotIDs,
+            stillShotIDs: Set(publication.stillShotIDs),
             dataRoot: dataRoot
         )
         _ = try verifyShotProvenancePublicationIfPresent(
@@ -1736,22 +1558,22 @@ enum PipelineRenderRecordWriter {
             )
             let provenancePublicationPath = RenderShotProvenancePublicationV1
                 .artifactPath(phase: phase)
-            let legacyPaths: Set<String> = phase == "frames"
+            let requiredPaths: Set<String> = phase == "frames"
                 ? [
                     PipelineLayout.renderManifestFile(phase: phase),
                     PipelineLayout.framesManifestFile,
                     publicationPath,
+                    provenancePublicationPath,
                 ]
                 : [
                     PipelineLayout.renderManifestFile(phase: phase),
                     PipelineLayout.renderProofFile(phase: phase),
                     PipelineLayout.renderRoutingProofFile(phase: phase),
                     publicationPath,
+                    provenancePublicationPath,
                 ]
-            let requiredPaths = legacyPaths.union([provenancePublicationPath])
             let journalPaths = Set(journal.files.map(\.path))
             let additionalPaths = journalPaths.subtracting(requiredPaths)
-            let isLegacyJournal = journalPaths == legacyPaths
             let isCurrentJournal = requiredPaths.isSubset(of: journalPaths)
                 && additionalPaths.allSatisfy({
                     isImmutableShotProvenancePath($0, phase: phase)
@@ -1762,7 +1584,7 @@ enum PipelineRenderRecordWriter {
             guard journal.schema == RecoveryJournal.schemaVersion,
                   journal.phase == phase,
                   journalPaths.count == journal.files.count,
-                  isLegacyJournal || isCurrentJournal else {
+                  isCurrentJournal else {
                 throw PipelineRenderRecordError.publicationRollbackFailed(
                     "The recovery journal is invalid."
                 )

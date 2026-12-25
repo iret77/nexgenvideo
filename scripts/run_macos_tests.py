@@ -17,7 +17,6 @@ import time
 import uuid
 
 from verify_swift_test_output import ANSI, assess_output
-from app_host_zombie_diagnostic import ZombieCapture, diagnostic_environment, probe_child_stdio
 from isolated_test_home import process_environment
 
 
@@ -193,57 +192,42 @@ def run_process(command, path, environment, observation=None):
                               stderr=subprocess.STDOUT, env=environment) as process:
             if observation is not None:
                 observation.update(pid=process.pid, launchLatest=time.time())
-            diagnostic = None
-            if observation is not None and observation.get("diagnosticProfile") in ("zombies", "glow-reproduction", "app-reproduction"):
-                try:
-                    diagnostic = ZombieCapture(process.pid, command, observation, path.parent,
-                                               environment["GITHUB_SHA"], profile=observation["diagnosticProfile"])
-                    diagnostic.start()
-                except Exception as error:
-                    observation["diagnostic"] = {"status": "unavailable", "errorType": type(error).__name__}
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
             last_text = ""
             exited = None
             eof = False
-            try:
-                with selectors.DefaultSelector() as selector:
-                    os.set_blocking(process.stdout.fileno(), False)
-                    selector.register(process.stdout, selectors.EVENT_READ)
-                    while not eof or exited is None:
-                        if exited is None:
-                            status = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-                            if (status is not None and status.si_pid == process.pid
-                                    and status.si_code in (os.CLD_EXITED, os.CLD_KILLED, os.CLD_DUMPED)):
-                                exited = time.monotonic()
-                                if observation is not None:
-                                    observation["exitObserved"] = time.time()
-                        if exited is not None and not eof and time.monotonic() - exited >= 2:
+            with selectors.DefaultSelector() as selector:
+                os.set_blocking(process.stdout.fileno(), False)
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while not eof or exited is None:
+                    if exited is None:
+                        status = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                        if (status is not None and status.si_pid == process.pid
+                                and status.si_code in (os.CLD_EXITED, os.CLD_KILLED, os.CLD_DUMPED)):
+                            exited = time.monotonic()
+                            if observation is not None:
+                                observation["exitObserved"] = time.time()
+                    if exited is not None and not eof and time.monotonic() - exited >= 2:
+                        break
+                    if eof:
+                        time.sleep(0.05)
+                        continue
+                    for key, _ in selector.select(0.05):
+                        block = os.read(key.fd, 65536)
+                        if not block:
+                            eof = True
+                            selector.unregister(process.stdout)
                             break
-                        if eof:
-                            time.sleep(0.05)
-                            continue
-                        for key, _ in selector.select(0.05):
-                            block = os.read(key.fd, 65536)
-                            if not block:
-                                eof = True
-                                selector.unregister(process.stdout)
-                                break
-                            log.write(block)
-                            log.flush()
-                            decoded = decoder.decode(block)
-                            if decoded:
-                                print(decoded, end="", flush=True)
-                                last_text = decoded
-                    tail = decoder.decode(b"", final=True)
-                    if tail:
-                        print(tail, end="", flush=True)
-                        last_text = tail
-            finally:
-                if diagnostic is not None:
-                    try:
-                        observation["diagnostic"] = diagnostic.finish()
-                    except Exception as error:
-                        observation["diagnostic"] = {"status": "unavailable", "errorType": type(error).__name__}
+                        log.write(block)
+                        log.flush()
+                        decoded = decoder.decode(block)
+                        if decoded:
+                            print(decoded, end="", flush=True)
+                            last_text = decoded
+                tail = decoder.decode(b"", final=True)
+                if tail:
+                    print(tail, end="", flush=True)
+                    last_text = tail
             if last_text and not last_text.endswith("\n"):
                 print(flush=True)
             code = process.wait()
@@ -620,15 +604,11 @@ def run(args):
     source_sha = os.environ.get("GITHUB_SHA", "")
     if not re.fullmatch(r"[a-f0-9]{40}", source_sha):
         raise VerificationError("The actual Actions source SHA is required")
-    profile = getattr(args, "app_diagnostic", None)
-    product_source = getattr(args, "product_source_sha", None)
-    retained_root = getattr(args, "bin_root", None)
-    retained_engine = getattr(args, "retained_release_engine", None)
     serial_app = getattr(args, "serialize_app_tests", False)
     selection_file = getattr(args, "internal_selection", None)
     selection = None
     if selection_file:
-        if (not serial_app or retained_engine or not args.scratch_path or args.swiftc_flag != ["-enable-testing"]
+        if (not serial_app or not args.scratch_path or args.swiftc_flag != ["-enable-testing"]
                 or os.environ.get("GITHUB_JOB") != "release-tests"):
             raise VerificationError("Selected tests require the normal serial Release configuration")
         from internal_test_selection import phase_filters, plan, reviewed_delta, verify_selected, xctest_ids
@@ -637,28 +617,10 @@ def run(args):
                 or selection["inputs"]["runID"] != int(os.environ["GITHUB_RUN_ID"])
                 or selection != plan(selection["inputs"], reviewed_delta(selection["inputs"]), selection["inventory"])):
             raise VerificationError("Selection belongs to another test producer")
-    if serial_app and (args.scope != "all" or args.configuration != "release" or args.filter or profile or retained_root):
+    if serial_app and (args.scope != "all" or args.configuration != "release" or args.filter):
         raise VerificationError("App serialization requires the complete normal Release selection")
-    if args.configuration == "debug" and not profile and not retained_root:
+    if args.configuration == "debug":
         serial_app = True
-    if retained_engine and (args.scope != "all" or args.configuration != "release" or args.filter
-            or profile or retained_root or not args.scratch_path or args.swiftc_flag != ["-enable-testing"]):
-        raise VerificationError("Retained Engine proof requires the full normal testable Release configuration")
-    if profile and (profile not in ("zombies", "glow-reproduction", "app-reproduction") or args.scope != "app-swift-testing"):
-        raise VerificationError("The diagnostic requires its owned App SwiftTesting backend")
-    if profile == "zombies" and (args.filter or retained_root):
-        raise VerificationError("The zombie diagnostic requires the full original App build")
-    if profile in ("glow-reproduction", "app-reproduction") and (not retained_root
-            or args.configuration != "debug" or args.scratch_path or args.swiftc_flag):
-        raise VerificationError("The replay diagnostic requires the exact retained debug products")
-    if profile == "glow-reproduction" and args.filter != "GlowKernelTests":
-        raise VerificationError("The Glow diagnostic requires the exact Glow selection")
-    if profile == "app-reproduction" and args.filter:
-        raise VerificationError("The full App replay cannot filter the original aggregate")
-    if retained_root and profile not in ("glow-reproduction", "app-reproduction"):
-        raise VerificationError("An explicit product path is restricted to retained App diagnostics")
-    if bool(profile) != bool(product_source) or product_source and not re.fullmatch(r"[a-f0-9]{40}", product_source):
-        raise VerificationError("The App diagnostic requires its explicit original product source")
     args.evidence.mkdir(parents=True, exist_ok=False)
     result_path = args.evidence / "suite.json"
     result = {"schema": 1, "sourceSHA": source_sha, "scope": args.scope, "serialAppTests": serial_app,
@@ -670,34 +632,19 @@ def run(args):
     for flag in args.swiftc_flag:
         common += ["-Xswiftc", flag]
     try:
-        if retained_engine:
-            from release_engine_resume import verify
-            verify(retained_engine, version_bump=True)
-        if profile:
-            checkout = subprocess.run(["git", "rev-parse", "HEAD"], stdin=subprocess.DEVNULL,
-                                      capture_output=True, text=True, timeout=15)
-            if checkout.returncode or checkout.stdout.strip() != product_source:
-                raise VerificationError("The actual product checkout differs from the diagnostic source")
-            result.update(productSourceSHA=product_source, harnessSourceSHA=source_sha)
-        if retained_root:
-            if not Path(retained_root).is_absolute():
-                raise VerificationError("The retained product path must be absolute")
-            binary_root = Path(retained_root).resolve(strict=True)
-            result["binPathSource"] = "explicit-retained-products; no SwiftPM invocation"
-        else:
-            query = ["swift", "build", *common, "--show-bin-path"]
-            query_result = subprocess.run(query, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                          stderr=subprocess.PIPE, text=True, timeout=60)
-            (args.evidence / "bin-path.stdout").write_text(query_result.stdout)
-            (args.evidence / "bin-path.stderr").write_text(query_result.stderr)
-            result["binPathCommand"] = query
-            result["binPathExitCode"] = query_result.returncode
-            if query_result.returncode:
-                raise VerificationError("Could not resolve the exact built products", query_result.returncode)
-            path_lines = query_result.stdout.strip().split("\n")
-            if len(path_lines) != 1 or not Path(path_lines[0]).is_absolute():
-                raise VerificationError("SwiftPM did not return one absolute bin path")
-            binary_root = Path(path_lines[0]).resolve(strict=True)
+        query = ["swift", "build", *common, "--show-bin-path"]
+        query_result = subprocess.run(query, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, text=True, timeout=60)
+        (args.evidence / "bin-path.stdout").write_text(query_result.stdout)
+        (args.evidence / "bin-path.stderr").write_text(query_result.stderr)
+        result["binPathCommand"] = query
+        result["binPathExitCode"] = query_result.returncode
+        if query_result.returncode:
+            raise VerificationError("Could not resolve the exact built products", query_result.returncode)
+        path_lines = query_result.stdout.strip().split("\n")
+        if len(path_lines) != 1 or not Path(path_lines[0]).is_absolute():
+            raise VerificationError("SwiftPM did not return one absolute bin path")
+        binary_root = Path(path_lines[0]).resolve(strict=True)
         host = binary_root / "NexGenVideoAppKitTestHost"
         bundle = binary_root / "NexGenVideoTests.xctest/Contents/MacOS/NexGenVideoTests"
         if not host.is_file() or not os.access(host, os.X_OK) or not bundle.is_file():
@@ -715,21 +662,6 @@ def run(args):
         for name in phases:
             if selection is not None:
                 filters = ["--filter", selected[name]]
-            if name == "engine-swift-testing" and retained_engine:
-                from release_engine_resume import install
-                phase, receipt = install(retained_engine, args.evidence)
-                result["phases"].append(phase)
-                result["retainedBackends"] = [receipt]
-                result["reusedTestExecutions"] = phase["events"]["functionExecutions"]
-                executions += result["reusedTestExecutions"]
-                retained_console = Path(phase["log"]).read_text()
-                with combined.open("a") as destination:
-                    destination.write(retained_console)
-                print("Retained Engine execution from run " + str(receipt["originalRun"]["id"])
-                      + " / source " + receipt["originalSourceSHA"] + "; no Engine test process started.", flush=True)
-                print(retained_console, end="" if retained_console.endswith("\n") else "\n", flush=True)
-                write_json(result_path, result)
-                continue
             folder = args.evidence / name
             folder.mkdir()
             log = folder / "console.log"
@@ -751,33 +683,17 @@ def run(args):
                                    NGV_APPKIT_TEST_EVENTS=str(events_path.resolve()),
                                    NGV_APPKIT_TEST_RECEIPT=str(receipt_path.resolve()),
                                    NGV_APPKIT_EXCEPTION_EVIDENCE=str((folder / "exception.jsonl").absolute()))
-                if profile:
-                    try:
-                        log_path = (folder / "dyld-images.log").resolve() if profile == "app-reproduction" else None
-                        environment = diagnostic_environment(environment, profile, log_path)
-                    except ValueError as error:
-                        raise VerificationError(str(error)) from error
-                    if profile == "app-reproduction":
-                        try:
-                            result["childStdioPreflight"] = probe_child_stdio(environment, args.evidence)
-                        except (OSError, ValueError, subprocess.SubprocessError) as error:
-                            raise VerificationError(str(error), 78) from error
             phase = {"name": name, "command": command, "status": "running", "log": str(log)}
             result["phases"].append(phase)
             write_json(result_path, result)
             observation = prepare_post_mortem(host) if name == "app-swift-testing" else {}
             if observation is not None:
                 observation["launchEarliest"] = time.time()
-                if profile:
-                    observation["diagnosticProfile"] = profile
-                    observation["productSourceSHA"] = product_source
             code, pid = run_process(command, log, environment, observation)
             phase.update(exitCode=code, pid=pid)
             original_code = observation.get("outputCapture", {}).get("originalExitCode", code)
             if observation is not None and "outputCapture" in observation:
                 phase["outputCapture"] = observation["outputCapture"]
-            if profile:
-                phase["diagnostic"] = observation.get("diagnostic", {"status": "unavailable"})
             if name == "app-swift-testing":
                 try:
                     phase["watchdogReports"] = capture_watchdog_reports(folder / "watchdog", observation, original_code)
@@ -797,8 +713,6 @@ def run(args):
                     destination.write("\n")
             if code:
                 raise VerificationError(name + " process or output capture failed", code)
-            if profile and phase["diagnostic"].get("status") != "verified":
-                raise VerificationError("The owned App diagnostic activation or process identity was not verified")
             if name == "xctest":
                 lines = [ANSI.sub("", line).rstrip("\r\n") for line in log.read_text(encoding="utf-8", errors="replace").split("\n")]
                 count = sum(bool(XCTEST_START.fullmatch(line)) for line in lines)
@@ -841,10 +755,6 @@ def run(args):
             result["combinedFrameworks"] = framework_output(combined, 2 if args.scope == "all" else 1,
                                                              2 if args.scope == "all" else 0)
         result["testExecutions"] = executions
-        if retained_engine:
-            from release_engine_resume import verify_completed_suite
-            result["freshTestExecutions"] = executions - result["reusedTestExecutions"]
-            verify_completed_suite(dict(result, completed=True), source_sha, int(os.environ["GITHUB_RUN_ID"]))
         result["completed"] = True
         write_json(result_path, result)
         return 0
@@ -866,10 +776,6 @@ def main():
     parser.add_argument("--swiftc-flag", action="append", default=[])
     parser.add_argument("--filter", default="")
     parser.add_argument("--scope", choices=("all", "app-swift-testing"), default="all")
-    parser.add_argument("--app-diagnostic", choices=("zombies", "glow-reproduction", "app-reproduction"))
-    parser.add_argument("--product-source-sha")
-    parser.add_argument("--bin-root", type=Path)
-    parser.add_argument("--retained-release-engine", type=Path)
     parser.add_argument("--internal-selection", type=Path)
     parser.add_argument("--serialize-app-tests", action="store_true")
     args = parser.parse_args()

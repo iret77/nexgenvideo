@@ -91,26 +91,43 @@ extension ToolExecutor {
             throw ToolError("Finish the current native decision or generation before preparing a batch.")
         }
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
-        try Self.requireIndependentSketches(entries.compactMap { entry -> PipelineStoryboardSketchGeneration.CompileSelection? in
+        let sketchRequests = entries.compactMap { entry -> [String: Any]? in
             guard entry["tool"] as? String == ToolName.generateImage.rawValue,
                   let request = entry["request"] as? [String: Any], request.string("storyboardCompileReceipt") != nil else { return nil }
-            return try storyboardSketchRequest(request, editor: editor)?.selection
-        })
+            return request
+        }
+        if !sketchRequests.isEmpty {
+            let sketchPhase = try imageRequestPhase(editor: editor)
+            try Self.requireIndependentSketches(sketchRequests.compactMap {
+                try storyboardSketchRequest($0, phase: sketchPhase, editor: editor)?.selection
+            })
+        }
         try await awaitOfferedModels(entries.compactMap { entry -> (ToolName, String?)? in
             guard let tool = (entry["tool"] as? String).flatMap({ ToolName(rawValue: $0) }) else { return nil }
             return (tool, (entry["request"] as? [String: Any])?.string("model"))
         })
+        let imageRequests = entries.compactMap { entry in
+            entry["tool"] as? String == ToolName.generateImage.rawValue ? entry["request"] as? [String: Any] ?? [:] : nil
+        }
+        var storyRequests: [StoryImageRequestV1?]
+        switch try checkStoryRequests(imageRequests, editor: editor, origin: origin) {
+        case .ready(let records): storyRequests = records
+        case .asked(let result): return result
+        }
         let collector = GenerationBatchPreparation()
         var items: [GenerationBatch.Item] = []
         var recoveries: [String: GenerationBatchRecovery] = [:]
         var phase: String?
         // Each entry is its own job, so a one-time model choice goes to the first matching entry only.
         var oneTimeJobs: [String: UUID] = [:]
+        var storyRecords: [String: StoryImageRequestV1] = [:]
         do {
             try await GenerationBatchPreparation.$current.withValue(collector) {
                 for entry in entries {
+                    let story = entry["tool"] as? String == ToolName.generateImage.rawValue ? storyRequests.removeFirst() : nil
                     guard let toolName = entry["tool"] as? String, let tool = ToolName(rawValue: toolName),
-                          [.generateImage, .generateVideo].contains(tool), let purpose = entry["purpose"] as? String,
+                          [.generateImage, .generateVideo].contains(tool),
+                          let purpose = (entry["request"] as? [String: Any])?.string("expected") ?? entry["purpose"] as? String,
                           !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, purpose.count <= 160,
                           let rawRequest = entry["request"] as? [String: Any] else { throw ToolError("A batch item is incomplete.") }
                     if let root = DataRootResolver.dataRoot(of: home) {
@@ -118,6 +135,7 @@ extension ToolExecutor {
                         if !items.isEmpty, actualPhase != phase { throw ToolError("One generation batch cannot cross pipeline phases.") }
                         phase = actualPhase
                     }
+                    collector.story = story
                     let request = try expandingIdPrefixes(in: rawRequest, editor: editor)
                     let count = collector.entries.count
                     let itemID = UUID().uuidString
@@ -130,21 +148,21 @@ extension ToolExecutor {
                         throw ToolError("The batch item did not produce exactly one prepared request.")
                     }
                     try scope.requireCurrent(editor: editor)
-                    let subject = try GenerationSheetSubject.parse(entry["sheetSubject"])
-                    guard subject == nil || (phase == "bible" && tool == .generateImage) else {
-                        throw ToolError("Sheet subjects belong to References image requests.")
-                    }
-                    let item = GenerationBatch.Item(id: itemID, purpose: purpose, package: prepared.package, sheetSubject: subject,
-                        title: try Self.batchItemTitle(entry["title"]))
+                    let item = GenerationBatch.Item(id: itemID, purpose: purpose, package: prepared.package,
+                        sheetSubject: story.flatMap { GenerationSheetSubject($0) }, title: try Self.batchItemTitle(entry["title"]))
                     guard !item.needsTitle else {
                         throw ToolError("Give this request a title of 1–32 characters that names its result: \(purpose)")
                     }
                     items.append(item)
+                    if let story { storyRecords[itemID] = story }
                     recoveries[itemID] = prepared.recovery
                 }
             }
             let batch = try GenerationBatch(payload: .init(nonce: nonce, projectKey: projectKey, phase: phase,
                 items: items, requestSHA256: requestHash))
+            if let root = DataRootResolver.dataRoot(of: home) {
+                for (id, record) in storyRecords { try StoryEvidenceStore.save(record, id: id, dataRoot: root) }
+            }
             editor.agentPanelVisible = true
             let presented = try editor.agentService.presentGenerationBatch(
                 batch,

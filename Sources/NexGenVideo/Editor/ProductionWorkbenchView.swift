@@ -14,20 +14,6 @@ struct ProductionWorkspaceSidebar: View {
             if showsSources {
                 MediaTab(workspace: .production)
             } else {
-                if editor.hasProductionPipeline, editor.declaredPluginName == nil, editor.declaredProductionContract == nil {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                        Text("Legacy production workflow").fontWeight(AppTheme.FontWeight.semibold)
-                        Text("Review the update to add Script, visual Storyboard and pre-render review to this project.")
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                        Button("Review workflow update…") {
-                            AppState.shared.enrollActiveProjectInProduction(expectedEditor: editor)
-                        }.buttonStyle(InlineActionButtonStyle())
-                            .reviewAcceptanceProbe("production.core.enroll")
-                    }
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .padding(AppTheme.Spacing.md)
-                    AppDivider()
-                }
                 PipelinePanelView(presentation: .sidebar)
             }
         }
@@ -59,14 +45,14 @@ struct ProductionInspectorView: View {
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
                 .padding(.horizontal, AppTheme.Spacing.md)
                 .panelHeaderBar()
-            if editor.cockpitTab == .storyboard, editor.usesProductionPlanningV2,
+            if editor.productionInspectsMedia {
+                InspectorView()
+            } else if editor.cockpitTab == .storyboard, editor.usesProductionPlanningV2,
                let selection = editor.storyboardPlanningSelection, selection.home == editor.workingRoot {
                 StoryboardPlanningInspector(selection: selection)
             } else if editor.cockpitTab == .shotlist, editor.usesProductionPlanningV2,
                       let selection = editor.productionPlanSelection, selection.home == editor.workingRoot {
                 ProductionPlanInspector(selection: selection)
-            } else if editor.cockpitTab == .storyboard, !editor.usesProductionPlanningV2, let selection = editor.storyboardSelection {
-                StoryboardShotInspector(selection: selection)
             } else if let object = editor.inspectedObject, editor.productionInspectorPresents(object) {
                 InspectorView()
             } else {

@@ -1,14 +1,5 @@
 # Phase A2 — Analysis
 
-After this phase’s required work and independent checks pass, request phase approval directly through approve_gate. The native gate card alone records approval; a show_dialog answer never approves this phase.
-
-> **Orchestrator instruction (main-session context).** Never spawn this
-> phase as a sub-agent — presenting a structured dialog (`show_dialog`) is a
-> main-session UI capability.
-> Use the **interface language supplied by the host** unless the user explicitly
-> requests another language; everything written
-> into provider-facing fields is **English**.
-
 ## Goal
 
 You are the analysis-agent (phase A, steps A1 + A2). Run the audio
@@ -40,10 +31,9 @@ snaps accepted boundaries to that measured bar grid, rejects dense phrase-level
 fragments, preserves strong instrumental terminal boundaries, and records the
 evidence for every canonical section in `structure_resolution`.
 
-The macOS 27 Apple Music Understanding adapter is preserved behind an availability
-gate. Once that OS ships, a complete verified section/segment/phrase hierarchy can
-be selected as the stronger runtime strategy. It is not required by the macOS 26
-production path. `stage_diagnostics` records every unavailable, failed, or degraded
+On macOS 27 and later, Apple Music Understanding measures the song as well, and its
+complete verified section/segment/phrase hierarchy is selected as the stronger
+strategy. On macOS 26, or when it fails, the path above stands on its own. `stage_diagnostics` records every unavailable, failed, or degraded
 stage instead of hiding it.
 
 Optional signals — stems, known-text lyric alignment, musical key, and

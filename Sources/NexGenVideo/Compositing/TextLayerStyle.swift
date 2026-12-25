@@ -2,14 +2,6 @@ import AppKit
 import QuartzCore
 
 enum TextLayerStyle {
-    static func hasVisibleText(in timeline: Timeline) -> Bool {
-        timeline.tracks.contains { track in
-            !track.hidden && track.type.isVisual && track.clips.contains {
-                $0.mediaType == .text && $0.durationFrames > 0
-            }
-        }
-    }
-
     static func makeLayer(clip: Clip, containerSize: CGSize) -> CATextLayer {
         let layer = CATextLayer()
         layer.contentsScale = 1

@@ -43,41 +43,13 @@ final class ModelDownloader: @unchecked Sendable {
         case missingPackage(String)
     }
 
-    static let legacyModelsDir = legacyStore(in: AppPaths.applicationSupport)
+    // Not `Models`: on case-insensitive volumes that is the analysis models' `models` folder (HFModelStore).
+    static let modelsDir = AppPaths.applicationSupport.appendingPathComponent("SearchModels", isDirectory: true)
 
-    static let modelsDir: URL = {
-        let store = searchStore(in: AppPaths.applicationSupport)
-        migrateLegacyInstalls(model: SearchIndexConfig.manifest.model, from: legacyModelsDir, to: store)
-        return store
-    }()
-
-    static func searchStore(in appSupport: URL) -> URL {
-        appSupport.appendingPathComponent("SearchModels", isDirectory: true)
-    }
-
-    // On case-insensitive volumes this is the analysis models' `models` folder (HFModelStore).
-    static func legacyStore(in appSupport: URL) -> URL {
-        appSupport.appendingPathComponent("Models", isDirectory: true)
-    }
-
-    static func migrateLegacyInstalls(model: String, from legacy: URL, to store: URL) {
+    /// Deletes every search model install and leaves everything else in the folder untouched.
+    static func removeInstalls(model: String, store: URL) throws {
         let fm = FileManager.default
-        for entry in installs(model: model, in: legacy) {
-            let target = store.appendingPathComponent(entry.lastPathComponent, isDirectory: true)
-            guard !fm.fileExists(atPath: target.path) else { continue }
-            do {
-                try fm.createDirectory(at: store, withIntermediateDirectories: true)
-                try fm.moveItem(at: entry, to: target)
-            } catch {
-                Log.search.error("search model migration failed: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    /// Deletes every search model install and leaves everything else in both folders untouched.
-    static func removeInstalls(model: String, store: URL, legacy: URL) throws {
-        let fm = FileManager.default
-        for entry in installs(model: model, in: store) + installs(model: model, in: legacy) {
+        for entry in installs(model: model, in: store) {
             try fm.removeItem(at: entry)
         }
         if let rest = try? fm.contentsOfDirectory(at: store, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]),
@@ -87,7 +59,7 @@ final class ModelDownloader: @unchecked Sendable {
     }
 
     static func removeInstalls() throws {
-        try removeInstalls(model: SearchIndexConfig.manifest.model, store: modelsDir, legacy: legacyModelsDir)
+        try removeInstalls(model: SearchIndexConfig.manifest.model, store: modelsDir)
     }
 
     private static func installs(model: String, in folder: URL) -> [URL] {

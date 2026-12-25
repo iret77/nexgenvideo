@@ -25,7 +25,7 @@ enum PipelineAgentContract {
         "brief": [.recordAffect, .writeBrief],
         "production_design": [.writeProductionDesign],
         "treatment": [.writeTreatment],
-        "storyboard": [.writeStoryboard],
+        "storyboard": [.writeStoryboardBundle],
         "bible": [.extractScene3dPovs, .writeBible],
         "shotlist": [.writeShotlist],
         "sanity": [.runSanity],
@@ -187,7 +187,7 @@ enum PipelineAgentContract {
         let phaseBoundTools = Set(
             ToolName.allCases.filter {
                 $0.advancingPhase(args: [:]) != nil
-                    && !ProductionWorkflowV2.newWriterNames.contains($0.rawValue)
+                    && ($0 == .writeStoryboardBundle || !ProductionWorkflowV2.newWriterNames.contains($0.rawValue))
             }
         ).union([.runPhase])
         let declaredPhaseBoundTools = effectivePhaseBound.values.reduce(
@@ -324,20 +324,6 @@ enum PipelineAgentContract {
             )
         }
         return failures
-    }
-
-    static func allowsCurrentPhaseTool(
-        _ tool: ToolName,
-        phase: String
-    ) -> Bool {
-        currentPhaseCapabilities[phase]?.contains(tool) == true
-    }
-
-    static func allowsExecutableTool(
-        _ tool: ToolName,
-        phase: String
-    ) -> Bool {
-        executableTools[phase]?.contains(tool) == true
     }
 
     static func allowsPostPipelineUtilityTool(_ tool: ToolName) -> Bool {

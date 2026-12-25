@@ -23,7 +23,7 @@ struct DataRootResolverTests {
         ))
     }
 
-    @Test("the data root itself resolves as a legacy flat root")
+    @Test("the data root itself resolves to itself")
     func pipelineDirResolvesFlat() throws {
         // Python semantics: pipeline/project.yaml is a valid flat marker, so
         // data_root_of(pipeline) returns pipeline itself (paths.py flat branch).
@@ -38,19 +38,6 @@ struct DataRootResolverTests {
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         #expect(DataRootResolver.dataRoot(of: tmp) == nil)
-    }
-
-    @Test("a flat legacy project resolves to itself")
-    func flatLegacyResolvesToSelf() throws {
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nexgen-flat-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        let marker = tmp.appendingPathComponent(DataRootResolver.projectMarker)
-        try "project: legacy-flat\nmode: beat\n".write(to: marker, atomically: true, encoding: .utf8)
-
-        let root = try #require(DataRootResolver.dataRoot(of: tmp))
-        #expect(root.standardizedFileURL == tmp.standardizedFileURL)
     }
 
     @Test("a project.yaml missing the mandatory fields is not a valid marker")

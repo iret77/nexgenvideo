@@ -4,11 +4,14 @@ import SwiftUI
 struct ProductionFrameCandidatesView: View {
     @Environment(EditorViewModel.self) private var editor
     @State private var snapshots: [PipelineProductionFrameCandidates.Snapshot] = []
+    /// Every candidate in film order, so the viewer can page through all of them.
+    @State private var images: [ProductionImage] = []
     @State private var picked: [String: Set<String>] = [:]
     @State private var iteration: IterationTarget?
     @State private var busy = false
     @State private var canWrite = false
     @State private var loadedHome: URL?
+    @State private var loadedRoot: URL?
     @State private var actionFailure: String?
     @State private var loadFailure: String?
     @State private var observedHome: URL?
@@ -27,8 +30,7 @@ struct ProductionFrameCandidatesView: View {
 
     private var writable: Bool {
         guard canWrite, !busy, !loading, loadedHome == editor.workingRoot, !editor.agentService.isStreaming,
-              !editor.agentService.isComposerBlocked, let home = editor.workingRoot,
-              let root = DataRootResolver.dataRoot(of: home) else { return false }
+              !editor.agentService.isComposerBlocked, let root = loadedRoot else { return false }
         _ = editor.pipelinePhaseExecution.snapshot
         return editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil
     }
@@ -68,9 +70,10 @@ struct ProductionFrameCandidatesView: View {
     private func section(_ snapshot: PipelineProductionFrameCandidates.Snapshot) -> some View {
         let key = snapshot.shotID + "/" + snapshot.role
         let selection = picked[key] ?? []
+        let writable = self.writable
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(snapshot.role.capitalized) frame · Shot \(shotNumber(snapshot.shotID))")
+                Text("\(snapshot.role.capitalized) frame · Shot \(snapshot.shotNumber)")
                     .fontWeight(AppTheme.FontWeight.semibold)
                     .reviewAcceptanceProbe("frames.role.\(snapshot.shotID).\(snapshot.role)", text: String(snapshot.items.count))
                 Spacer(minLength: AppTheme.Spacing.sm)
@@ -81,28 +84,24 @@ struct ProductionFrameCandidatesView: View {
             }
             if snapshot.items.isEmpty { Text("Generate this boundary frame to review candidates.") }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.reviewRedoPopoverWidth), spacing: AppTheme.Spacing.md)], spacing: AppTheme.Spacing.md) {
-                ForEach(Array(snapshot.items.enumerated()), id: \.element.id) { number, item in
+                ForEach(snapshot.items) { item in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                        let images = snapshots.flatMap { value in
-                            value.items.enumerated().map { position, candidate in
-                                ProductionImage(id: candidate.id, home: value.home,
-                                    root: DataRootResolver.dataRoot(of: value.home) ?? value.home,
-                                    path: candidate.candidate.receipt.frame.path,
-                                    title: "Shot \(shotNumber(value.shotID)) · \(value.role) · Candidate \(position + 1)",
-                                    group: value.shotID + "/" + value.role,
-                                    sha256: candidate.candidate.usage.outputSHA256, object: .shot(value.shotID))
-                            }
-                        }
-                        if let image = images.first(where: { $0.id == item.id }) {
-                            ProductionImageThumbnail(image: image, images: images, backLabel: "Frames",
-                                tileHeight: AppTheme.Layout.inputPreviewMaxHeight,
-                                probe: "production.input.image.open.\(item.id)")
-                        }
+                        ProductionImageThumbnail(image: item.image, images: images, backLabel: "Frames",
+                            tileHeight: AppTheme.Layout.inputPreviewMaxHeight,
+                            probe: "production.input.image.open.\(item.id)")
                         if item.id == snapshot.index.active {
                             Text("Current frame").foregroundStyle(AppTheme.Status.successColor)
                                 .reviewAcceptanceProbe("frames.current.\(snapshot.shotID).\(snapshot.role)", text: item.id)
                         }
                         if let unavailable = item.unavailable { Text(unavailable).foregroundStyle(AppTheme.Text.secondaryColor) }
+                        ForEach(item.problems, id: \.self) { problem in
+                            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
+                                Image(systemName: problem.level == .error ? "exclamationmark.octagon.fill" : "info.circle.fill")
+                                    .foregroundStyle(problem.level == .error ? AppTheme.Status.errorColor : AppTheme.Text.mutedColor)
+                                Text(problem.line(shotNumbers: [])).foregroundStyle(AppTheme.Text.secondaryColor)
+                            }
+                            .reviewAcceptanceProbe("frames.problem.\(item.id)", text: problem.level.rawValue)
+                        }
                         HStack(spacing: AppTheme.Spacing.sm) {
                             Button("Use") { select(item.id, snapshot: snapshot) }
                                 .buttonStyle(InlineActionButtonStyle(variant: .approval))
@@ -126,11 +125,6 @@ struct ProductionFrameCandidatesView: View {
                 }
             }
         }
-    }
-
-    private func shotNumber(_ id: String) -> Int {
-        guard let index = snapshots.firstIndex(where: { $0.shotID == id }) else { return 0 }
-        return Set(snapshots.prefix(index).map(\.shotID)).count + 1
     }
 
     private func select(_ id: String, snapshot: PipelineProductionFrameCandidates.Snapshot) {
@@ -157,13 +151,13 @@ struct ProductionFrameCandidatesView: View {
         let generation = editor.openWorkingCopyGeneration
         if observedHome != home || observedGeneration != generation {
             observedHome = home; observedGeneration = generation
-            snapshots = []; picked = [:]; iteration = nil; loadedHome = nil; canWrite = false
+            snapshots = []; images = []; picked = [:]; iteration = nil; loadedHome = nil; loadedRoot = nil; canWrite = false
             actionFailure = nil; loadFailure = nil
         }
         loading = true
         defer { if loadToken == token { loading = false } }
         guard let home, let root = DataRootResolver.dataRoot(of: home) else {
-            snapshots = []; loadedHome = nil; canWrite = false
+            snapshots = []; images = []; loadedHome = nil; loadedRoot = nil; canWrite = false
             loadFailure = home == nil
                 ? "Open a production project to review its frame candidates."
                 : "The production data couldn't be read. Reopen the project, then reload frame candidates."
@@ -176,7 +170,8 @@ struct ProductionFrameCandidatesView: View {
             let allowed = await Task.detached { (try? PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "frames")) != nil }.value
             guard !Task.isCancelled, home == editor.workingRoot,
                   editor.openWorkingCopyGeneration == generation, loadToken == token else { return }
-            snapshots = values; loadedHome = home; canWrite = allowed
+            snapshots = values; images = values.flatMap { $0.items.map(\.image) }
+            loadedHome = home; loadedRoot = root; canWrite = allowed
             loadFailure = nil
             for snapshot in values {
                 let key = snapshot.shotID + "/" + snapshot.role
@@ -185,7 +180,7 @@ struct ProductionFrameCandidatesView: View {
         } catch {
             guard !Task.isCancelled, home == editor.workingRoot,
                   editor.openWorkingCopyGeneration == generation, loadToken == token else { return }
-            canWrite = false; snapshots = []; loadedHome = nil; loadFailure = error.localizedDescription
+            canWrite = false; snapshots = []; images = []; loadedHome = nil; loadedRoot = nil; loadFailure = error.localizedDescription
         }
     }
 }
@@ -205,10 +200,9 @@ private struct ProductionFrameIterationSheet: View {
 
     private var ready: Bool {
         guard canWrite, !busy, snapshot.home == editor.workingRoot, !editor.agentService.isStreaming,
-              !editor.agentService.isComposerBlocked, let root = DataRootResolver.dataRoot(of: snapshot.home),
-              candidateIDs.allSatisfy({ aspects[$0] != nil }) else { return false }
+              !editor.agentService.isComposerBlocked, candidateIDs.allSatisfy({ aspects[$0] != nil }) else { return false }
         _ = editor.pipelinePhaseExecution.snapshot
-        return editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil
+        return editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: snapshot.root) == nil
     }
 
     var body: some View {
@@ -225,7 +219,7 @@ private struct ProductionFrameIterationSheet: View {
                     ForEach(candidateIDs, id: \.self) { id in
                         if let item = snapshot.items.first(where: { $0.id == id }) {
                             SheetThumbnailView(label: "Selected source", path: item.candidate.receipt.frame.path,
-                                projectDir: snapshot.home, tileHeight: AppTheme.Layout.productionAssetPreviewHeight)
+                                projectDir: snapshot.home, tileHeight: AppTheme.Layout.productionAssetPreviewHeight, dataRoot: snapshot.root)
                             LabeledContent("Preserve from this source") {
                                 Picker("Preserve from this source", selection: Binding(get: { aspects[id] }, set: { aspects[id] = $0 })) {
                                     Text("Choose an aspect").tag(Optional<PipelineProductionFrameCandidates.Aspect>.none)
@@ -255,7 +249,8 @@ private struct ProductionFrameIterationSheet: View {
         .reviewAcceptanceProbe("frames.iteration.sheet")
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") {
             canWrite = false
-            guard snapshot.home == editor.workingRoot, let root = DataRootResolver.dataRoot(of: snapshot.home) else { return }
+            guard snapshot.home == editor.workingRoot else { return }
+            let root = snapshot.root
             let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
                 binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
             let allowed = await Task.detached {
@@ -274,10 +269,10 @@ private struct ProductionFrameIterationSheet: View {
                 let ref = try await PipelineProductionFrameCandidates.requestIteration(kind: kind,
                     sources: aspects.mapValues { [$0] }, reason: reason, note: note, snapshot: snapshot, editor: editor)
                 guard editor.workingRoot == snapshot.home else { throw PipelineProductionFrameCandidates.changed() }
-                guard editor.agentService.send(controlTurn: AgentControlTurn(command:
-                    "Generate one new \(snapshot.role) frame for shot \(snapshot.shotID) using the host-recorded frame iteration \(ref.path), SHA256 \(ref.sha256). Compile the exact canonical boundary intent with frameRole=\(snapshot.role). Preserve every required canonical and candidate reference in the host frame plan. Prepare its generation package for approval and record the completed image; do not replace the current candidate selection.",
-                    selections: [.init(label: "Action", values: [kind.rawValue]), .init(label: "Shot", values: [snapshot.shotID]),
-                        .init(label: "Frame role", values: [snapshot.role]), .init(label: "Candidate IDs", values: candidateIDs)], typedText: note)) else {
+                let turn = PipelineProductionFrameCandidates.controlTurn(kind: kind, shotNumber: snapshot.shotNumber,
+                    shotID: snapshot.shotID, role: snapshot.role,
+                    candidateNumbers: snapshot.items.filter { candidateIDs.contains($0.id) }.map(\.number), iteration: ref, note: note)
+                guard editor.agentService.send(controlTurn: turn) else {
                     throw GateBlocked("The frame request was saved, but the agent is busy. Close this sheet and continue Frames to run it.")
                 }
                 editor.agentPanelVisible = true

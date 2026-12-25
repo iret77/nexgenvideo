@@ -2,7 +2,6 @@ import Foundation
 import NexGenEngine
 
 let modelCapabilityResearchStoreV1Schema = "model-capability-research-store/v1"
-private let modelCapabilityResearchStoreV0Schema = "model-capability-research-store/v0"
 
 enum ModelCapabilityResearchOverlayStatusV1: String, Codable, Sendable, Equatable {
     case active
@@ -102,39 +101,15 @@ enum ModelCapabilityResearchStoreCodec {
         guard let schema = root["schema"] as? String else {
             throw ModelCapabilityResearchStoreError.malformedStore
         }
-        let document: ModelCapabilityResearchStoreDocumentV1
-        switch schema {
-        case modelCapabilityResearchStoreV1Schema:
-            try validateRootKeys(root, recordKeys: v1RecordKeys)
-            do {
-                document = try JSONDecoder().decode(ModelCapabilityResearchStoreDocumentV1.self, from: data)
-            } catch {
-                throw ModelCapabilityResearchStoreError.malformedStore
-            }
-        case modelCapabilityResearchStoreV0Schema:
-            try validateRootKeys(root, recordKeys: v0RecordKeys)
-            let legacy: StoreDocumentV0
-            do {
-                legacy = try JSONDecoder().decode(StoreDocumentV0.self, from: data)
-            } catch {
-                throw ModelCapabilityResearchStoreError.malformedStore
-            }
-            document = ModelCapabilityResearchStoreDocumentV1(
-                revision: legacy.revision,
-                records: legacy.records.map {
-                    ModelCapabilityResearchOverlayRecordV1(
-                        id: $0.id,
-                        binding: $0.binding,
-                        scope: $0.scope,
-                        fields: $0.fields,
-                        allowedSourceHosts: $0.allowedSourceHosts,
-                        acceptedAt: $0.acceptedAt,
-                        status: .active
-                    )
-                }
-            )
-        default:
+        guard schema == modelCapabilityResearchStoreV1Schema else {
             throw ModelCapabilityResearchStoreError.unsupportedSchema(schema)
+        }
+        try validateRootKeys(root)
+        let document: ModelCapabilityResearchStoreDocumentV1
+        do {
+            document = try JSONDecoder().decode(ModelCapabilityResearchStoreDocumentV1.self, from: data)
+        } catch {
+            throw ModelCapabilityResearchStoreError.malformedStore
         }
         try validate(document)
         return document
@@ -215,42 +190,9 @@ enum ModelCapabilityResearchStoreCodec {
         }
     }
 
-    static func storedSchema(_ data: Data) -> String? {
-        guard let root = try? rootObject(data) else { return nil }
-        return root["schema"] as? String
-    }
-
-    private static let v1RecordKeys: Set<String> = [
-        "id", "binding", "scope", "fields", "allowed_source_hosts", "accepted_at",
-        "status", "supersedes_record_id",
+    private static let requiredRecordKeys: Set<String> = [
+        "id", "binding", "scope", "fields", "allowed_source_hosts", "accepted_at", "status",
     ]
-    private static let v0RecordKeys: Set<String> = [
-        "id", "binding", "scope", "fields", "allowed_source_hosts", "accepted_at",
-    ]
-
-    private struct StoreDocumentV0: Codable {
-        let schema: String
-        let revision: Int
-        let records: [RecordV0]
-    }
-
-    private struct RecordV0: Codable {
-        let id: String
-        let binding: ModelCapabilityResearchBindingV1
-        let scope: ModelCapabilityResearchScopeV1
-        let fields: CapabilityFieldsV1
-        let allowedSourceHosts: [String]
-        let acceptedAt: String
-
-        private enum CodingKeys: String, CodingKey {
-            case id
-            case binding
-            case scope
-            case fields
-            case allowedSourceHosts = "allowed_source_hosts"
-            case acceptedAt = "accepted_at"
-        }
-    }
 
     private static func rootObject(_ data: Data) throws -> [String: Any] {
         let decoded: Any
@@ -265,10 +207,7 @@ enum ModelCapabilityResearchStoreCodec {
         return root
     }
 
-    private static func validateRootKeys(
-        _ root: [String: Any],
-        recordKeys: Set<String>
-    ) throws {
+    private static func validateRootKeys(_ root: [String: Any]) throws {
         let rootKeys: Set<String> = ["schema", "revision", "records"]
         guard Set(root.keys) == rootKeys,
               let rawRecords = root["records"] as? [Any] else {
@@ -276,12 +215,8 @@ enum ModelCapabilityResearchStoreCodec {
         }
         for rawRecord in rawRecords {
             guard let record = rawRecord as? [String: Any],
-                  Set(record.keys).isSubset(of: recordKeys),
-                  Set(["id", "binding", "scope", "fields", "allowed_source_hosts", "accepted_at"])
-                    .isSubset(of: Set(record.keys)) else {
-                throw ModelCapabilityResearchStoreError.malformedStore
-            }
-            if recordKeys == v1RecordKeys, record["status"] == nil {
+                  Set(record.keys).isSubset(of: requiredRecordKeys.union(["supersedes_record_id"])),
+                  requiredRecordKeys.isSubset(of: Set(record.keys)) else {
                 throw ModelCapabilityResearchStoreError.malformedStore
             }
             let candidate: [String: Any] = [
@@ -480,12 +415,7 @@ actor ModelCapabilityResearchStore {
             return ModelCapabilityResearchStoreDocumentV1()
         }
         let data = try Data(contentsOf: fileURL)
-        let sourceSchema = ModelCapabilityResearchStoreCodec.storedSchema(data)
-        let document = try ModelCapabilityResearchStoreCodec.decode(data)
-        if sourceSchema == modelCapabilityResearchStoreV0Schema {
-            try save(document)
-        }
-        return document
+        return try ModelCapabilityResearchStoreCodec.decode(data)
     }
 
     private func save(_ document: ModelCapabilityResearchStoreDocumentV1) throws {

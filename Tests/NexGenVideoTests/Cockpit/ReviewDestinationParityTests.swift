@@ -81,8 +81,7 @@ struct ReviewDestinationParityTests {
             editor.releaseWorkingCopy()
             try? FileManager.default.removeItem(at: package)
         }
-        try Fixtures.prepareProjectPackage(at: package)
-        _ = try ProjectScaffold.initProject(home: package, name: "review-destination")
+        _ = try CurrentProductionProjectFixture.create(at: package, name: "review-destination")
         editor.projectURL = package
         await editor.refreshEngineState()
         let dataRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
@@ -93,7 +92,7 @@ struct ReviewDestinationParityTests {
         #expect(row.destinationLabel == CockpitTab.storyboard.displayName)
         #expect(PipelineSurfaceRouting.reviewPaneTitle(for: "storyboard") == row.destinationLabel)
 
-        _ = try editor.agentService.requestGateApproval(GateApproval(phase: "storyboard", dataRoot: dataRoot, declaredProductionContract: nil))
+        _ = try editor.agentService.requestGateApproval(GateApproval(phase: "storyboard", dataRoot: dataRoot, declaredProductionContract: .current))
         let executor = ToolExecutor(editor: editor, enforceHardGates: false)
         let result = await executor.execute(name: "approve_gate", args: ["phase": "project_init"])
         let json = try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(result).utf8))

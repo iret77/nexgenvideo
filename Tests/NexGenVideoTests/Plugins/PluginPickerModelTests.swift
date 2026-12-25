@@ -21,7 +21,8 @@ struct PluginPickerModelTests {
     ) -> PluginCatalog.Entry {
         PluginCatalog.Entry(
             id: id, displayName: "Music Video Studio", tagline: "structured",
-            headline: headline, benefit: benefit, version: version, minAppVersion: minApp,
+            headline: headline, benefit: benefit, version: version,
+            projectSchema: "\(id)/1.0.0", minAppVersion: minApp,
             url: URL(string: "https://ex.com/\(id).ngvpack.zip")!, sha256: "abc", badge: badge)
     }
 
@@ -34,7 +35,7 @@ struct PluginPickerModelTests {
         InstalledPluginRecord(
             id: id, displayName: "Music Video Studio", tagline: "structured",
             headline: headline, benefit: benefit, version: version,
-            projectSchema: "\(id)/legacy", migratesFrom: [],
+            projectSchema: "\(id)/1.0.0", migratesFrom: [],
             minAppVersion: "0.1.0",
             bundleURL: URL(fileURLWithPath: "/tmp/\(id).ngvpack"), state: state)
     }

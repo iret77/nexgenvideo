@@ -150,12 +150,6 @@ enum AppTheme {
         endPoint: .bottom
     )
 
-    // MARK: - Glass
-
-    enum Glass {
-        static let primaryTint = Accent.primary.opacity(0.05)
-    }
-
     // MARK: - Status
 
     enum Status {
@@ -364,6 +358,7 @@ enum AppTheme {
         static let pluginLauncherWidth: CGFloat = 320
         static let pluginLauncherMaxHeight: CGFloat = 360
         static let captionPreviewMaxHeight: CGFloat = 150
+        static let mediaStateMinHeight: CGFloat = 150
         static let captionPreviewMaxTextWidthRatio: CGFloat = 0.9
         static let toolImagePreviewMaxHeight: CGFloat = 220
         static let slipPreviewMaxDimension: CGFloat = 960
@@ -430,8 +425,6 @@ enum AppTheme {
         static let productionStyleReviewMaxHeight: CGFloat = 240
         static let reviewThumbnailWidth: CGFloat = 160
         static let reviewRedoPopoverWidth: CGFloat = 300
-        static let reviewSourceLabelWidth: CGFloat = 110
-        static let reviewRemixPopoverWidth: CGFloat = 340
         static let inspectorPopoverWidth: CGFloat = 340
         static let inspectorLabelWidth: CGFloat = 104
         static let inspectorInlineMinWidth: CGFloat = 220
@@ -504,8 +497,6 @@ enum AppTheme {
         static let spatialFrameFieldWidth: CGFloat = 64
         static let productionInspectorDefault: CGFloat = 300
         static let productionInspectorMin: CGFloat = 240
-        static let storyboardCardMinWidth: CGFloat = 220
-        static let storyboardCardMinHeight: CGFloat = 130
         static let activityFlyoutWidth: CGFloat = 480
         static let activityFlyoutHeight: CGFloat = 560
         static let productionDockMaximumFraction: CGFloat = 0.5

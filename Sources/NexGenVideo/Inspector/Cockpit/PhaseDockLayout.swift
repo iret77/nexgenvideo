@@ -97,8 +97,10 @@ struct PhaseDockCurrentPhaseView: View {
 
     private var settledMessage: String? {
         guard approves else { return layout.stable?.message }
-        if postponed { return "Approval postponed. The AI will not ask again until you give new direction." }
-        return "Edit it yourself or approve it when you are done."
+        if postponed {
+            return [note, "Approval postponed. The AI will not ask again until you give new direction."].compactMap { $0 }.joined(separator: "\n")
+        }
+        return note ?? "Edit it yourself or approve it when you are done."
     }
 
     private var message: String {
@@ -107,8 +109,10 @@ struct PhaseDockCurrentPhaseView: View {
         return layout.settling ? layout.message : settledMessage ?? layout.message
     }
 
-    /// A result ready for approval needs no explanation under its title; the reason line stays for every other state.
-    var showsLine: Bool { !(showsActions && approves && !postponed) }
+    private var note: String? { layout.stable?.approval.note }
+
+    /// A result ready for approval needs no explanation under its title unless it carries a note; every other state keeps the line.
+    var showsLine: Bool { !(showsActions && approves && !postponed && note == nil) }
 
     var body: some View {
         let text = message

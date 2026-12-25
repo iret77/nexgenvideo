@@ -197,6 +197,15 @@ struct MCPProviderClientTests {
         )
         #expect(call.value(forHTTPHeaderField: MCP20260728.nameHeader) == "generate")
         #expect(call.value(forHTTPHeaderField: "Mcp-Param-Region") == "eu-west-1")
+
+        let approved = try #require(tools.first?.inputSchema)
+        _ = try await client.callTool(name: "generate", arguments: [:], inputSchema: approved)
+        #expect(ModernURLProtocol.requests().count == 4)
+        do {
+            _ = try await client.callTool(name: "generate", arguments: [:], inputSchema: ["type": "object"])
+            Issue.record("Expected the changed tool to be refused")
+        } catch let error as MCPProviderClient.ClientError { #expect(error.isToolChanged) }
+        #expect(ModernURLProtocol.requests().count == 4)
     }
 
     @Test("legacy method-not-found discovery response triggers compatibility fallback")

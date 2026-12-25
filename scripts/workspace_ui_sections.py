@@ -12,7 +12,7 @@ SECTIONS = {
     'filmreview': ('startup', 'storyboard', 'shotplanning', 'audio', 'references', 'shotlist', 'prerender', 'take', 'film',
                    'cover', 'reopen'),
     'performance': ('shotlist', 'prerender', 'take', 'alignment', 'film', 'reopen'),
-    'planning': ('legacylocation', 'documents', 'script', 'storyboard', 'board'),
+    'planning': ('documents', 'script', 'storyboard', 'board'),
 }
 # The prepared variant and evidence directory name of each sectioned case.
 VARIANTS = {'corefilmreview': 'core', 'filmreview': 'mixed', 'performance': 'performance'}

@@ -119,6 +119,15 @@ class PrivateAnalysisVerificationTests(unittest.TestCase):
             'section_labels': ['Verse', None], 'section_boundaries_s': [4], 'section_boundary_tolerance_s': 0.1,
             'expect_boundary_reduction': True}
         verify.numeric_expectations(analysis, expected)
+        system = copy.deepcopy(analysis)
+        ranges = [{'start': 0, 'end': 4}, {'start': 4, 'end': 8}]
+        system['structure_resolution'].update(method='music_understanding_hierarchy',
+            hierarchy={'sections': ranges, 'segments': ranges, 'phrases': ranges})
+        verify.numeric_expectations(system, expected)
+        for hierarchy in (None, False, {}, {'sections': ranges, 'segments': ranges, 'phrases': []},
+                          {'sections': ranges[:1], 'segments': ranges, 'phrases': ranges}):
+            system['structure_resolution']['hierarchy'] = hierarchy
+            with self.subTest(hierarchy=hierarchy), self.assertRaises(ValueError):verify.numeric_expectations(system, expected)
         for changed in ('bpm', 'section-time', 'duplicate-beat', 'fake-resolution'):
             candidate = copy.deepcopy(analysis)
             if changed == 'bpm':candidate['bpm'] = 90
@@ -192,7 +201,7 @@ def private_project_fixture(root):
     def write(path, value):
         path.parent.mkdir(parents=True, exist_ok=True);path.write_text(json.dumps(value))
     project = report / 'approved-project.ngv';data = project / 'pipeline';data.mkdir(parents=True)
-    write(project / 'ngv.json', {'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.3', 'activePluginProjectSchema': 'musicvideo/3.0.0'})
+    write(project / 'ngv.json', {'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.4', 'activePluginProjectSchema': 'musicvideo/3.0.0'})
     (data / 'project.yaml').write_text('project: Unit\n')
     (data / 'audio').mkdir();(data / 'audio/Song.wav').write_bytes(song.read_bytes())
     (data / 'audio/vocals.wav').write_bytes(b'vocals' * 50)

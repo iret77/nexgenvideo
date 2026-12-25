@@ -15,6 +15,7 @@ extension ToolExecutor {
     func writeStoryboardBundleTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "storyboard")
         let proposal = try Self.decodePlanningArgument(PipelineStoryboardBundleWriter.Proposal.self, value: args["proposal"], field: "proposal")
+        try FinishedPromptGate.requirePlanningText(Self.planningTexts(proposal))
         let snapshot = try PipelineStoryboardBundleWriter.write(proposal, origin: planningOrigin(args), access: access)
         return try jsonResult(["written": true, "revision": snapshot.storyboard.header.revision,
             "path": StoryboardV2.versionPath(snapshot.storyboard.header.revision), "current": StoryboardV2.currentPath,
@@ -22,15 +23,24 @@ extension ToolExecutor {
             "continuity_deficits": try continuityDeficits(.storyboard, board: snapshot, access: access)])
     }
 
-    func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
+    func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "shot_planning")
+        let claims = try args["storyEvidence"].map { try Self.decodePlanningArgument([StoryEvidenceClaim].self, value: $0, field: "storyEvidence") } ?? []
+        guard args["shots"] != nil else {
+            guard !claims.isEmpty else { throw ToolError("shots: send every planned shot, or storyEvidence alone to ask the user about the current draft.") }
+            return try askAboutShotPlanningStory(claims: claims, access: access, editor: editor, origin: origin)
+        }
+        guard claims.isEmpty else { throw ToolError("storyEvidence: write the shots first, then send storyEvidence without shots.") }
         let shots = try Self.decodePlanningArgument([ShotPlanningDraftV1.ShotIntent].self, value: args["shots"], field: "shots")
+        try FinishedPromptGate.requirePlanningText(shots.flatMap(Self.planningTexts))
         let continuity = try args["continuity"].map { try Self.decodePlanningArgument([ContinuityRowV1].self, value: $0, field: "continuity") }
         let draft = try PipelineShotPlanningWriter.write(shots: shots, continuity: continuity, origin: planningOrigin(args), access: access)
+        let story = try recordShotPlanningStory(access: access)
         return try jsonResult(["written": true, "revision": draft.header.revision,
             "path": ShotPlanningDraftV1.versionPath(draft.header.revision), "current": ShotPlanningDraftV1.currentPath,
             "continuity_deficits": try continuityDeficits(.shotPlanning,
-                board: PlanningWriterIO.storyboard(dataRoot: access.dataRoot), access: access)])
+                board: PlanningWriterIO.storyboard(dataRoot: access.dataRoot), access: access),
+            "story_gaps": story.gaps, "story_left_out": story.leftOut])
     }
 
     private func continuityDeficits(_ scope: ContinuityLedgerV1.Scope, board: StoryboardBundleSnapshot,
@@ -39,22 +49,30 @@ extension ToolExecutor {
         return try PipelineContinuityStore.plannedDeficits(scope, board: board, dataRoot: access.dataRoot).map(\.detail)
     }
 
+    /// Parses get_render_review_inputs' `steering`: the shots whose steering is renewed, each with its whole list.
+    static func reviewSteering(_ value: Any?) throws -> [String: [PromptSteeringV1]] {
+        guard let value else { return [:] }
+        guard let items = value as? [[String: Any]] else { throw ToolError("steering must be an array of {shot_id, axes} objects.") }
+        return try Dictionary(items.map { (try $0.requireString("shot_id"), try promptSteering($0["axes"])) }) { _, _ in
+            throw ToolError("steering: name each shot once.")
+        }
+    }
+
     func renderReviewInputsTool(_ editor: EditorViewModel, _ args: [String: Any],
                                 origin: ToolCallOrigin, toolUseID: String?) async throws -> ToolResult {
         guard let toolUseID else { throw ToolError("The review input request has no originating model tool identity.") }
         let evidence = try await editor.agentService.reviewModelEvidence(origin: origin, toolUseID: toolUseID, expectedTool: .getRenderReviewInputs, arguments: args)
-        let proposal = try await editor.renderReviewRun.prepare(editor: editor) {
+        let changes = try Self.reviewSteering(args["steering"])
+        let root = try resolveDataRoot(args, editor: editor)
+        let steering = try changes.isEmpty ? nil : RenderReviewSteering.load(dataRoot: root)
+            .renewed(changes, shots: ProductionPlanningLineageV2.projection(dataRoot: root).shots)
+        let proposal = try await editor.renderReviewRun.prepare(editor: editor, steering: steering) {
             try Task.checkCancellation()
             try editor.agentService.requireCurrentReviewEvidence(evidence)
         }
         return .suspended("The host prepared review manifest \(proposal.manifestID) with \(proposal.pageCount) pages. "
             + "The Render Review workspace shows its exact model, remaining work and usage approval. "
             + "The host reviews every page and synthesizes its findings in separate bounded contexts; do not inspect images or submit a replacement review in this conversation.")
-    }
-
-    func writeRenderReviewTool(_ editor: EditorViewModel, _ args: [String: Any],
-                               origin: ToolCallOrigin, toolUseID: String?) async throws -> ToolResult {
-        throw ToolError("New model reviews are recorded only by the host-owned page review and synthesis. Use get_render_review_inputs to prepare the workspace decision.")
     }
 
     func compileStoryboardSketchTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
@@ -86,13 +104,16 @@ extension ToolExecutor {
         }
         let result = try await PipelineStoryboardSketchGeneration.compile(plan, model: model, source: choice.source,
             editor: editor, catalog: modelCatalog)
+        let review = FinishedPromptGate.review(result.compiled.text, modality: .image, modelID: model.id,
+            source: .plan(step: "Storyboard"))
+        guard review.refusals.isEmpty else { throw ToolError(review.summary) }
         let missing = StoryboardSketchReferences.missing(result.plan)
         return try jsonResult(["compiledPrompt": result.compiled.text, "compileToken": result.compiled.token,
             "shotId": "none", "storyboardCompileReceipt": result.receipt.path,
             "model": ModelCatalog.deriveLogicalId(model.id),
             "references": result.plan.bindings.compactMap(\.requirementIDs.first), "references_not_sent": missing,
             "continues_moments": plan.context.predecessors.map(\.momentID),
-            "notes": plan.context.notes + result.compiled.notes])
+            "notes": plan.context.notes + result.compiled.notes, "readingTasks": review.readingTasks])
     }
 
     private func presentSketchModelChoice(_ editor: EditorViewModel, dataRoot: URL, references: Bool, index: ModelCatalogIndex,
@@ -126,10 +147,8 @@ extension ToolExecutor {
 
     func writeProductionPlanTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "shotlist")
-        guard args["shots"] == nil, args["execution_shots"] == nil, let raw = args["proposal"] else {
-            throw ToolError("This workflow requires the normalized production proposal, not a legacy Shot List.")
-        }
-        let proposal = try Self.decodePlanningArgument(PipelineProductionPlanWriter.Proposal.self, value: raw, field: "proposal")
+        let proposal = try Self.decodePlanningArgument(PipelineProductionPlanWriter.Proposal.self, value: args["proposal"], field: "proposal")
+        try FinishedPromptGate.requirePlanningText(proposal.shots.flatMap { Self.planningTexts($0.execution) })
         let home = editor.workingRoot
         let projectURL = editor.projectURL
         let key = editor.openWorkingCopyKey
@@ -137,7 +156,12 @@ extension ToolExecutor {
             throw ToolError("The project working copy is unavailable. Reopen the project before writing.", kind: .reopenProject)
         }
         let declaration = access.declaration
-        let plan = try await PipelineProductionPlanWriter.writePrepared(proposal: proposal, origin: planningOrigin(args), access: access,
+        let candidates = productionRouteCandidates(providerActivation()).map(PipelineProductionPlanWriter.CandidateInput.init)
+        let root = access.dataRoot
+        let lengths = try await Task.detached {
+            try PipelineProductionCutHandles.applying(to: proposal, candidates: candidates, dataRoot: root)
+        }.value
+        let plan = try await PipelineProductionPlanWriter.writePrepared(proposal: lengths.proposal, origin: planningOrigin(args), access: access,
             candidateProvider: { self.productionRouteCandidates(self.providerActivation()) }, commitValidation: {
                 guard editor.workingRoot == home, editor.projectURL == projectURL, editor.openWorkingCopyKey == key,
                       editor.declaredPluginName == declaration.packName, editor.declaredPluginBinding == declaration.binding,
@@ -152,17 +176,53 @@ extension ToolExecutor {
                     catch { throw ToolError(error.localizedDescription, kind: .reopenProject) }
                 }
             })
-        return try jsonResult(["written": true, "revision": plan.header.revision,
-            "path": ProductionPlanProjectionV1.versionPath(plan.header.revision), "shot_ids": plan.shots.map(\.id)])
+        var result: [String: Any] = ["written": true, "revision": plan.header.revision,
+            "path": ProductionPlanProjectionV1.versionPath(plan.header.revision), "shot_ids": plan.shots.map(\.id)]
+        if !lengths.ordered.isEmpty { result["ordered_lengths"] = lengths.ordered.map(\.result) }
+        return try jsonResult(result)
+    }
+
+    private static func planningTexts(_ proposal: PipelineStoryboardBundleWriter.Proposal) -> [FinishedPromptGate.PlanningText] {
+        var texts = proposal.steps.map { FinishedPromptGate.PlanningText(label: "Step \($0.id), action", text: $0.action) }
+        for (index, shot) in proposal.shots.enumerated() {
+            let name = shot.id ?? "Shot \(index + 1)"
+            texts.append(.init(label: "\(name), composition", text: shot.framing.composition))
+            texts.append(.init(label: "\(name), camera view", text: shot.framing.cameraView))
+            for moment in shot.moments { texts.append(.init(label: "\(name), moment \(moment.id)", text: moment.intent)) }
+        }
+        return texts
+    }
+
+    /// The framing repeats the approved Storyboard and must stay as it is, so it is not checked again.
+    private static func planningTexts(_ shot: ShotPlanningDraftV1.ShotIntent) -> [FinishedPromptGate.PlanningText] {
+        [.init(label: "\(shot.shotID), camera movement", text: shot.camera.movementDetail)]
+            + shot.camera.blocking.map { .init(label: "\(shot.shotID), blocking", text: $0) }
+    }
+
+    /// Action and camera movement repeat approved texts and must stay as they are, so they are not checked again.
+    private static func planningTexts(_ shot: ExecutionShotV1) -> [FinishedPromptGate.PlanningText] {
+        var texts: [FinishedPromptGate.PlanningText] = [
+            .init(label: "\(shot.id), start state", text: shot.startState.summary),
+            .init(label: "\(shot.id), start state", text: shot.startState.spatialState),
+            .init(label: "\(shot.id), end state", text: shot.endState.summary),
+            .init(label: "\(shot.id), end state", text: shot.endState.spatialState),
+            .init(label: "\(shot.id), camera placement", text: shot.camera.placement),
+            .init(label: "\(shot.id), camera endpoint", text: shot.camera.endpoint),
+            .init(label: "\(shot.id), transition", text: shot.transitionIntent),
+        ]
+        for item in shot.blocking {
+            texts.append(.init(label: "\(shot.id), blocking", text: item.relation))
+            texts.append(.init(label: "\(shot.id), performance", text: item.performance))
+        }
+        for beat in shot.timedActionBeats { texts.append(.init(label: "\(shot.id), beat", text: beat.action)) }
+        for lock in shot.continuityLocks { texts.append(.init(label: "\(shot.id), continuity", text: lock)) }
+        return texts
     }
 
     func prepareProductionAssetsTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
-            expectedProductionContract: declaration.productionContract), workflow.isProductionV2 else {
-            throw ToolError("Production asset preparation requires the current production contract.")
-        }
+        let workflow = try resolvedWorkflow(dataRoot: root, declaration: declaration)
         let state = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: PhaseContractRuntime.order(workflow: workflow))
         guard let phase = state.nextPhase, ["bible", "shotlist"].contains(phase), let inputs = args["assets"] as? [[String: Any]] else {
             throw ToolError("Prepare production assets during Bible or Shot List.")
@@ -240,7 +300,7 @@ extension ToolExecutor {
             "assets": try JSONSerialization.jsonObject(with: PlanningWriterIO.json(assets))])
     }
 
-    static func decodePlanningArgument<T: Decodable>(_ type: T.Type, value: Any?, field: String) throws -> T {
+    nonisolated static func decodePlanningArgument<T: Decodable>(_ type: T.Type, value: Any?, field: String) throws -> T {
         guard let value, JSONSerialization.isValidJSONObject(value) else {
             throw ToolError("\(field): expected a valid JSON array or object.")
         }

@@ -404,9 +404,7 @@
         "lineage": "registry.render_review"
       },
       "capabilities": {
-        "phaseBound": [
-          "write_render_review"
-        ],
+        "phaseBound": [],
         "supporting": [
           "compile_prompt",
           "get_render_review_inputs"

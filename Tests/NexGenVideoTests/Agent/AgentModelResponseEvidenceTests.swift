@@ -5,7 +5,7 @@ import Testing
 @Suite("Actual model response evidence")
 struct AgentModelResponseEvidenceTests {
     @Test func claudeCompletedMessageCarriesItsActualModelBeforeToolBlocks() throws {
-        let events = ClaudeStreamDecoder.decode(line: #"{"type":"assistant","message":{"id":"response-1","model":"observed-model","content":[{"type":"tool_use","id":"review-1","name":"write_render_review","input":{"expected_fingerprint":"bound","findings":[]}}]}}"#)
+        let events = ClaudeStreamDecoder.decode(line: #"{"type":"assistant","message":{"id":"response-1","model":"observed-model","content":[{"type":"tool_use","id":"review-1","name":"write_render_review_page","input":{"expected_fingerprint":"bound","findings":[]}}]}}"#)
         #expect(events.count == 2)
         guard let first = events.first, case .responseMetadata(let id, let model) = first else {
             Issue.record("The actual message metadata was discarded.")

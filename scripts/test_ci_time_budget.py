@@ -98,8 +98,8 @@ class EvaluationTests(unittest.TestCase):
     def test_stage_selection_skips_the_guard_skipped_jobs_and_includes_reusable_children(self):
         jobs = [job("release", 0, 10, 100), job("bpy-source / closure", 0, 5, 400),
                 job("acceptance-pending", 0, 100, 1000), job("ci-time-budget", 0, 400, 3000),
-                dict(job("release-build", 0, 0, 0), conclusion="skipped", started_at=None)]
-        names = ["release", "bpy-source", "release-build", "ci-time-budget"]
+                dict(job("release-tests", 0, 0, 0), conclusion="skipped", started_at=None)]
+        names = ["release", "bpy-source", "release-tests", "ci-time-budget"]
         selected = budget.stage_jobs(jobs, names, {"ci-time-budget"})
         self.assertEqual([row["name"] for row in selected], ["release", "bpy-source / closure"])
         everything = budget.stage_jobs(jobs, [], {"ci-time-budget"})
@@ -311,7 +311,7 @@ class RepositoryWiringTests(unittest.TestCase):
     def test_signed_checks_report_after_every_job_a_signed_kind_can_run(self):
         workflow = self.workflows["diagnostic-acceptance.yml"]
         guard, command = self.guard("diagnostic-acceptance.yml", "ci-time-budget")
-        self.assertEqual(guard["if"], "${{ always() && startsWith(inputs.candidate_kind, 'signed-') }}")
+        self.assertEqual(guard["if"], "always()")
         self.assertIn('--stage signed-check --variant "$CANDIDATE_KIND"', command)
         self.assertIn("--exclude-job ci-time-budget", command)
         kinds = [kind for kind in workflow[True]["workflow_dispatch"]["inputs"]["candidate_kind"]["options"]

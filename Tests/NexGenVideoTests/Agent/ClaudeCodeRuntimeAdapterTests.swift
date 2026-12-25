@@ -204,7 +204,7 @@ struct ClaudeCodeRuntimeAdapterTests {
 
         driver.callbacks?.events([
             .responseMetadata(messageID: "response", modelID: "actual-model"),
-            .assistantBlock(messageId: "response", block: .toolUse(id: "review", name: "write_render_review", inputJSON: "{}")),
+            .assistantBlock(messageId: "response", block: .toolUse(id: "review", name: "write_render_review_page", inputJSON: "{}")),
         ])
         #expect(adapter.modelResponseEvidence(toolUseID: "review") != nil)
         adapter.cancel(sessionID: sessionID)
@@ -234,7 +234,7 @@ struct ClaudeCodeRuntimeAdapterTests {
         let stream = try adapter.send(.init(sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current))
         driver.callbacks?.events([
             .responseMetadata(messageID: "response", modelID: "actual-model"),
-            .assistantBlock(messageId: "response", block: .toolUse(id: "review", name: "write_render_review", inputJSON: "{}")),
+            .assistantBlock(messageId: "response", block: .toolUse(id: "review", name: "write_render_review_page", inputJSON: "{}")),
             .turnFinished(isError: false, errorMessage: nil, costUSD: nil),
         ])
         _ = await collectClaudeEvents(stream)
@@ -270,14 +270,14 @@ struct ClaudeCodeRuntimeAdapterTests {
         _ = try adapter.send(.init(sessionID: sessionID, turnID: newTurn, messages: [current], currentMessage: current))
         let pending = Task { await adapter.awaitModelResponseEvidence(toolUseID: "toolu_actual", sessionID: sessionID, turnID: newTurn) }
         try await requirePending()
-        oldCallbacks.events(ClaudeStreamDecoder.decode(line: #"{"type":"assistant","message":{"id":"old-response","model":"old-model","content":[{"type":"tool_use","id":"toolu_actual","name":"mcp__nexgen__write_render_review","input":{}}]}}"#))
+        oldCallbacks.events(ClaudeStreamDecoder.decode(line: #"{"type":"assistant","message":{"id":"old-response","model":"old-model","content":[{"type":"tool_use","id":"toolu_actual","name":"mcp__nexgen__write_render_review_page","input":{}}]}}"#))
         #expect(adapter.modelResponseEvidence(toolUseID: "toolu_actual") == nil)
-        driver.callbacks?.events(ClaudeStreamDecoder.decode(line: #"{"type":"assistant","message":{"id":"new-response","model":"actual-model","content":[{"type":"tool_use","id":"toolu_actual","name":"mcp__nexgen__write_render_review","input":{}}]}}"#))
+        driver.callbacks?.events(ClaudeStreamDecoder.decode(line: #"{"type":"assistant","message":{"id":"new-response","model":"actual-model","content":[{"type":"tool_use","id":"toolu_actual","name":"mcp__nexgen__write_render_review_page","input":{}}]}}"#))
         let actual = try #require(await pending.value)
         #expect(actual.messageID == "new-response")
         #expect(actual.modelID == "actual-model")
         #expect(actual.turnID == newTurn)
-        #expect(actual.toolName == "mcp__nexgen__write_render_review")
+        #expect(actual.toolName == "mcp__nexgen__write_render_review_page")
         #expect(await adapter.awaitModelResponseEvidence(toolUseID: "toolu_actual", sessionID: sessionID, turnID: oldTurn) == nil)
         adapter.cancel(sessionID: sessionID)
     }

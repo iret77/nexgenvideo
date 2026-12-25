@@ -68,10 +68,10 @@ struct BriefImageModelBinding: Equatable, Sendable {
         return (match, nil)
     }
 
-    /// Host catalog id behind a brief value, or nil when no host provider offers that exact model.
+    /// Host catalog id behind a brief value; nil for `other`, which names its model in a separate field.
     nonisolated static func catalogModelID(for model: FrameImageModel) -> String? {
         switch model {
-        case .falNanoBanana, .falImagen4Ultra, .falGptImage1, .falFluxPro11,
+        case .falNanoBanana, .falFluxPro11,
              .falGptImage25Flare, .falGptImage25FlareEdit,
              .falGptImage25Sunburst, .falGptImage25SunburstEdit:
             return String(model.rawValue.dropFirst("fal:".count))
@@ -82,7 +82,7 @@ struct BriefImageModelBinding: Equatable, Sendable {
             return "google/gemini-3-pro-image"
         case .googleGemini31Flash:
             return "google/gemini-3.1-flash-image"
-        case .googleImagen4Ultra, .openaiGptImage2, .openaiGptImage1, .other:
+        case .other:
             return nil
         }
     }
@@ -96,8 +96,6 @@ struct BriefImageModelBinding: Equatable, Sendable {
         guard catalogModelID == nil else {
             return liveModel(in: models) == nil ? "\(briefValue) is not in the live model catalog." : nil
         }
-        return briefValue == FrameImageModel.other.rawValue
-            ? "The brief names no specific model."
-            : "No connected provider in NexGenVideo offers \(briefValue)."
+        return "The brief names no specific model."
     }
 }

@@ -233,7 +233,7 @@ enum PipelineStoryboardNativeMedia {
             guard selected.source == candidate.source.source, selected.duration == candidate.source.duration,
                   selected.selection == candidate.source.selection else { throw changed() }
             let id = UUID().uuidString.lowercased()
-            let imagePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches", leaf: id + ".png", dataRoot: access.root)
+            let imagePath = try ProductionOutputNamespace.outputPath(area: "storyboard/sketches", leaf: id + ".png", dataRoot: access.root)
             let image = PlanningWriterIO.reference(imagePath, id: "source-frame-" + id, role: "core.storyboard-sketch", bytes: candidate.previewData)
             let proof = sketchProof(binding: candidate.binding, image: image,
                 source: .sourceFrame(video: candidate.source.source, timebase: candidate.timebase, sourceTick: candidate.sourceTick,
@@ -279,7 +279,7 @@ enum PipelineStoryboardNativeMedia {
         guard !description.isEmpty else { throw GateBlocked("Describe where the external sketch came from before confirming it.") }
         return try await publish(binding: candidate.binding, editor: editor, name: "Confirm External Sketch") { access, workflow in
             let id = UUID().uuidString.lowercased()
-            let imagePath = try ProductionWorkflowRecoveryMigration.outputPath(area: "storyboard/sketches",
+            let imagePath = try ProductionOutputNamespace.outputPath(area: "storyboard/sketches",
                 leaf: id + "." + candidate.extensionName, dataRoot: access.root)
             let image = PlanningWriterIO.reference(imagePath, id: "external-sketch-" + id, role: "core.storyboard-sketch", bytes: candidate.previewData)
             let proof = sketchProof(binding: candidate.binding, image: image, source: .externalConfirmed(original: image, confirmationReceiptID: id))
@@ -299,7 +299,6 @@ enum PipelineStoryboardNativeMedia {
     static func references(_ proof: StoryboardSketchProofV1, dataRoot: URL) throws -> [CanonicalArtifactReferenceV1] {
         try proof.requireCurrentBytes(dataRoot: dataRoot)
         let home = FrameInventory.projectHome(of: dataRoot)
-        guard let key = ProjectIdentity.existingUUID(for: home) else { throw changed() }
         let workflow = try actualWorkflow(dataRoot: dataRoot)
         let raster = try FrameRasterizer.loadImage(at: ProjectLocalFile.requireHash(proof.image.sha256, at: proof.image.path, dataRoot: dataRoot))
         switch proof.source {
@@ -309,10 +308,10 @@ enum PipelineStoryboardNativeMedia {
             let selection = try sourceSnapshot(selectionPath: receipt.sourceSelection.path, home: home, dataRoot: dataRoot)
             _ = try ProjectLocalFile.requireHash(receipt.sourceSelection.sha256, at: receipt.sourceSelection.path, dataRoot: dataRoot)
             guard receipt.schema == "storyboard-source-frame-selection/v1", receipt.id == id,
-                  receipt.projectKey == key, receipt.workflow == workflow, receipt.proof == proof,
+                  ProjectIdentity.recognizesEvidence(of: receipt.projectKey, in: home), receipt.workflow == workflow, receipt.proof == proof,
                   receipt.width == raster.width, receipt.height == raster.height, receipt.expectedFingerprint.count == 64,
                   receipt.decoder == "AVAssetImageGenerator.image(at:)/zero-tolerances/preferred-track-transform",
-                  selection.projectKey == key, selection.source == video, selection.duration == receipt.sourceDuration,
+                  ProjectIdentity.recognizesEvidence(of: selection.projectKey, in: home), selection.source == video, selection.duration == receipt.sourceDuration,
                   receipt.sourceSelection == selection.selection,
                   timebase.ticksPerSecond % selection.timebase.ticksPerSecond == 0,
                   try exactTicks(receipt.requestedTime.time, timebase: selection.timebase) >= 0,
@@ -325,7 +324,7 @@ enum PipelineStoryboardNativeMedia {
             let path = try externalReceiptPath(id)
             let receipt = try PlanningWriterIO.read(ExternalReceipt.self, at: path, dataRoot: dataRoot)
             guard receipt.schema == "storyboard-external-sketch-confirmation/v1", receipt.id == id,
-                  receipt.projectKey == key, receipt.workflow == workflow, receipt.proof == proof, original == proof.image,
+                  ProjectIdentity.recognizesEvidence(of: receipt.projectKey, in: home), receipt.workflow == workflow, receipt.proof == proof, original == proof.image,
                   !receipt.originalFilename.isEmpty, !receipt.sourceDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   receipt.declaration == "native-confirmed-external-storyboard-sketch", receipt.width == raster.width,
                   receipt.height == raster.height, receipt.expectedFingerprint.count == 64 else { throw changed() }
@@ -344,7 +343,7 @@ enum PipelineStoryboardNativeMedia {
               selection.source.path == directory + "/source" + ((selection.originalFilename as NSString).pathExtension.isEmpty ? "" : "." + (selection.originalFilename as NSString).pathExtension.lowercased()),
               !selection.originalFilename.isEmpty,
               selection.workflow == (try actualWorkflow(dataRoot: dataRoot)),
-              selection.projectKey == ProjectIdentity.existingUUID(for: home),
+              ProjectIdentity.recognizesEvidence(of: selection.projectKey, in: home),
               try exactTicks(selection.duration.time, timebase: selection.timebase) == selection.durationTicks,
               selection.durationTicks > 0 else { throw changed() }
         try selection.timebase.validate()

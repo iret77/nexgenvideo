@@ -318,7 +318,6 @@ class VerifiedPRSourceChecksTests(unittest.TestCase):
         distribution = ci.split("      - name: Require distributable bpy before app transfer\n", 1)[1].split("      - name:", 1)[0]
         self.assertNotIn("pr_source", distribution)
         binding = ci.split("      - name: Bind exact PR source checks\n", 1)[1].split("      - name:", 1)[0]
-        self.assertIn('test "$OTHER_SOURCE_REUSE" = false', binding)
         self.assertNotIn("continue-on-error", binding)
         self.assertIn("verified_pr_run_id: ${{ inputs.verified_pr_run_id }}", batch)
         code = textwrap.dedent(batch.split("          python3 - <<'PYTHON'\n", 1)[1].split("          PYTHON", 1)[0])
@@ -335,8 +334,7 @@ class VerifiedPRSourceChecksTests(unittest.TestCase):
                  (signed | {"NGV_VERIFIED_PR": ""}, None),
                  *[({"NGV_VERIFIED_PR": value}, None) for value in ("0", "-1", " 456", "abc")],
                  *[(signed | {key: "789"}, None) for key in
-                   ("NGV_COMPLETED_FULL", "NGV_SOURCE_CHECKS", "NGV_APP_ASSERTIONS",
-                    "NGV_QUALIFICATION_RUN", "NGV_SOURCE_RUN")]]
+                   ("NGV_QUALIFICATION_RUN", "NGV_SOURCE_RUN")]]
         environment = {key: value for key, value in os.environ.items() if not key.startswith("NGV_")}
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "outputs"
@@ -355,29 +353,6 @@ class VerifiedPRSourceChecksTests(unittest.TestCase):
                         self.assertEqual(output.read_text(), "mode=" + expected_mode + "\n")
         for workflow in (ci, batch):
             self.assertIn("  pull-requests: read\n", re.split(r"(?m)^jobs:\s*\n", workflow, maxsplit=1)[0])
-
-    def test_core_shell_rejects_other_reuse_before_invoking_preparation(self):
-        root = Path(__file__).resolve().parents[1]
-        ci = (root / ".github/workflows/ci.yml").read_text()
-        binding = ci.split("      - name: Bind exact PR source checks\n", 1)[1].split("      - name:", 1)[0]
-        body = textwrap.dedent(binding.split("        run: |\n", 1)[1])
-        for name in ("completed_source_checks_run_id", "completed_full_core_run_id", "completed_app_tests_run_id"):
-            self.assertIn("inputs." + name + " != ''", binding)
-        for name in ("completed_backends_run_id", "app_inventory_run_id"):
-            self.assertNotIn("inputs." + name + " != ''", binding)
-        with tempfile.TemporaryDirectory() as directory:
-            temp = Path(directory)
-            marker = temp / "called"
-            shim = temp / "python3"
-            shim.write_text('#!/bin/sh\nprintf invoked > "$PROOF_CALL_MARKER"\n')
-            shim.chmod(0o755)
-            for other in ("true", "false"):
-                result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", body],
-                    env={**os.environ, "PATH": str(temp) + os.pathsep + os.environ["PATH"],
-                         "PROOF_CALL_MARKER": str(marker), "OTHER_SOURCE_REUSE": other,
-                         "ORIGINAL_PR_RUN": "100", "RUNNER_TEMP": str(temp)}, capture_output=True, timeout=5)
-                self.assertEqual(result.returncode == 0, other == "false")
-                self.assertEqual(marker.exists(), other == "false")
 
     def test_every_reusable_ci_caller_grants_source_proof_permissions(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"

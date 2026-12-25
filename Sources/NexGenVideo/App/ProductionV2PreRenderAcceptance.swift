@@ -26,22 +26,39 @@ enum ProductionV2PreRenderAcceptance {
                 throw GateBlocked("The style obligation was preselected or has no genuine prepared Design image.")
             }
             let prefix = shot.shotID + ".look"
-            try await driver.wait("native reference choices loaded") { driver.text("production.references.asset." + prefix, in: window) != nil }
-            guard driver.state("production.references.confirm." + prefix, in: window) == false else {
+            let asset = "production.references.asset." + prefix, confirm = "production.references.confirm." + prefix
+            let tile = prefix + "." + candidate.id
+            try await driver.wait("native reference choices loaded") { driver.text(asset, in: window) != nil }
+            // Nothing is selected or recorded, so no confirmation is offered.
+            guard driver.text(asset, in: window) == "", driver.state(confirm, in: window) == nil else {
                 throw GateBlocked("An unselected style reference can already be confirmed.")
             }
-            let title = [URL(fileURLWithPath: candidate.path).lastPathComponent,
-                candidate.viewID?.replacingOccurrences(of: "_", with: " ")].compactMap { $0 }.joined(separator: " · ")
-            try await driver.picker("production.references.asset." + prefix, title: title, expected: candidate.id, in: window)
-            try await driver.wait("real reference preview bound") { driver.text("production.references.preview." + prefix, in: window) == candidate.sha256 }
-            try await driver.reveal("production.references.preview." + prefix, in: window)
-            try driver.visible(["production.references.preview." + prefix], in: window)
+            // The card's header leads to its tiles, which the grid builds only near the visible part.
+            let details = "production.references.details." + prefix
+            try await driver.reveal(details, in: window)
+            try await driver.realizeLazyControl("production.references.choice." + tile, order: [details]
+                + snapshot.eligibleAssets(shotID: shot.shotID, obligationID: "look").map { "production.references.choice." + prefix + "." + $0.id }, in: window)
+            try await driver.wait("reference tile selectable") { driver.state("production.references.choice." + tile, in: window) == true }
+            try await driver.click("production.references.choice." + tile, in: window)
+            try await driver.wait("reference tile selected") {
+                driver.text(asset, in: window) == candidate.id
+                    && driver.text("production.references.choice." + tile, in: window) == "selected"
+            }
+            let picture = "production.references.picture." + tile
+            // The tile reports a picture only after decoding it from bytes with the recorded hash.
+            try await driver.wait("real reference picture decoded") {
+                driver.state(picture, in: window) == true && driver.text(picture, in: window)?.hasPrefix(candidate.sha256 + "|") == true
+            }
+            try await driver.reveal(picture, in: window)
+            try driver.visible([picture], in: window)
             try driver.capture("reference-candidate-inspected", target: window)
-            try await driver.click("production.references.confirm." + prefix, in: window)
-            // The control disables as soon as saving starts; the choice is committed only once the assignment is persisted.
+            try await driver.wait("reference choice confirmable") { driver.state(confirm, in: window) == true }
+            try await driver.click(confirm, in: window)
+            // The confirmation leaves once the choice equals the persisted assignment; the tile then carries the check mark.
             try await driver.wait("native reference choice committed", seconds: 30) {
-                guard driver.state("production.references.confirm." + prefix, in: window) == false,
-                      driver.text("production.references.asset." + prefix, in: window) == candidate.id,
+                guard driver.state(confirm, in: window) == nil,
+                      driver.text(asset, in: window) == candidate.id,
+                      driver.text("production.references.choice." + tile, in: window) == "selected|confirmed",
                       context.editor.pipelinePhaseRunCoordinator.activeMutation(projectRoot: root) == nil,
                       let saved = try? PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root) else { return false }
                 return saved.resolutions.contains { $0.shotID == shot.shotID && $0.obligationID == "look" }
@@ -120,9 +137,11 @@ enum ProductionV2PreRenderAcceptance {
               snapshot.shots.map(\.shotID) == projection.shots.map(\.id) else { throw GateBlocked("The visible input review does not match the current plan.") }
         for shot in snapshot.shots {
             guard driver.state("render-review.inspected." + shot.shotID, in: window) == false else { throw GateBlocked("A shot was already inspected before native input.") }
-            let visibleRefs = shot.sourceInput.map { [$0] } ?? shot.review.conditioning.filter {
+            // Everything bound to the shot counts, also what was prepared from its original footage.
+            var boundPaths = Set<String>()
+            let visibleRefs = ((shot.sourceInput.map { [$0] } ?? []) + shot.review.conditioning.filter {
                 ["png", "jpg", "jpeg", "webp", "mov", "mp4"].contains(URL(fileURLWithPath: $0.path).pathExtension.lowercased())
-            }
+            }).filter { boundPaths.insert($0.path).inserted }
             if let predecessor = shot.review.predecessor {
                 guard let previous = snapshot.shots.firstIndex(where: { $0.shotID == predecessor.predecessorShotID }),
                       let current = snapshot.shots.firstIndex(where: { $0.shotID == shot.shotID }), previous < current else {
@@ -145,6 +164,7 @@ enum ProductionV2PreRenderAcceptance {
                 let id = "render-review.preview." + shot.shotID + "." + ref.id
                 try await driver.reveal(id, in: window)
                 guard driver.text(id, in: window) == ref.sha256 else { throw GateBlocked("The visible pre-render media differs from its exact source.") }
+                try await driver.wait("pre-render input decoded", seconds: 30) { driver.state(id, in: window) == true }
                 try driver.visible([id], in: window)
                 try driver.capture("pre-render-input-" + shot.shotID, target: window)
             }

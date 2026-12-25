@@ -187,7 +187,7 @@ extension PipelineSpatialDerivationWriter {
             try SpatialClayRenderer.validate(proof: derivation, proofData: prepared.proofData,
                 files: [output.filename: prepared.imageData], against: scene, scope: scope)
         }
-        let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible",
+        let path = try ProductionOutputNamespace.outputPath(area: "bible",
             leaf: "spatial-\(derivation.id.uuidString.lowercased())/derivation.v1.json", dataRoot: root)
         let directory = (path as NSString).deletingLastPathComponent
         let proof = PlanningWriterIO.reference(path, id: "bible-spatial-proof.\(derivation.id)", role: "core.spatial-derivation", bytes: prepared.proofData)
@@ -209,7 +209,7 @@ extension PipelineSpatialDerivationWriter {
         let files: [(path: String, bytes: Data)] = [(image.path, prepared.imageData), (proof.path, prepared.proofData),
             (source.path, prepared.originalBytes), (adoptionPath(derivation.id), try PlanningWriterIO.json(record))]
         for file in files {
-            if file.path.hasPrefix("bible/") { try ProductionWorkflowRecoveryMigration.requireNewOutput(file.path, dataRoot: root) }
+            if file.path.hasPrefix("bible/") { try ProductionOutputNamespace.requireNewOutput(file.path, dataRoot: root) }
             else { try requireNewMetadata(file.path, dataRoot: root) }
         }
         try access.publish(files) {

@@ -4,8 +4,6 @@ import Testing
 
 @Suite("Production renderability 3.6.0")
 struct ProductionRenderabilityTests {
-    private let sign = ProductionInFrameTextRequestV1(text: "NORTHGATE 24", changesOverTime: false)
-
     @Test func modelFamiliesAreClassifiedFromRouteIdentity() {
         #expect(ProductionVideoModelFamilyV1.classify("kling-v4.0 kling-v4.0-pro") == .kling40)
         #expect(ProductionVideoModelFamilyV1.classify("fal-ai/kling-video/v4/pro/text-to-video") == .kling40)
@@ -17,60 +15,9 @@ struct ProductionRenderabilityTests {
         #expect(ProductionVideoModelFamilyV1.classify("minimax-h3") == .minimaxH3)
     }
 
-    @Test func shortStaticPromptTextRendersInModelOnKlingAndOmniOnly() {
-        for model in ["kling-v4.0", "gemini-omni-1.2-flash"] {
-            let result = ProductionInFrameTextPolicyV1.assess(sign, exception: .promptStaticText, modelIdentity: model,
-                                                              revision: .v3_6_0)
-            #expect(result.route == .inModel)
-            #expect(result.exception == .promptStaticText)
-            #expect(result.requiresFrameByFrameCheck)
-            #expect(!result.prohibitionKeepsNoText)
-        }
-        let seedance = ProductionInFrameTextPolicyV1.assess(sign, exception: .promptStaticText,
-            modelIdentity: "bytedance/seedance-2.5/text-to-video", revision: .v3_6_0)
-        #expect(seedance.route == .postCompositing)
-    }
-
-    @Test func imageReferenceRepairCoversSeedanceAndKlingOnly() {
-        for model in ["bytedance/seedance-2.5/reference-to-video", "kling-v4.0"] {
-            let result = ProductionInFrameTextPolicyV1.assess(sign, exception: .imageReferenceRepair, modelIdentity: model,
-                                                              revision: .v3_6_0)
-            #expect(result.route == .inModel)
-            #expect(result.prohibitionKeepsNoText)
-        }
-        #expect(ProductionInFrameTextPolicyV1.assess(sign, exception: .imageReferenceRepair,
-            modelIdentity: "gemini-omni-1.2-flash", revision: .v3_6_0).route == .postCompositing)
-    }
-
-    @Test func changingLongOrUnexceptedTextStaysInPost() {
-        let timed = ProductionInFrameTextRequestV1(text: "NORTHGATE 24", changesOverTime: true)
-        #expect(ProductionInFrameTextPolicyV1.assess(timed, exception: .promptStaticText, modelIdentity: "kling-v4.0",
-                                                     revision: .v3_6_0).route == .postCompositing)
-        let long = ProductionInFrameTextRequestV1(text: "OPEN ALL NIGHT", changesOverTime: false)
-        #expect(ProductionInFrameTextPolicyV1.assess(long, exception: .promptStaticText, modelIdentity: "kling-v4.0",
-                                                     revision: .v3_6_0).route == .postCompositing)
-        #expect(ProductionInFrameTextPolicyV1.assess(sign, exception: nil, modelIdentity: "kling-v4.0",
-                                                     revision: .v3_6_0).route == .postCompositing)
-        #expect(ProductionInFrameTextPolicyV1.assess(sign, exception: .designedTypography, modelIdentity: "kling-v4.0",
-                                                     revision: .v3_6_0).route == .postCompositing)
-    }
-
-    @Test func legacyProjectHasNoNewTextExceptions() {
-        for exception in [ProductionInFrameTextExceptionV1.promptStaticText, .imageReferenceRepair] {
-            #expect(ProductionInFrameTextPolicyV1.assess(sign, exception: exception, modelIdentity: "kling-v4.0",
-                                                         revision: .v3_1_1).route == .postCompositing)
-        }
-        #expect(ProductionInFrameTextPolicyV1.assess(sign, exception: .masterPlateLock, modelIdentity: "kling-v4.0",
-                                                     revision: .v3_1_1).route == .inModel)
-    }
-
-    @Test func failureClassesAreAddedOnlyFor360() {
-        #expect(ProductionFailureClassCatalogV1.addedClasses(revision: .v3_6_0).map(\.riskID)
-            == ["subtle_acting", "empty_vehicle_or_room"])
-        #expect(ProductionFailureClassCatalogV1.addedClasses(revision: .v3_1_1).isEmpty)
-        #expect(ProductionFailureClassCatalogV1.knownRiskIDs(revision: .v3_1_1) == RenderabilityRisk.allCases.map(\.rawValue))
-        #expect(Array(ProductionFailureClassCatalogV1.knownRiskIDs(revision: .v3_6_0).suffix(2))
-            == ["subtle_acting", "empty_vehicle_or_room"])
+    @Test func knownRisksAreTheRenderRisksAndTheAddedClasses() {
+        #expect(ProductionFailureClassCatalogV1.knownRiskIDs
+            == RenderabilityRisk.allCases.map(\.rawValue) + ["subtle_acting", "empty_vehicle_or_room"])
     }
 
     @Test func subtleActingSharingItsTakeIsFlagged() {
@@ -89,13 +36,16 @@ struct ProductionRenderabilityTests {
         #expect(ProductionRenderabilityAuditV1.findings(shot: occupied, modelIdentity: nil).isEmpty)
     }
 
-    @Test func inFrameTextRiskNamesTheRouteException() {
+    @Test func inFrameTextRiskNamesTheRouteRule() {
         let text = shot(risks: ["readable_in_frame_text"])
         #expect(ProductionRenderabilityAuditV1.findings(shot: text, modelIdentity: "kling-v4.0").map(\.code)
             == ["IN_FRAME_TEXT_PROMPT_EXCEPTION"])
         #expect(ProductionRenderabilityAuditV1.findings(shot: text, modelIdentity: "bytedance/seedance-2.5/text-to-video")
             .map(\.code) == ["IN_FRAME_TEXT_IMAGE_REPAIR"])
-        #expect(ProductionRenderabilityAuditV1.findings(shot: text, modelIdentity: "veo-3.1").isEmpty)
+        #expect(ProductionRenderabilityAuditV1.findings(shot: text, modelIdentity: "minimax-h3").map(\.code)
+            == ["IN_FRAME_TEXT_QUOTED_CHANNEL"])
+        #expect(ProductionRenderabilityAuditV1.findings(shot: text, modelIdentity: "veo-3.1").map(\.code)
+            == ["IN_FRAME_TEXT_POST"])
     }
 
     @Test func lightingFragmentUsesDirectionWordsOnly() {
@@ -106,21 +56,15 @@ struct ProductionRenderabilityTests {
         ])
     }
 
-    @Test func lightingFragmentMustBeReusedVerbatimOn360() throws {
+    @Test func aPromptWithoutTheVerbatimLightingFragmentIsNamed() {
         let fragment = "a low warm key from one fixed side, one source only"
         let prompts = [
             "shot-1": "Anna crosses the yard. a low warm key from one fixed side, one source only. No subtitles.",
             "shot-2": "Anna stops. a low warm key from one fixed side,\n one source only",
             "shot-3": "Anna stops. Warm sunlight from the side.",
         ]
-        #expect(ProductionLightingFragmentV1.shotsMissingVerbatimFragment(fragment: fragment, promptsByShotID: prompts,
-                                                                          revision: .v3_6_0) == ["shot-3"])
-        #expect(throws: GateBlocked.self) {
-            try ProductionLightingFragmentV1.requireVerbatimFragment(fragment: fragment, promptsByShotID: prompts,
-                                                                     revision: .v3_6_0)
-        }
-        try ProductionLightingFragmentV1.requireVerbatimFragment(fragment: fragment, promptsByShotID: prompts,
-                                                                 revision: .v3_1_1)
+        #expect(ProductionLightingFragmentV1.shotsMissingVerbatimFragment(fragment: fragment, promptsByShotID: prompts)
+            == ["shot-3"])
     }
 
     @Test func lightingFragmentComesFromTheBibleLookGuide() throws {

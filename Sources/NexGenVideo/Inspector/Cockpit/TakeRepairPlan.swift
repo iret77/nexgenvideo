@@ -2,20 +2,13 @@ import Foundation
 import NexGenEngine
 
 struct TakeRepairPlan: Codable, Sendable, Equatable {
-    static func runtimeInstructions(phase: String, dataRoot: URL) throws -> String? {
+    static func runtimeInstructions(phase: String) -> String? {
         guard phase == "render" else { return nil }
-        guard try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesProductionTakeDoctrine else {
-            return legacyRuntimeInstructions
-        }
         return """
         Take iteration contract: get_render_manifest exposes recorded takes, attributed review findings, native iteration_decisions and iteration_excess_rolls. Count observed prompt-revision batches, not imagined model failures. Default four rolls per prompt; three or four observed failures on the same axis fail that iteration even with one accepted outlier. One or two failures are roll variance: reroll, do not touch the prompt. A revision with more rolls than a lowered roll limit is judged on its first batch and reported, never hidden. Repair one line per iteration (remove, change or add) and never raise the prompt's word count. Three complete same-axis failed iterations require a clean rewrite, never longer than the prompt that failed, and another control channel. Pending review is not a failed iteration. Two clean failed iterations across two channels allow investigation of a model/route limit, not a claim of universal impossibility. The host validates the actual request against the native decision before budget reservation and provider dispatch. A stop, rescue or simplify decision must not trigger another generation. Use the existing spend approval; no iteration policy grants spending authority. Approved canon changes require explicit rewind. Native range review can retain independently inspected coverage without accepting a rejected whole take. Never invent local edit support absent from the actual route.
         Drafts and production take: draft (preview) takes run in the shot's planned take length. get_render_manifest for the final phase reports each shot's production_take. draft_to_final means the route offers Draft mode and the approved draft roll was rendered in it: the production take is the Draft→Final render of that roll (generate_video with draftTakeId), with the draft's prompt, references, duration and seed unchanged; the draft's approval carries over, and the render's review only confirms it kept the approved draft before it is selected. new_generation means the locked prompt is generated again at target resolution and full planned length; that take is a new roll and is approved on its own. Never extend a draft into the production take. redraft_required lists approved shots whose approved take used an asset that has since been replaced: an asset swap is never a drop-in, draft those shots again before calling them done.
         """
     }
-
-    private static let legacyRuntimeInstructions = """
-        Take iteration contract: get_render_manifest exposes recorded takes, attributed review findings and native iteration_decisions. Count observed prompt-revision batches, not imagined model failures. Default four rolls per prompt; three complete same-axis failed iterations require a clean rewrite and another control channel. Pending review is not a failed iteration. Two clean failed iterations across two channels allow investigation of a model/route limit, not a claim of universal impossibility. The host validates the actual request against the native decision before budget reservation and provider dispatch. A stop, rescue or simplify decision must not trigger another generation. Use the existing spend approval; no iteration policy grants spending authority. Approved canon changes require explicit rewind. Native range review can retain independently inspected coverage without accepting a rejected whole take. Never invent local edit support absent from the actual route.
-        """
 
     enum Operation: String, Codable, Sendable, CaseIterable {
         case reroll, revisePrompt, changeReference, changeModel, cleanRewriteWithReference, cleanRewriteWithModel
@@ -105,15 +98,20 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         return (id, plan)
     }
 
-    static func assessment(input: GenerationInput, dataRoot: URL, policy: TakeIterationPolicyV1) throws -> TakeIterationAssessmentV1 {
-        guard let shotID = input.promptShotId else { throw ToolError("Iteration review requires a planned shot.") }
-        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
+    /// The draft and final takes recorded for a shot.
+    static func recordedTakes(shotID: String, dataRoot: URL) throws -> [PipelineRenderTakeV1] {
         let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
-        let takes = try ["preview", "final"].flatMap { phase in
+        return try ["preview", "final"].flatMap { phase in
             try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: phase).takeIDs.map {
                 try PipelineRenderTakeStore.take(id: $0, dataRoot: dataRoot, phase: phase)
             }
-        }.filter { $0.shotID == shotID && $0.generationInput.promptShotFingerprint == input.promptShotFingerprint }
+        }.filter { $0.shotID == shotID }
+    }
+
+    static func assessment(input: GenerationInput, dataRoot: URL, policy: TakeIterationPolicyV1) throws -> TakeIterationAssessmentV1 {
+        guard let shotID = input.promptShotId else { throw ToolError("Iteration review requires a planned shot.") }
+        let takes = try recordedTakes(shotID: shotID, dataRoot: dataRoot)
+            .filter { $0.generationInput.promptShotFingerprint == input.promptShotFingerprint }
             .sorted { $0.recordedAt < $1.recordedAt }
         let rolls: [TakeIterationRollV1] = try takes.map { take in
             let review = try TakeReview.load(take: take, dataRoot: dataRoot)
@@ -122,19 +120,13 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
                 reviewed: review != nil, rejectedAxis: review?.findings.first(where: { $0.verdict == .rejected })?.pass.rawValue,
                 cleanRewrite: evidence.cleanRewrite, controlChannel: evidence.channel)
         }
-        return try .assess(rolls: rolls, currentPromptRevisionID: PipelineRenderTakeStore.promptRevision(input), policy: policy,
-            revision: revision)
+        return try .assess(rolls: rolls, currentPromptRevisionID: PipelineRenderTakeStore.promptRevision(input), policy: policy)
     }
 
     /// Prompt revisions of a shot that hold more rolls than one batch of `policy`, with the number of
     /// extra rolls. A lowered roll limit is reported here; it never blocks generation of another revision.
     static func excessRolls(shotID: String, dataRoot: URL, policy: TakeIterationPolicyV1) throws -> [String: Int] {
-        let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
-        let rolls = try ["preview", "final"].flatMap { phase in
-            try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: phase).takeIDs.map {
-                try PipelineRenderTakeStore.take(id: $0, dataRoot: dataRoot, phase: phase)
-            }
-        }.filter { $0.shotID == shotID }.map {
+        let rolls = try recordedTakes(shotID: shotID, dataRoot: dataRoot).map {
             TakeIterationRollV1(eventID: $0.generationEventID, promptRevisionID: $0.promptRevisionID, reviewed: false, rejectedAxis: nil)
         }
         return TakeIterationAssessmentV1.excessRolls(rolls: rolls, policy: policy)
@@ -143,20 +135,48 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
     static func iterationEvidence(take: PipelineRenderTakeV1, dataRoot: URL) throws -> (cleanRewrite: Bool, channel: String?) {
         var current = take
         var visited = Set<String>()
-        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
         while let planID = current.generationInput.takeRepairPlanID {
             guard visited.insert(current.id).inserted else { throw ToolError("Iteration history contains a circular decision chain.") }
             let plan = try load(id: planID, dataRoot: dataRoot)
             let parent = try PipelineRenderTakeStore.take(id: plan.takeID, dataRoot: dataRoot)
-            try validateChange(from: parent.generationInput, to: current.generationInput, operation: plan.operation, revision: revision)
+            try validateChange(from: parent.generationInput, to: current.generationInput, operation: plan.operation)
             if plan.operation != .reroll { return (plan.operation.cleanRewrite, plan.operation.channel) }
             current = parent
         }
         return (false, nil)
     }
 
-    static func validateChange(from parent: GenerationInput, to next: GenerationInput, operation: Operation,
-                               revision: ProductionKnowledgeRevisionV1) throws {
+    struct RequestChanges {
+        let wording: Bool
+        /// Changed references by position; Int.max when their number differs.
+        let references: Int
+        let model: Bool
+    }
+
+    /// What a request changes compared with an earlier one of the same target.
+    static func changes(from parent: GenerationInput, to next: GenerationInput) -> RequestChanges {
+        let modelChanged = parent.model != next.model || parent.productionRouting?.providerID != next.productionRouting?.providerID
+            || parent.productionRouting?.endpointID != next.productionRouting?.endpointID
+            || parent.productionRouting?.transportID != next.productionRouting?.transportID
+            || parent.productionRouting?.modelParam != next.productionRouting?.modelParam
+        // Images carry the submitted bytes of their references; their media IDs are not stable.
+        let comparesBytes = parent.referenceReceipts != nil && next.referenceReceipts != nil
+        func references(_ input: GenerationInput) -> [String] {
+            if let routing = input.productionRouting { return routing.orderedBindings.map { "\($0.semanticJobID):\($0.sha256)" } }
+            if comparesBytes, let receipts = input.referenceReceipts { return receipts.map { "\($0.type):\($0.submittedSHA256)" } }
+            return [input.sourceVideoAssetId, input.startFrameAssetId, input.endFrameAssetId].compactMap { $0 }
+                + (input.imageURLAssetIds ?? []) + (input.referenceImageAssetIds ?? [])
+                + (input.referenceVideoAssetIds ?? []) + (input.referenceAudioAssetIds ?? [])
+        }
+        let before = references(parent), after = references(next)
+        // Another model gets the same intent in its own dialect.
+        let wording = modelChanged && parent.compileRecipe != nil && next.compileRecipe != nil
+            ? parent.compileRecipe != next.compileRecipe : parent.prompt != next.prompt
+        return .init(wording: wording,
+            references: before.count == after.count ? zip(before, after).filter { $0.0 != $0.1 }.count : Int.max, model: modelChanged)
+    }
+
+    static func validateChange(from parent: GenerationInput, to next: GenerationInput, operation: Operation) throws {
         guard parent.promptShotId == next.promptShotId, parent.promptProjectKey == next.promptProjectKey,
               parent.promptShotFingerprint == next.promptShotFingerprint else {
             throw ToolError("The shot plan changed. Record an iteration decision for the current plan.")
@@ -169,23 +189,14 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
             && parent.compileRecipe?.preserveComposition == next.compileRecipe?.preserveComposition
             && parent.compileRecipe?.styleFingerprint == next.compileRecipe?.styleFingerprint
             && parent.compileRecipe?.medium == next.compileRecipe?.medium
-        // A changed steering record (knowledge 3.6.0) is a changed recipe context; the only steering a
+        // A changed steering record is a changed recipe context; the only steering a
         // repair may add is one failed_batch axis in a prompt revision, and it keeps the word budget.
         let steeringChanged = (parent.compileRecipe?.steering ?? []) != (next.compileRecipe?.steering ?? [])
-        let failedBatchSteering = revision.appliesProductionTakeDoctrine && operation == .revisePrompt && sameRecipeContext
+        let failedBatchSteering = operation == .revisePrompt && sameRecipeContext
             && failedBatchSteeringAxis(from: parent.compileRecipe, to: next.compileRecipe) != nil
         let sameSteeredContext = sameRecipeContext && !steeringChanged
-        let modelChanged = parent.model != next.model || parent.productionRouting?.providerID != next.productionRouting?.providerID
-            || parent.productionRouting?.endpointID != next.productionRouting?.endpointID
-            || parent.productionRouting?.transportID != next.productionRouting?.transportID
-            || parent.productionRouting?.modelParam != next.productionRouting?.modelParam
-        func references(_ input: GenerationInput) -> [String] {
-            if let routing = input.productionRouting { return routing.orderedBindings.map { "\($0.semanticJobID):\($0.sha256)" } }
-            return [input.sourceVideoAssetId, input.startFrameAssetId, input.endFrameAssetId].compactMap { $0 }
-                + (input.referenceImageAssetIds ?? []) + (input.referenceVideoAssetIds ?? []) + (input.referenceAudioAssetIds ?? [])
-        }
-        let before = references(parent), after = references(next)
-        let changedReferences = before.count == after.count ? zip(before, after).filter { $0.0 != $0.1 }.count : Int.max
+        let changes = Self.changes(from: parent, to: next)
+        let modelChanged = changes.model, changedReferences = changes.references
         guard parent.duration == next.duration, parent.videoDuration == next.videoDuration,
               parent.aspectRatio == next.aspectRatio, parent.resolution == next.resolution, parent.generateAudio == next.generateAudio else {
             throw ToolError("An iteration changed output settings as well as its declared variable. Plan and review that broader change explicitly.")
@@ -196,8 +207,8 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         case .revisePrompt:
             let oldLines = parent.prompt.components(separatedBy: .newlines), newLines = next.prompt.components(separatedBy: .newlines)
             let oneLineChanged = oldLines.count == newLines.count && zip(oldLines, newLines).filter { $0.0 != $0.1 }.count == 1
-            // From 3.6.0 the first repair step is REMOVE (SKILL rule 15): dropping exactly one line is one change.
-            let oneLineRemoved = revision.appliesProductionTakeDoctrine && newLines.count + 1 == oldLines.count
+            // The first repair step is REMOVE (SKILL rule 15): dropping exactly one line is one change.
+            let oneLineRemoved = newLines.count + 1 == oldLines.count
                 && oldLines.indices.contains { index in
                     var remaining = oldLines
                     remaining.remove(at: index)
@@ -216,7 +227,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         }
         guard allowed else { throw ToolError("The request does not match the recorded repair decision. Review the intended change before generating again.") }
         if operation == .revisePrompt || operation.cleanRewrite,
-           let violation = ProductionTakePolicyV1.repairWordBudgetViolation(revision: revision,
+           let violation = ProductionTakePolicyV1.repairWordBudgetViolation(
                 failedPrompt: parent.prompt, repairedPrompt: next.prompt) {
             throw ToolError(violation)
         }
@@ -244,41 +255,56 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         return (old.count - lengths[0][0], new.count - lengths[0][0])
     }
 
-    static func requireForGeneration(input: GenerationInput, home: URL?) async throws -> String? {
-        guard input.productionRouting != nil, let shotID = input.promptShotId, let home,
-              let root = DataRootResolver.dataRoot(of: home) else { return nil }
+    /// The one check before a request is sent: the user's iteration decision for a routed video, then for every image and
+    /// video of a shot or reference the check of the previous result. Returns the decision the request runs under.
+    @MainActor
+    static func requireForGeneration(input: GenerationInput, type: ClipType, frameRole: String? = nil, story: StoryImageRequestV1? = nil,
+                                     packageID: String? = nil, batch: GenerationBatchAuthorization? = nil, editor: EditorViewModel) async throws -> String? {
+        guard let history = GenerationRunHistory(editor: editor, excluding: batch?.batchID) else { return nil }
+        let prepared = story ?? GenerationBatchPreparation.current?.story
         return try await Task.detached(priority: .utility) {
-            let knowledge = try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
-            let saved = try current(shotID: shotID, dataRoot: root)
-            let parent = try saved.map { try PipelineRenderTakeStore.take(id: $0.plan.takeID, dataRoot: root) }
-            let applicable = parent?.generationInput.promptShotFingerprint == input.promptShotFingerprint ? saved : nil
-            if let operation = applicable?.plan.operation, [.stop, .simplifyShot, .rescueRange].contains(operation) {
-                throw ToolError("Generation is paused by the recorded decision: \(operation.label). Change that decision explicitly before another run.")
+            let decision = try requireDecision(input: input, root: history.dataRoot)
+            let request = try prepared ?? packageID.flatMap {
+                try StoryEvidenceStore.imageRequest(packageID: $0, batch: batch, dataRoot: history.dataRoot)
             }
-            let policy = applicable?.plan.policy ?? TakeIterationPolicyV1()
-            let result = try assessment(input: input, dataRoot: root, policy: policy)
-            let revision = try PipelineRenderTakeStore.promptRevision(input)
-            if let iteration = result.iterations.first(where: { $0.promptRevisionID == revision }), iteration.rolls >= policy.rollsPerPrompt {
-                throw ToolError("The recorded roll limit for this prompt revision is reached. Review the candidates, change one variable, or explicitly revise the iteration policy in Video takes before another generation.")
+            if let target = GenerationRetakeTarget(type: type, input: input, frameRole: frameRole, story: request, dataRoot: history.dataRoot) {
+                try GenerationRetake.requireChecked(target: target, input: input, history: history)
             }
-            if let applicable, let parent {
-                try validateChange(from: parent.generationInput, to: input, operation: applicable.plan.operation, revision: knowledge)
-                if failedBatchSteeringAxis(from: parent.generationInput.compileRecipe, to: input.compileRecipe) != nil {
-                    let repaired = try PipelineRenderTakeStore.promptRevision(parent.generationInput)
-                    guard result.iterations.first(where: { $0.promptRevisionID == repaired })?.failedAxis != nil else {
-                        throw ToolError("A failed_batch steering rests on an observed failed batch. Review the complete batch of the prompt it repairs before steering that axis.")
-                    }
+            return decision
+        }.value
+    }
+
+    private static func requireDecision(input: GenerationInput, root: URL) throws -> String? {
+        guard input.productionRouting != nil, let shotID = input.promptShotId else { return nil }
+        let saved = try current(shotID: shotID, dataRoot: root)
+        let parent = try saved.map { try PipelineRenderTakeStore.take(id: $0.plan.takeID, dataRoot: root) }
+        let applicable = parent?.generationInput.promptShotFingerprint == input.promptShotFingerprint ? saved : nil
+        if let operation = applicable?.plan.operation, [.stop, .simplifyShot, .rescueRange].contains(operation) {
+            throw ToolError("Generation is paused by the recorded decision: \(operation.label). Change that decision explicitly before another run.")
+        }
+        let policy = applicable?.plan.policy ?? TakeIterationPolicyV1()
+        let result = try assessment(input: input, dataRoot: root, policy: policy)
+        let revision = try PipelineRenderTakeStore.promptRevision(input)
+        if let iteration = result.iterations.first(where: { $0.promptRevisionID == revision }), iteration.rolls >= policy.rollsPerPrompt {
+            throw ToolError("The recorded roll limit for this prompt revision is reached. Review the candidates, change one variable, or explicitly revise the iteration policy in Video takes before another generation.")
+        }
+        if let applicable, let parent {
+            try validateChange(from: parent.generationInput, to: input, operation: applicable.plan.operation)
+            if failedBatchSteeringAxis(from: parent.generationInput.compileRecipe, to: input.compileRecipe) != nil {
+                let repaired = try PipelineRenderTakeStore.promptRevision(parent.generationInput)
+                guard result.iterations.first(where: { $0.promptRevisionID == repaired })?.failedAxis != nil else {
+                    throw ToolError("A failed_batch steering rests on an observed failed batch. Review the complete batch of the prompt it repairs before steering that axis.")
                 }
             }
-            if result.recommendation == .cleanRewriteAndChannelChange,
-               applicable?.plan.operation.cleanRewrite != true {
-                throw ToolError("The configured failed-iteration limit requires a clean prompt rewrite and another control channel. Record that decision in Video takes; no additional run is required.")
-            }
-            if result.recommendation == .simplifyShot {
-                throw ToolError("Review the shot's complexity before another iteration. Rewind and simplify its plan, choose existing coverage, or stop.")
-            }
-            return applicable?.id
-        }.value
+        }
+        if result.recommendation == .cleanRewriteAndChannelChange,
+           applicable?.plan.operation.cleanRewrite != true {
+            throw ToolError("The configured failed-iteration limit requires a clean prompt rewrite and another control channel. Record that decision in Video takes; no additional run is required.")
+        }
+        if result.recommendation == .simplifyShot {
+            throw ToolError("Review the shot's complexity before another iteration. Rewind and simplify its plan, choose existing coverage, or stop.")
+        }
+        return applicable?.id
     }
 
     @MainActor
@@ -300,7 +326,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
         _ = try ProjectPackGate.requireLiveMutation(projectURL: snapshot.home, declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let reviewBytes = try Data(contentsOf: ProjectLocalFile.resolve(TakeReview.path(takeID: snapshot.take.id), dataRoot: root))
         guard try JSONDecoder().decode(TakeReview.self, from: reviewBytes) == review else { throw ToolError("The take review changed before the decision was saved.") }
         guard FileDigest.sha256(of: reviewBytes) == expectedReview else { throw ToolError("The take review changed. Check it, then save the decision again.") }

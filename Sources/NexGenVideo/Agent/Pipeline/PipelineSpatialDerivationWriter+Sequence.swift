@@ -107,7 +107,7 @@ extension PipelineSpatialDerivationWriter {
             try Task.checkCancellation()
             try input.6.requireUnchanged()
             try runtime.authenticateSpatialSequence(candidate, source: input.0.scene, cancellation: cancellation)
-            let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "execution/blockout",
+            let path = try ProductionOutputNamespace.outputPath(area: "execution/blockout",
                 leaf: "shot-\(candidate.proof.id.uuidString.lowercased())/sequence.v1.json", dataRoot: root)
             let directory = (path as NSString).deletingLastPathComponent
             let proof = PlanningWriterIO.reference(path, id: "spatial-sequence.\(candidate.proof.id)",
@@ -124,7 +124,7 @@ extension PipelineSpatialDerivationWriter {
                 for (name, reference) in media {
                     try Task.checkCancellation()
                     guard let source = candidate.files[name] else { throw changed() }
-                    try ProductionWorkflowRecoveryMigration.requireNewOutput(reference.path, dataRoot: staging)
+                    try ProductionOutputNamespace.requireNewOutput(reference.path, dataRoot: staging)
                     _ = try ProjectLocalFile.ensureDirectory((reference.path as NSString).deletingLastPathComponent, dataRoot: staging)
                     try FileManager.default.copyItem(at: source, to: staging.appendingPathComponent(reference.path))
                 }

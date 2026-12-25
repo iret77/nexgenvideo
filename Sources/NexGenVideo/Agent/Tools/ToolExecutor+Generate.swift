@@ -173,10 +173,12 @@ extension ToolExecutor {
                 ),
                 dataRoot
             )
+        } catch let error as ToolError {
+            throw error
         } catch {
             throw ToolError(
                 "The production route for shot '\(shotID)' is missing or stale. "
-                    + "Call next_render_shot again before compiling or generating: \(error)."
+                    + "Call next_render_shot again before compiling or generating: \(error.localizedDescription)"
             )
         }
     }
@@ -193,15 +195,10 @@ extension ToolExecutor {
             )
         }
         let inputPolicy = offeringCapabilities.inputPolicy
-        let productionV2 = try PipelineProductionRouting.isProductionV2(dataRoot: dataRoot)
-        let shotNumber: Int?
-        if productionV2 {
-            let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-            guard let index = projection.shots.firstIndex(where: { $0.id == selection.route.shotID }) else {
-                throw ToolError("The reviewed shot is no longer present in the current production plan.")
-            }
-            shotNumber = index + 1
-        } else { shotNumber = nil }
+        guard let shotIndex = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot).shots
+            .firstIndex(where: { $0.id == selection.route.shotID }) else {
+            throw ToolError("The reviewed shot is no longer present in the current production plan.")
+        }
         var sourceVideo: MediaAsset?
         var startFrame: MediaAsset?
         var endFrame: MediaAsset?
@@ -239,9 +236,7 @@ extension ToolExecutor {
                 asset = MediaAsset(id: "pipeline-reference:\(binding.path)", url: plannedURL, type: expectedType,
                     name: plannedURL.deletingPathExtension().lastPathComponent, originalFilename: plannedURL.lastPathComponent)
                 await asset.loadMetadata()
-                if let number = shotNumber {
-                    asset.name = "Shot \(number) · \(binding.semanticJobID)"
-                }
+                asset.name = "Shot \(shotIndex + 1) · \(binding.semanticJobID)"
             }
             let currentURL = try ProjectLocalFile.requireHash(binding.sha256, at: binding.path, dataRoot: dataRoot)
                 .standardizedFileURL.resolvingSymlinksInPath()
@@ -316,20 +311,9 @@ extension ToolExecutor {
                 "The provider submission cannot preserve the ReferencePlan's exact input order."
             )
         }
-        let materialized: PipelineProductionInputMaterializer.Bundle?
-        if productionV2 {
-            materialized = try PipelineProductionInputMaterializer.requireCurrent(shotID: selection.route.shotID, dataRoot: dataRoot)
-        } else { materialized = nil }
-        let historicalAssetGraph: AssetGraphV1
-        let historicalDemandSet: ReferenceDemandSetV1
-        if let materialized {
-            historicalAssetGraph = materialized.graph
-            historicalDemandSet = materialized.demands
-        } else {
-            let loaded = try PipelineProductionInputsWriter.load(shotID: selection.route.shotID, dataRoot: dataRoot)
-            historicalAssetGraph = loaded.0
-            historicalDemandSet = loaded.1
-        }
+        let materialized = try PipelineProductionInputMaterializer.requireCurrent(shotID: selection.route.shotID, dataRoot: dataRoot)
+        let historicalAssetGraph = materialized.graph
+        let historicalDemandSet = materialized.demands
         let demandData = try AssetGraphCanonicalCodecV1.encode(
             historicalDemandSet
         )
@@ -382,7 +366,7 @@ extension ToolExecutor {
             ),
             historicalAssetGraph: historicalAssetGraph,
             historicalDemandSet: historicalDemandSet,
-            productionMaterialization: materialized?.reference
+            productionMaterialization: materialized.reference
         )
         return ProductionVideoGenerationInputs(
             assets: assets,
@@ -395,18 +379,23 @@ extension ToolExecutor {
         _ args: [String: Any],
         against inputAssets: VideoGenerationSubmission.InputAssets
     ) throws {
-        guard args.string("sourceVideoMediaRef") == inputAssets.sourceVideo?.id,
-              args.string("startFrameMediaRef") == inputAssets.frames.first?.id,
-              args.string("endFrameMediaRef") == inputAssets.frames.dropFirst().first?.id,
-              args.stringArray("referenceImageMediaRefs") == inputAssets.imageRefs.map(\.id),
-              args.stringArray("referenceVideoMediaRefs") == inputAssets.videoRefs.map(\.id),
-              args.stringArray("referenceAudioMediaRefs") == inputAssets.audioRefs.map(\.id) else {
-            throw ToolError(
-                "The submitted generation inputs do not exactly match next_render_shot's "
-                    + "ordered ReferencePlan. Use its media_ref values without adding, removing, "
-                    + "substituting, or reordering them."
-            )
+        let scalars = [("sourceVideoMediaRef", inputAssets.sourceVideo?.id), ("startFrameMediaRef", inputAssets.frames.first?.id),
+            ("endFrameMediaRef", inputAssets.frames.dropFirst().first?.id)]
+        let lists = [("referenceImageMediaRefs", inputAssets.imageRefs), ("referenceVideoMediaRefs", inputAssets.videoRefs),
+            ("referenceAudioMediaRefs", inputAssets.audioRefs)]
+        guard scalars.allSatisfy({ args[$0.0] == nil || args.string($0.0) == $0.1 }),
+              lists.allSatisfy({ args[$0.0] == nil || args.stringArray($0.0) == $0.1.map(\.id) }) else {
+            throw ToolError("The media references of a planned shot come from its reviewed plan. Omit them in generate_video.")
         }
+    }
+
+    /// The output settings of a planned shot come from its plan; a value the agent did pass is checked against it.
+    private static func plannedOutputArguments(_ args: [String: Any], requirement: ProductionRequirementV1) -> [String: Any] {
+        var planned = args
+        if planned["duration"] == nil, let seconds = requirement.duration?.preferredSeconds { planned["duration"] = Int(seconds) }
+        if planned["aspectRatio"] == nil, let aspectRatio = requirement.aspectRatio { planned["aspectRatio"] = aspectRatio }
+        if planned["resolution"] == nil, let resolution = requirement.resolution { planned["resolution"] = resolution }
+        return planned
     }
 
     private static func validateProductionOutput(
@@ -434,11 +423,11 @@ extension ToolExecutor {
                 }
             }
         }
-        if let expected = requirement.aspectRatio,
-           expected.caseInsensitiveCompare(aspectRatio) != .orderedSame {
+        let plannedAspectRatio = requirement.aspectRatio ?? ""
+        guard plannedAspectRatio.caseInsensitiveCompare(aspectRatio) == .orderedSame else {
             throw ToolError(
                 "The submitted aspect ratio '\(aspectRatio)' does not match the "
-                    + "ProductionRequirement '\(expected)'."
+                    + "ProductionRequirement '\(plannedAspectRatio)'."
             )
         }
         if let expected = requirement.resolution,
@@ -455,35 +444,29 @@ extension ToolExecutor {
         dataRoot: URL,
         durationSeconds: Int
     ) -> [SpendOption] {
-        guard let selections = try? PipelineProductionRouting.resolveOptions(
+        guard let selection = try? PipelineProductionRouting.requireCurrent(
             shotID: shotID,
             dataRoot: dataRoot,
             activation: providerActivation(),
             candidateProvider: productionRouteCandidates
-        ) else { return [] }
-        return selections.compactMap { selection in
-            guard let offeringCapabilities = selection.target.binding?
-                    .resolvedVideoCapabilities,
-                  let model = VideoModelConfig.allModels.first(where: {
-                $0.id == selection.modelID
-            }) else { return nil }
-            let requirementDuration: VideoDuration = selection.requirement.duration?
-                .preferredSeconds.map { .seconds(Int($0)) }
-                ?? .seconds(durationSeconds)
-            guard offeringCapabilities.validate(
-                duration: requirementDuration,
-                aspectRatio: selection.requirement.aspectRatio ?? "",
-                resolution: selection.requirement.resolution,
-                generateAudio: selection.requirement.requiresOutputAudio,
-                displayName: model.displayName
-            ) == nil else { return nil }
-            return SpendOption(
-                modelId: model.id,
-                modelName: model.displayName,
-                target: selection.target,
-                requiresCatalogAvailability: true
-            )
-        }
+        ), let offeringCapabilities = selection.target.binding?.resolvedVideoCapabilities,
+              let model = VideoModelConfig.allModels.first(where: { $0.id == selection.modelID }) else { return [] }
+        let requirementDuration: VideoDuration = selection.requirement.duration?
+            .preferredSeconds.map { .seconds(Int($0)) }
+            ?? .seconds(durationSeconds)
+        guard offeringCapabilities.validate(
+            duration: requirementDuration,
+            aspectRatio: selection.requirement.aspectRatio ?? "",
+            resolution: selection.requirement.resolution,
+            generateAudio: selection.requirement.requiresOutputAudio,
+            displayName: model.displayName
+        ) == nil else { return [] }
+        return [SpendOption(
+            modelId: model.id,
+            modelName: model.displayName,
+            target: selection.target,
+            requiresCatalogAvailability: true
+        )]
     }
 
     func generate(
@@ -499,8 +482,9 @@ extension ToolExecutor {
                 editor: editor,
                 args: args
             )
-            let requestedModelID = args.string("model").map {
-                ModelCatalog.shared.internalId(forLogical: $0)
+            let arguments = productionRouting.map { Self.plannedOutputArguments(args, requirement: $0.selection.requirement) } ?? args
+            let requestedModelID = arguments.string("model").map {
+                modelCatalog.internalId(forLogical: $0)
             }
             if let productionRouting,
                let requestedModelID,
@@ -510,20 +494,20 @@ extension ToolExecutor {
                         + "generation_model '\(productionRouting.selection.modelID)'."
                 )
             }
-            guard let modelId = productionRouting?.selection.modelID
-                ?? generationModelID(
-                    requested: requestedModelID, task: videoRequestTask(compiled: args), editor: editor, origin: origin,
-                    available: VideoModelConfig.allModels.map(\.id), fallback: VideoModelConfig.allModels.first?.id
-                ) else {
+            let routedModel = productionRouting == nil ? generationModel(
+                requested: requestedModelID, task: videoRequestTask(compiled: arguments), editor: editor, origin: origin,
+                available: modelCatalog.video.map(\.id), fallback: modelCatalog.video.first?.id
+            ) : nil
+            guard let modelId = productionRouting?.selection.modelID ?? routedModel?.id else {
                 throw ToolError("Model catalog not loaded yet. Try again in a moment.")
             }
-            guard let model = VideoModelConfig.allModels.first(where: { $0.id == modelId }) else {
-                throw ToolError("Unknown model '\(modelId)'. Available: \(VideoModelConfig.allModels.map(\.id).joined(separator: ", "))")
+            guard let model = modelCatalog.video.first(where: { $0.id == modelId }) else {
+                throw ToolError("Unknown model '\(modelId)'. Available: \(modelCatalog.video.map(\.id).joined(separator: ", "))")
             }
             let initialTarget = productionRouting?.selection.target
                 ?? GenerationService.dispatchTarget(
                     modelId: model.id,
-                    requiringSourceVideo: args.string("sourceVideoMediaRef") != nil
+                    requiringSourceVideo: arguments.string("sourceVideoMediaRef") != nil
                 )
             guard let offeringCapabilities = initialTarget.binding?
                     .resolvedVideoCapabilities else {
@@ -532,24 +516,29 @@ extension ToolExecutor {
                 )
             }
             let inputPolicy = offeringCapabilities.inputPolicy
+            if productionRouting == nil {
+                try Self.requireVideoInputsAreSent(arguments, editsSource: inputPolicy.requiresSourceVideo, modelName: model.displayName)
+            }
             try await enforceVideoShotSourceContract(
                 editor: editor,
-                args: args,
+                args: arguments,
                 requiresSourceVideo: inputPolicy.requiresSourceVideo
             )
             return inputPolicy.requiresSourceVideo
                 ? try await generateVideoEdit(
-                    editor, args, prompt: prompt, model: model,
+                    editor, arguments, prompt: prompt, model: model,
                     offeringCapabilities: offeringCapabilities,
                     initialTarget: initialTarget,
                     productionRouting: productionRouting,
+                    replacedModelChoice: routedModel?.replacedChoice,
                     origin: origin
                 )
                 : try await generateVideoText(
-                    editor, args, prompt: prompt, model: model,
+                    editor, arguments, prompt: prompt, model: model,
                     offeringCapabilities: offeringCapabilities,
                     initialTarget: initialTarget,
                     productionRouting: productionRouting,
+                    replacedModelChoice: routedModel?.replacedChoice,
                     origin: origin
                 )
         case .image:
@@ -574,24 +563,28 @@ extension ToolExecutor {
     ) throws {
         let shotId = try args.requireString("shotId")
         guard shotId != "none" else { return }
-        if try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true {
-            guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-                  !(try ProductionPlanningLineageV2.projection(dataRoot: root)).requiredFrameRoles(for: shotId).isEmpty else {
-                throw ToolError("This production shot does not require generated Frames.")
-            }
-            return
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              !(try ProductionPlanningLineageV2.projection(dataRoot: root)).requiredFrameRoles(for: shotId).isEmpty else {
+            throw ToolError("This production shot does not require generated Frames.")
         }
-        guard let root = editor.workingRoot.flatMap({
-            DataRootResolver.dataRoot(of: $0)
-        }), let shotlist = (try? loadShotlist(dataRoot: root)) ?? nil,
-              let shot = shotlist.shots.first(where: { $0.id == shotId }) else {
-            throw ToolError(
-                "Shot-bound generation requires the current project shotlist."
-            )
+        guard (args.int("numImages") ?? 1) == 1, args.string("maskMediaRef") == nil else {
+            throw ToolError("A production frame is one image without a mask. Generate it with numImages 1 and no maskMediaRef; "
+                + "for variants or a masked edit, compile a free image with shotId \"none\".")
         }
-        try PromptCompiler.validateImageShotSourceContract(
-            sourceMode: shot.sourceMode
-        )
+    }
+
+    /// An input the chosen operation would leave out is refused before any spend.
+    static func requireVideoInputsAreSent(_ args: [String: Any], editsSource: Bool, modelName: String) throws {
+        let unsent = (editsSource ? ["startFrameMediaRef", "endFrameMediaRef"] : ["sourceVideoMediaRef"]).filter { args.string($0) != nil }
+            + (editsSource ? ["referenceVideoMediaRefs", "referenceAudioMediaRefs"] : []).filter { !args.stringArray($0).isEmpty }
+        guard unsent.isEmpty else {
+            throw ToolError("\(modelName) \(editsSource ? "edits a source video" : "takes no source video") and would not send "
+                + "\(unsent.joined(separator: ", ")). Leave it out, or choose a model that takes it from list_models.")
+        }
+        // A lone frame is always sent as the first one.
+        guard args.string("endFrameMediaRef") == nil || args.string("startFrameMediaRef") != nil else {
+            throw ToolError("A last frame needs a first frame. Pass startFrameMediaRef with endFrameMediaRef, or leave both out.")
+        }
     }
 
     private func enforceVideoShotSourceContract(
@@ -601,80 +594,16 @@ extension ToolExecutor {
     ) async throws {
         let shotId = try args.requireString("shotId")
         guard shotId != "none" else { return }
-        if try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true {
-            guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
-                throw ToolError("Open the production project before generating its shot.")
-            }
-            let selection = try PipelineProductionRouting.requireCurrent(shotID: shotId, dataRoot: root,
-                activation: providerActivation(), candidateProvider: productionRouteCandidates)
-            let actual = try await productionVideoInputs(selection: selection, editor: editor, dataRoot: root)
-            guard (actual.assets.sourceVideo != nil) == requiresSourceVideo else {
-                throw ToolError("The exact reviewed source-video operation does not match the selected provider adapter.")
-            }
-            try Self.validateProductionArguments(args, against: actual.assets)
-            return
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
+            throw ToolError("Open the production project before generating its shot.")
         }
-        guard let root = editor.workingRoot.flatMap({
-            DataRootResolver.dataRoot(of: $0)
-        }), let shotlist = (try? loadShotlist(dataRoot: root)) ?? nil,
-              let shot = shotlist.shots.first(where: { $0.id == shotId }) else {
-            throw ToolError(
-                "Shot-bound generation requires the current project shotlist."
-            )
+        let selection = try PipelineProductionRouting.requireCurrent(shotID: shotId, dataRoot: root,
+            activation: providerActivation(), candidateProvider: productionRouteCandidates)
+        let actual = try await productionVideoInputs(selection: selection, editor: editor, dataRoot: root)
+        guard (actual.assets.sourceVideo != nil) == requiresSourceVideo else {
+            throw ToolError("The exact reviewed source-video operation does not match the selected provider adapter.")
         }
-        let submittedSourceId = args.string("sourceVideoMediaRef")
-        let expectedSourceId: String?
-        if shot.sourceMode == .aiEnhanced {
-            guard let sourcePath = shot.sourcePath,
-                  let source = await resolveRenderedAsset(
-                      sourcePath,
-                      editor: editor,
-                      dataRoot: root
-                  ) else {
-                throw ToolError(
-                    "Shot '\(shotId)' has no current project-local source_path."
-                )
-            }
-            expectedSourceId = source.id
-        } else {
-            expectedSourceId = nil
-        }
-        try Self.validateVideoShotSourceContract(
-            sourceMode: shot.sourceMode,
-            modelRequiresSourceVideo: requiresSourceVideo,
-            submittedSourceId: submittedSourceId,
-            expectedSourceId: expectedSourceId
-        )
-    }
-
-    nonisolated static func validateVideoShotSourceContract(
-        sourceMode: SourceMode,
-        modelRequiresSourceVideo: Bool,
-        submittedSourceId: String?,
-        expectedSourceId: String?
-    ) throws {
-        switch sourceMode {
-        case .aiEnhanced:
-            guard modelRequiresSourceVideo,
-                  let expectedSourceId,
-                  submittedSourceId == expectedSourceId else {
-                throw ToolError(
-                    "AI-enhanced generation must use the exact source_path media "
-                        + "returned by next_render_shot with a source-video model."
-                )
-            }
-        case .generated:
-            guard !modelRequiresSourceVideo, submittedSourceId == nil else {
-                throw ToolError(
-                    "Generated shots cannot select source footage. Declare an "
-                        + "AI-enhanced shot with source_path instead."
-                )
-            }
-        case .imported:
-            throw ToolError(
-                "Imported shots use their existing footage and cannot run generate_video."
-            )
-        }
+        try Self.validateProductionArguments(args, against: actual.assets)
     }
 
     /// Turn a `GenerationController` result into the tool's `.ok`/error surface, reusing the same
@@ -691,9 +620,10 @@ extension ToolExecutor {
     private func prepareController(
         _ request: GenerationRequest, editor: EditorViewModel,
         preflight: GenerationController.Preflight? = nil,
+        storyRequest: StoryImageRequestV1? = nil,
         success: @escaping (String) -> String
     ) async throws -> AgentPreparedGeneration {
-        let generation = try await GenerationController.prepare(request, editor: editor, preflight: preflight).get()
+        let generation = try await GenerationController.prepare(request, editor: editor, preflight: preflight, storyRequest: storyRequest).get()
         let package = try await GenerationController.prepareReviewPackage(generation, editor: editor, quoteLoader: generationQuoteLoader)
         return AgentPreparedGeneration(package: package, generation: generation) {
             try await self.routePreparedThroughController(generation, editor: editor, success: success)
@@ -765,12 +695,90 @@ extension ToolExecutor {
         return ToolResult(content: content, isError: false)
     }
 
+    /// What this request sends beside its prompt. compile_prompt binds it and the generate tools compare it.
+    /// A shot's image and video references keep their plan's proof.
+    private func compileRequestInputs(
+        _ args: [String: Any],
+        editor: EditorViewModel,
+        staged: ProductionDesignReferenceSnapshot? = nil,
+        edit: GenerationEdit? = nil
+    ) async throws -> CompileRequestInputsV1? {
+        typealias Reference = CompileRequestInputsV1.Reference
+        var sources: [(role: String, asset: MediaAsset, id: String, range: Range<Int>?)] = []
+        func add(_ ids: [String], _ role: String, _ label: String) throws {
+            for id in ids {
+                let value = try asset(id, editor: editor, label: label)
+                sources.append((role, value, value.id, nil))
+            }
+        }
+        func one(_ name: String) -> [String] { args.string(name).map { [$0] } ?? [] }
+        if args.string("shotId") == "none" {
+            if let id = args.string("sourceVideoMediaRef") {
+                let source = try asset(id, editor: editor, label: "Source video")
+                let trim = try trimmedSource(args, editor: editor, source: source)
+                sources.append(("source_video", source, source.id,
+                    trim.map { $0.trimStartFrame..<($0.trimStartFrame + max(0, $0.sourceFramesConsumed)) }))
+            }
+            try add(one("startFrameMediaRef"), "start_frame", "Start frame")
+            try add(one("endFrameMediaRef"), "end_frame", "End frame")
+            try add(args.stringArray("referenceImageMediaRefs"), "image_reference", "Image reference")
+            try add(args.stringArray("referenceVideoMediaRefs"), "video_reference", "Video reference")
+            try add(args.stringArray("referenceAudioMediaRefs"), "audio_reference", "Audio reference")
+            if staged == nil {
+                try add(args.stringArray("referenceMediaRefs"), "image_reference", "Reference image")
+                for value in try projectImageReferences(args.stringArray("referenceProjectPaths"), editor: editor) {
+                    sources.append(("image_reference", value, value.id, nil))
+                }
+            }
+            try add(one("maskMediaRef"), "image_mask", "Edit mask")
+        }
+        try add(one("videoSourceMediaRef"), "source_video", "Video source")
+        let files = sources.map { (role: $0.role, id: $0.id, url: $0.asset.url, range: $0.range) }
+        var references = try await Task.detached(priority: .utility) {
+            try files.map {
+                Reference(role: $0.role, id: $0.id, sha256: try FileDigest.sha256(of: $0.url),
+                    startFrame: $0.range?.lowerBound, endFrame: $0.range?.upperBound)
+            }
+        }.value
+        if args.string("shotId") == "none", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+           let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor), workflow.isProductionV2 {
+            var images: [GeneratedImageGate.OrderReference] = []
+            for (file, reference) in zip(files, references) where GeneratedImageGate.orderRoles.contains(file.role) {
+                images.append(.init(name: file.id, url: file.url, sha256: reference.sha256))
+            }
+            for entry in staged?.entries ?? [] {
+                images.append(.init(name: entry.path, url: root.appendingPathComponent(entry.path), sha256: entry.sha256))
+            }
+            let sent = images
+            // Refused before the prompt is compiled or priced; the same check runs again right before the request is sent.
+            try await Task.detached(priority: .userInitiated) {
+                try GeneratedImageGate.requireOrder(sent, edit: edit, workflow: workflow, dataRoot: root)
+            }.value
+        }
+        if let staged, args.string("shotId") == "none" {
+            references = staged.entries.map { Reference(role: "image_reference", id: "pipeline-reference:\($0.path)", sha256: $0.sha256) }
+                + references
+        }
+        if args.string("videoSourceMediaRef") == nil,
+           let start = args.int("videoSourceStartFrame"), let end = args.int("videoSourceEndFrame") {
+            references.append(Reference(role: Reference.timelineRole, id: "timeline",
+                sha256: FileDigest.sha256(of: try GenerationPackageV1.canonicalData(editor.timeline)), startFrame: start, endFrame: end))
+        }
+        if let obligation = try imageObligation(args, editor: editor)?.value {
+            references.append(Reference(role: "obligation", id: obligation.id,
+                sha256: FileDigest.sha256(of: try PlanningWriterIO.json(obligation))))
+        }
+        return CompileRequestInputsV1(lyrics: args.string("lyrics"), styleInstructions: args.string("styleInstructions"),
+            references: references)
+    }
+
     /// The agent's precompiled prompt (from compile_prompt) + token, or nil for the raw-prompt escape.
     private static func agentPrompt(
         _ args: [String: Any],
         prompt: String,
         modality: PromptComposer.Modality,
         modelId: String,
+        inputs: CompileRequestInputsV1?,
         editor: EditorViewModel,
         modelCatalog: ModelCatalog = .shared
     ) async throws -> (
@@ -784,6 +792,8 @@ extension ToolExecutor {
                     "Raw prompts cannot render a pipeline shot. Compile the current shot first."
                 )
             }
+            // Refused before the spend card; the controller checks the same request again before pricing.
+            try FinishedPromptGate.require(prompt, modality: modality, modelID: modelId, source: .agent(text: nil))
             return (nil, true)
         }
         if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -791,6 +801,10 @@ extension ToolExecutor {
                 throw ToolError(
                     "A shot-bound generation requires a compiled prompt."
                 )
+            }
+            guard inputs?.lyricsSHA256 == nil, inputs?.styleInstructionsSHA256 == nil else {
+                throw ToolError("Lyrics and style instructions need a compiled prompt. Pass them with the intent to compile_prompt, "
+                    + "then generate with its compiledPrompt and compileToken.")
             }
             return (nil, false)
         }
@@ -811,6 +825,10 @@ extension ToolExecutor {
             throw ToolError(
                 "The compiled prompt is stale or invalid. Compile the current shot again."
             )
+        }
+        guard binding.requestInputs == inputs else {
+            throw ToolError("This request's lyrics, style instructions, references or obligation differ from the ones its prompt was compiled with. "
+                + "Pass the same fields with the same values and order to compile_prompt, then use the new compileToken.")
         }
         return ((
             text: prompt,
@@ -836,12 +854,19 @@ extension ToolExecutor {
         targetIsCompatible: @escaping @MainActor (ResolvedGenerationTarget) -> Bool = { _ in true },
         diagnosticProviderScope: @escaping @MainActor () -> [GenerationProvider] = { [] },
         modelRequirement: SpendModelRequirementInput? = nil,
+        replacedModelChoice: SpendModelRequirement? = nil,
+        isFreeVisual: Bool = false,
         modelTask: GenerationTask? = nil,
         storyboardSketch: Bool = false,
+        isRepeat: Bool = false,
+        expected: String? = nil,
         cancel: @escaping @MainActor (EditorViewModel) -> Void = { _ in },
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
         execute: (@MainActor (EditorViewModel, SpendOption) async throws -> ToolResult)? = nil
     ) async throws -> ToolResult {
+        let pipelineScope = try spendPipelineScope(tool: pipelineTool, editor: editor)
+        let isFreeInProduction = isFreeVisual && ["frames", "render"].contains(pipelineScope?.phase)
+        let requiresConfirmation = replacedModelChoice != nil || isFreeInProduction
         var prepared: [String: AgentPreparedGeneration] = [:]
         func prepareSelected(_ editor: EditorViewModel, _ option: SpendOption) async throws -> GenerationPackageV1 {
             guard let prepare else { throw ToolError("This operation has no generation-package preparer.") }
@@ -890,7 +915,7 @@ extension ToolExecutor {
         }
         func requirementState(_ options: [SpendOption]) -> SpendModelRequirement? {
             guard let modelRequirement else {
-                guard !options.contains(where: { $0.modelId == currentModelId }) else { return nil }
+                guard !options.contains(where: { $0.modelId == currentModelId }) else { return replacedModelChoice }
                 return SpendModelRequirement(modelId: currentModelId, modelName: currentModelName,
                     source: "requested model", unavailableReason: noCompatibleModelReason
                         ?? "No active provider can run the requested model with these inputs. Choose a replacement explicitly.")
@@ -964,7 +989,8 @@ extension ToolExecutor {
             try await GenerationPackageInputs.persist(package: value.package, snapshot: references, editor: editor)
             let recovery = GenerationBatchRecovery(
                 options: options,
-                pipelineScope: try spendPipelineScope(tool: pipelineTool, editor: editor)
+                pipelineScope: pipelineScope,
+                requiresConfirmation: requiresConfirmation
             ) { editor, option in
                 let replacement = try await prepare(editor, option)
                 guard replacement.package.payload.target == option.target,
@@ -983,21 +1009,25 @@ extension ToolExecutor {
         }
         // Only the reviewed live quote of the exact route can skip the card; unpriced routes always ask.
         let autoApproveLimit = CostGuard.autoApproveLimitCents(defaults: spendApprovalDefaults)
-        if let recommended, prepare != nil, autoApproveLimit > 0 {
+        // A repeat is prepared before the card, so the agent hears about a missing check and not the user.
+        if let recommended, prepare != nil, isRepeat || (autoApproveLimit > 0 && !requiresConfirmation) {
             var selected = recommended
             do {
                 selected.generationPackage = try await prepareSelected(editor, selected)
             } catch {
+                if case GenerationRequestError.retake = error { cancel(editor); throw error }
                 if error is CancellationError || Task.isCancelled {
                     cancel(editor)
                     throw error
                 }
                 // The card prepares again and shows why this check failed.
             }
-            if !CostGuard.needsApproval(
+            let underLimit = !requiresConfirmation && !CostGuard.needsApproval(
                 estimate: selected.generationPackage?.payload.estimate,
                 limitCents: autoApproveLimit
-            ) {
+            )
+            if underLimit, let package = selected.generationPackage,
+               await !GenerationRetake.needUserDecision([(package, nil)], editor: editor) {
                 do {
                     return try await executeSelected(editor, selected)
                 } catch {
@@ -1028,7 +1058,9 @@ extension ToolExecutor {
                 selectionScope: selectionScope,
                 requiresGenerationPackage: prepare != nil,
                 modelRequirement: latestRequirement,
-                modelTask: modelTask
+                modelTask: modelTask,
+                expected: expected,
+                requiresConfirmation: requiresConfirmation
             )
         }
         // The card takes the job over: the approved run's result, not this suspension, settles its one-time choices.
@@ -1037,10 +1069,7 @@ extension ToolExecutor {
             makeApproval(),
             origin: origin,
             editor: editor,
-            pipelineScope: try spendPipelineScope(
-                tool: pipelineTool,
-                editor: editor
-            ),
+            pipelineScope: pipelineScope,
             storyboardSketch: storyboardSketch,
             refresh: makeApproval,
             cancel: { editor in
@@ -1251,13 +1280,13 @@ extension ToolExecutor {
     /// The `voiceCharacterId` argument (post-audio-legal ch. 18, knowledge 3.6.0): the Bible character whose voice
     /// profile (`bible/voice-profiles.v1.json`) carries the stability the director chose for that voice. A stated
     /// `voiceStability` is recorded as the character's profile; without one, the recorded stability applies, and the
-    /// recorded voice when `voice` is omitted. Nil without the argument; projects on 3.1.1 keep no profiles and
-    /// reject it.
+    /// recorded voice when `voice` is omitted. Nil without the argument.
     static func characterVoice(_ args: [String: Any], model: AudioModelConfig, dataRoot: URL?) throws -> CharacterVoiceChoiceV1? {
         guard let characterID = args.string("voiceCharacterId") else { return nil }
-        guard let dataRoot, try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) != .v3_1_1 else {
-            throw ToolError("voiceCharacterId needs a production project on knowledge 3.6.0, where character voice profiles are kept.")
+        guard let dataRoot else {
+            throw ToolError("voiceCharacterId needs a production project, where character voice profiles are kept.")
         }
+        _ = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
         guard model.category == .tts, (model.entry.offers ?? []).contains(where: { $0.provider == .elevenlabs }) else {
             throw ToolError("voiceCharacterId applies only to ElevenLabs text-to-speech, where the character's voice profile keeps its stability. Leave it out for '\(model.id)'.")
         }
@@ -1306,40 +1335,13 @@ extension ToolExecutor {
             selection: PipelineProductionRouteSelection,
             dataRoot: URL
         )?,
+        replacedModelChoice: SpendModelRequirement?,
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         let model = modelIn
         guard args.string("draftTakeId") == nil else {
             throw ToolError("Draft→Final is never an edit or extension of the draft. Omit sourceVideoMediaRef and use a route that offers Draft→Final.")
         }
-        guard let sourceRef = args.string("sourceVideoMediaRef") else {
-            throw ToolError("Model '\(model.id)' requires 'sourceVideoMediaRef' pointing to a video asset.")
-        }
-        let sourceAsset = try asset(sourceRef, editor: editor, label: "Source video")
-        let trimmed = try trimmedSource(args, editor: editor, source: sourceAsset)
-        if productionRouting != nil, trimmed != nil {
-            throw ToolError(
-                "Pipeline source-video routing requires the exact source asset; a clip trim "
-                    + "is not part of the ProductionRequirement."
-            )
-        }
-        let (precompiled, raw) = try await Self.agentPrompt(
-            args,
-            prompt: prompt,
-            modality: .video,
-            modelId: model.id,
-            editor: editor
-        )
-
-        var imageRefs: [MediaAsset] = []
-        for id in args.stringArray("referenceImageMediaRefs") {
-            imageRefs.append(try asset(id, editor: editor, label: "Reference image"))
-        }
-
-        let submittedInputAssets = VideoGenerationSubmission.InputAssets(
-            sourceVideo: sourceAsset,
-            imageRefs: imageRefs
-        )
         let routedInputs: ProductionVideoGenerationInputs?
         if let productionRouting {
             let resolvedInputs = try await productionVideoInputs(
@@ -1355,6 +1357,40 @@ extension ToolExecutor {
         } else {
             routedInputs = nil
         }
+        let sourceAsset: MediaAsset
+        if let planned = routedInputs?.assets.sourceVideo {
+            sourceAsset = planned
+        } else {
+            guard let sourceRef = args.string("sourceVideoMediaRef") else {
+                throw ToolError("Model '\(model.id)' requires 'sourceVideoMediaRef' pointing to a video asset.")
+            }
+            sourceAsset = try asset(sourceRef, editor: editor, label: "Source video")
+        }
+        let trimmed = try trimmedSource(args, editor: editor, source: sourceAsset)
+        if productionRouting != nil, trimmed != nil {
+            throw ToolError(
+                "Pipeline source-video routing requires the exact source asset; a clip trim "
+                    + "is not part of the ProductionRequirement."
+            )
+        }
+        let (precompiled, raw) = try await Self.agentPrompt(
+            args,
+            prompt: prompt,
+            modality: .video,
+            modelId: model.id,
+            inputs: try await compileRequestInputs(args, editor: editor),
+            editor: editor, modelCatalog: modelCatalog
+        )
+
+        var imageRefs: [MediaAsset] = []
+        for id in args.stringArray("referenceImageMediaRefs") {
+            imageRefs.append(try asset(id, editor: editor, label: "Reference image"))
+        }
+
+        let submittedInputAssets = VideoGenerationSubmission.InputAssets(
+            sourceVideo: sourceAsset,
+            imageRefs: imageRefs
+        )
         let inputAssets = routedInputs?.assets ?? submittedInputAssets
         let initialCapabilities = routedInputs?.offeringCapabilities
             ?? offeringCapabilities
@@ -1408,6 +1444,7 @@ extension ToolExecutor {
         } else {
             exactOptions = nil
         }
+        let retake = try await retakeRequest(args, type: .video, shotID: precompiled?.binding.shotId, editor: editor)
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
             actionLabel: "Generate edit",
@@ -1442,28 +1479,26 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            replacedModelChoice: replacedModelChoice,
+            isFreeVisual: args.string("shotId") == "none",
             modelTask: productionRouting == nil ? GenerationTaskInference.video(
                 startFrame: false, endFrame: false, references: false, sourceVideo: true,
                 extendsSource: offeringCapabilities.inputPolicy.sourceOperation.map { $0 != .transform } ?? false
             ) : nil,
+            isRepeat: retake.isRepeat,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
                 if let productionRouting {
-                    let declaration = try self.mutationPackDeclaration(
-                        editor,
-                        dataRoot: productionRouting.dataRoot
-                    )
-                    let resolvedRouting = try PipelineProductionRouting.resolveAndWrite(
+                    let resolvedRouting = try PipelineProductionRouting.requireCurrent(
                         shotID: productionRouting.selection.route.shotID,
                         dataRoot: productionRouting.dataRoot,
-                        target: approved.target,
                         activation: self.providerActivation(),
-                        candidateProvider: self.productionRouteCandidates,
-                        declaredPack: declaration.packName,
-                        declaredBinding: declaration.binding,
-                        declaredProductionContract: declaration.productionContract
+                        candidateProvider: self.productionRouteCandidates
                     )
+                    guard resolvedRouting.target == approved.target else {
+                        throw ToolError("The approved provider endpoint is no longer the reviewed route of this shot. Call next_render_shot again.")
+                    }
                     selectedRouting = resolvedRouting
                     selectedInputs = try await self.productionVideoInputs(
                         selection: resolvedRouting,
@@ -1541,6 +1576,7 @@ extension ToolExecutor {
                         genInput.promptProjectKey = approvedPrompt?.binding.projectKey
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
+                        genInput.retake = retake.recorded(routeChosenByUser: approved.target != initialTarget)
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,
@@ -1581,6 +1617,7 @@ extension ToolExecutor {
             selection: PipelineProductionRouteSelection,
             dataRoot: URL
         )?,
+        replacedModelChoice: SpendModelRequirement?,
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
@@ -1590,13 +1627,14 @@ extension ToolExecutor {
         }
 
         let model = modelIn
+        let planned = productionRouting?.selection.requirement.duration?.preferredSeconds.flatMap { Int(exactly: $0) }
         let duration = try Self.requestedVideoDuration(
-            args, default: offeringCapabilities.durationCapabilities.defaultValue
+            args, default: planned.map(VideoDuration.seconds) ?? offeringCapabilities.durationCapabilities.defaultValue
         )
         let billedDuration = duration.seconds
             ?? offeringCapabilities.durationCapabilities.maximumSeconds ?? 0
         let aspectRatio = args.string("aspectRatio")
-            ?? offeringCapabilities.aspectRatios.first ?? ""
+            ?? (productionRouting == nil ? offeringCapabilities.aspectRatios.first : nil) ?? ""
         let resolution = args.string("resolution")
             ?? offeringCapabilities.resolutions?.first
         let (precompiled, raw) = try await Self.agentPrompt(
@@ -1604,7 +1642,8 @@ extension ToolExecutor {
             prompt: prompt,
             modality: .video,
             modelId: model.id,
-            editor: editor
+            inputs: try await compileRequestInputs(args, editor: editor),
+            editor: editor, modelCatalog: modelCatalog
         )
 
         var frameSlots: [MediaAsset] = []
@@ -1687,6 +1726,7 @@ extension ToolExecutor {
         } else {
             exactOptions = nil
         }
+        let retake = try await retakeRequest(args, type: .video, shotID: precompiled?.binding.shotId, editor: editor)
         return try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
             actionLabel: "Generate video",
@@ -1732,25 +1772,23 @@ extension ToolExecutor {
                     displayName: candidate.displayName
                 ) == nil
             },
+            replacedModelChoice: replacedModelChoice,
+            isFreeVisual: args.string("shotId") == "none",
             modelTask: productionRouting == nil ? Self.videoRequestTask(args) : nil,
+            isRepeat: retake.isRepeat,
             prepare: { editor, approved in
                 let selectedRouting: PipelineProductionRouteSelection?
                 let selectedInputs: ProductionVideoGenerationInputs?
                 if let productionRouting {
-                    let declaration = try self.mutationPackDeclaration(
-                        editor,
-                        dataRoot: productionRouting.dataRoot
-                    )
-                    let resolvedRouting = try PipelineProductionRouting.resolveAndWrite(
+                    let resolvedRouting = try PipelineProductionRouting.requireCurrent(
                         shotID: productionRouting.selection.route.shotID,
                         dataRoot: productionRouting.dataRoot,
-                        target: approved.target,
                         activation: self.providerActivation(),
-                        candidateProvider: self.productionRouteCandidates,
-                        declaredPack: declaration.packName,
-                        declaredBinding: declaration.binding,
-                        declaredProductionContract: declaration.productionContract
+                        candidateProvider: self.productionRouteCandidates
                     )
+                    guard resolvedRouting.target == approved.target else {
+                        throw ToolError("The approved provider endpoint is no longer the reviewed route of this shot. Call next_render_shot again.")
+                    }
                     selectedRouting = resolvedRouting
                     selectedInputs = try await self.productionVideoInputs(
                         selection: resolvedRouting,
@@ -1841,6 +1879,7 @@ extension ToolExecutor {
                         genInput.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         genInput.productionRouting = selectedInputs?.routingProof
                         genInput.draftTakeID = draftTakeID
+                        genInput.retake = retake.recorded(routeChosenByUser: approved.target != initialTarget)
                         return VideoGenerationSubmission.make(
                             genInput: genInput, model: finalModel,
                             offeringCapabilities: finalCapabilities,
@@ -1881,6 +1920,13 @@ extension ToolExecutor {
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
+        let storyRequest: StoryImageRequestV1?
+        if GenerationBatchPreparation.current == nil {
+            switch try checkStoryRequests([args], editor: editor, origin: origin) {
+            case .ready(let records): storyRequest = records.first ?? nil
+            case .asked(let result): return result
+            }
+        } else { storyRequest = nil }
         let productionDesign = try productionDesignImageBinding(tool: .generateImage, editor: editor)
         let productionDesignSnapshot = try productionDesign.map {
             try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot)
@@ -1899,7 +1945,8 @@ extension ToolExecutor {
                 try Self.requiredBriefImageModel(binding, requestedModelID: requestedModelID, catalog: self.modelCatalog.image)
             }
         }
-        let requestedEditInputs = sketch?.selection.references?.contains { !$0.path.isEmpty } == true
+        let hostFrameReferences = try await hasHostFrameReferences(args, prompt: prompt, requestedModelID: requestedModelID, editor: editor)
+        let requestedEditInputs = hostFrameReferences || sketch?.selection.references?.contains { !$0.path.isEmpty } == true
             || !args.stringArray("referenceMediaRefs").isEmpty
             || !args.stringArray("referenceProjectPaths").isEmpty
             || args.string("maskMediaRef") != nil
@@ -1913,10 +1960,11 @@ extension ToolExecutor {
         let imageTask = GenerationTaskInference.image(
             mask: args.string("maskMediaRef") != nil, references: requestedEditInputs
         )
-        guard let modelId = requiredModel?.id ?? generationModelID(
+        let routedModel = requiredModel == nil ? generationModel(
             requested: requestedModelID, task: imageTask, editor: editor, origin: origin,
             available: self.modelCatalog.image.map(\.id), fallback: defaultModel?.id
-        ) else {
+        ) : nil
+        guard let modelId = requiredModel?.id ?? routedModel?.id else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
         }
         guard let model = self.modelCatalog.image.first(where: { $0.id == modelId }) else {
@@ -1931,11 +1979,14 @@ extension ToolExecutor {
         let requestedOutputFormat = args.string("outputFormat")
         let currentOutputFormat = requestedOutputFormat ?? model.defaultOutputFormat
         let outputCompression = args.int("outputCompression")
+        let edit = try await args["retake"] != nil && args.string("shotId") == "none" && sketch == nil
+            ? retakeRequest(args, type: .image, shotID: nil, story: storyRequest, editor: editor).edit : nil
         let (precompiled, raw) = try await Self.agentPrompt(
             args,
             prompt: prompt,
             modality: .image,
             modelId: model.id,
+            inputs: sketch == nil ? compileRequestInputs(args, editor: editor, staged: productionDesignSnapshot, edit: edit) : nil,
             editor: editor,
             modelCatalog: self.modelCatalog
         )
@@ -1951,6 +2002,8 @@ extension ToolExecutor {
                 modelID: model.id, plan: sketchPlan(model), editor: editor)
         }
         let shotId = precompiled?.binding.shotId ?? "none"
+        let retake = try await retakeRequest(args, type: .image, shotID: shotId, frameRole: precompiled?.binding.frameRole,
+            sketchPath: sketch?.path, story: storyRequest, editor: editor)
         let initialFramePlan: FrameReferencePlanV1?
         if sketch != nil {
             initialFramePlan = sketchPlan(model)
@@ -2093,8 +2146,12 @@ extension ToolExecutor {
             exactOptions: exactImageOptions,
             diagnosticProviderScope: { self.activeImageProviderScope() },
             modelRequirement: modelRequirement,
+            replacedModelChoice: modelRequirement == nil ? routedModel?.replacedChoice : nil,
+            isFreeVisual: shotId == "none" && sketch == nil,
             modelTask: imageTask,
             storyboardSketch: sketch != nil,
+            isRepeat: retake.isRepeat,
+            expected: storyRequest?.expected,
             prepare: { editor, approved in
                 var verifiedProductionDesignRoot: URL?
                 if let productionDesignSnapshot {
@@ -2212,10 +2269,12 @@ extension ToolExecutor {
                             resolution: finalResolution,
                             quality: finalQuality)
                         input.promptShotId = approvedPrompt?.binding.shotId
+                        input.frameRole = approvedPrompt?.binding.frameRole
                         input.promptProjectKey = approvedPrompt?.binding.projectKey
                         input.promptShotFingerprint = approvedPrompt?.binding.shotFingerprint
                         input.frameReferencePlan = framePlan
                         input.storyboardCompileReceipt = sketch?.path
+                        input.retake = retake.recorded(routeChosenByUser: finalModelID != originalModelId)
                         input.numImages = numImages
                         input.imageBackground = background
                         input.imageOutputFormat = finalOutputFormat
@@ -2270,7 +2329,7 @@ extension ToolExecutor {
                                     reference: reference, name: name, folderId: folderId)
                             }))
                         return try await self.prepareController(
-                            request, editor: editor, preflight: preflight,
+                            request, editor: editor, preflight: preflight, storyRequest: storyRequest,
                             success: {
                                 "Marble world generation completed. Asset ID: \($0). Model: \(finalModel.displayName). Result: equirectangular panorama image."
                             })
@@ -2290,7 +2349,7 @@ extension ToolExecutor {
                                 name: name, numImages: numImages, folderId: folderId)
                         }))
                     return try await self.prepareController(
-                        request, editor: editor, preflight: preflight,
+                        request, editor: editor, preflight: preflight, storyRequest: storyRequest,
                         success: {
                             "Generation completed. Asset ID: \($0). Model: \(finalModel.displayName), aspect: \(finalAspectRatio), outputs: \(numImages)"
                                 + modelChangeNote(finalModelID)
@@ -2302,13 +2361,36 @@ extension ToolExecutor {
         )
     }
 
+    /// Whether the host adds reference images to this shot's frame, which makes the request an edit.
+    private func hasHostFrameReferences(
+        _ args: [String: Any], prompt: String, requestedModelID: String?, editor: EditorViewModel
+    ) async throws -> Bool {
+        guard let shotID = args.string("shotId"), shotID != "none", let token = args.string("compileToken"),
+              let modelID = requestedModelID ?? PromptCompiler.rememberedModelID(token: token, text: prompt),
+              let binding = PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: modelID) else { return false }
+        return try await PromptCompiler.currentFrameReferencePlan(
+            editor: editor, shotId: shotID, modelId: modelID, modelCatalog: modelCatalog, frameRole: binding.frameRole
+        )?.bindings.isEmpty == false
+    }
+
     /// The compiled Storyboard sketch this image request runs; nil outside the sketch pass in Shot List.
     func storyboardSketchRequest(
         _ args: [String: Any], editor: EditorViewModel
     ) throws -> (path: String, selection: PipelineStoryboardSketchGeneration.CompileSelection)? {
+        try storyboardSketchRequest(args, phase: imageRequestPhase(editor: editor), editor: editor)
+    }
+
+    /// The checked phase of an image request in a production; several requests of one call share it.
+    func imageRequestPhase(editor: EditorViewModel) throws -> String? {
         guard try PipelineProductionPromptCompiler.workflow(editor: editor)?.isProductionV2 == true,
-              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root) == "shotlist" else { return nil }
+              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        return try currentPhaseIfEnforced(tool: .generateImage, editor: editor, dataRoot: root)
+    }
+
+    func storyboardSketchRequest(
+        _ args: [String: Any], phase: String?, editor: EditorViewModel
+    ) throws -> (path: String, selection: PipelineStoryboardSketchGeneration.CompileSelection)? {
+        guard phase == "shotlist" else { return nil }
         guard let path = args.string("storyboardCompileReceipt") else {
             throw ToolError("Shot List generates Storyboard sketches only. Compile the current moment with compile_storyboard_sketch, then generate its one exact image request.")
         }
@@ -2776,7 +2858,7 @@ extension ToolExecutor {
         _ editor: EditorViewModel,
         _ args: [String: Any],
         origin: ToolCallOrigin
-    ) throws -> ToolResult {
+    ) async throws -> ToolResult {
         if case .externalMCP = origin {
             throw ToolError(
                 "External MCP sessions cannot own an in-app dialog. Ask in the MCP client or start the request from an in-app chat."
@@ -2788,12 +2870,21 @@ extension ToolExecutor {
         ) {
             throw ToolError("Internal execution identifiers are not a user decision; this dialog asks about \(identifier). Read get_project_state.execution_input_contract and list_models.production_routes; correct the rejected field using host definitions. Do not present a technical recovery questionnaire.")
         }
-        let dialog = try AgentDialog.parse(args)
-        if dialog.imageBatchID == nil, editor.projectState?.nextPhaseName == "bible",
-           let images = try GeneratedImageQuestion.latest(editor: editor) {
-            throw ToolError("Review the completed images in batch \(images.batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
+        var dialog = try AgentDialog.parse(args)
+        if let batchID = dialog.imageBatchID {
+            dialog.generatedImageQuestion = try await GeneratedImageQuestion.load(editor: editor, batchID: batchID)
+            let unchecked = dialog.generatedImageQuestion?.outputs.filter { $0.verdict == .missing } ?? []
+            guard unchecked.isEmpty else {
+                throw ToolError("Look at these images with inspect_media and record all results in one record_image_verdict call before asking the user: "
+                    + unchecked.map { $0.image.title + " (media \($0.id))" }.joined(separator: "; ") + ".")
+            }
+        } else if editor.projectState?.nextPhaseName == "bible", let batchID = GeneratedImageQuestion.undecidedBatchID(editor: editor) {
+            throw ToolError("Review the completed images in batch \(batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
         }
         try validateDialogMediaChoices(dialog, editor: editor)
+        for picture in dialog.sections.compactMap(\.picture) {
+            _ = try plannedObligation(shotID: picture.shotID, id: picture.obligationID, editor: editor)
+        }
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
         try editor.agentService.presentDialog(dialog, origin: origin)
         // Canvas projection (A3, #124): reveal the Review gallery at the shot so its candidates are
@@ -2907,8 +2998,7 @@ extension ToolExecutor {
         return .ok("Rendered the result card natively in AI activity. Keep your closing reply to one short sentence and don't repeat its facts.")
     }
 
-    /// Parses compile_prompt's `steering`: model-owned axes a 3.6.0 video prompt states, each with its
-    /// recorded reason. Absent means nothing is steered.
+    /// Parses a `steering` list: model-owned axes a video prompt states, each with its recorded reason.
     static func promptSteering(_ value: Any?) throws -> [PromptSteeringV1] {
         guard let value else { return [] }
         guard let items = value as? [[String: Any]] else {
@@ -2948,7 +3038,7 @@ extension ToolExecutor {
         return technique
     }
 
-    func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
+    func compilePrompt(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
         let intent = try args.requireString("intent")
         let frameRole = args["frameRole"] == nil ? nil : try args.requireString("frameRole")
         let requestedModel = try args.requireString("model")
@@ -2957,10 +3047,15 @@ extension ToolExecutor {
         let modelId = isImage ? imageID : ModelCatalog.shared.internalId(forLogical: requestedModel)
         let modality: PromptComposer.Modality = isImage ? .image : PromptCompiler.modalityForModel(modelId)
         let shotId = try args.requireString("shotId")
-        if modality == .image,
-           let binding = try productionDesignImageBinding(tool: .compilePrompt, editor: editor)?.binding {
+        let productionDesign = try modality == .image ? productionDesignImageBinding(tool: .compilePrompt, editor: editor) : nil
+        if let binding = productionDesign?.binding {
             _ = try Self.requiredBriefImageModel(binding, requestedModelID: modelId, catalog: modelCatalog.image)
         }
+        let obligation = args.string("referenceShotID").flatMap { shot in args.string("obligationID").map { shot + ":" + $0 } }
+        let history = modality == .image && shotId == "none" ? GenerationRunHistory(editor: editor) : nil
+        let requestInputs = try await compileRequestInputs(args, editor: editor,
+            staged: try productionDesign.map { try Self.productionDesignReferenceSnapshot(dataRoot: $0.dataRoot) },
+            edit: history.map { .compiled(obligation: obligation, history: $0) })
         // #231: `shotId` is REQUIRED and has no default — "none" is the explicit free-intent choice. It
         // used to be optional, so forgetting it degraded the compile silently: no camera projection from
         // the spec, no drift lint, no error. The contract now forces the decision instead of asking the
@@ -2977,15 +3072,26 @@ extension ToolExecutor {
             setting: args.string("setting") ?? "",
             lighting: args.string("lighting") ?? "",
             style: args.string("style") ?? "",
-            shotId: shotId, shot: projection, modelCatalog: isImage ? modelCatalog : .shared, frameRole: frameRole,
+            shotId: shotId, shot: projection, modelCatalog: modelCatalog, frameRole: frameRole,
             beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
-            techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]))
+            techniqueCandidate: try Self.techniqueCandidate(args["techniqueCandidate"]),
+            subjects: try imageObligation(args, editor: editor)?.subjects ?? [],
+            requestInputs: requestInputs)
+        let source = FinishedPromptGate.source(binding: compiled.binding, modality: modality, isStoryboardSketch: false,
+            recipe: PromptCompiler.rememberedRecipe(token: compiled.token, text: compiled.text, modelId: modelId))
+        let review = FinishedPromptGate.review(compiled.text, modality: modality, modelID: modelId, source: source)
+        let rewriteOf = args.string("rewriteOf")
+        guard review.refusals.isEmpty else {
+            return try refusePrompt(review, source: source, rewriteOf: rewriteOf, editor: editor, origin: origin)
+        }
+        openPromptRefusals.close(rewriteOf)
         var body: [String: Any] = [
             "compiledPrompt": compiled.text,
             "compileToken": compiled.token,
             "shotId": compiled.binding.shotId,
             "notes": compiled.notes,
         ]
+        if !review.readingTasks.isEmpty { body["readingTasks"] = review.readingTasks }
         if compiled.projection?.techniqueCandidate == true, let technique = compiled.projection?.technique {
             body["techniqueCandidate"] = technique.rawValue
         }
@@ -3004,7 +3110,7 @@ extension ToolExecutor {
                 args, choices: editor.agentService.oneTimeModelChoices, sessionID: origin.chatSessionID,
                 scoresVideo: { id in AudioModelConfig.allModels.first(where: { $0.id == id })?.inputs.contains(.video) == true }
             )
-        guard let modelId = generationModelID(
+        guard let routedModel = generationModel(
             requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
             task: audioTask,
             editor: editor, origin: origin,
@@ -3012,8 +3118,8 @@ extension ToolExecutor {
         ) else {
             throw ToolError("Model catalog not loaded yet. Try again in a moment.")
         }
-        guard let model = AudioModelConfig.allModels.first(where: { $0.id == modelId }) else {
-            throw ToolError("Unknown model '\(modelId)'. Available: \(AudioModelConfig.allModels.map(\.id).joined(separator: ", "))")
+        guard let model = AudioModelConfig.allModels.first(where: { $0.id == routedModel.id }) else {
+            throw ToolError("Unknown model '\(routedModel.id)'. Available: \(AudioModelConfig.allModels.map(\.id).joined(separator: ", "))")
         }
 
         let prompt = (args.string("prompt") ?? "").trimmingCharacters(in: .whitespaces)
@@ -3081,9 +3187,9 @@ extension ToolExecutor {
         let durationSeconds = args.int("duration") ?? spanSeconds.map { max(1, Int($0.rounded())) }
         let characterVoice = try Self.characterVoice(args, model: model,
             dataRoot: editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
-        let voice = model.voices != nil ? (args.string("voice") ?? characterVoice?.voice ?? model.defaultVoice) : nil
-        let lyrics = model.supportsLyrics ? args.string("lyrics") : nil
-        let styleInstructions = model.supportsStyleInstructions ? args.string("styleInstructions") : nil
+        let voice = args.string("voice") ?? (model.voices == nil ? nil : characterVoice?.voice ?? model.defaultVoice)
+        let lyrics = args.string("lyrics")
+        let styleInstructions = args.string("styleInstructions")
         let voiceStability: Double?
         if let characterVoice { voiceStability = characterVoice.stability }
         else { voiceStability = try Self.voiceStability(args, model: model) }
@@ -3094,6 +3200,7 @@ extension ToolExecutor {
             prompt: prompt,
             modality: .audio,
             modelId: model.id,
+            inputs: try await compileRequestInputs(args, editor: editor),
             editor: editor
         )
 
@@ -3149,6 +3256,7 @@ extension ToolExecutor {
             pipelineTool: .generateAudio,
             origin: origin,
             alternatives: { [] },
+            replacedModelChoice: routedModel.replacedChoice,
             modelTask: primaryTask(of: model.id),
             cancel: { _ in
                 for url in cleanupURLs { try? FileManager.default.removeItem(at: url) }
@@ -3200,31 +3308,27 @@ extension ToolExecutor {
             guard let targetResolution else { return true }
             return $0.targetResolution?.caseInsensitiveCompare(targetResolution) == .orderedSame
         }
-        let selection: UpscaleSelection
         let upscaleTask = GenerationTaskInference.upscale(video: asset.type == .video)
-        let oneTime = reserveOneTimeModelID(for: upscaleTask, editor: editor, origin: origin)
-        if let requested = args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }) {
-            guard let match = candidates.first(where: { $0.model.id == requested }) else {
-                let options = candidates.map(\.displayName).joined(separator: ", ")
-                throw ToolError(
-                    "Model '\(requested)' does not support this \(asset.type.rawValue) source"
-                        + (targetResolution.map { " at \($0)" } ?? "")
-                        + ". Available: \(options)"
-                )
-            }
-            selection = match
-        } else {
-            guard let first = candidates.first else {
-                throw ToolError(
-                    "No upscaler supports this \(asset.type.rawValue) source"
-                        + (targetResolution.map { " at \($0)" } ?? "")
-                )
-            }
-            let routed = routedModelID(for: upscaleTask, editor: editor)
-            selection = candidates.first { $0.model.id == oneTime }
-                ?? candidates.first { $0.model.id == routed } ?? first
+        guard let routedModel = generationModel(
+            requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
+            task: upscaleTask, editor: editor, origin: origin,
+            available: candidates.map(\.model.id), fallback: candidates.first?.model.id
+        ) else {
+            throw ToolError(
+                "No upscaler supports this \(asset.type.rawValue) source"
+                    + (targetResolution.map { " at \($0)" } ?? "")
+            )
+        }
+        guard let selection = candidates.first(where: { $0.model.id == routedModel.id }) else {
+            let options = candidates.map(\.displayName).joined(separator: ", ")
+            throw ToolError(
+                "Model '\(routedModel.id)' does not support this \(asset.type.rawValue) source"
+                    + (targetResolution.map { " at \($0)" } ?? "")
+                    + ". Available: \(options)"
+            )
         }
         let model = selection.model
+        let frameSource = PipelineProductionFrameUpscale.source(asset, editor: editor)
 
         // Cost-Guard (M7): approval before this paid upscale. Upscalers are type-specific, so no swap.
         return try await withSpendApproval(
@@ -3234,14 +3338,17 @@ extension ToolExecutor {
             pipelineTool: .upscaleMedia,
             origin: origin,
             alternatives: { [] },
-            modelTask: GenerationTaskInference.upscale(video: asset.type == .video),
+            replacedModelChoice: routedModel.replacedChoice,
+            isFreeVisual: frameSource == nil,
+            modelTask: upscaleTask,
             prepare: { editor, approved in
                 let request = try EditSubmitter.upscaleRequest(asset: asset, model: model,
                     targetResolution: selection.targetResolution, trimmedSource: trimmed,
-                    origin: .agentTool, target: approved.target)
+                    origin: .agentTool, target: approved.target, frameSource: frameSource)
                 return try await self.prepareController(request, editor: editor,
                     success: { id in
                         "Upscale completed. Asset ID: \(id). Model: \(model.displayName)\(selection.targetResolution.map { ", target: \($0)" } ?? ""), source: \(asset.name)\(trimmed != nil ? " (trimmed range)" : "")"
+                            + (frameSource.map { ". Record it with record_render (phase frames, shot_id \($0.shotID), role \($0.role)); the new image needs its own audit." } ?? "")
                     })
             }
         )

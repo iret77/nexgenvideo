@@ -133,10 +133,11 @@ struct GenerationBatchContent: View {
 
     var body: some View {
         let library = Dictionary(editor.mediaAssets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let presentation = GenerationBatchPresentation(snapshot: snapshot, facts: facts, progresses: progresses, library: Set(library.keys))
+        let presentation = GenerationBatchPresentation(snapshot: snapshot, facts: facts, progresses: progresses, library: Set(library.keys),
+            downloads: library.compactMapValues { $0.hasFailedDownload ? .failed : $0.isRetryingDownload ? .running : nil })
         let request = GenerationBatchFacts.Request(snapshot, editor: editor)
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-            actions(presentation)
+            actions(presentation, library: library)
             scrolled($tilesHeight) { tiles(presentation, library: library) }
             footer(presentation)
             if showsDetails, hasDetails(presentation) {
@@ -176,7 +177,7 @@ struct GenerationBatchContent: View {
     // MARK: Actions
 
     @ViewBuilder
-    private func actions(_ presentation: GenerationBatchPresentation) -> some View {
+    private func actions(_ presentation: GenerationBatchPresentation, library: [String: MediaAsset]) -> some View {
         let notice = coordinator.activityNotices(projectID: editor.projectId).first { $0.batchID == id }
         let continuation = coordinator.continuation(for: snapshot, editor: editor)
         let continueReason = continuation == nil ? nil : coordinator.continueBlockReason(editor: editor)
@@ -185,6 +186,9 @@ struct GenerationBatchContent: View {
         let cancelReason = cancels ? coordinator.cancelBlockReason : nil
         let pause = coordinator.pausedBatches[id]
         let active = coordinator.activeBatchID == id
+        // A failed download has its own action; asking the provider again would only repeat it.
+        let continues = !active && (continuation == .queuedRequests || (continuation == .recordedJobs && presentation.waiting != nil))
+        let downloads = presentation.failedDownloads.compactMap { library[$0] }
         if !snapshot.authorityAvailable {
             Text("Execution authority is not available on this Mac. This batch is history only.")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -204,9 +208,13 @@ struct GenerationBatchContent: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .reviewAcceptanceProbe("generation-batch.waiting." + id, text: waiting)
         }
-        if notice != nil || cancels || (continuation != nil && !active) {
+        if notice != nil || cancels || continues || !downloads.isEmpty {
             WrapLayout(spacing: AppTheme.Spacing.md) {
-                if let continuation, !active {
+                if !downloads.isEmpty {
+                    Button("Retry Download") { editor.generationService.retryDownloads(downloads, editor: editor) }
+                        .reviewAcceptanceProbe("generation-batch.retry-download." + id)
+                }
+                if continues {
                     Button(continuation == .queuedRequests ? "Continue approved requests" : "Resume status checks") {
                         coordinator.continueBatch(batchID: id, editor: editor)
                     }
@@ -230,7 +238,7 @@ struct GenerationBatchContent: View {
             .buttonStyle(InlineActionButtonStyle())
         }
         let reasons = [continueReason, cancelReason == continueReason ? nil : cancelReason].compactMap { $0 }.joined(separator: " ")
-        if !active, !reasons.isEmpty {
+        if continues || cancels, !active, !reasons.isEmpty {
             Text(reasons)
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -267,8 +275,7 @@ struct GenerationBatchContent: View {
                     let images = gallery(tile, assets: assets)
                     if let image = images.first {
                         ProductionImageThumbnail(image: image, images: images, backLabel: backLabel, probe: "generation-batch.open." + first.id,
-                            tile: .init(caption: tile.caption, help: tile.help, accessibilityLabel: tile.accessibilityLabel),
-                            openElsewhere: { editor.selectMediaAsset(first) })
+                            tile: .init(caption: tile.caption, help: tile.help, accessibilityLabel: tile.accessibilityLabel))
                     }
                 } else {
                     GenerationBatchTileFrame(caption: tile.caption) { PhaseWorkingIndicator() }
@@ -352,9 +359,9 @@ struct GenerationBatchContent: View {
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .help(problem.required ? Self.fix : problem.text)
+                    .help(problem.fix ?? problem.text)
                     .accessibilityElement(children: .combine)
-                    .accessibilityHint(problem.required ? Self.fix : "")
+                    .accessibilityHint(problem.fix ?? "")
                     .reviewAcceptanceProbe("generation-batch.problem." + id, state: problem.required, text: problem.text)
                 }
                 Spacer(minLength: AppTheme.Spacing.sm)
@@ -366,11 +373,9 @@ struct GenerationBatchContent: View {
         }
     }
 
-    private static var fix: String { String(localized: "Ask the agent to generate it again.") }
-
     private func details(_ presentation: GenerationBatchPresentation, library: [String: MediaAsset]) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            if presentation.problem?.required == true { Text(Self.fix).foregroundStyle(AppTheme.Text.primaryColor) }
+            if let fix = presentation.problem?.fix { Text(fix).foregroundStyle(AppTheme.Text.primaryColor) }
             ForEach(detailed(presentation)) { tile in
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                     Text(tile.name).foregroundStyle(AppTheme.Text.primaryColor)

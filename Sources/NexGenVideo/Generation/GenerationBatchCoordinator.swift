@@ -5,16 +5,19 @@ import NexGenEngine
 @MainActor
 final class GenerationBatchRecovery {
     let options: [SpendOption]
+    let requiresConfirmation: Bool
     private let pipelineScope: SpendPipelineScope?
     private let prepareOperation: @MainActor (EditorViewModel, SpendOption) async throws -> GenerationPackageV1
 
     init(
         options: [SpendOption],
         pipelineScope: SpendPipelineScope? = nil,
+        requiresConfirmation: Bool = false,
         prepare: @escaping @MainActor (EditorViewModel, SpendOption) async throws -> GenerationPackageV1
     ) {
         self.options = options
         self.pipelineScope = pipelineScope
+        self.requiresConfirmation = requiresConfirmation
         prepareOperation = prepare
     }
 
@@ -23,6 +26,10 @@ final class GenerationBatchRecovery {
               selected.target == option.target,
               selected.isCurrentlyAvailable else {
             throw GenerationRequestError.gate("The selected generation route is no longer available.")
+        }
+        if let pipelineScope {
+            await editor.pipelineAgentHarness.prepareApprovedBible(tool: pipelineScope.tool, dataRoot: pipelineScope.dataRoot,
+                declaredBinding: pipelineScope.declaredBinding, declaredProductionContract: pipelineScope.declaredProductionContract)
         }
         let lease = try pipelineScope?.acquireMutation(
             editor: editor,
@@ -41,6 +48,8 @@ final class GenerationBatchRecovery {
 final class GenerationBatchPreparation {
     @TaskLocal static var current: GenerationBatchPreparation?
     var entries: [(package: GenerationPackageV1, recovery: GenerationBatchRecovery)] = []
+    /// What the entry being prepared must show.
+    var story: StoryImageRequestV1?
 }
 
 @MainActor
@@ -341,6 +350,10 @@ final class GenerationBatchCoordinator {
             guard let self else { return }
             defer { if self.autoApprovingPhase == phase { self.autoApprovingPhase = nil } }
             guard let editor, let manifest = self.pending, manifest.id == expectedBatchID,
+                  await !GenerationRetake.needUserDecision(manifest.payload.items.map {
+                      (package: $0.package, batch: GenerationBatchAuthorization(batchID: manifest.id, itemID: $0.id))
+                  }, editor: editor),
+                  self.pending?.id == expectedBatchID,
                   PhaseSpendApprovalController.covers(grant, priceKnown: manifest.totalEUR != nil),
                   editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
             await self.approveRecordingPhaseRun(manifest, editor: editor, grant: grant)
@@ -783,6 +796,12 @@ final class GenerationBatchCoordinator {
                     }
                     switch state.state {
                     case .queued:
+                        if let lease {
+                            // Checked once for the whole batch; each request then confirms that nothing changed before it is sent.
+                            await editor.pipelineAgentHarness.prepareApprovedBible(tool: .generateImage, dataRoot: lease.root,
+                                declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+                            guard isCurrent() else { return }
+                        }
                         let generation = try await GenerationController.restoreApprovedBatchItem(authorization, editor: editor)
                         guard isCurrent() else { return }
                         let result = try await GenerationController.submitPrepared(generation, editor: editor, quoteLoader: quoteLoader).get()

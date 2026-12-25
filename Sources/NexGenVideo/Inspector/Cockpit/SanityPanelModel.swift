@@ -1,79 +1,70 @@
 import Foundation
+import NexGenEngine
 
-// Mirrors the engine's sanity report JSON (engine/nexgen_engine/mcp_server.run_sanity → read.py
-// "sanity"): `{project, findings: [{level, code, shot_id, message}]}`. When the project has no
-// shotlist yet the CLI emits `{"error": "no shotlist", ...}` — CockpitDataService.sanity treats that
-// as `.success(nil)`, so this model only ever decodes a real report. Decoding is defensive; unknown
-// keys are ignored so a newer engine schema still loads read-only.
+// Mirrors `NativeCockpitReader.sanityJSON`. CockpitDataService.sanity maps "no shotlist" to `.success(nil)`,
+// so this model only ever decodes a real report.
 
 struct SanityData: Decodable, Sendable, Equatable {
-    var project: String
-    var findings: [SanityFinding]
+    /// Plan order; the position is the shot number.
+    let shotIDs: [String]
+    let findings: [SanityFinding]
 
-    enum CodingKeys: String, CodingKey {
-        case project, findings
+    private enum CodingKeys: String, CodingKey {
+        case findings
+        case shotIDs = "shot_ids"
     }
 
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        project = try c.decodeIfPresent(String.self, forKey: .project) ?? ""
-        findings = try c.decodeIfPresent([SanityFinding].self, forKey: .findings) ?? []
+    /// One entry per rule, errors first.
+    var rules: [SanityRule] {
+        let groups = Dictionary(grouping: findings, by: \.code)
+        var seen: Set<SanityFindingCodeV1> = []
+        let codes = findings.map(\.code).filter { seen.insert($0).inserted }
+        return [Level.error, .warn, .info].flatMap { level in
+            codes.filter { $0.level == level }.map { SanityRule(code: $0, findings: groups[$0] ?? [], shotIDs: shotIDs) }
+        }
     }
 
-    var errorCount: Int { findings.filter { $0.level == .error }.count }
-    var warningCount: Int { findings.filter { $0.level == .warn }.count }
-    var infoCount: Int { findings.filter { $0.level == .info }.count }
-
-    /// True when nothing at all was flagged.
-    var isClean: Bool { findings.isEmpty }
-
-    /// A terse count-by-level summary, e.g. "2 errors · 3 warnings". Empty when clean.
+    /// A terse count-by-level summary of the rules, e.g. "2 errors · 3 warnings". Empty when clean.
     var summary: String {
-        var parts: [String] = []
-        if errorCount > 0 { parts.append("\(errorCount) \(errorCount == 1 ? "error" : "errors")") }
-        if warningCount > 0 { parts.append("\(warningCount) \(warningCount == 1 ? "warning" : "warnings")") }
-        if infoCount > 0 { parts.append("\(infoCount) \(infoCount == 1 ? "note" : "notes")") }
-        return parts.joined(separator: " · ")
+        [(Level.error, "error"), (.warn, "warning"), (.info, "note")].compactMap { level, name in
+            let count = rules.filter { $0.code.level == level }.count
+            return count == 0 ? nil : "\(count) \(name)\(count == 1 ? "" : "s")"
+        }.joined(separator: " · ")
     }
+
+    /// The most severe level reported; nil when nothing at all was flagged.
+    var worstLevel: Level? { rules.first?.code.level }
 }
 
-/// One audit finding. `level` is one of info/warn/error (see engine sanity/models.py `Level`).
-struct SanityFinding: Decodable, Sendable, Equatable, Identifiable {
-    var level: SanityLevel
-    var code: String
-    var shotId: String?
-    var message: String
+struct SanityFinding: Decodable, Sendable, Equatable {
+    let code: SanityFindingCodeV1
+    let shotId: String?
+    let relatedShotIds: [String]
+    /// The full text of the check, as the agent reads it.
+    let message: String
 
-    /// Stable identity for ForEach; findings aren't uniquely keyed by the engine, so combine fields.
-    let id = UUID()
-
-    enum CodingKeys: String, CodingKey {
-        case level, code, message
+    private enum CodingKeys: String, CodingKey {
+        case code, message
         case shotId = "shot_id"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        level = try c.decodeIfPresent(SanityLevel.self, forKey: .level) ?? .info
-        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
-        shotId = try c.decodeIfPresent(String.self, forKey: .shotId)
-        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
-    }
-
-    static func == (lhs: SanityFinding, rhs: SanityFinding) -> Bool {
-        lhs.level == rhs.level && lhs.code == rhs.code
-            && lhs.shotId == rhs.shotId && lhs.message == rhs.message
+        case relatedShotIds = "related_shot_ids"
     }
 }
 
-/// Finding severity. Unknown/future values decode as `.info` so the panel never fails to load.
-enum SanityLevel: String, Decodable, Sendable, Equatable {
-    case info
-    case warn
-    case error
+/// Everything one rule found, as the panel shows it.
+struct SanityRule: Identifiable, Equatable {
+    let code: SanityFindingCodeV1
+    let line: String
+    /// The first shot the rule concerns; opening the row inspects it.
+    let shotID: String?
+    let messages: [String]
 
-    init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self = SanityLevel(rawValue: raw) ?? .info
+    var id: SanityFindingCodeV1 { code }
+
+    init(code: SanityFindingCodeV1, findings: [SanityFinding], shotIDs: [String]) {
+        let concerned = Set(findings.flatMap { [$0.shotId].compactMap { $0 } + $0.relatedShotIds })
+        self.code = code
+        line = code.line(shotNumbers: shotIDs.indices.filter { concerned.contains(shotIDs[$0]) }.map { $0 + 1 })
+        shotID = findings.lazy.compactMap(\.shotId).first
+        messages = findings.map(\.message)
     }
 }

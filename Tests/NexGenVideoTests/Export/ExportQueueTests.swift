@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import NexGenEngine
+import SwiftUI
 import Testing
 @testable import NexGenVideo
 
@@ -307,7 +308,7 @@ struct ExportQueueTests {
 
     private func posterSpec(_ fixture: DeliveryFixture, refs: [String]) throws -> DeliverySpecV1 {
         try PipelineDeliveryStore.defaultSpec(id: fixture.spec.id, targetKind: .master, timeline: fixture.timeline,
-            format: .h264, resolution: .r720p, requireSequenceReview: false, extensionRefs: refs)
+            format: .h264, resolution: .r720p, extensionRefs: refs)
     }
 
     @Test("recovery removes only the bound poster temporary file", arguments: [false, true])
@@ -466,6 +467,35 @@ struct ExportQueueTests {
         #expect(retry.status == .completed)
         #expect(try String(contentsOf: changedTargetURL, encoding: .utf8)
             .contains("<duration>30</duration>"))
+    }
+
+    @Test("the export view shows the job's current state without its ID or technical proof")
+    func exportViewShowsOnlyTheCurrentState() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("export-view-\(UUID().uuidString)", isDirectory: true)
+        let package = root.appendingPathComponent("View.ngv", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Fixtures.prepareProjectPackage(at: package)
+        let editor = EditorViewModel()
+        editor.projectURL = package
+        defer { editor.releaseWorkingCopy() }
+        let queue = ExportQueue.shared
+        let job = try await queue.enqueueInterchange(editor: editor, format: .fcpxml,
+            outputURL: root.appendingPathComponent("view.fcpxml"), projectName: "View")
+        _ = await queue.waitForCompletion(jobID: job.id)
+        let report = try #require(job.fcpxmlReport)
+
+        let host = NSHostingView(rootView: ExportView().environment(editor).environment(\.pipelineAcceptanceProbes, true))
+        host.setFrameSize(AppTheme.ComponentSize.exportWindow)
+        host.layoutSubtreeIfNeeded()
+        func text(_ id: String) throws -> String? {
+            try #require(WorkspaceUIAcceptance.findProbe(in: host, identifier: id) as? AppRelaunchClickProbeView, "missing \(id)").acceptanceText
+        }
+        #expect(try text("export.job.\(job.id).detail") == "Completed")
+        #expect(try text("export.fcpxml.report") == report.summary)
+        for hidden in [String(job.id.prefix(8)), String(report.outputSHA256.prefix(8)), report.validation.schemaProfile] {
+            #expect(!report.summary.contains(hidden))
+        }
     }
 
     @Test("a changed offline binding fails closed instead of silently substituting media")
@@ -1982,8 +2012,7 @@ struct ExportQueueTests {
         }
 
         _ = try await PipelineDeliveryStore.adoptCurrentTimeline(
-            editor: editor,
-            requireSequenceReview: false
+            editor: editor
         )
         let spec = try PipelineDeliveryStore.defaultSpec(
             id: "master.h264.720p",
@@ -1991,7 +2020,6 @@ struct ExportQueueTests {
             timeline: timeline,
             format: .h264,
             resolution: .r720p,
-            requireSequenceReview: false,
             extensionRefs: extensionRefs
         )
         finished = true

@@ -5,8 +5,8 @@ import Testing
 
 @Suite("ProjectIdentity")
 struct ProjectIdentityTests {
-    /// A throwaway `.ngv` package dir, optionally seeded with an `ngv.json` (to simulate a pre-UUID
-    /// project or one already carrying an active plugin).
+    /// A throwaway `.ngv` package dir, optionally seeded with an `ngv.json` (such as one that
+    /// already names a format pack).
     private func tempPackage(ngvJSON: [String: Any]? = nil) throws -> URL {
         let pkg = FileManager.default.temporaryDirectory
             .appendingPathComponent("ngv-id-\(UUID().uuidString).ngv", isDirectory: true)
@@ -35,11 +35,12 @@ struct ProjectIdentityTests {
         #expect(try ProjectIdentity.uuid(for: a) != ProjectIdentity.uuid(for: b))
     }
 
-    @Test("migration: a pre-UUID package keeps its active plugin and gains an id")
-    func migratesPreservingPlugin() throws {
-        let pkg = try tempPackage(ngvJSON: ["activePlugin": "musicvideo"])
+    @Test("a package without an id keeps its format pack and gains one")
+    func gainsIDPreservingPlugin() throws {
+        let pkg = try tempPackage(ngvJSON: ["activePlugin": "musicvideo", "activePluginVersion": "0.7.4",
+                                            "activePluginProjectSchema": "musicvideo/3.0.0"])
         defer { try? FileManager.default.removeItem(at: pkg) }
-        _ = try ProjectIdentity.uuid(for: pkg)   // triggers migration write
+        _ = try ProjectIdentity.uuid(for: pkg)
         #expect(ProjectPluginSettings.activePlugin(projectURL: pkg) == "musicvideo")
         #expect(try ProjectIdentity.uuid(for: pkg).isEmpty == false)
     }
@@ -51,6 +52,19 @@ struct ProjectIdentityTests {
         let before = try ProjectIdentity.uuid(for: pkg)
         try ProjectIdentity.regenerate(at: pkg)
         #expect(try ProjectIdentity.uuid(for: pkg) != before)
+    }
+
+    @Test("a copy recognizes evidence of every project it came from, and of no other")
+    func copiesKeepTheirOrigins() throws {
+        let pkg = try tempPackage()
+        defer { try? FileManager.default.removeItem(at: pkg) }
+        let first = try ProjectIdentity.uuid(for: pkg)
+        let second = try ProjectIdentity.regenerate(at: pkg)
+        let third = try ProjectIdentity.regenerate(at: pkg)
+        #expect(ProjectIdentity.existingUUID(for: pkg) == third)
+        for id in [first, second, third] { #expect(ProjectIdentity.recognizesEvidence(of: id, in: pkg)) }
+        #expect(!ProjectIdentity.recognizesEvidence(of: UUID().uuidString, in: pkg))
+        #expect(!ProjectIdentity.recognizesEvidence(of: "", in: pkg))
     }
 
     @Test("a malformed metadata file is never overwritten during identity migration")

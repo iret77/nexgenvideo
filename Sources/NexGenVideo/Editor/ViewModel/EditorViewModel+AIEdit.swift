@@ -71,22 +71,46 @@ extension EditorViewModel {
         seedGenerationPanel(asset: asset, stored: stored, trimmedSource: trim, audioPlacement: placement)
     }
 
+    /// Repeating a result of a shot or of References is work for the agent, which checks that result first.
+    /// False for free library media, which runs again directly.
+    func startProductionRerun(asset: MediaAsset, clipId: String? = nil) async throws -> Bool {
+        guard let history = GenerationRunHistory(editor: self), let target = history.target(ofAsset: asset.id) else { return false }
+        if let reason = agentService.newWorkBlockReason { throw ToolError(reason) }
+        agentPanelVisible = true
+        // Numbering the shot reads the whole plan and hashes its sources, and the project can change meanwhile.
+        var selections: [AgentChoiceRecord.Selection]
+        var revision: Int
+        repeat {
+            revision = engineStateRevision
+            selections = await Task.detached(priority: .userInitiated) { target.selections(dataRoot: history.dataRoot) }.value
+            guard workingRoot == history.home else { return true }
+            guard GenerationRunHistory(editor: self)?.target(ofAsset: asset.id) == target else {
+                throw ToolError("This result changed while the request was prepared. Choose it again.")
+            }
+            if let reason = agentService.newWorkBlockReason { throw ToolError(reason) }
+        } while revision != engineStateRevision
+        let clip = clipId.map { " It is used by timeline clip \($0): leave the timeline as it is until the user accepts a new result." } ?? ""
+        guard agentService.send(controlTurn: AgentControlTurn(
+            command: "Regenerate \(target.label). The previous result is media \(asset.id)." + clip + " " + GenerationRetake.instruction,
+            selections: [.init(label: "Action", values: ["Regenerate"])] + selections
+        )) else { throw ToolError(agentService.workOrderRefusal ?? "The agent could not start. Check its current status and try again.") }
+        return true
+    }
+
     func beginAIRerun(clipId: String) {
         guard let (_, asset) = aiEditClipAsset(clipId) else { return }
-        let modelId = asset.generationInput?.model ?? ""
-        if UpscaleModelConfig.allIds.contains(modelId) {
-            let replacement = GenerationClipReplacement.Snapshot(clipID: clipId, resetTrim: false, editor: self)
-            Task { @MainActor in
-                do {
-                    _ = try await EditSubmitter.rerun(
-                        asset: asset, editor: self, replacementTarget: replacement
-                    )
-                } catch {
-                    mediaPanelToast = MediaPanelToast(message: error.localizedDescription)
+        Task { @MainActor in
+            do {
+                if try await startProductionRerun(asset: asset, clipId: clipId) { return }
+                if UpscaleModelConfig.allIds.contains(asset.generationInput?.model ?? "") {
+                    let replacement = GenerationClipReplacement.Snapshot(clipID: clipId, resetTrim: false, editor: self)
+                    _ = try await EditSubmitter.rerun(asset: asset, editor: self, replacementTarget: replacement)
+                } else if let stored = asset.generationInput {
+                    seedGenerationPanel(asset: asset, stored: stored, replacementClipId: clipId)
                 }
+            } catch {
+                mediaPanelToast = MediaPanelToast(message: error.localizedDescription)
             }
-        } else if let stored = asset.generationInput {
-            seedGenerationPanel(asset: asset, stored: stored, replacementClipId: clipId)
         }
     }
 

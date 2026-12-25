@@ -6,20 +6,29 @@ struct GenerationPackageReviewView: View {
 
     let package: GenerationPackageV1
     let probePrefix: String?
+    /// Stands in for the prompt when the request says what the image must show.
+    let expected: String?
 
-    init(package: GenerationPackageV1, probePrefix: String? = nil) {
-        self.package = package; self.probePrefix = probePrefix
+    init(package: GenerationPackageV1, probePrefix: String? = nil, expected: String? = nil) {
+        self.package = package; self.probePrefix = probePrefix; self.expected = expected
     }
 
     private func probeID(_ suffix: String) -> String { (probePrefix ?? "generation.package." + package.id) + "." + suffix }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            if !package.payload.intent.isEmpty {
-                Text(package.payload.intent)
+            if let line = expected ?? (package.payload.intent.isEmpty ? nil : package.payload.intent) {
+                Text(line)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let retake = package.payload.generationInput.retake {
+                Text(retake.approvalLine)
+                    .interfaceFont(size: AppTheme.FontSize.xxs)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe(probeID("retake"), text: retake.approvalLine)
             }
             Text(Self.routeLabel(package))
                 .interfaceFont(size: AppTheme.FontSize.xs, weight: AppTheme.FontWeight.semibold)

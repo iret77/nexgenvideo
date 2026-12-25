@@ -18,8 +18,7 @@ struct PipelineDeliveryStoreTests {
             targetKind: .master,
             timeline: timeline,
             format: .h265,
-            resolution: .matchTimeline,
-            requireSequenceReview: false
+            resolution: .matchTimeline
         )
         #expect(sdr.container == "mp4")
         #expect(sdr.videoCodec == "hvc1")
@@ -32,8 +31,7 @@ struct PipelineDeliveryStoreTests {
             targetKind: .master,
             timeline: timeline,
             format: .hevcMain10HLG,
-            resolution: .matchTimeline,
-            requireSequenceReview: false
+            resolution: .matchTimeline
         )
         #expect(hdr.container == "mov")
         #expect(hdr.videoCodec == "hvc1")
@@ -138,9 +136,7 @@ struct PipelineDeliveryStoreTests {
             fpsNumerator: 30,
             colorSpace: "rec709-sdr",
             hdr: false,
-            audioLayout: "none",
-            captionMode: "none",
-            disclosureMode: "project-record"
+            audioLayout: "none"
         )
         let running = DeliveryAttemptV1(
             id: "attempt-1",
@@ -247,8 +243,7 @@ struct PipelineDeliveryStoreTests {
             targetKind: .master,
             timeline: timeline,
             format: .hevcMain10HLG,
-            resolution: .matchTimeline,
-            requireSequenceReview: false
+            resolution: .matchTimeline
         )
         let queued = try PipelineDeliveryStore.enqueueAttempt(
             id: "hdr-attempt",
@@ -316,9 +311,7 @@ struct PipelineDeliveryStoreTests {
             fpsNumerator: timeline.fps,
             colorSpace: "rec709-sdr",
             hdr: false,
-            audioLayout: "none",
-            captionMode: "none",
-            disclosureMode: "project-record"
+            audioLayout: "none"
         )
         let queued = try PipelineDeliveryStore.enqueueAttempt(
             id: "receipt-attempt",

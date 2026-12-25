@@ -51,12 +51,14 @@ enum ProductionMediaImageAcceptance {
         }
         try await driver.reveal("media.asset." + actual.id, in: window)
         try await driver.click("media.asset." + actual.id, in: window)
-        try await driver.reveal("media.asset.facts", in: window)
+        try await driver.reveal("media.asset.chips", in: window)
         try await driver.wait("generated image useful facts") {
-            let facts = driver.text("media.asset.facts", in: window) ?? ""
-            return facts.contains("Model:") && facts.contains("Provider:") && facts.contains("Size in pixels:")
+            let chips = driver.text("media.asset.chips", in: window) ?? ""
+            return chips.contains("Model: ") && chips.contains("Size: ")
         }
-        guard !driver.shown("asset.\(actual.id).origin.Model ID", in: window),
+        guard !driver.shown("media.asset.facts", in: window),
+              !driver.shown("asset.\(actual.id).origin.Provider", in: window),
+              !driver.shown("asset.\(actual.id).origin.Model ID", in: window),
               !driver.shown("asset.\(actual.id).origin.Prompt revision", in: window) else {
             throw GateBlocked("Technical identifiers leaked into the default Media details.")
         }
@@ -66,14 +68,18 @@ enum ProductionMediaImageAcceptance {
             throw GateBlocked("The submitted prompt was not initially collapsed.")
         }
         try await driver.click(promptToggle, in: window)
-        try await driver.wait("Show all expands the submitted prompt") {
+        try await driver.wait("Prompt shows the complete submitted prompt") {
             driver.state(promptToggle, in: window) == true && driver.text(promptToggle, in: window) == "expanded"
+                && driver.text("media.asset.prompt", in: window)?.isEmpty == false
         }
         try driver.capture("media-generated-image-details", target: window)
         try await driver.reveal("media.asset.technical", in: window)
         try await driver.click("media.asset.technical", in: window)
         try await driver.reveal("asset.\(actual.id).origin.Model ID", in: window)
         try driver.visible(["asset.\(actual.id).origin.Model ID"], in: window)
+        guard driver.text("asset.\(actual.id).origin.Provider", in: window)?.isEmpty == false else {
+            throw GateBlocked("Technical details do not name the provider.")
+        }
         try driver.record("native Media portrait and shared viewer", fields: ["assetID": id,
             "sourceSHA256": FileDigest.sha256(of: bytes), "pixelWidth": 1072, "pixelHeight": 1920,
             "previewClick": true, "headerEnlarge": true, "spaceAndEscape": true,

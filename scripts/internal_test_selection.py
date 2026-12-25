@@ -28,7 +28,7 @@ LAYOUT_PATHS = ('Sources/NexGenVideo/UI/',)
 LAYOUT_RESOURCES = ('.ttf', '.otf', '.png', '.jpg', '.pdf', '.svg', '.icns', '.strings', '.stringsdict', '.xcstrings')
 UI_IMPORT = re.compile(r'^[ \t]*(?:@\w+[ \t]+)*import[ \t]+(?:\w+[ \t]+)?(SwiftUI|AppKit|Cocoa|AVKit|QuartzCore|CoreText|MetalKit|SceneKit|SpriteKit|WebKit|PDFKit|UIKit)\b', re.M)
 # Only these are logic, and only without a layout symbol: engine, packs, processes, models, pipeline, generation, stores.
-LOGIC_PATHS = ('Engine/', 'Sources/MusicvideoPlugin/', 'Sources/FixtureFictionPlugin/', 'Sources/Bpy', 'Sources/NexGenVideoBpy',
+LOGIC_PATHS = ('Engine/', 'Sources/MusicvideoPlugin/', 'Sources/Bpy', 'Sources/NexGenVideoBpy',
                'Sources/HangDiagnostics/', 'Sources/HangStackSampler/', 'Sources/NexGenVideoDiagnostics/',
                'Sources/NexGenVideo/Models/', 'Sources/NexGenVideo/Agent/Pipeline/', 'Sources/NexGenVideo/Generation/',
                'Sources/NexGenVideo/Audio/', 'Sources/NexGenVideo/Transcription/', 'Sources/NexGenVideo/Telemetry/')
@@ -99,10 +99,10 @@ def baseline(producer):
                        'Build the exact release test configuration', 'Stage release test runtime inputs', TEST_STEP,
                        'Verify release tests did not mutate tracked source', 'Retain the Release test result for the candidate seal'))
     sealer = job_named(jobs, 'candidate-seal', run_id, head, SEAL_LABELS)
-    files, seal_origin = acquire(run, sealer, 'release-candidate-seal', ({'release-candidate-seal.json'},))
+    files, seal_origin = acquire(run, sealer, 'release-candidate-seal', {'release-candidate-seal.json'})
     seal = verify_record(files['release-candidate-seal.json'], head, run_id)
     tests = seal['tests']
-    files, origin = acquire(run, tester, TESTS_RESULT, ({'suite.json'},))
+    files, origin = acquire(run, tester, TESTS_RESULT, {'suite.json'})
     suite = files['suite.json']
     require(seal_origin == dict(producer['seal'], jobID=sealer['id'])
             and origin == dict(producer['result'], jobID=tester['id'])

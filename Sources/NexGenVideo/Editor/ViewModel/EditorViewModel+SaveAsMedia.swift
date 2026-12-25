@@ -101,7 +101,7 @@ extension EditorViewModel {
                 try? FileManager.default.removeItem(at: output)
                 guard let self, (try? destination.validate(self)) != nil,
                       self.mediaAssets.contains(where: { $0 === asset }) else { return }
-                let message = error is CancellationError ? "Saving media was cancelled." : error.localizedDescription
+                let message = error is CancellationError ? MediaAsset.GenerationStatus.renderCanceledMessage : error.localizedDescription
                 asset.generationStatus = .failed(message)
                 self.mediaPanelToast = MediaPanelToast(message: message)
             }

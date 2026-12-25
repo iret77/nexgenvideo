@@ -30,15 +30,15 @@ enum GenerationProvider: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
-    var modalities: String {
+    /// What the provider offers; nil where only its discovery can tell.
+    var modalities: String? {
         switch self {
         case .fal: return "Video · Image · Audio"
         case .runway: return "Video · Image"
         case .google: return "Image"
-        case .higgsfield: return "Video · Image"
         case .elevenlabs: return "Voice · SFX · Music"
         case .marble: return "3D World · Panorama"
-        case .openart: return "Image · Video"
+        case .higgsfield, .openart: return nil
         case .ace: return "Voice · Singing"
         }
     }

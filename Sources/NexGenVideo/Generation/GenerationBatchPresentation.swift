@@ -40,7 +40,16 @@ struct GenerationBatchPresentation {
         let text: String
         /// A shot lacks this result; otherwise the project only has one picture less.
         let required: Bool
+        /// A result exists and only has to be downloaded again.
+        var retriesDownload = false
+
+        var fix: String? {
+            if retriesDownload { return String(localized: "Retry the download.") }
+            return required ? String(localized: "Ask the agent to generate it again.") : nil
+        }
     }
+
+    enum Download: Equatable { case failed, running }
 
     nonisolated static let notInLibrary = String(localized: "Not in the library")
 
@@ -56,34 +65,49 @@ struct GenerationBatchPresentation {
     let problem: Problem?
     /// Recorded provider jobs whose result is still open.
     let waiting: String?
+    /// Outputs whose download can be retried, by asset ID.
+    let failedDownloads: [String]
 
+    /// `downloads` names the outputs in the library that exist at the provider but are not downloaded.
     init(snapshot: GenerationBatchStore.Snapshot, facts: GenerationBatchFacts?, progresses: Bool, library: Set<String>,
+         downloads: [String: Download] = [:],
          modelName: (String) -> String = { ModelRegistry.displayName(for: $0) }) {
         let items = snapshot.batch.payload.items
         let executions = Dictionary(snapshot.journal.executions.map { ($0.itemID, $0) }, uniquingKeysWith: { first, _ in first })
         let subjectNames = Dictionary(grouping: items.compactMap(\.sheetSubject), by: \.name)
-        var tiles: [Tile] = []
+        var tiles: [Tile] = [], failedDownloads: [String] = [], undelivered: Set<String> = []
         for (index, item) in items.enumerated() {
             guard let execution = executions[item.id] else { continue }
             let target = item.package.payload.target
             let outputs = execution.outputAssetIDs.filter(library.contains)
+            let required = facts?.missing[item.id] != nil
+            let failed = execution.state == .blocked ? execution.placeholders.map(\.id).filter { downloads[$0] == .failed } : []
+            let retrying = execution.state == .blocked && execution.placeholders.contains { downloads[$0.id] == .running }
+            failedDownloads += failed
             let picture: Picture = switch execution.state {
             case .queued: .waiting
             case .submitting, .running: progresses ? .working : .paused
             case .complete: outputs.isEmpty ? .notInLibrary : .output
             case .canceled: .canceled
-            case .failed, .blocked: execution.isLost ? .problem(required: facts?.missing[item.id] != nil) : .paused
+            case .blocked where retrying: .working
+            case .blocked where !failed.isEmpty: .problem(required: required)
+            case .failed, .blocked: execution.isLost ? .problem(required: required) : .paused
             }
+            let label: String = if retrying { String(localized: "Downloading") }
+                else if !failed.isEmpty { String(localized: "Download failed") }
+                else { picture == .paused ? String(localized: "Paused") : Self.label(execution.state) }
+            if !failed.isEmpty, !retrying { undelivered.insert(item.id) }
             let place = facts?.places[item.id]
             tiles.append(Tile(id: item.id,
                 name: Self.name(item, index: index, repeated: item.sheetSubject.map { (subjectNames[$0.name]?.count ?? 0) > 1 } ?? false, place: place),
                 modality: item.package.payload.modality, state: execution.state, picture: picture,
-                stateLabel: picture == .paused ? String(localized: "Paused") : Self.label(execution.state),
+                stateLabel: label,
                 route: modelName(target.modelId) + " · " + target.provider.displayName, purpose: item.purpose,
                 place: place.flatMap { place in place.moment.map { String(localized: "Shot \(place.shot), moment \($0)") } },
                 detail: execution.detail, outputs: outputs))
         }
         self.tiles = tiles
+        self.failedDownloads = failedDownloads
 
         let counted = items.filter { executions[$0.id]?.state != .canceled }
         completed = tiles.count(where: { $0.state == .complete })
@@ -105,7 +129,7 @@ struct GenerationBatchPresentation {
             else { unpriced == 1 ? String(localized: "1 price unknown") : String(localized: "\(unpriced) prices unknown") }
         route = [shared, price].compactMap { $0 }.joined(separator: " · ")
 
-        problem = Self.problem(tiles, items: items, missing: facts?.missing ?? [:])
+        problem = Self.problem(tiles, items: items, missing: facts?.missing ?? [:], undelivered: undelivered)
         let open = tiles.count(where: { $0.picture == .paused })
         waiting = open == 0 ? nil : open == 1 ? String(localized: "1 request is waiting for its result.")
             : String(localized: "\(open) requests are waiting for their results.")
@@ -124,16 +148,26 @@ struct GenerationBatchPresentation {
         }
     }
 
-    private static func problem(_ tiles: [Tile], items: [GenerationBatch.Item], missing: [String: [Int]]) -> Problem? {
+    private static func problem(_ tiles: [Tile], items: [GenerationBatch.Item], missing: [String: [Int]],
+                                undelivered: Set<String>) -> Problem? {
         let lost = tiles.filter { if case .problem = $0.picture { true } else { false } }
         guard let first = lost.first else { return nil }
         let required = lost.filter { missing[$0.id] != nil }
         guard !required.isEmpty else {
-            let kind = uniform(lost.map(\.modality))
-            return .init(text: lost.count == 1 ? String(localized: "\(first.name) was not generated.")
-                : String(localized: "\(count(lost.count, kind: kind)) were not generated."), required: false)
+            let size = count(lost.count, kind: uniform(lost.map(\.modality)))
+            let downloads = lost.count(where: { undelivered.contains($0.id) })
+            let text = if downloads == lost.count {
+                lost.count == 1 ? String(localized: "\(first.name) was not downloaded.") : String(localized: "\(size) were not downloaded.")
+            } else if downloads > 0 {
+                String(localized: "\(size) are missing.")
+            } else {
+                lost.count == 1 ? String(localized: "\(first.name) was not generated.") : String(localized: "\(size) were not generated.")
+            }
+            return .init(text: text, required: false, retriesDownload: downloads > 0)
         }
-        let affected = items.filter { missing[$0.id] != nil }
+        let requiredIDs = Set(required.map(\.id))
+        let affected = items.filter { requiredIDs.contains($0.id) }
+        let retries = !requiredIDs.isDisjoint(with: undelivered)
         let shots = Set(affected.flatMap { missing[$0.id] ?? [] }).sorted()
         let place = shots.count == 1 ? String(localized: "Shot \(shots[0])")
             : shots.count > 3 ? String(localized: "\(shots.count) shots")
@@ -142,14 +176,14 @@ struct GenerationBatchPresentation {
         for name in affected.compactMap(\.sheetSubject?.name) where !names.contains(name) { names.append(name) }
         if affected.allSatisfy({ $0.sheetSubject != nil }), names.count <= 2 {
             return .init(text: names.count == 1 ? String(localized: "\(names[0]) is missing in \(place).")
-                : String(localized: "\(list(names)) are missing in \(place)."), required: true)
+                : String(localized: "\(list(names)) are missing in \(place)."), required: true, retriesDownload: retries)
         }
         let kind = uniform(affected.map(\.package.payload.modality))
         if affected.count == 1 {
             return .init(text: kind == "video" ? String(localized: "The video is missing in \(place).")
-                : String(localized: "The image is missing in \(place)."), required: true)
+                : String(localized: "The image is missing in \(place)."), required: true, retriesDownload: retries)
         }
-        return .init(text: String(localized: "\(count(affected.count, kind: kind)) are missing in \(place)."), required: true)
+        return .init(text: String(localized: "\(count(affected.count, kind: kind)) are missing in \(place)."), required: true, retriesDownload: retries)
     }
 
     private static func uniform(_ values: [String]) -> String? { Set(values).count == 1 ? values.first : nil }

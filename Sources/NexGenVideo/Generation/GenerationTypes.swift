@@ -253,6 +253,8 @@ struct GenerationAuthorization: Sendable {
     let referenceSnapshot: GenerationReferenceSnapshot?
     let generationPackage: GenerationPackageV1?
     let batchItem: GenerationBatchAuthorization?
+    /// A library request the user made: its failed outputs are named in the failure banner.
+    var reportsFailures = false
 
     init(
         transactionId: String?,

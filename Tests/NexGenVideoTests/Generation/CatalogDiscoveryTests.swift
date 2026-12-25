@@ -257,6 +257,18 @@ struct CatalogDiscoveryTests {
         ))
     }
 
+    @MainActor
+    @Test("A local app counts as connected only when it answers")
+    func localAppStateFollowsItsAnswer() {
+        func state(enabled: Bool, answered: Bool) -> ProviderDiscoveryState {
+            CatalogDiscovery.localAppDiscoveryState(.ace, isEnabled: enabled, answered: answered, modelCount: 0)
+        }
+        #expect(state(enabled: true, answered: true) == .ready(modelCount: 0))
+        #expect(state(enabled: true, answered: false)
+            == .unavailable("ACE Studio does not answer. Open the app on this Mac, then choose Refresh models."))
+        #expect(state(enabled: false, answered: true) == .inactive)
+    }
+
     @Test("A background revalidation keeps verified providers usable; first and forced passes fail closed")
     func revalidationKeepsVerifiedProviderState() {
         let ready = ProviderDiscoveryState.ready(modelCount: 3)

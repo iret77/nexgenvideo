@@ -76,7 +76,7 @@ enum ProductionFramesOwnerAcceptance {
             try await requireFrames(projection, root: context.dataRoot)
             let stale = try await snapshot(shotID: shot.id, role: "start", context: context)
             try await iteration(.redo, items: [first], context: context, driver: driver)
-            let second = try await generate(shotID: shot.id, role: "start", image: images[1], context: context, generation: generation, driver: driver)
+            let second = try await generate(shotID: shot.id, role: "start", image: images[1], context: context, generation: generation, driver: driver, repeating: first)
             let afterRedo = try await snapshot(shotID: shot.id, role: "start", context: context)
             guard afterRedo.index.active == first.id, afterRedo.items.count == 2 else { throw failed("Redo replaced the current selection or lost its first candidate.") }
             let indexBefore = try PlanningWriterIO.json(afterRedo.index)
@@ -93,7 +93,7 @@ enum ProductionFramesOwnerAcceptance {
             try await audit(second, context: context, driver: driver)
             try await requireFrames(projection, root: context.dataRoot)
             try await iteration(.remix, items: [first, second], context: context, driver: driver)
-            let remix = try await generate(shotID: shot.id, role: "start", image: images[2], context: context, generation: generation, driver: driver)
+            let remix = try await generate(shotID: shot.id, role: "start", image: images[2], context: context, generation: generation, driver: driver, repeating: second)
             let beforeUse = try await snapshot(shotID: shot.id, role: "start", context: context)
             guard beforeUse.index.active == second.id, beforeUse.items.count == 3 else { throw failed("Remix changed selection before Use.") }
             try await select(remix, context: context, driver: driver)
@@ -163,7 +163,7 @@ enum ProductionFramesOwnerAcceptance {
 
     static func generate(shotID: String, role: String, image: Data,
         context: ProductionPlanningAcceptanceFixture.Context, generation: ProductionV2GenerationAcceptance,
-        driver: ProductionVisualSourcesDriver,
+        driver: ProductionVisualSourcesDriver, repeating previous: PipelineProductionFrameCandidates.Item? = nil,
         afterBatchApproval: (@MainActor (String) async throws -> Void)? = nil,
         beforeBatchApproval: (@MainActor (String) async throws -> Void)? = nil) async throws -> PipelineProductionFrameCandidates.Item {
         let editor = context.editor, root = context.dataRoot
@@ -176,10 +176,14 @@ enum ProductionFramesOwnerAcceptance {
         let plan = try await PipelineProductionPromptCompiler.framePlan(shotID: shotID, modelID: imageModel, dataRoot: root, catalog: generation.catalog, frameRole: role)
         let referenceBytes = try await Task.detached { try plan.bindings.map { try Data(contentsOf: ProjectLocalFile.requireHash($0.sha256, at: $0.path, dataRoot: root)) } }.value
         try MusicvideoGenerationHTTP.installFrameImage(endpoint: imageModel, output: image, referenceCount: referenceBytes.count)
+        var frameRequest: [String: Any] = ["prompt": prompt, "compileToken": token, "shotId": shotID, "model": imageModel,
+            "aspectRatio": "16:9", "numImages": 1, "name": "Isolated provider · " + role + " frame"]
+        if let previous {
+            frameRequest["retake"] = ["media": previous.candidate.receipt.generation.assetID, "cause": "reference",
+                "finding": "The composition moves the red circle away from the planned position.", "change": "The chosen frame is now a reference."]
+        }
         _ = try await ProductionStoryboardGenerationAcceptance.result("prepare_generation_batch", args: ["requestID": UUID().uuidString,
-            "items": [["tool": "generate_image", "purpose": "Generate the exact planned " + role + " frame",
-                "request": ["prompt": prompt, "compileToken": token, "shotId": shotID, "model": imageModel,
-                    "aspectRatio": "16:9", "numImages": 1, "name": "Isolated provider · " + role + " frame"]]]],
+            "items": [["tool": "generate_image", "purpose": "Generate the exact planned " + role + " frame", "request": frameRequest]]],
             context: context, session: session)
         guard let batch = editor.generationBatchCoordinator.pending, let item = batch.payload.items.first,
               batch.payload.phase == "frames", batch.payload.items.count == 1,
@@ -243,7 +247,7 @@ enum ProductionFramesOwnerAcceptance {
         guard Set(uploaded.keys).isSubset(of: Set(inputs)) else { throw failed("An uploaded reference is not used by the provider request.") }
         for (file, bytes) in uploaded { uploadedFrameInputs[file, default: []].insert(FileDigest.sha256(of: bytes)) }
         _ = try await ProductionStoryboardGenerationAcceptance.result("record_render", args: ["phase": "frames", "shot_id": shotID,
-            "role": role, "status": "rendered", "output": id], context: context, session: session)
+            "role": role, "output": id], context: context, session: session)
         let after = try await snapshot(shotID: shotID, role: role, context: context)
         guard let value = after.items.first(where: { $0.candidate.receipt.generation.assetID == id }), value.unavailable == nil else { throw failed("The actual completed image has no verifiable candidate.") }
         try driver.record("actual generated frame", fields: ["shotID": shotID, "role": role, "candidateID": value.id,
@@ -347,11 +351,11 @@ enum ProductionFramesOwnerAcceptance {
         try await driver.fill("frames.audit.reason." + prefix, value: "Accept the visible red-circle fixture deviation for this isolated UI acceptance; it is not a claim of production image quality.", in: driver.window)
         try await driver.click("frames.audit.accept." + prefix, in: driver.window)
         try await driver.wait("exact frame deviations accepted", seconds: 30) {
-            guard let audit = try? loadFrameAudit(dataRoot: root, shotId: receipt.shotID, role: receipt.role) else { return false }
+            guard let audit = try? loadFrameAudit(dataRoot: root, shotId: receipt.shotID, role: receipt.role, sha256: receipt.generation.output.sha256) else { return false }
             return (try? FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: root)) != nil && !busy(context.editor)
         }
-        let audit = try await Task.detached { try loadFrameAudit(dataRoot: root, shotId: receipt.shotID, role: receipt.role) }.value
-        guard let audit, audit.renderSha256 == receipt.generation.output.sha256, audit.overall == .minor else { throw failed("The audit was not bound to the inspected selected image.") }
+        let audit = try await Task.detached { try loadFrameAudit(dataRoot: root, shotId: receipt.shotID, role: receipt.role, sha256: receipt.generation.output.sha256) }.value
+        guard let audit, audit.overall == .minor else { throw failed("The audit was not bound to the inspected selected image.") }
         try driver.record("native frame deviations accepted", fields: ["shotID": receipt.shotID, "role": receipt.role,
             "imageSHA256": audit.renderSha256, "overall": audit.overall.rawValue, "checks": audit.checks.keys.sorted(),
             "observationReceipt": observation, "qualityClaim": false])
@@ -508,13 +512,14 @@ enum ProductionFramesOwnerAcceptance {
         }
         for snapshot in snapshots {
             try copy(PipelineProductionFrameCandidates.indexPath(shotID: snapshot.shotID, role: snapshot.role), snapshot.role + "-index.json")
-            guard let audit = try loadFrameAudit(dataRoot: root, shotId: snapshot.shotID, role: snapshot.role) else { throw failed("The selected frame has no actual saved audit.") }
+            guard let image = snapshot.items.first(where: { $0.id == snapshot.index.active })?.candidate.usage.outputSHA256,
+                  let audit = try loadFrameAudit(dataRoot: root, shotId: snapshot.shotID, role: snapshot.role, sha256: image) else { throw failed("The selected frame has no actual saved audit.") }
             let bytes = try PlanningWriterIO.json(audit)
             let auditName = snapshot.role + "-audit.json"
             try bytes.write(to: destination.appendingPathComponent(auditName), options: .atomic)
             exported["frame-evidence/" + auditName] = FileDigest.sha256(of: bytes)
-            try copy("frames/\(snapshot.shotID)-\(snapshot.role).audit.yaml", snapshot.role + "-audit.yaml")
-            try copy("frames/\(snapshot.shotID)-\(snapshot.role).acceptance.json", snapshot.role + "-acceptance.json")
+            try copy(FrameAuditFile.audit.path(shotId: snapshot.shotID, role: snapshot.role, sha256: image), snapshot.role + "-audit.yaml")
+            try copy(FrameAuditFile.acceptance.path(shotId: snapshot.shotID, role: snapshot.role, sha256: image), snapshot.role + "-acceptance.json")
             for item in snapshot.items {
                 let reference = try PipelineProductionFrameCandidates.reference(item.candidate)
                 try copy(reference.path, item.id + ".json")

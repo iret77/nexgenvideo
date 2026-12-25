@@ -112,10 +112,7 @@ struct PhaseApprovalReadinessTests {
 
     @Test("A shared ready result stops counting once the engine state moves on")
     func sharedCheckFollowsEngineRevision() async throws {
-        let home = FileManager.default.temporaryDirectory
-            .appendingPathComponent("approval-readiness-\(UUID().uuidString).ngv")
-        try Fixtures.prepareProjectPackage(at: home)
-        _ = try ProjectScaffold.initProject(home: home, name: "Approval readiness", mode: .beat)
+        let home = try scaffold()
         let editor = EditorViewModel()
         editor.projectURL = home
         defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
@@ -145,10 +142,7 @@ struct PhaseApprovalReadinessTests {
 
     @Test("Asking again for unchanged inputs keeps the verdict; a changed input or a retry checks again")
     func identicalRequestKeepsVerdict() async throws {
-        let home = FileManager.default.temporaryDirectory
-            .appendingPathComponent("approval-readiness-\(UUID().uuidString).ngv")
-        try Fixtures.prepareProjectPackage(at: home)
-        _ = try ProjectScaffold.initProject(home: home, name: "Approval readiness", mode: .beat)
+        let home = try scaffold()
         let editor = EditorViewModel()
         editor.projectURL = home
         defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
@@ -186,10 +180,7 @@ struct PhaseApprovalReadinessTests {
 
     @Test("A reset discards the refresh it interrupts")
     func resetDiscardsPendingRefresh() async throws {
-        let home = FileManager.default.temporaryDirectory
-            .appendingPathComponent("approval-readiness-\(UUID().uuidString).ngv")
-        try Fixtures.prepareProjectPackage(at: home)
-        _ = try ProjectScaffold.initProject(home: home, name: "Approval readiness", mode: .beat)
+        let home = try scaffold()
         let editor = EditorViewModel()
         editor.projectURL = home
         defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
@@ -214,10 +205,7 @@ struct PhaseApprovalReadinessTests {
 
     @Test("A finished check with no open phase names that reason instead of checking forever")
     func noOpenPhaseSettlesBlocked() async throws {
-        let home = FileManager.default.temporaryDirectory
-            .appendingPathComponent("approval-readiness-\(UUID().uuidString).ngv")
-        try Fixtures.prepareProjectPackage(at: home)
-        _ = try ProjectScaffold.initProject(home: home, name: "Approval readiness", mode: .beat)
+        let home = try scaffold()
         let editor = EditorViewModel()
         editor.projectURL = home
         defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
@@ -260,6 +248,13 @@ struct PhaseApprovalReadinessTests {
 
         await editor.refreshEngineState()
         #expect(model.verdict(phase: requested, rewind: false, editor: editor) == .checking)
+    }
+
+    private func scaffold() throws -> URL {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("approval-readiness-\(UUID().uuidString).ngv")
+        _ = try CurrentProductionProjectFixture.create(at: home, name: "Approval readiness")
+        return home
     }
 
     private func settle(_ model: PhaseApprovalReadinessModel) async throws {

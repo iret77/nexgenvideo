@@ -101,7 +101,7 @@ struct PluginInstallSecurityTests {
     /// Build a catalog entry via JSON decode (robust against later optional fields).
     private func entry(id: String = "ngvtest", url: String, sha256: String = String(repeating: "0", count: 64)) throws -> PluginCatalog.Entry {
         let json = """
-        {"id":"\(id)","displayName":"Test","tagline":"t","version":"0.0.1","minAppVersion":"0.1.0","url":"\(url)","sha256":"\(sha256)"}
+        {"id":"\(id)","displayName":"Test","tagline":"t","version":"0.0.1","projectSchema":"\(id)/1.0.0","minAppVersion":"0.1.0","url":"\(url)","sha256":"\(sha256)"}
         """.data(using: .utf8)!
         return try JSONDecoder().decode(PluginCatalog.Entry.self, from: json)
     }
@@ -154,14 +154,13 @@ struct PluginInstallSecurityTests {
     @Test func badChecksumLeavesPriorInstallIntact() async throws {
         let id = "ngvtest-rollback"
         let fm = FileManager.default
-        let dest = PluginPaths.installURL(id: id)
-        try fm.createDirectory(at: PluginPaths.installDirectory, withIntermediateDirectories: true)
-        try? fm.removeItem(at: dest)
+        let dest = PluginPaths.installURL(id: id, version: "0.0.1")
+        try? fm.removeItem(at: PluginPaths.versionDirectory(id: id))
         // Plant a sentinel "prior install" at the exact destination path.
         try fm.createDirectory(at: dest.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         let marker = dest.appendingPathComponent("Contents/marker.txt")
         try "prior-install".write(to: marker, atomically: true, encoding: .utf8)
-        defer { try? fm.removeItem(at: dest) }
+        defer { try? fm.removeItem(at: PluginPaths.versionDirectory(id: id)) }
 
         let e = try entry(id: id, url: "https://ngvtest.invalid/rollback.ngvpack.zip")
         var fetched = false

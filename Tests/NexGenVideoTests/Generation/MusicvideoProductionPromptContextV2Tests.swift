@@ -14,7 +14,10 @@ struct MusicvideoProductionPromptContextV2Tests {
             routeInputRoleID: "core.audio-timing", phraseBoundaryEvidence: "Measured chorus phrase.")
         let arc = MusicVisualArcDraftV1(concept: "Widen the chorus performance.", motifs: [], sections: [
             .init(sectionID: "chorus", musicalFunction: "release", visualFunction: "open the spatial frame", motifIDs: [],
-                shotIDs: ["performer-shot"], constants: [], variations: [], lyricsRelation: .literal, changeExplanation: "The chorus reveals the full stage.")])
+                shotIDs: ["performer-shot"],
+                constants: [.init(kind: .lighting, targetID: "stage", value: "amber", rationale: "One world.")],
+                variations: [.init(kind: .state, targetID: "sky", value: "open", rationale: "The release lifts.")],
+                lyricsRelation: .literal, changeExplanation: "The chorus reveals the full stage.")])
         let coverage = MusicPerformanceCoverageItemV1(id: "dance", sectionIDs: ["chorus"], kind: .dance,
             requiredRoleIDs: ["master"], evidence: [.init(roleID: "master", shotIDs: ["performer-shot"], performerIDs: ["singer"],
                 setupIDs: [], showsFullBody: true, showsFloorContact: true, showsHandsAndOrientation: false,
@@ -28,6 +31,8 @@ struct MusicvideoProductionPromptContextV2Tests {
                 providerSongAudioMuted: true, approvedAdditionalLayerIDs: []), visualArc: arc, coverage: [coverage])
         let visual = PipelineMusicvideoPromptContextV2.visual(music: music, shotID: "performer-shot", still: false).joined(separator: "\n")
         #expect(visual.contains("open the spatial frame"))
+        #expect(visual.contains("Approved song-arc lighting for stage: amber. Purpose: One world."))
+        #expect(visual.contains("Approved song-arc state for sky: open. Purpose: The release lifts."))
         #expect(visual.contains("keep the full body visible"))
         #expect(visual.contains("keep floor contact visible"))
         #expect(PipelineMusicvideoPromptContextV2.visual(music: music, shotID: "other-shot", still: false).isEmpty)

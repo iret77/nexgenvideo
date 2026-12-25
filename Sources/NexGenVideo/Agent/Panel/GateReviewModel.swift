@@ -2,58 +2,6 @@ import Foundation
 import NexGenEngine
 import Observation
 
-struct StoryboardReviewSnapshot: Sendable, Equatable {
-    let storyboard: Storyboard
-    let bytes: Data
-    let sha256: String
-
-    static func read(root: URL) throws -> Self {
-        let base = root.resolvingSymlinksInPath().standardizedFileURL
-        let url = base.appendingPathComponent(PipelineLayout.storyboardCurrentFile)
-            .resolvingSymlinksInPath().standardizedFileURL
-        guard url.path.hasPrefix(base.path + "/") else {
-            throw ReviewError.unreadable
-        }
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw ReviewError.missing
-        }
-        guard let bytes = try? Data(contentsOf: url),
-              let text = String(data: bytes, encoding: .utf8),
-              let storyboard = try? YAMLCoding.decode(Storyboard.self, from: text) else {
-            throw ReviewError.unreadable
-        }
-        return Self(storyboard: storyboard, bytes: bytes, sha256: FileDigest.sha256(of: bytes))
-    }
-
-    enum ReviewError: LocalizedError {
-        case missing, unreadable
-        var errorDescription: String? {
-            switch self {
-            case .missing: "The storyboard is missing. Ask the agent to create it before approving."
-            case .unreadable: "The storyboard could not be read. Ask the agent to repair it before approving."
-            }
-        }
-    }
-}
-
-/// How the storyboard on screen relates to the open approval request.
-enum StoryboardReviewBinding: String, Sendable {
-    case unrelated
-    case current
-    /// Also covers a storyboard that vanished or became unreadable after the request.
-    case changed
-
-    static func resolve(approval: GateApproval?, dataRoot: URL, shown: StoryboardReviewSnapshot?) -> Self {
-        guard let approval, approval.phase == "storyboard", !approval.isRewind,
-              approval.dataRoot?.standardizedFileURL.path == dataRoot.standardizedFileURL.path else { return .unrelated }
-        guard let shown, let fingerprint = approval.artifactFingerprint,
-              fingerprint.path == PipelineLayout.storyboardCurrentFile,
-              shown.sha256 == fingerprint.sha256,
-              fingerprint.matches(dataRoot: dataRoot) else { return .changed }
-        return .current
-    }
-}
-
 /// A decision card's approval is available only when its own request check and the shared phase check both report ready.
 struct GateApprovalControlState: Equatable {
     static let checkingText = "Checking the current phase…"
@@ -132,9 +80,8 @@ final class GateReviewModel {
             blocker = "This revision changed. Request a new approval for the updated artifact."
             return
         }
-        let workflow: HostWorkflowKey?
         do {
-            workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
+            _ = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
                 expectedPack: approval.declaredBinding, expectedProductionContract: approval.declaredProductionContract)
         } catch {
             Log.agent.warning("Gate review workflow verification failed: \(error.localizedDescription)")
@@ -142,8 +89,7 @@ final class GateReviewModel {
             return
         }
         var visualStoryboardFingerprint: String?
-        var snapshot: StoryboardReviewSnapshot?
-        if approval.phase == "storyboard", workflow?.isProductionV2 == true {
+        if approval.phase == "storyboard" {
             do {
                 visualStoryboardFingerprint = try await Task.detached(priority: .utility) {
                     try PlanningWriterIO.storyboard(dataRoot: dataRoot).fingerprint
@@ -152,21 +98,6 @@ final class GateReviewModel {
                 guard token == generation, !Task.isCancelled else { return }
                 Log.agent.warning("Gate review Storyboard verification failed: \(error.localizedDescription)")
                 blocker = "The Storyboard is incomplete or has changed. Choose ‘Later’, then ask the agent to update it and request approval again."
-                return
-            }
-        } else if approval.phase == "storyboard" {
-            do {
-                snapshot = try await Task.detached(priority: .utility) {
-                    try StoryboardReviewSnapshot.read(root: dataRoot)
-                }.value
-            } catch {
-                guard token == generation else { return }
-                blocker = error.localizedDescription
-                return
-            }
-            guard token == generation, !Task.isCancelled else { return }
-            guard StoryboardReviewBinding.resolve(approval: approval, dataRoot: dataRoot, shown: snapshot) == .current else {
-                blocker = "This revision changed. Request a new approval for the updated artifact."
                 return
             }
         }
@@ -191,16 +122,6 @@ final class GateReviewModel {
             guard token == generation, !Task.isCancelled else { return }
             guard current == visualStoryboardFingerprint else {
                 blocker = "The visual Storyboard changed during review. Open the current revision before approving."
-                return
-            }
-        }
-        if let snapshot {
-            let current = try? await Task.detached(priority: .utility) {
-                try StoryboardReviewSnapshot.read(root: dataRoot)
-            }.value
-            guard token == generation, !Task.isCancelled else { return }
-            guard current?.bytes == snapshot.bytes else {
-                blocker = "The storyboard changed during review. Open it again before approving."
                 return
             }
         }

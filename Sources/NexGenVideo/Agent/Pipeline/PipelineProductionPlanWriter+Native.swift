@@ -46,6 +46,7 @@ extension PipelineProductionPlanWriter {
     }
 
     struct CandidateSnapshot: Sendable {
+        let brief: Brief
         let projection: ProductionPlanProjectionV1
         let shot: ExecutionShotV1
         let proposal: Proposal
@@ -129,7 +130,9 @@ extension PipelineProductionPlanWriter {
         let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
             binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
         _ = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "shotlist")
-        let inputs = try await Task.detached(priority: .userInitiated) { try nativeInputs(dataRoot: root) }.value
+        let (inputs, brief) = try await Task.detached(priority: .userInitiated) {
+            (try nativeInputs(dataRoot: root), try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile))
+        }.value
         guard editor.workingRoot == home else { throw nativeChanged() }
         _ = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "shotlist")
         let candidates = try nativeCandidates(candidateProvider: candidatesProvider)
@@ -139,7 +142,7 @@ extension PipelineProductionPlanWriter {
         }
         let current = technicalChange(proposed, candidates: candidates)
         let fingerprint = FileDigest.sha256(of: Data((inputs.fingerprint + (try catalogFingerprint(candidates))).utf8))
-        let preliminary = CandidateSnapshot(projection: inputs.projection, shot: shot, proposal: inputs.proposal,
+        let preliminary = CandidateSnapshot(brief: brief, projection: inputs.projection, shot: shot, proposal: inputs.proposal,
             candidates: candidates, fingerprint: fingerprint, currentChange: current, draft: inputs.draft,
             timing: inputs.timing, assets: inputs.assets, promotion: inputs.promotion,
             preparationFingerprint: inputs.preparationFingerprint)
@@ -342,7 +345,7 @@ extension PipelineProductionPlanWriter {
 
     private nonisolated static func validateNativeRoutes(_ proposal: Proposal, snapshot: CandidateSnapshot) throws {
         for input in proposal.shots {
-            guard let requirement = input.execution.generationRequirement,
+            guard let planned = input.execution.generationRequirement,
                   ShotDeliveryModeResolverV1.resolve(input.execution) == .providerVideo else { continue }
             guard let intent = snapshot.draft.shots.first(where: { $0.shotID == input.execution.id }),
                   let timing = snapshot.projection.timing(for: input.execution.id),
@@ -350,6 +353,7 @@ extension PipelineProductionPlanWriter {
                   let modes = input.coreInputs else {
                 throw GateBlocked("Choose a currently available production route for every video shot before applying the edit.")
             }
+            let requirement = try orderingBriefFormat(planned, from: candidate.routeCandidate, brief: snapshot.brief)
             let template = ProductionInputTemplateV1(id: "input-template-" + input.execution.id,
                 projectID: snapshot.projection.header.projectID, shotID: input.execution.id, coreInputs: modes)
             try ProductionInputTemplateValidatorV1.validate(template, requirement: requirement,
@@ -391,10 +395,7 @@ extension PipelineProductionPlanWriter {
             try requirePlannedAdapter(target, requirement: requirement, demands: demands.demands, route: route, modelID: modelID)
             return route
         case .noMatch(let noMatch):
-            let problems = noMatch.evaluations.flatMap(\.deficits).map {
-                "\($0.code.rawValue): requires \($0.requiredValue); available \($0.availableValue ?? "unverified")"
-            }
-            throw GateBlocked(problems.isEmpty ? "The model cannot satisfy this shot." : problems.joined(separator: "\n"))
+            throw PipelineProductionRouting.unsupportedRequest(modelID: modelID, noMatch)
         }
     }
 
@@ -567,11 +568,8 @@ extension PipelineProductionPlanWriter {
         demands: [ReferenceDemandV1], route: ProductionRouteV1, modelID: String) throws {
         guard PipelineProductionRouting.plannedProviderAdapterSupports(demands: demands, route: route, target: target,
             modelID: modelID, requirement: requirement) else {
-            if let deficit = PipelineProductionRouting.plannedProviderAdapterDeficit(demands: demands, route: route,
-                target: target, modelID: modelID, requirement: requirement) {
-                throw GateBlocked(deficit)
-            }
-            throw GateBlocked("The provider's executable adapter cannot deliver this combination of mode, duration, output settings and conditioning inputs.")
+            throw PipelineProductionRouting.unsupportedRequest(modelID: modelID, [PipelineProductionRouting.plannedProviderAdapterDeficit(
+                demands: demands, route: route, target: target, modelID: modelID, requirement: requirement)].compactMap { $0 })
         }
     }
 

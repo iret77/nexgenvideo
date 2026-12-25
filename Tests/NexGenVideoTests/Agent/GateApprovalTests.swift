@@ -448,7 +448,7 @@ struct GateApprovalTests {
         let request = try service.requestGateApproval(GateApproval(
             phase: "project_init",
             dataRoot: liveRoot,
-            declaredProductionContract: nil
+            declaredProductionContract: .current
         ))
         try FileManager.default.removeItem(at: liveRoot)
         let review = GateReviewModel()
@@ -550,7 +550,7 @@ struct GateApprovalTests {
         _ = try service.requestGateApproval(GateApproval(
             phase: "project_init",
             dataRoot: dataRoot,
-            declaredProductionContract: nil
+            declaredProductionContract: .current
         ), origin: .inAppChat(sessionID: try #require(service.currentSessionId)))
         service.isStreaming = false
 
@@ -778,12 +778,12 @@ struct GateApprovalTests {
         }
         let gatesURL = PipelineLayout.url(PipelineLayout.gatesFile, in: requestedRoot)
         let before = try Data(contentsOf: gatesURL)
-        #expect(h.editor.declaredProductionContract == nil)
+        #expect(h.editor.declaredProductionContract == (scope == "unopened" ? nil : .current))
 
         #expect(throws: ToolError.self) {
             try h.editor.agentService.requestGateApproval(GateApproval(
                 phase: "project_init", dataRoot: requestedRoot,
-                declaredProductionContract: scope == "different-workflow" ? .current : nil))
+                declaredProductionContract: scope == "different-workflow" ? nil : .current))
         }
 
         #expect(h.editor.agentService.pendingGateApproval == nil)
@@ -881,7 +881,7 @@ struct GateApprovalTests {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("gate-approval-\(UUID().uuidString)", isDirectory: true)
         let home = tmp.appendingPathComponent("proj", isDirectory: true)
-        let dataRoot = try ProjectScaffold.initProject(home: home, name: "demo", mode: .beat)
+        let dataRoot = try CurrentProductionProjectFixture.create(at: home, name: "demo")
         let harness = ToolHarness()
         let root: URL
         if openProject { root = try harness.openProject(dataRoot: dataRoot) }

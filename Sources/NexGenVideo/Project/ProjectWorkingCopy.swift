@@ -47,7 +47,6 @@ enum ProjectWorkingCopy {
            fm.fileExists(atPath: existing.appendingPathComponent(dirtyMarker).path) {
             guard let packageURL else { throw PersistError.recoveredFormatMismatch }
             try requireCompatibleRecovery(existing, packageURL: packageURL, key: key)
-            migrateSchemas(in: home(key))
             return OpenResult(
                 home: home(key),
                 recoveredUnsaved: true,
@@ -55,7 +54,7 @@ enum ProjectWorkingCopy {
             )
         }
         let materialized = try materialize(key: key, packageURL: packageURL)
-        migrateSchemas(in: materialized)
+        UnsavedFormatChoice.clear(key: key)
         return OpenResult(
             home: materialized,
             recoveredUnsaved: false,
@@ -71,7 +70,22 @@ enum ProjectWorkingCopy {
         return existing
     }
 
+    /// Reads only. A project saved by a newer app is refused before anything in it is decoded or written.
+    static func requireSupportedVersion(_ project: URL) throws {
+        if case .bound(let binding) = ProjectPluginSettings.productionContractResolution(projectURL: project),
+           binding.id == HostProductionContractBinding.current.id,
+           let saved = SemanticVersion(binding.version),
+           let supported = SemanticVersion(HostProductionContractBinding.current.version), saved > supported {
+            throw PersistError.newerProject
+        }
+        guard let dataRoot = DataRootResolver.dataRoot(of: project) else { return }
+        if SchemaVersions.anyAhead(SchemaVersions.checkProjectVersions(dataRoot: dataRoot)) || SchemaVersions.planIsAhead(dataRoot: dataRoot) {
+            throw PersistError.newerProject
+        }
+    }
+
     private static func requireCompatibleRecovery(_ existing: URL, packageURL: URL, key: String) throws {
+        try requireSupportedVersion(existing)
         try ProjectPluginSettings.validateProductionContractForOpen(projectURL: packageURL)
         try ProjectPluginSettings.validateProductionContractForOpen(projectURL: existing)
         let matchingPack = ProjectPluginSettings.bindingResolution(projectURL: packageURL)
@@ -79,22 +93,52 @@ enum ProjectWorkingCopy {
             || ProjectPackMigration.authorizesRecoveredUpgrade(projectURL: packageURL, recoveryURL: existing, workingCopyKey: key)
         let matchingProduction = ProjectPluginSettings.productionContractResolution(projectURL: packageURL)
             == ProjectPluginSettings.productionContractResolution(projectURL: existing)
-            || ProductionWorkflowRecoveryMigration.authorizesCoreRecovery(projectURL: packageURL, recoveryURL: existing)
-        guard matchingPack && matchingProduction else { throw PersistError.recoveredFormatMismatch }
+        guard (matchingPack && matchingProduction)
+                || holdsUnsavedProductionStart(existing, packageURL: packageURL, key: key) else {
+            throw PersistError.recoveredFormatMismatch
+        }
     }
 
-    private static func migrateSchemas(in home: URL) {
-        let dataRoot = home.appendingPathComponent(pipelineDir)
-        guard FileManager.default.fileExists(
-            atPath: dataRoot.appendingPathComponent(DataRootResolver.projectMarker).path) else { return }
-        do {
-            for result in try SchemaMigrator.migrateProject(dataRoot: dataRoot) {
-                Log.project.notice(
-                    "migrated \(result.artifact): \(result.from) -> \(result.to) (backup: \(result.backup?.lastPathComponent ?? "-"))")
-            }
-        } catch {
-            Log.project.error("schema migration skipped: \(String(describing: error))")
+    /// The unsaved Recovery copy whose format pack the user chose after the last save. Reads only, so the pack may
+    /// still have to be installed or loaded before the copy opens.
+    static func recoveryWithChosenPack(for packageURL: URL) -> URL? {
+        guard let key = ProjectIdentity.existingKey(for: packageURL) else { return nil }
+        let existing = home(key), fm = FileManager.default
+        guard isComplete(existing, fm: fm), fm.fileExists(atPath: existing.appendingPathComponent(dirtyMarker).path),
+              UnsavedFormatChoice.recovered(from: existing, packageURL: packageURL, key: key) != nil else { return nil }
+        return existing
+    }
+
+    /// A format choice or production start made after the last save exists only in the Recovery copy. The saved project
+    /// may still name another format pack. The copy is marked as changed before anything is declared, so an interrupted
+    /// start may leave neither contract nor pipeline.
+    static func holdsUnsavedProductionStart(_ existing: URL, packageURL: URL, key: String) -> Bool {
+        let declared = ProjectPluginSettings.productionContractResolution(projectURL: existing)
+        guard ProjectIdentity.existingKey(for: packageURL) == key, ProjectIdentity.existingKey(for: existing) == key,
+              ProjectPluginSettings.productionContractResolution(projectURL: packageURL) == .absent,
+              DataRootResolver.dataRoot(of: packageURL) == nil else { return false }
+        let pack: ProjectPackBinding?
+        switch ProjectPluginSettings.bindingResolution(projectURL: existing) {
+        case .absent:
+            guard declared == .absent || declared == .bound(.current) else { return false }
+            pack = nil
+        case .bound:
+            guard declared == .absent,
+                  let chosen = UnsavedFormatChoice.recovered(from: existing, packageURL: packageURL, key: key) else { return false }
+            pack = chosen
+        case .unreadable: return false
         }
+        do {
+            // The pipeline appears last; a crash before that leaves at most an empty folder or earlier exports.
+            guard let dataRoot = DataRootResolver.dataRoot(of: existing) else { return try ExportDataRoot.holdsNoProduction(existing) }
+            guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: pack,
+                expectedProductionContract: pack == nil ? .current : nil) else { return false }
+            _ = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile)
+            if workflow.isProductionV2 {
+                try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: dataRoot, workflow: workflow)
+            }
+            return try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot) != nil
+        } catch { return false }
     }
 
     @discardableResult
@@ -125,6 +169,7 @@ enum ProjectWorkingCopy {
                         throw POSIXError(.init(rawValue: errno) ?? .EIO)
                     }
                     state.available = false
+                    UnsavedFormatChoice.clear(key: key)
                     BpyMediaReadScope.register(root: destination.appendingPathComponent(pipelineDir), generation: generation)
                     return OpenResult(home: destination, recoveredUnsaved: false, generation: generation)
                 }
@@ -185,7 +230,6 @@ enum ProjectWorkingCopy {
             }
             try validatePackage(packageURL, fm: fm)
             try fm.copyItem(at: packageURL, to: staging)
-            try normalizePipelineLayout(in: staging, fm: fm)
             try Data().write(
                 to: staging.appendingPathComponent(completeSentinel),
                 options: .atomic
@@ -571,6 +615,7 @@ enum ProjectWorkingCopy {
 
     static func markSaved(key: String) {
         try? FileManager.default.removeItem(at: home(key).appendingPathComponent(dirtyMarker))
+        UnsavedFormatChoice.clear(key: key)
     }
 
     static func persist(
@@ -593,7 +638,6 @@ enum ProjectWorkingCopy {
         do {
             try fm.copyItem(at: source, to: staging)
             try sanitizePackageStaging(staging, fm: fm)
-            try normalizePipelineLayout(in: staging, fm: fm)
             if mintNewIdentity {
                 let oldKey = ProjectIdentity.existingKey(for: staging)
                 try ProjectIdentity.regenerate(at: staging)
@@ -625,6 +669,7 @@ enum ProjectWorkingCopy {
         case recoveredFormatMismatch
         case readViewCloneUnavailable(package: String, detail: String)
         case symbolicLink(path: String)
+        case newerProject
 
         var errorDescription: String? {
             switch self {
@@ -650,7 +695,14 @@ enum ProjectWorkingCopy {
             case .symbolicLink(let path):
                 return "The project contains a symbolic link at \(path). "
                     + "NexGenVideo projects must be self-contained."
+            case .newerProject:
+                return "This project can't be opened in this version of NexGenVideo."
             }
+        }
+
+        var recoverySuggestion: String? {
+            guard case .newerProject = self else { return nil }
+            return "It was saved by a newer version. Update NexGenVideo, then open the project again."
         }
     }
 
@@ -659,6 +711,7 @@ enum ProjectWorkingCopy {
         defer { generationLock.unlock() }
         BpyMediaReadScope.close(root: home(key).appendingPathComponent(pipelineDir))
         try? FileManager.default.removeItem(at: home(key))
+        UnsavedFormatChoice.clear(key: key)
     }
 
     @discardableResult
@@ -669,6 +722,7 @@ enum ProjectWorkingCopy {
         BpyMediaReadScope.close(root: home(key).appendingPathComponent(pipelineDir), generation: generation)
         do {
             try FileManager.default.removeItem(at: home(key))
+            UnsavedFormatChoice.clear(key: key)
             return true
         } catch {
             return false
@@ -792,21 +846,6 @@ enum ProjectWorkingCopy {
                     )
                 )
             }
-        }
-    }
-
-    private static func normalizePipelineLayout(in root: URL, fm: FileManager) throws {
-        let legacy = root.appendingPathComponent(
-            DataRootResolver.legacyPipelineDirname,
-            isDirectory: true
-        )
-        let current = root.appendingPathComponent(pipelineDir, isDirectory: true)
-        guard legacy.standardizedFileURL != current.standardizedFileURL,
-              fm.fileExists(atPath: legacy.path) else { return }
-        if fm.fileExists(atPath: current.path) {
-            try fm.removeItem(at: legacy)
-        } else {
-            try fm.moveItem(at: legacy, to: current)
         }
     }
 

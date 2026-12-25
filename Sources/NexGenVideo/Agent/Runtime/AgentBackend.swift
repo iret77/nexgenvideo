@@ -104,7 +104,6 @@ extension Notification.Name {
 
 enum AgentBackendPreference {
     static let key = "agentBackend"
-    static let legacyKey = "useClaudeCodeRuntime"
 
     static var selected: AgentBackend {
         selected(in: .standard)
@@ -116,17 +115,12 @@ enum AgentBackendPreference {
            AgentBackend.selectableCases.contains(backend) {
             return backend
         }
-        if defaults.object(forKey: legacyKey) != nil {
-            return defaults.bool(forKey: legacyKey) ? .claudeCode : .anthropicAPI
-        }
         return .anthropicAPI
     }
 
     static func set(_ backend: AgentBackend) {
         guard AgentBackend.selectableCases.contains(backend), selected != backend else { return }
-        let defaults = UserDefaults.standard
-        defaults.set(backend.rawValue, forKey: key)
-        defaults.set(backend == .claudeCode, forKey: legacyKey)
+        UserDefaults.standard.set(backend.rawValue, forKey: key)
         NotificationCenter.default.post(name: .agentBackendChanged, object: backend)
     }
 }

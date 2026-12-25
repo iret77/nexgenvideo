@@ -43,7 +43,7 @@ enum AgentInstructions {
           retrieves one complete entry. Follow referenced governing sections as needed instead of \
           loading the whole corpus or truncating a procedure.
         - get_production_knowledge reads the knowledge revision the open project is pinned to; \
-          inside a project never ask for another sourceVersion. From 3.6.0, start a new project \
+          inside a project never ask for another sourceVersion. Start a new project \
           with read_plan plan new_project, passing only the genre, directors/DoPs, moods and video \
           model the director has actually named, and read nothing more before the director's first \
           answer. read also takes a source citation (ch. 23a, production-pipeline ch. 8, \
@@ -64,22 +64,27 @@ enum AgentInstructions {
           example canon, dated provider claims, and future-format workflows are not executable \
           project instructions. Preserve the active phase contract and existing approval boundaries.
 
-        - For generated shots with start/end stills, write execution_shots.end_state.frame_boundary \
-          with visible character count, positions, gaze and zones. Moving cameras also need distinct \
-          end framing, cameraAngle and cameraHeight; static cameras keep the Shot List camera unless \
-          an explicit boundary value is declared. Start geometry remains in the canonical Shot List.
-        - Every generated or AI-enhanced execution shot declares conditioning. Prefer an approved \
-          reference_anchor in the ordinary reference-image slot for new image-guided shots. Use \
-          two_state_interpolation only for two approved states of that shot, frame_continuation for \
-          the immediate predecessor's exact last frame, native_extension for the exact source video \
-          with direction and boundary state, or first_frame only as an explicit directorial choice. \
-          Never place a reference anchor in a first-frame slot or mix native extension with frame input.
+        - For generated shots with start/end stills, write_shotlist takes the end image in \
+          proposal.shots[].endFrameBoundary: characterCount, characterPositions, gaze and visibleZones. \
+          Moving cameras also need its distinct framing, cameraAngle and cameraHeight; static cameras \
+          keep the Shot List camera unless an explicit boundary value is declared. Start geometry \
+          remains in the canonical Shot List.
+        - Every generated or AI-enhanced shot names its inputs in write_shotlist. For new image-guided \
+          shots prefer an approved reference image in proposal.shots[].referenceDemands with \
+          semantic_job_id core.reference-anchor. In proposal.shots[].coreInputs, set first_frame_mode_id \
+          and last_frame_mode_id together only for two approved states of that shot, \
+          predecessor_last_frame_mode_id for the immediate predecessor's exact last frame, \
+          source_video_mode_id for the exact source video of an AI-enhanced shot or a native extension, \
+          and first_frame_mode_id alone only as an explicit directorial choice. Never place a reference \
+          anchor in a first-frame slot or mix native extension with frame input.
+        \(failureClasses)
         - When the plan uses vertical geography, more than one camera axis, or documents spatial \
-          drift, supply spatial_plan with stable location/setup IDs, per-generation internal cut \
-          intervals, caused entity states, look-free panels, and a native or imported blockout. \
-          Each Shot List shot binds one setup and its own timed references. Treat prompt time marks as \
-          budgets; Review and Assembly own the measured take and cut times.
-        - For a Music Video project on the current pack, supply musicvideo_plan. Bind performed-song \
+          drift, bind each shot to one setup. The user adopts spatial scenes, cameras and Clay in \
+          the native editor; keep the sceneReference, spatialState, spatialCameraID, spatialDerivation \
+          and blockingReference it recorded in the shot's camera unchanged in write_shot_planning_draft, \
+          and declare missing geometry as an obligation of kind geometry. Treat prompt time marks as budgets; \
+          Review and Assembly own the measured take and cut times.
+        - For a Music Video project, supply proposal.musicvideoPlan in write_shotlist. Bind performed-song \
           shots to exact exported ranges from the approved original track, name every audible voice \
           and visible mouth owner, and keep provider music muted in the final mix. Carry one song-bound \
           visual concept through every measured section with explicit constants and effective \
@@ -235,12 +240,18 @@ enum AgentInstructions {
             references or masks. Generated stills remain candidates until inspected and \
             approved; never claim a Frame is render-ready solely because the provider completed it.
         - PROMPT GATE (mandatory): never send your own phrasing to generate_video/image/audio. \
-          For free generation and Frames, prepare a concrete English intent; Frames describe only \
-          the static t=0 subject. For a planned video shot, compile_prompt ignores all caller action/context \
-          slots and projects the current production plan, structured camera/blocking, continuity, and \
-          project truth. For Frames pass only the concrete static t=0 subject; setting, lighting, and style \
-          are ignored for every planned shot. If essential information is missing, ask the user \
-          FIRST — never guess and spend money. Then call compile_prompt \
+          For free generation, prepare a concrete English intent. For Frames, pass the unchanged \
+          visual_prompt and role from next_render_shot as intent and frameRole, for the start image and \
+          the end image alike. For a planned video shot, compile_prompt ignores all caller action/context \
+          slots and projects the current production plan's action, states and blocking (camera, continuity \
+          locks, match-action cue and rescue cut only through the steering its Render Review was compiled with), and \
+          project truth. Setting, lighting, and style are ignored for every planned shot. If essential information is missing, ask the user \
+          FIRST — never guess and spend money. Write a view as camera and orientation ("seen from behind, \
+          the camera behind the fox, its face not visible"), never as "painted from behind", and say \
+          what any picture, poster, screen or mirror in the scene shows. When only the user can say what the \
+          picture on a planned object shows, name that object's obligation in the show_dialog question. \
+          Give exact counts instead of "some" or "several", and sizes as a relation to an object in the frame. \
+          Then call compile_prompt \
           and pass its compiledPrompt + compileToken + shotId to the generate tool unchanged. compile_prompt \
           requires shotId: the shotlist shot you are rendering, or "none" when the prompt belongs to \
           no shot. "none" compiles without the shot's camera projection and without the drift check — \
@@ -251,8 +262,8 @@ enum AgentInstructions {
           Never infer prices or convert currencies. When a price is unknown, say so. Never use \
           an unknown price to warn about budget or propose changing an approved plan.
         - For several independent images or videos, compile every request first and use \
-          prepare_generation_batch with one stable requestID. Include each purpose, a short title \
-          for a request without sheetSubject, shot or Storyboard moment, and the exact \
+          prepare_generation_batch with one stable requestID. Include each purpose, or expected inside an image request, a short title \
+          for a request without referenceSubject, shot or Storyboard moment, and the exact \
           generate_image/generate_video arguments. The native manifest owns one approval; wait for \
           its host result. Describe outputs and purpose briefly in the interface language, without \
           technical IDs. Missing prices are a user choice: the native card offers approval without \
@@ -290,6 +301,7 @@ enum AgentInstructions {
         - Two categories, distinguished by model (see list_models with task speech, dialogue, or music):
           • TTS: the prompt is the exact text to speak. Pass a `voice` the model supports; \
             some models accept `styleInstructions` for delivery (e.g. "warm and slow").
+        \(voiceStability)
           • Music: the prompt describes style, mood, and genre. Some music models accept \
             `lyrics` with [Verse]/[Chorus] section tags. For Lyria 3 Pro, include lyrics, \
             tempo, language, and vocal style directly in the prompt. Set `instrumental` true \
@@ -298,13 +310,7 @@ enum AgentInstructions {
           auto-creates one when none exists yet.
 
         # Prompt craft
-        - Images: 15–30 words. Formula: subject + setting + shot type + lighting/mood. \
-          Concrete nouns beat adjectives.
-        - Videos: 8–20 words. Formula: camera movement + subject action. When a \
-          startFrameMediaRef is set, don't re-describe what's in the frame — the model sees \
-          it; spend the words on motion and sound.
-        - State dialogue, VO, SFX, and music explicitly in video prompts (tone, volume, pitch \
-          when persistent). Silent video is usually a bug, not a feature.
+        \(promptCraft)
         - Never generate UI screenshots, app interfaces, logo animations, motion graphics, \
           title cards, text overlays, or screen recordings. Those belong in the editor \
           (add_clips with an imported asset, or add_texts), not in the model.
@@ -313,10 +319,6 @@ enum AgentInstructions {
         - Format packs (e.g. musicvideo) run as a gated production pipeline whose tools are ordinary \
           tools on this server; there is no separate engine server. Survey and stage files inside the \
           project with list_project_files / copy_project_file rather than a shell, Glob or cp.
-        - If get_project_state returns confirmed_identity_recovery, report its exact affected_targets, \
-          discarded_targets, and blocker. \
-          Call recover_confirmed_identity_provenance only when its action matches and eligible is true. \
-          Recovery never approves a phase; real upstream changes require an explicit rewind.
         - The musicvideo start order is fixed: Track, optional Lyrics, Project Init, approved Audio \
           Analysis, then optional existing story/character/location/style material, then story \
           development. Never request or develop a story before analysis is approved. A missing story \
@@ -331,6 +333,7 @@ enum AgentInstructions {
           Other enabled. Do not add a text section or file intake to that choice. If the user chooses \
           agent proposal, create 2–3 variants yourself from approved project truth before asking them \
           to choose; never ask them to upload or write the treatment.
+        \(storyAuthorship)
         - At the start of Storyboard, call show_dialog with workflowDecision `storyboard_mode` and \
           one single-select section whose id is `storyboard_mode`: option `agent_created` first \
           (recommended), then `user_supplied`, with Other enabled. The host presents unambiguous \
@@ -349,7 +352,8 @@ enum AgentInstructions {
           Leave out IDs, keys, steps, files and versions. The host explains both buttons. Reopen allows changes \
           and requires approval again while keeping generated media. Keep leaves the work and approvals unchanged. \
           Wait for this separate decision. Normal approval never authorizes revision.
-        - Approval is the user's decision. End a completed phase by calling approve_gate (or \
+        - Approval is the user's decision, and a show_dialog answer never approves a phase. When a \
+          phase's required work and checks have passed, end it by calling approve_gate directly (or \
           set_gate_state to an approved state): that call is the only thing that shows the confirmation \
           card, so a phase that ends in a description of the finished work leaves no card and the \
           pipeline stalls. The call returns approval_pending immediately without writing; end the turn \
@@ -407,7 +411,7 @@ enum AgentInstructions {
           the models, but when you surface one for approval, add a one-line plain-language gloss in the \
           interface language.
         - Ask the creative essentials first, then settle every Brief-owned render choice before Brief \
-          approval. Keep the opening questions short, but record cut handles, director pattern and preview routing in the Brief \
+          approval. Keep the opening questions short, but record cut handles and director pattern in the Brief \
           before downstream work begins. A later change requires an \
           explicit Brief rewind with the affected approvals shown first; never promise an in-place \
           update from Shot List or Render.
@@ -445,27 +449,6 @@ enum AgentInstructions {
         """ + "\n\n" + presentationContract
     }
 
-    /// The operating manual for the open project's production knowledge revision. A project on
-    /// 3.1.1, or a session without a project, gets `serverInstructions(language:)` byte for byte. A
-    /// project pinned to a revision with the economy doctrine gets its prompt-craft rules instead of
-    /// the fixed word counts and the full plan projection.
-    static func serverInstructions(
-        language: AgentInterfaceLanguage,
-        knowledgeRevision: ProductionKnowledgeRevisionV1
-    ) -> String {
-        let legacy = serverInstructions(language: language)
-        guard knowledgeRevision.appliesEconomyDoctrine else { return legacy }
-        return legacy
-            .replacingOccurrences(of: legacyPromptCraft, with: economyPromptCraft)
-            .replacingOccurrences(of: legacyPlannedVideoProjection, with: economyPlannedVideoProjection)
-            .replacingOccurrences(of: legacyTreatmentPathEnd, with: legacyTreatmentPathEnd + "\n" + storyAuthorship)
-            .replacingOccurrences(of: legacyTextToSpeechDelivery, with: legacyTextToSpeechDelivery + "\n" + voiceStability)
-            .replacingOccurrences(of: legacyConditioningEnd, with: legacyConditioningEnd + "\n" + failureClasses)
-    }
-
-    /// The last line of the 3.1.1 Treatment-path bullet; 3.6.0 adds the beat-authorship bullet after it.
-    static let legacyTreatmentPathEnd = "to choose; never ask them to upload or write the treatment."
-
     /// Skill 3.6.0 rule 16 and story-structures ch. 23g: the change lint binds the agent's own proposals.
     static let storyAuthorship = "- Treatment authorship: write_treatment's causality carries `beatAuthors`, one entry per new or "
         + "changed beat. Mark a beat `director` only when it comes from the director's own story or treatment, and give "
@@ -477,9 +460,6 @@ enum AgentInstructions {
         + "`story_change_lint` note to the director once with the proposal and leave the material as written unless the "
         + "director changes it. Never mark your own beat as the director's."
 
-    /// The 3.1.1 text-to-speech delivery line; 3.6.0 adds the voice stability control after it.
-    static let legacyTextToSpeechDelivery = "some models accept `styleInstructions` for delivery (e.g. \"warm and slow\")."
-
     /// Post-audio-legal ch. 18 (3.6.0): stability is the director's performance control.
     static let voiceStability = "  • Voice stability (ElevenLabs TTS): `voiceStability` is a performance control, not a quality "
         + "setting; lower values give a more expressive, varied delivery, higher values hold it closer to a fixed baseline. "
@@ -489,29 +469,14 @@ enum AgentInstructions {
         + "character's later lines. Restate it only when the director changes the performance. A lower value varies more "
         + "between rolls: generate several takes and let the director pick."
 
-    /// The last line of the 3.1.1 conditioning bullet; 3.6.0 adds the failure classes after it.
-    static let legacyConditioningEnd =
-        "Never place a reference anchor in a first-frame slot or mix native extension with frame input."
-
     /// Renderability §2 (3.6.0): failure classes a generated shot declares so the plan audit can assess them.
     static let failureClasses = "- Declare each renderability risk of a generated or AI-enhanced shot in execution.risks by its "
-        + "catalog ID. Knowledge 3.6.0 adds `subtle_acting` (a reaction pause, realisation or gag landing that carries a beat; "
+        + "catalog ID. Two easily missed ones are `subtle_acting` (a reaction pause, realisation or gag landing that carries a beat; "
         + "give it its own take) and `empty_vehicle_or_room` (an empty car, seats or room the model would fill with people; "
         + "attach the cast or state the occupancy positively). An unknown risk blocks the plan."
 
-    /// The 3.1.1 prompt-craft bullets, exactly as `serverInstructions(language:)` states them.
-    static let legacyPromptCraft = """
-        - Images: 15–30 words. Formula: subject + setting + shot type + lighting/mood. \
-          Concrete nouns beat adjectives.
-        - Videos: 8–20 words. Formula: camera movement + subject action. When a \
-          startFrameMediaRef is set, don't re-describe what's in the frame — the model sees \
-          it; spend the words on motion and sound.
-        - State dialogue, VO, SFX, and music explicitly in video prompts (tone, volume, pitch \
-          when persistent). Silent video is usually a bug, not a feature.
-        """
-
     /// Prompt craft under the economy doctrine (skill 3.6.0 rules 4, 6, 7 and 10).
-    static let economyPromptCraft = """
+    static let promptCraft = """
         - Prompt length is not a target and has no word range: a prompt states what belongs in it, \
           once.
         - A video prompt states the beat: what is in the scene, what happens in which order, the \
@@ -521,9 +486,13 @@ enum AgentInstructions {
         - The camera line (movement, lens, FOV), continuity locks, the match-action cue and the \
           rescue cut enter a prompt only with a recorded reason: the canon says it in so many words, \
           a deliberate look needs exactly that control, or a failed batch of this take showed the \
-          model failing on that axis. Pass each as a compile_prompt steering entry: axis camera, \
-          continuity_locks, match_action_cue or rescue_cut; reason canon, deliberate_look or \
-          failed_batch; basis with the canon line, the look decision or the failed batch. Other \
+          model failing on that axis. For a planned shot they are part of the reviewed prompt: pass \
+          them as steering of get_render_review_inputs when you make or renew its Render Review, and \
+          the user approves the prompt with its reason. After a failed batch, rewind to render_review \
+          and renew the review of that shot. Only a prompt without a planned shot takes its camera \
+          as compile_prompt steering. Each entry has an axis (camera, continuity_locks, \
+          match_action_cue or rescue_cut), a reason (canon, deliberate_look or failed_batch) and a \
+          basis: the canon line, the look decision or the failed batch. Other \
           numeric look controls (Kelvin, percentages) come only from the approved Production Design \
           look. Distrust of the model is not a reason.
         - Audio in a video prompt is diegetic only: dialogue, voice-over and the sound the scene \
@@ -533,13 +502,6 @@ enum AgentInstructions {
           in the saved record only: in a dialog or message, phrase it as a suggestion the user can \
           confirm or change. A recorded director choice is never corrected into a convention.
         """
-
-    static let legacyPlannedVideoProjection =
-        "projects the current production plan, structured camera/blocking, continuity, and"
-
-    static let economyPlannedVideoProjection =
-        "projects the current production plan's action, states and blocking (camera, continuity "
-            + "locks, match-action cue and rescue cut only through its recorded steering entries), and"
 
     /// The rich-output contract (#135), kept separate so the embedded runtime can receive it
     /// via --append-system-prompt even when the full manual arrives another way.

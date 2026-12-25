@@ -3,7 +3,8 @@ import NexGenEngine
 
 @MainActor
 enum PipelineProductionSubmissionAuthority {
-    static func requireReviewed(input: GenerationInput, proof: ProductionGenerationRoutingProofV1,
+    /// `binding` is the one of the package that is sent, compared whole: the finished take is recorded under it.
+    static func requireReviewed(input: GenerationInput, binding: PromptBinding?, proof: ProductionGenerationRoutingProofV1,
                                 editor: EditorViewModel, dataRoot: URL) throws {
         let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
             binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
@@ -16,6 +17,7 @@ enum PipelineProductionSubmissionAuthority {
         try PipelineRenderReviewWriter.requireCurrent(review, dataRoot)
         let compiled = try ProductionCompiledPromptStore.load(compiledRef, dataRoot: dataRoot)
         guard compiled.modality == "video", compiled.modelID == input.model, compiled.text == input.prompt,
+              compiled.binding == binding,
               compiled.binding.shotId == input.promptShotId,
               compiled.binding.shotFingerprint == input.promptShotFingerprint,
               compiled.binding.projectKey == input.promptProjectKey,
@@ -60,10 +62,10 @@ enum PipelineProductionSubmissionAuthority {
     static func prepare(media: MediaAsset, editor: EditorViewModel, dataRoot: URL) throws -> Prepared {
         guard let input = media.generationInput, let routing = input.productionRouting,
               let packageID = input.generationPackageID, media.type == .video, media.generationStatus == .none else { throw changed() }
-        try requireReviewed(input: input, proof: routing, editor: editor, dataRoot: dataRoot)
         let home = FrameInventory.projectHome(of: dataRoot)
-        let completed = try GenerationOutputReceipt.load(assetID: media.id, home: home)
         let package = try GenerationPackageV1.load(id: packageID, home: home)
+        try requireReviewed(input: input, binding: package.payload.binding, proof: routing, editor: editor, dataRoot: dataRoot)
+        let completed = try GenerationOutputReceipt.load(assetID: media.id, home: home)
         guard completed.input == GenerationPackageV1.normalized(input), package.payload.generationInput == completed.input,
               completed.modality == "video", package.payload.outputCount == 1,
               let review = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: dataRoot),
@@ -91,11 +93,15 @@ enum PipelineProductionSubmissionAuthority {
     }
 
     nonisolated static func requireBinding(_ binding: RenderSubmissionBindingV1, _ dataRoot: URL) throws {
-        let reviewed = try PlanningWriterIO.read(RenderReviewV1.self, at: binding.review.path, dataRoot: dataRoot)
+        _ = try ProjectLocalFile.requireHash(binding.review.sha256, at: binding.review.path, dataRoot: dataRoot)
+        guard let current = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: dataRoot) else { throw changed() }
+        let reference = try PlanningWriterIO.reference(RenderReviewV1.versionPath(current.header.revision),
+            id: binding.review.id, role: binding.review.role, dataRoot: dataRoot)
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-        try binding.requireCurrentEvidence(review: reviewed, projection: projection, dataRoot: dataRoot,
+        // Renewing the review of one shot keeps the takes of every shot it approves unchanged.
+        try binding.reviewed(by: reference).requireCurrentEvidence(review: current, projection: projection, dataRoot: dataRoot,
             reviewVerifier: { try PipelineRenderReviewWriter.requireCurrent($0, $1) },
-            submissionVerifier: verifyReceipt)
+            submissionVerifier: { try verifyReceipt(binding, $1) })
     }
 
     nonisolated private static func verifyReceipt(_ binding: RenderSubmissionBindingV1, _ dataRoot: URL) throws {

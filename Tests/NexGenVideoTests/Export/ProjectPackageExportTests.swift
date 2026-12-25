@@ -29,7 +29,7 @@ struct ProjectPackageExportTests {
         let chat = source.appendingPathComponent(ChatSessionStore.dirName, isDirectory: true)
         try fm.createDirectory(at: chat, withIntermediateDirectories: true)
         try Data("{\"chat\":true}".utf8).write(to: chat.appendingPathComponent("session.json"))
-        try ProjectPluginSettings.setActivePlugin("musicvideo", projectURL: source)
+        try ProjectPluginSettings.setActivePlugin(CurrentMusicvideoFixture.binding, projectURL: source)
         _ = try ProjectIdentity.uuid(for: source)
 
         let externalContents = "EXTERNAL-BYTES"

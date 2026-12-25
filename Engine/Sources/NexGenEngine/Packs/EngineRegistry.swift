@@ -14,7 +14,7 @@ public struct DurationBand: Sendable, Equatable {
     }
 }
 
-/// Seam 1 (music-assumption decoupling): the engine's Shot/sanity logic is
+/// Seam 1 (music-assumption decoupling): the engine's shot logic is
 /// generic; a pack supplies how a mode maps to a duration band (e.g. music
 /// makes it BPM-aware via `context`). Port of `pack.py::DurationPolicy`.
 public protocol DurationPolicy: Sendable {
@@ -22,18 +22,11 @@ public protocol DurationPolicy: Sendable {
 }
 
 /// Handed to each pack's `register()`; collects the pack's contributions so
-/// the engine can expose them (phases/checks) through its core surface. Port
-/// of `pack.py::EngineRegistry`.
-///
-/// Registration is by name and last-write-wins for sanity checks (see
-/// `CheckRegistry`'s doc comment on `register(_:_:)`): a pack registering a
-/// check under a core check's name overrides it outright.
+/// the engine can expose them through its core surface. Port of `pack.py::EngineRegistry`.
 public final class EngineRegistry: @unchecked Sendable {
-    public let checkRegistry = CheckRegistry()
     public private(set) var phases: [String: PhaseRunner] = [:]
     public private(set) var phasePlacements: [PhasePlacement] = []
     public private(set) var durationPolicy: DurationPolicy?
-    public private(set) var libraries: [String: Any] = [:]
     public private(set) var projectDirs: [String] = []
     public private(set) var uiContracts: [String: UIContract.Entry] = [:]
 
@@ -78,17 +71,10 @@ public final class EngineRegistry: @unchecked Sendable {
     /// one; the host's `suggest_patterns`/`get_pattern` tools return an actionable "no patterns" instead.
     public private(set) var patternProvider: (any PatternProviding)?
 
-    /// Pack-provided reference-plan surface (see `ReferencePlanProviding`). Nil until a pack registers
-    /// one; the host's `next_render_shot` then surfaces no planned refs (the agent picks its own).
-    public private(set) var referencePlanProvider: (any ReferencePlanProviding)?
-
     // ⚠️ ABI: a `.ngvpack` is compiled SEPARATELY against this class and ships on its own channel, so
     // ivar offsets are baked into the pack binary. Inserting a stored property ABOVE an existing one
     // shifts every later offset and the already-shipped pack writes to the wrong field → SIGSEGV on
     // `register`. ADD NEW STORED PROPERTIES ONLY BELOW THIS LINE, never in the middle.
-
-    /// Legacy pack cockpit declarations retained at their shipped ivar offset.
-    public private(set) var cockpitSurfaces: [CockpitSurface] = []
 
     /// Pack-supplied deterministic input/output fingerprints for durable phase lineage.
     public private(set) var phaseLineageProviders: [String: PhaseLineageProvider] = [:]
@@ -116,8 +102,6 @@ public final class EngineRegistry: @unchecked Sendable {
 
     /// Pack-neutral declarations that bind an active format to host-owned production knowledge.
     public private(set) var productionKnowledgeConsumers: [ProductionKnowledgeConsumerRegistrationV1] = []
-
-    public private(set) var frameReferencePlanProvider: (any FrameReferencePlanProviding)?
 
     // Validate replacement bytes before changing the canonical artifact.
     public private(set) var artifactCandidateRequirements: [String: ArtifactCandidateRequirement] = [:]
@@ -159,10 +143,6 @@ public final class EngineRegistry: @unchecked Sendable {
     }
 
     public init() {}
-
-    /// Convenience read-through so callers can inspect `checks` the same way
-    /// the Python `EngineRegistry.sanity_checks` dict is inspected.
-    public var sanityChecks: [String: SanityCheck] { checkRegistry.checks }
 
     /// Register a pack gate phase and declare where it sits relative to the core
     /// order. `after` names the phase this one follows (a core phase or an
@@ -210,10 +190,6 @@ public final class EngineRegistry: @unchecked Sendable {
     /// treatment, frames, ...) regardless.
     public func registerProjectDirs(_ dirs: [String]) {
         projectDirs.append(contentsOf: dirs)
-    }
-
-    public func registerSanityCheck(_ name: String, _ check: @escaping SanityCheck) {
-        checkRegistry.register(name, check)
     }
 
     public func registerDurationPolicy(_ policy: DurationPolicy) {
@@ -323,22 +299,6 @@ public final class EngineRegistry: @unchecked Sendable {
         self.patternProvider = provider
     }
 
-    /// Register the pack's reference-plan surface (see `ReferencePlanProviding`).
-    public func registerReferencePlanProvider(_ provider: any ReferencePlanProviding) {
-        self.referencePlanProvider = provider
-    }
-
-    public func registerFrameReferencePlanProvider(
-        _ provider: any FrameReferencePlanProviding
-    ) {
-        frameReferencePlanProvider = provider
-    }
-
-    /// Domain reference data (e.g. music genre/mood pattern library).
-    public func registerLibrary(_ name: String, _ library: Any) {
-        libraries[name] = library
-    }
-
     /// The phase's default interaction surface (choice/prose/review) and its
     /// router task class. Overrides the engine's core default for that phase.
     @discardableResult
@@ -346,14 +306,6 @@ public final class EngineRegistry: @unchecked Sendable {
         let entry = try UIContract.validateEntry(phase: phase, surface: surface, taskClass: taskClass)
         uiContracts[phase] = entry
         return entry
-    }
-
-    /// Contribute a cockpit surface (see `cockpitSurfaces`). Re-registering the same `id` replaces it.
-    @discardableResult
-    public func registerCockpitSurface(_ surface: CockpitSurface) -> CockpitSurface {
-        cockpitSurfaces.removeAll { $0.id == surface.id }
-        cockpitSurfaces.append(surface)
-        return surface
     }
 
     @discardableResult
@@ -390,23 +342,6 @@ public struct ProjectSchemaMigration: Sendable {
         self.from = from
         self.to = to
         self.migrate = migrate
-    }
-}
-
-/// Legacy ABI surface retained for installed packs and adapted by the host.
-public struct CockpitSurface: Sendable, Equatable {
-    public let id: String
-    public let title: String
-    public let symbol: String
-    public let phase: String
-    public let kind: String
-
-    public init(id: String, title: String, symbol: String, phase: String, kind: String) {
-        self.id = id
-        self.title = title
-        self.symbol = symbol
-        self.phase = phase
-        self.kind = kind
     }
 }
 
@@ -688,21 +623,4 @@ public protocol PackResourceRootProviding: Sendable {
 
 extension Pack {
     public func starters(for progress: PackProgress) -> [PackStarter] { starters }
-}
-
-/// Loads packs and aggregates their contributions for the engine core. Port
-/// of `pack.py::PackRegistry`. Unlike Python's `discover_packs()` (which
-/// walks `importlib.metadata` entry points), the Swift engine has no dynamic
-/// plugin discovery yet — a host explicitly constructs and `load()`s the
-/// packs it bundles.
-public final class PackRegistry: @unchecked Sendable {
-    public let engine = EngineRegistry()
-    public private(set) var packs: [Pack] = []
-
-    public init() {}
-
-    public func load(_ pack: Pack) {
-        pack.register(engine)
-        packs.append(pack)
-    }
 }

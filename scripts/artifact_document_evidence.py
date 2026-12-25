@@ -4,8 +4,7 @@ import json
 from production_frames_owner_evidence import read, visible_group
 
 
-MODELS = {"Video model": "Seedance 2.5", "Frame images": "Nano Banana 3",
-          "Reference images": "Nano Banana 3", "Composite images": "Nano Banana 3"}
+MODELS = {"Frame images": "Nano Banana 3", "Reference images": "Nano Banana 3"}
 FINDINGS = ["The blue square needs a deliberate arrival.", "The ending needs a visible turn."]
 PREMISE = "Two contrasting compositions in light and shadow."
 
@@ -39,8 +38,7 @@ def validate(directory, expected_scale):
     require(result["premise"] == PREMISE and len(sections) == 3 and sections[1] == target
             and all(line and line in body.replace("*", "") for line in sections),
             "Section beat lines do not come from the Treatment")
-    require("model_preference: other" in brief and "Seedance 2.5" in brief
-            and "frame_image_model: other" in brief and "frame_image_model_other: google/nano-banana-3" in brief,
+    require("frame_image_model: other" in brief and "frame_image_model_other: google/nano-banana-3" in brief,
             "Brief fixture lost its stored choices")
     final_passage = body.split("### Final note (0:12–0:16)", 1)[1]
     require(final_passage.strip() and not any(beat["excerpt"] in final_passage for beat in review["beats"]),

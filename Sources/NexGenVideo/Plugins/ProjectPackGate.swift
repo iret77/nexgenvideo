@@ -28,8 +28,6 @@ enum ProjectPackGate {
         case incompatible(id: String, reason: String)
         /// The exact version is installed, but another version's code is resident in this process.
         case needsRestart(ProjectPackBinding)
-        /// An id-only project needs explicit adoption of the live pack's schema.
-        case legacyMigration(target: ProjectPackBinding)
     }
 
     nonisolated static func captureMutationDeclaration(
@@ -48,11 +46,6 @@ enum ProjectPackGate {
             return MutationDeclaration(packName: nil, binding: nil, productionContract: production)
         case .bound(let binding):
             return MutationDeclaration(packName: binding.id, binding: binding, productionContract: production)
-        case .legacy(let id):
-            throw GateBlocked(
-                "Can't change pipeline state: \"\(id)\" is not pinned to an exact version "
-                    + "and project schema. Migrate or reopen the project."
-            )
         case .unreadable:
             throw GateBlocked(
                 "Can't change pipeline state: the project's format-pack settings are unreadable."
@@ -183,8 +176,6 @@ enum ProjectPackGate {
         switch resolution {
         case .absent:
             return "Generic"
-        case .legacy(let id):
-            return "\"\(id)\" without version and project schema"
         case .bound(let binding):
             return "\"\(binding.id)\" \(binding.version) / \(binding.projectSchema)"
         case .unreadable:
@@ -230,42 +221,6 @@ enum ProjectPackGate {
             return .satisfied
         case .unreadable:
             return .unreadable
-        case .legacy(let packID):
-            if let declaredPack, declaredPack != packID {
-                return .inconsistent(
-                    expected: declaredPack,
-                    resolved: packID
-                )
-            }
-            if let pending = ProjectPackMigration.legacyTarget(
-                for: projectURL
-            ) {
-                return require(binding: pending)
-            }
-            if let live = PluginLoader.liveBinding(id: packID) {
-                if live.projectSchema == "\(packID)/legacy" {
-                    return .satisfied
-                }
-                guard let info = PluginLoader.installedInfo(
-                    id: live.id,
-                    version: live.version
-                )?.info,
-                      info.migratesFrom.contains("\(packID)/legacy") else {
-                    return .incompatible(
-                        id: packID,
-                        reason: "The installed pack can't migrate this legacy project."
-                    )
-                }
-                return .legacyMigration(target: live)
-            }
-            if PackCatalog.pack(named: packID) != nil {
-                return .satisfied
-            }
-            return requirement(
-                packID: packID,
-                isRegistered: PackCatalog.pack(named: packID) != nil,
-                record: PluginLoader.installed.first { $0.id == packID }
-            )
         case .bound(let binding):
             let required = ProjectPackMigration.effectiveBinding(
                 persisted: binding,

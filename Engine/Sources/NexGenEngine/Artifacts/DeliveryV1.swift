@@ -47,31 +47,23 @@ public struct FinishPlanV1: Codable, Sendable, Equatable {
     public let schema: String
     public let projectID: String
     public let sourceTimelineSHA256: String
-    public let assemblyManifestSHA256: String?
-    public let sequenceReviewSHA256: String?
     public let operations: [FinishOperationProofV1]
 
     private enum CodingKeys: String, CodingKey {
         case schema
         case projectID = "project_id"
         case sourceTimelineSHA256 = "source_timeline_sha256"
-        case assemblyManifestSHA256 = "assembly_manifest_sha256"
-        case sequenceReviewSHA256 = "sequence_review_sha256"
         case operations
     }
 
     public init(
         projectID: String,
         sourceTimelineSHA256: String,
-        assemblyManifestSHA256: String? = nil,
-        sequenceReviewSHA256: String? = nil,
         operations: [FinishOperationProofV1] = []
     ) {
         schema = Self.schemaVersion
         self.projectID = projectID
         self.sourceTimelineSHA256 = sourceTimelineSHA256
-        self.assemblyManifestSHA256 = assemblyManifestSHA256
-        self.sequenceReviewSHA256 = sequenceReviewSHA256
         self.operations = operations
     }
 }
@@ -155,9 +147,6 @@ public struct DeliverySpecV1: Codable, Sendable, Equatable {
     public let colorSpace: String
     public let hdr: Bool
     public let audioLayout: String
-    public let loudnessTarget: String?
-    public let captionMode: String
-    public let disclosureMode: String
     public let requirements: [DeliveryRequirementV1]
     public let extensionRefs: [String]
 
@@ -172,9 +161,6 @@ public struct DeliverySpecV1: Codable, Sendable, Equatable {
         case colorSpace = "color_space"
         case hdr
         case audioLayout = "audio_layout"
-        case loudnessTarget = "loudness_target"
-        case captionMode = "caption_mode"
-        case disclosureMode = "disclosure_mode"
         case requirements
         case extensionRefs = "extension_refs"
     }
@@ -191,9 +177,6 @@ public struct DeliverySpecV1: Codable, Sendable, Equatable {
         colorSpace: String,
         hdr: Bool,
         audioLayout: String,
-        loudnessTarget: String? = nil,
-        captionMode: String,
-        disclosureMode: String,
         requirements: [DeliveryRequirementV1] = [],
         extensionRefs: [String] = []
     ) {
@@ -209,9 +192,6 @@ public struct DeliverySpecV1: Codable, Sendable, Equatable {
         self.colorSpace = colorSpace
         self.hdr = hdr
         self.audioLayout = audioLayout
-        self.loudnessTarget = loudnessTarget
-        self.captionMode = captionMode
-        self.disclosureMode = disclosureMode
         self.requirements = requirements
         self.extensionRefs = extensionRefs
     }
@@ -276,7 +256,6 @@ public struct DeliveryAttemptV1: Codable, Sendable, Equatable {
     public let id: String
     public let spec: DeliverySpecV1
     public let finishedTimelineSHA256: String
-    public let sequenceReviewSHA256: String?
     public let status: DeliveryJobStatusV1
     public let outputPath: String?
     public let outputSHA256: String?
@@ -290,7 +269,6 @@ public struct DeliveryAttemptV1: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case schema, id, spec
         case finishedTimelineSHA256 = "finished_timeline_sha256"
-        case sequenceReviewSHA256 = "sequence_review_sha256"
         case status
         case outputPath = "output_path"
         case outputSHA256 = "output_sha256"
@@ -305,7 +283,6 @@ public struct DeliveryAttemptV1: Codable, Sendable, Equatable {
         id: String,
         spec: DeliverySpecV1,
         finishedTimelineSHA256: String,
-        sequenceReviewSHA256: String? = nil,
         status: DeliveryJobStatusV1,
         outputPath: String? = nil,
         outputSHA256: String? = nil,
@@ -320,7 +297,6 @@ public struct DeliveryAttemptV1: Codable, Sendable, Equatable {
         self.id = id
         self.spec = spec
         self.finishedTimelineSHA256 = finishedTimelineSHA256
-        self.sequenceReviewSHA256 = sequenceReviewSHA256
         self.status = status
         self.outputPath = outputPath
         self.outputSHA256 = outputSHA256
@@ -371,7 +347,6 @@ public enum DeliveryValidatorV1 {
               spec.width > 0, spec.height > 0,
               spec.fpsNumerator > 0, spec.fpsDenominator > 0,
               text(spec.colorSpace), text(spec.audioLayout),
-              text(spec.captionMode), text(spec.disclosureMode),
               spec.requirements.allSatisfy({ text($0.id) && text($0.value) }),
               Set(spec.requirements.map(\.id)).count == spec.requirements.count,
               spec.extensionRefs.allSatisfy(text),
@@ -386,8 +361,6 @@ public enum DeliveryValidatorV1 {
     public static func validate(plan: FinishPlanV1) throws {
         guard plan.schema == FinishPlanV1.schemaVersion, text(plan.projectID),
               digest(plan.sourceTimelineSHA256),
-              plan.assemblyManifestSHA256.map(digest) ?? true,
-              plan.sequenceReviewSHA256.map(digest) ?? true,
               Set(plan.operations.map(\.id)).count == plan.operations.count else {
             throw DeliveryValidationErrorV1.invalidIdentity
         }
@@ -423,13 +396,11 @@ public enum DeliveryValidatorV1 {
 
     public static func validateSuccessfulAttempt(
         _ attempt: DeliveryAttemptV1,
-        finishedTimelineSHA256: String,
-        requiredSequenceReviewSHA256: String?
+        finishedTimelineSHA256: String
     ) throws {
         try validate(attempt: attempt)
         guard attempt.schema == DeliveryAttemptV1.schemaVersion,
               attempt.finishedTimelineSHA256 == finishedTimelineSHA256,
-              attempt.sequenceReviewSHA256 == requiredSequenceReviewSHA256,
               !attempt.createdAt.isEmpty else {
             throw DeliveryValidationErrorV1.invalidAttempt
         }
@@ -456,7 +427,6 @@ public enum DeliveryValidatorV1 {
         try validate(spec: attempt.spec)
         guard attempt.schema == DeliveryAttemptV1.schemaVersion,
               text(attempt.id), digest(attempt.finishedTimelineSHA256),
-              attempt.sequenceReviewSHA256.map(digest) ?? true,
               text(attempt.createdAt),
               attempt.warnings.allSatisfy(text),
               attempt.failures.allSatisfy(text) else {

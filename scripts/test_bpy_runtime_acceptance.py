@@ -1,5 +1,6 @@
 import copy
 import base64
+import ctypes
 import hashlib
 import json
 import os
@@ -16,6 +17,13 @@ import uuid
 
 import bpy_runtime_acceptance as driver
 from bpy_runtime_acceptance import capture_open_logs, collect_hangs, diagnostic_error, stop_open_capture, supervise, verify_crash, verify_storage_scope
+
+
+class ResourceUsageLayoutTests(unittest.TestCase):
+    def test_public_rusage_v4_layout_keeps_the_lifetime_peak_field(self):
+        self.assertEqual(ctypes.sizeof(driver.RUsageV4), 296)
+        self.assertEqual(driver.RUsageV4.ri_proc_start_abstime.offset, 80)
+        self.assertEqual(driver.RUsageV4.ri_lifetime_max_phys_footprint.offset, 240)
 
 
 class StorageScopeProofTests(unittest.TestCase):

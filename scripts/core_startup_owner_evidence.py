@@ -58,11 +58,10 @@ def validate(directory, owner, scale):
     actions = start['interactions']
     workspace = [i for i, a in enumerate(actions) if a.get('kind') == 'pointer' and a.get('id') == 'editor.workspace.production']
     starts = [i for i, a in enumerate(actions) if a.get('kind') == 'pointer' and a.get('id') == 'pipeline.overview.dock.start']
-    confirms = [i for i, a in enumerate(actions) if a.get('label') == 'native-dialog-pointer' and a.get('evidence', {}).get('title') == 'Start Production']
     choices = [i for i, a in enumerate(actions) if a.get('kind') == 'pointer' and a.get('id') == 'story-source.greenfield']
     approvals = [i for i, a in enumerate(actions) if a.get('kind') == 'pointer' and a.get('id') == 'agent.gate.approve']
-    if len(workspace) != 1 or len(starts) != 1 or workspace[0] >= starts[0] or len(confirms) != 1 or len(choices) != 1 or len(approvals) != 4 or not starts[0] < confirms[0] < approvals[0] < choices[0] < approvals[1] < approvals[2] < approvals[3]:
-        raise ValueError('Core confirmation/source choice/visible approvals were skipped or reordered')
+    if len(workspace) != 1 or len(starts) != 1 or workspace[0] >= starts[0] or len(choices) != 1 or len(approvals) != 4 or not starts[0] < approvals[0] < choices[0] < approvals[1] < approvals[2] < approvals[3]:
+        raise ValueError('Core start/source choice/visible approvals were skipped or reordered')
     observed = [(i, a['evidence']) for i, a in enumerate(actions) if a.get('kind') == 'verified-state' and a.get('label', '').startswith('native approval ')]
     gates = [gate for _, gate in observed]
     if len(observed) != len(approvals) or any(not approvals[n] < index < (approvals[n + 1] if n + 1 < len(approvals) else len(actions)) for n, (index, _) in enumerate(observed)):

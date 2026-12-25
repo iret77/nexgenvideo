@@ -18,7 +18,7 @@ plugin library). The still-earlier Python plugin contract (`ngv-plugin.json` +
   **shared dynamic library** (`libNexGenEngine.dylib`, embedded in the app's
   `Contents/Frameworks`).
 - **Pack** (thin, e.g. `musicvideo`) — only domain specifics: genre/mood/tempo
-  patterns, music-specific checks, duration policy, the pack's phase docs. A Swift
+  patterns, duration policy, the pack's phase docs. A Swift
   type conforming to `Pack`, built as its own dynamic library that **links the
   shared `NexGenEngine`** — so host and pack share one copy of the `Pack`/
   `PackEntry` protocol metadata and casts across the bundle boundary are sound.
@@ -181,8 +181,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   signature). Only once all pass is the validated bundle **atomically swapped** into
   `~/Library/Application Support/NexGenVideo/Plugins/<id>/<version>.ngvpack`.
   Installed versions are immutable and coexist; a validated update never overwrites or
-  removes the version pinned by an existing project. Legacy flat
-  `Plugins/<id>.ngvpack` installs remain readable as their declared version.
+  removes the version pinned by an existing project.
 - **Removal is exact-version and explicit** — Settings lists every installed version and removes
   only the selected `<id>/<version>.ngvpack`; it never collapses side-by-side installs into an
   id-wide delete. The open project's exact version is protected. Other known projects pinned to
@@ -204,9 +203,8 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
 - **Activation** — exactly one active pack per project (or none = the generic
   workflow), persisted in `<project>/ngv.json` as `activePlugin`,
   `activePluginVersion`, and `activePluginProjectSchema`. The active pack's
-  `name` threads into the engine paths that consume it: `run_sanity` adds its checks,
-  `get_ui_contract` overlays its entries, `init_project` creates its extra dirs, and
-  the agent context line names it.
+  `name` threads into the engine paths that consume it: `get_ui_contract` overlays its
+  entries, project setup creates its extra dirs, and the agent context line names it.
 - **Opening a project gates on its exact binding.** Before the document is loaded,
   `AppState` reads all three binding fields and checks that exact version/schema is
   installed and live (`ProjectPackGate`).
@@ -221,10 +219,7 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   phase set with the pack's analysis and gates off — and a save would normalize the project
   to that shape.
   A project arriving from another machine, or a fresh install, is the normal case here.
-  A legacy id-only project opens with the currently live legacy version and pins that
-  exact binding in its Recovery copy. If no legacy-schema version is available, opening
-  requires explicit approval of a target that declares a migration from `<id>/legacy`.
-  In both cases the package remains untouched until Save.
+  A project that names a pack without its version and schema does not open.
 - **New-project freshness is a hard gate.** Catalog checking and update staging finish
   before a selected format project is created. If newer code is already on disk while
   an older dylib is resident, the Home window and title bar show restart-required state
@@ -241,8 +236,6 @@ Incompatible / unsigned packs become a picker row with a calm reason (e.g.
   `.ngv` package is the rollback source and changes only on the next Save. The pending
   upgrade record remains until that Save, so a crash can reopen the migrated Recovery
   copy; closing without saving cancels the upgrade and restores the source-version pin.
-  `musicvideo/legacy|1.0.0 → musicvideo/2.0.0` transactionally resets Analysis and
-  downstream approvals because the new measured-structure artifact contract must be rerun.
 
 ## The `Pack` protocol
 
@@ -260,30 +253,25 @@ public protocol Pack: Sendable {
 
 `register(_:)` folds the pack's contributions into the engine via `EngineRegistry`:
 
-- `registerSanityCheck(_ name:_ check:)` — domain checks (e.g. music tempo/pacing). Last-write-wins by name.
-- `registerDurationPolicy(_:)` — mode → duration band (music makes it BPM-aware); the engine's Shot/sanity logic stays format-neutral.
+- `registerDurationPolicy(_:)` — mode → duration band (music makes it BPM-aware); the engine's shot logic stays format-neutral.
 - `registerProductionProfile(_:)` — activate reusable core filmmaking guidance and checks through a
   generic metadata condition; packs must not copy the profile into their own phase prose.
 - `registerProjectDirs(_:)` — extra project-layout subdirs (music: `audio`, `lyrics`, `analysis`).
 - `registerUIContract(phase:surface:taskClass:)` — override a phase's default interaction surface / router task class.
 - `registerPhase(_ name:runner:)` — workflow phase runners the pack contributes.
-- `registerLibrary(_ name:_ library:)` — domain reference data.
 - `registerProjectSchemaMigration(from:to:migrate:)` — exact, pack-owned project
   migration executed only through the host's transactional upgrade coordinator.
 
 Production profiles and their planned cross-pack composition are specified in
 [`PRODUCTION_PROFILES.md`](PRODUCTION_PROFILES.md). Provider/model capability claims never belong in
 a profile because they expire independently of the pack and engine contracts. Executable provider
-parameters remain authoritative in the host model catalog. A pack may ship a separately versioned,
-fail-closed resource of its own sanity rules per model family; musicvideo uses
-`MusicvideoPack/model-capabilities.json`. Model-dependent sanity checks take provider facts from the
-selected route's live-catalog capability snapshot; such a resource only adds pack rules per family,
-stands in while no route is selected, and gives an unknown family the generic checks. It aliases
-provider-specific IDs to the same family and never makes a model runnable by itself.
+parameters remain authoritative in the host model catalog. Sanity checks live in the engine
+(`ProductionPlanAuditV1`), never in a pack, and take provider facts from the selected route's
+live-catalog capability snapshot.
 
 ## Knowledge resources
 
-A pack's knowledge (pattern libraries, phase docs, capability data, badge) ships as `MusicvideoPlugin`
+A pack's knowledge (pattern libraries, phase docs, badge) ships as `MusicvideoPlugin`
 target resources under `Sources/MusicvideoPlugin/Resources/<Pack>Pack/`, assembled into
 the `.ngvpack`. `PackKnowledge` resolves them either from the SwiftPM-generated resource
 bundle (dev/test/CI) or from the installed `.ngvpack` this dylib was loaded out of —
@@ -297,8 +285,8 @@ One always-available MCP server, registered with the embedded claude (see
 - **`nexgen`** (Swift, `127.0.0.1`) — the whole surface: generation + timeline
   (`import_media`, `add_clips`, `generate_video`/`generate_image`/…, `get_timeline`,
   `export_project`) **and** the production-pipeline tools backed by `NexGenEngine`
-  (`get_project_state`, `list_phases`, `run_sanity`, `get_ui_contract`, `init_project`,
-  gates, ledger, render manifest, …). Pack-registered checks/contract entries surface
+  (`get_project_state`, `list_phases`, `run_sanity`, `get_ui_contract`,
+  gates, ledger, render manifest, …). Pack-registered contract entries surface
   through these; the tool surface stays standard so packs are swappable.
 
 External Claude-Code plugins can still contribute their own MCP servers via a

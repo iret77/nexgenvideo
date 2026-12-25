@@ -44,16 +44,13 @@ struct AgentServiceRuntimeContractTests {
         await waitUntil { !service.isStreaming }
     }
 
-    @Test("Core enrollment keeps its handoff through an unavailable runtime and starts only once",
-        arguments: [false, true], [false, true])
-    func enrolledCoreRetriesRefusedHandoff(hasExistingPipeline: Bool, nativeContinue: Bool) async throws {
+    @Test("A production start without a pack keeps its handoff through an unavailable runtime and starts only once",
+        arguments: [false, true])
+    func startedCoreRetriesRefusedHandoff(nativeContinue: Bool) async throws {
         let package = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent(UUID().uuidString + ".ngv")
         try Fixtures.prepareProjectPackage(at: package)
         defer { try? FileManager.default.removeItem(at: package) }
-        if hasExistingPipeline {
-            _ = try ProjectScaffold.initProject(home: package, name: "Existing production", mode: .generic)
-        }
         let runtime = FakeRuntimeAdapter(backend: .claudeCode)
         var readinessFailure: AgentStreamError? = .upstream("Sign in before continuing production.")
         let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
@@ -63,24 +60,12 @@ struct AgentServiceRuntimeContractTests {
         let editor = EditorViewModel(agentService: service)
         defer { service.cancel(); editor.releaseWorkingCopy() }
         editor.projectURL = package
-        let home = try #require(editor.workingRoot)
-        let key = try #require(editor.openWorkingCopyKey)
-        let leaseRoot = DataRootResolver.dataRoot(of: home) ?? home
-        let coordinator = editor.pipelinePhaseRunCoordinator
-        let lease = try #require(coordinator.beginMutation(projectRoot: leaseRoot, label: "Production workflow upgrade"))
-        defer { coordinator.endMutation(projectRoot: leaseRoot, id: lease) }
-        let intent = try ProductionWorkflowRecoveryMigration.preview(projectURL: package, sourceRoot: home,
-            source: .core, target: .core)
-        try ProjectPackMigration.migrateCoreWorkingCopy(projectURL: package, workingCopyKey: key, intent: intent)
-        var declarationChanged = false
-        editor.onPipelineChanged = { declarationChanged = true }
-        try editor.reloadProductionWorkflowDeclaration(ownedMutation: lease)
+        var pipelineChanged = false
+        editor.onPipelineChanged = { pipelineChanged = true }
+        editor.startProduction()
+        await editor.waitForProductionStartup()
         #expect(editor.declaredProductionContract == .current)
-        #expect(declarationChanged)
-        #expect(service.messages.isEmpty)
-        #expect(runtime.sendRequests.isEmpty)
-        coordinator.endMutation(projectRoot: leaseRoot, id: lease)
-        await editor.refreshEngineState()
+        #expect(pipelineChanged)
         #expect(service.streamError?.localizedDescription == readinessFailure?.localizedDescription)
         #expect(service.messages.isEmpty)
         #expect(runtime.sendRequests.isEmpty)
@@ -92,7 +77,7 @@ struct AgentServiceRuntimeContractTests {
         #expect(service.messages.filter { $0.role == .user }.count == 1)
         #expect(service.messages.last?.hidden == true)
         #expect(service.currentTaskPhase == "project_init")
-        #expect(!coordinator.hasRunningJobs)
+        #expect(!editor.pipelinePhaseRunCoordinator.hasRunningJobs)
         runtime.emit(.terminal(.completed(.endTurn)), for: turn)
         runtime.finish(turn)
         await waitUntil { !service.isStreaming }
@@ -106,14 +91,7 @@ struct AgentServiceRuntimeContractTests {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporary) }
         let package = temporary.appendingPathComponent("project.ngv")
-        try Fixtures.prepareProjectPackage(at: package)
-        let root = try ProjectScaffold.initProject(home: package, name: "fixture", mode: .beat)
-        let store = YAMLArtifactStore(dataRoot: root)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        for phase in coreGatePhases.prefix(while: { $0 != "bible" }) {
-            GatesOperations.approve(&gates, phase: phase)
-        }
-        try store.save(gates, to: PipelineLayout.gatesFile)
+        _ = try CurrentProductionProjectFixture.create(at: package, name: "fixture")
         let runtime = FakeRuntimeAdapter(backend: .claudeCode)
         let service = makeService(backend: .claudeCode, adapter: runtime)
         let editor = EditorViewModel(agentService: service)
@@ -121,26 +99,26 @@ struct AgentServiceRuntimeContractTests {
         editor.projectURL = package
         await editor.refreshEngineState()
         let liveRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
-        #expect(service.sendWorkOrder(.init(title: "Complete Bible images", systemImage: "photo",
-            prompt: "Complete the Bible.", phase: "bible"), direction: "", mentions: []))
+        #expect(service.sendWorkOrder(.init(title: "Set up the project", systemImage: "folder",
+            prompt: "Complete the project setup.", phase: "project_init"), direction: "", mentions: []))
         await waitUntil { runtime.sendRequests.count == 1 }
-        #expect(service.currentTaskPhase == "bible")
+        #expect(service.currentTaskPhase == "project_init")
         service.cancel()
         service.isStreaming = true
         let origin = ToolCallOrigin.inAppChat(sessionID: try #require(service.currentSessionId))
-        _ = try service.requestGateApproval(GateApproval(phase: "bible", dataRoot: liveRoot, declaredProductionContract: nil), origin: origin)
+        _ = try service.requestGateApproval(GateApproval(phase: "project_init", dataRoot: liveRoot, declaredProductionContract: .current), origin: origin)
         let result = await service.resolveGate(.approved, approvalID: service.pendingGateApproval?.id ?? "missing")
         #expect(result?.isError == false)
-        #expect(try YAMLArtifactStore(dataRoot: liveRoot).load(Gates.self, at: PipelineLayout.gatesFile).get("bible").approved)
+        #expect(try YAMLArtifactStore(dataRoot: liveRoot).load(Gates.self, at: PipelineLayout.gatesFile).get("project_init").approved)
         await editor.refreshEngineState()
-        #expect(editor.projectState?.nextPhaseName == "shotlist")
+        #expect(editor.projectState?.nextPhaseName == "brief")
         service.isStreaming = false
         service.noteRevisionRequest(origin: origin)
-        #expect(service.resumePendingGateFollowUp(nextPhasePrompt: "Write the Shot List from the approved Bible."))
-        #expect(service.currentTaskPhase == "shotlist")
+        #expect(service.resumePendingGateFollowUp(nextPhasePrompt: "Write the Brief."))
+        #expect(service.currentTaskPhase == "brief")
         let presentation = AgentTaskActivityPresentation(task: service.currentTaskActivity)
-        #expect(presentation.title == "Continue production · Shot List")
-        #expect(presentation.expectedResult == "Prepare Shot List for review")
+        #expect(presentation.title == "Continue production · Brief")
+        #expect(presentation.expectedResult == "Prepare Brief for review")
         let followUp = try #require(service.messages.last)
         #expect(followUp.hidden)
         #expect(followUp.userPresentation == nil)
@@ -496,9 +474,8 @@ struct AgentServiceRuntimeContractTests {
 
     @Test("runtime descriptor keeps host capabilities before startup and after rotation")
     func runtimeDescriptorIsStableWithoutAnActiveAdapter() async throws {
-        let toolNames = Set(ToolDefinitions.all.filter { $0.name != .writeRenderReview }.map { $0.name.rawValue })
+        let toolNames = Set(ToolDefinitions.all.map { $0.name.rawValue })
         let context = AgentRuntimeHostContext.hostOwned(tools: ToolDefinitions.all)
-        #expect(!context.toolSchemas.contains { $0.name == "write_render_review" })
 
         for backend in AgentBackend.allCases {
             let extensions = configuredProviderExtensions(for: backend)
@@ -848,16 +825,6 @@ struct AgentServiceRuntimeContractTests {
             let cleanup = FileManager.default.temporaryDirectory
                 .appendingPathComponent("runtime-host-state-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: cleanup) }
-            let dataRoot = try ProjectScaffold.initProject(
-                home: cleanup.appendingPathComponent("project"),
-                name: "runtime",
-                mode: .beat
-            )
-            let store = YAMLArtifactStore(dataRoot: dataRoot)
-            var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-            GatesOperations.approve(&gates, phase: "project_init")
-            try store.save(gates, to: PipelineLayout.gatesFile)
-
             let adapter = FakeRuntimeAdapter(
                 backend: backend,
                 toolNames: Set(ToolDefinitions.all.map { $0.name.rawValue })
@@ -868,6 +835,8 @@ struct AgentServiceRuntimeContractTests {
                 context: .hostOwned(tools: ToolDefinitions.all)
             )
             let editor = EditorViewModel(agentService: service)
+            defer { editor.releaseWorkingCopy() }
+            let dataRoot = try editor.openCoreBrief(at: cleanup.appendingPathComponent("project"))
             let writerArgs: [String: Any] = [
                 "project_dir": dataRoot.path,
                 "mission": "single_release",

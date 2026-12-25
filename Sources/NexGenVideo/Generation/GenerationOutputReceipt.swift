@@ -83,7 +83,7 @@ struct GenerationOutputReceipt: Codable, Sendable, Equatable {
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(path(assetID: assetID), dataRoot: home))
         let value = try JSONDecoder().decode(Self.self, from: bytes)
         guard value.schema == "generation-output-receipt/v1", value.assetID == assetID,
-              value.projectKey == ProjectIdentity.existingUUID(for: home),
+              ProjectIdentity.recognizesEvidence(of: value.projectKey, in: home),
               try GenerationPackageV1.canonicalData(value) == bytes,
               let transaction = value.activity.spendTransactionId,
               value.package.path == "generation-packages/\(value.package.id).json",
@@ -98,6 +98,19 @@ struct GenerationOutputReceipt: Codable, Sendable, Equatable {
               value.spendEvents.allSatisfy({ $0.model == value.input.model && $0.provider == package.payload.target.provider
                 && $0.transport == package.payload.target.transport && $0.endpoint == package.payload.target.endpoint }) else { throw invalid() }
         return value
+    }
+
+    /// The media ID of every image generated in this project, by the hash of its bytes.
+    static func images(home: URL) throws -> [String: String] {
+        let folder = home.appendingPathComponent("generation-output-receipts", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [:] }
+        var images: [String: String] = [:]
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() where name.hasSuffix(".v1.json") {
+            let receipt = try JSONDecoder().decode(Self.self, from: Data(contentsOf:
+                ProjectLocalFile.resolve("generation-output-receipts/" + name, dataRoot: home)))
+            if receipt.modality == "image" { images[receipt.output.sha256] = receipt.assetID }
+        }
+        return images
     }
 
     private static func invalid() -> GateBlocked { GateBlocked("The generated output has no matching completed host request and exact media receipt.") }

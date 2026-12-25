@@ -114,7 +114,7 @@ public enum ProductionPlanningLineageV2 {
                 + (spatial.map { [ProductionSpatialInventoryV1.currentPath] + $0.references.map(\.path) } ?? [])
         case "treatment":
             let value = try TreatmentCausalityStoreV2.requireCurrent(dataRoot: dataRoot, approval: false)
-            let authorship = try StoryCausalityAuthorshipStoreV1.artifactPaths(revision: value.header.revision, dataRoot: dataRoot)
+            let authorship = StoryCausalityAuthorshipStoreV1.artifactPaths(revision: value.header.revision)
             paths = [PipelineLayout.treatmentCurrentFile, PipelineLayout.treatmentVersionFile(value.header.revision),
                 TreatmentCausalityV2.currentPath, TreatmentCausalityV2.versionPath(value.header.revision)] + value.header.inputs.map(\.path)
                 + authorship
@@ -164,7 +164,8 @@ public enum ProductionPlanningLineageV2 {
                     guard receipt.schema == "production-frame-receipt/v1" else { throw ProductionPlanningError.invalid("lineage.frameReceipt") }
                     for input in receipt.inputs { _ = try ProjectLocalFile.requireHash(input.sha256, at: input.path, dataRoot: dataRoot) }
                     paths += [receiptPath, FrameReferenceUsageStoreV1.path(shotID: shot.shotId, role: frame.role)] + receipt.inputs.map(\.path)
-                    paths += optional(["frames/\(shot.shotId)-\(frame.role).audit.yaml", "frames/\(shot.shotId)-\(frame.role).acceptance.json"], dataRoot: dataRoot)
+                    let image = try FileDigest.sha256(of: ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot))
+                    paths += optional(FrameAuditFile.allCases.map { $0.path(shotId: shot.shotId, role: frame.role, sha256: image) }, dataRoot: dataRoot)
                 }
             }
         case "render_review":
@@ -201,15 +202,19 @@ public enum ProductionPlanningLineageV2 {
             evidenceReferences: evidenceReferences)
     }
 
-    public static func projection(dataRoot: URL) throws -> ProductionPlanProjectionV1 {
+    /// nil before the first Shot List was written.
+    public static func latestProjectionRevision(dataRoot: URL) throws -> Int? {
         let directory = dataRoot.appendingPathComponent("shotlist")
         let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true else { throw ProductionPlanningError.invalid("productionPlan.directory") }
-        let versions = try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { name -> Int? in
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { name -> Int? in
             guard name.hasPrefix("v"), name.hasSuffix(".v5.yaml") else { return nil }
             return Int(name.dropFirst().dropLast(".v5.yaml".count))
-        }
-        guard let revision = versions.max(), revision > 0 else { throw ProductionPlanningError.invalid("productionPlan.missing") }
+        }.filter { $0 > 0 }.max()
+    }
+
+    public static func projection(dataRoot: URL) throws -> ProductionPlanProjectionV1 {
+        guard let revision = try latestProjectionRevision(dataRoot: dataRoot) else { throw ProductionPlanningError.invalid("productionPlan.missing") }
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(ProductionPlanProjectionV1.versionPath(revision), dataRoot: dataRoot))
         guard let text = String(data: bytes, encoding: .utf8) else { throw ProductionPlanningError.invalid("productionPlan.utf8") }
         let value = try YAMLCoding.decode(ProductionPlanProjectionV1.self, from: text)

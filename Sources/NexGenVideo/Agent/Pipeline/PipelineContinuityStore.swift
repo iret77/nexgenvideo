@@ -156,8 +156,10 @@ enum PipelineContinuityStore {
             }
         }
         let shown = (row.shows + row.ends).map(\.shownEntityID)
-        for id in blocked where canon.kind(of: id) != nil && !shown.contains(id) {
-            out.append(deficit(id, "blocking places \(canon.name(of: id)), but Shot Planning shows \(names(shown)). Use the exact element or state."))
+        for id in blocked where !shown.contains(id) {
+            out.append(canon.kind(of: id) == nil
+                ? deficit(id, "blocking places \(id), which is no element or state of the Bible. Name the exact elements Shot Planning shows.")
+                : deficit(id, "blocking places \(canon.name(of: id)), but Shot Planning shows \(names(shown)). Use the exact element or state."))
         }
         var placed = Set<String>()
         for item in row.shows + row.ends where [.character, .ensemble].contains(item.kind) && !blocked.contains(item.shownEntityID) {

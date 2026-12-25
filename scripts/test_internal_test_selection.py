@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import internal_release_tests as internal
 import internal_test_selection as selection
+from test_candidate_seal import archived
 
 
 class InternalTestSelectionTests(unittest.TestCase):
@@ -37,7 +38,7 @@ class InternalTestSelectionTests(unittest.TestCase):
     document = 'Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift'
     peer_tests = 'Tests/NexGenVideoTests/UI/SidebarTests.swift'
     # Planning runs as its sections; each carries the reason of its case and scale.
-    planning = sorted(f'planning.{section}-{scale}' for section in ('legacylocation', 'documents', 'script', 'storyboard', 'board')
+    planning = sorted(f'planning.{section}-{scale}' for section in ('documents', 'script', 'storyboard', 'board')
                       for scale in ('100', '125', '150'))
 
     def app(self, **fields):
@@ -380,6 +381,30 @@ class InternalTestSelectionTests(unittest.TestCase):
                     internal.dispatch(dict(request, internal_test_baseline_id=bad), True)
             with self.assertRaises(ValueError):
                 internal.dispatch(dict(request, internal_tests_only='false', internal_release_tests_run_id='201'), False)
+
+    def test_the_baseline_reads_the_sealed_run_and_rejects_another_result(self):
+        suite = dict(phases=[dict(name='xctest'), dict(name='app-swift-testing')], testExecutions=2)
+        result = dict(artifactID=7, sha256='c' * 64)
+        sealed = dict(artifactID=8, sha256='d' * 64)
+        producer = dict(runID=300, sourceSHA='a' * 40, jobID=19, version='1.8.0', seal=sealed, result=result)
+        run = dict(id=300, status='completed', conclusion='success', head_branch=internal.BASE, actor={'login': 'iret77'})
+        record = dict(sourceSHA='a' * 40, identity=dict(version='1.8.0'), tests=dict(
+            schema='fresh-release-tests/v1', suite=suite, origin=dict(result, jobID=19, runID=300)))
+        inventory = dict(passed=['One'], skipped=[])
+
+        def baseline(tests):
+            jobs = [dict(id=19, name='release-tests', conclusion='success'), dict(id=20, name='candidate-seal', conclusion='success')]
+            records = [({'release-candidate-seal.json': record}, sealed), ({'suite.json': tests}, result)]
+            with patch.object(selection, 'release_run', return_value=(run, jobs)), patch.object(selection, 'completed'), \
+                    patch.object(selection, 'job_named', side_effect=lambda jobs, name, *_: next(j for j in jobs if j['name'] == name)), \
+                    patch.object(selection, 'acquire', side_effect=archived(records)), \
+                    patch.object(selection, 'verify_record', side_effect=lambda value, *_: value), \
+                    patch.object(selection, 'verify_suite'), patch.object(selection, 'xctest_inventory', return_value=['One']), \
+                    patch.object(selection, 'phase_inventory', return_value=inventory):
+                return selection.baseline(producer)
+        self.assertEqual(baseline(suite), {'xctest': inventory, 'app-swift-testing': inventory})
+        with self.assertRaisesRegex(ValueError, 'do not match the candidate seal'):
+            baseline(dict(suite, testExecutions=3))
 
     def test_reject_substituted_result_and_duplicate_credit_at_binding(self):
         inputs = dict(runID=201, sourceSHA='a' * 40)

@@ -15,7 +15,6 @@ struct ExportView: View {
     @State private var fcpxmlVersion: FCPXMLVersion = .default
     @State private var fcpxmlTarget: FCPXMLTarget = .default
     @State private var deliveryTarget = DeliveryTargetKindV1.master
-    @State private var requireSequenceReview = false
     @State private var preparation = ExportPreparation(cancelJob: { ExportQueue.shared.cancel(jobID: $0) })
     private var preparingDelivery: Bool { preparation.isPreparing }
     @State private var destinationPanel: NSSavePanel?
@@ -23,7 +22,7 @@ struct ExportView: View {
     @State private var preview: NSImage?
     @State private var selectedJobID: String?
     @State private var exportError: String?
-    @State private var ngvResult: String?
+    @State private var cancelNotice: String?
     @State private var ngvSummary: (collect: Int, missing: Int, bytes: Int64) = (0, 0, 0)
     @State private var hdrCapability: HDRExportCapability?
     @State private var artworkSelection: ExportArtworkSelection?
@@ -81,7 +80,7 @@ struct ExportView: View {
             artworkSelection = nil
             selectedJobID = nil
             exportError = nil
-            ngvResult = nil
+            cancelNotice = nil
         }
         .onChange(of: editor.timelineRenderRevision) {
             if let artworkSelection, artworkSelection.timelineSHA256 != (try? ExportArtwork.timelineHash(editor.timeline)) {
@@ -201,19 +200,15 @@ struct ExportView: View {
                         settingDivider
                     }
 
-                    settingNote {
-                        if editor.usesProductionPlanningV2 {
+                    if editor.usesProductionPlanningV2 {
+                        settingNote {
                             Text("A current film review is required before export.")
                                 .foregroundStyle(AppTheme.Text.secondaryColor)
                                 .reviewAcceptanceProbe("export.require-sequence", state: true)
-                        } else {
-                            Toggle("Require current sequence review", isOn: $requireSequenceReview)
-                                .accessibilityIdentifier("export.require-sequence")
-                                .reviewAcceptanceProbe("export.require-sequence", state: requireSequenceReview)
                         }
-                    }
 
-                    settingDivider
+                        settingDivider
+                    }
 
                     settingNote {
                         Text("Exports the current timeline and checks the saved video's format, duration, and media files.")
@@ -317,9 +312,9 @@ struct ExportView: View {
                     }
             }
 
-            if let ngvResult {
-                Text(ngvResult)
-                    .reviewAcceptanceProbe("export.result", text: ngvResult)
+            if let cancelNotice {
+                Text(cancelNotice)
+                    .reviewAcceptanceProbe("export.result", text: cancelNotice)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                     .padding(.top, AppTheme.Spacing.sm)
@@ -336,21 +331,10 @@ struct ExportView: View {
 
             if let report = selectedJob?.fcpxmlReport {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                    Text("Validated Apple DTD · FCPXML \(report.version.rawValue) · \(ByteCountFormatter.string(fromByteCount: report.outputByteCount, countStyle: .file))")
-                        .reviewAcceptanceProbe("export.fcpxml.report", text: report.version.rawValue + ":" + report.outputSHA256)
+                    Text(report.summary)
+                        .reviewAcceptanceProbe("export.fcpxml.report", text: report.summary)
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
-                    Text("SHA-256 \(report.outputSHA256)")
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.tertiaryColor)
-                        .textSelection(.enabled)
-                    Text(report.validation.schemaProfile)
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.tertiaryColor)
-                        .textSelection(.enabled)
-                    Text("Media proof · \(report.mediaBindings.count) asset\(report.mediaBindings.count == 1 ? "" : "s") · \(ByteCountFormatter.string(fromByteCount: report.mediaByteCount, countStyle: .file))")
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.tertiaryColor)
                     ForEach(Array(report.warnings.enumerated()), id: \.offset) { _, warning in
                         Text(warning.message)
                             .interfaceFont(size: AppTheme.Typography.ui)
@@ -559,7 +543,8 @@ struct ExportView: View {
                         .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                         .foregroundStyle(AppTheme.Text.primaryColor)
                         .lineLimit(1)
-                    Text("\(job.detail) · \(job.id.prefix(8))")
+                    Text(job.detail)
+                        .reviewAcceptanceProbe("export.job.\(job.id).detail", text: job.detail)
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .foregroundStyle(AppTheme.Text.tertiaryColor)
                 }
@@ -804,7 +789,6 @@ struct ExportView: View {
         let codec = self.codec
         let resolution = self.resolution
         let deliveryTarget = self.deliveryTarget
-        let requireSequenceReview = editor.usesProductionPlanningV2 || self.requireSequenceReview
         let fcpxmlVersion = self.fcpxmlVersion
         let fcpxmlTarget = self.fcpxmlTarget
         let artworkSelection = mode == .video ? self.artworkSelection : nil
@@ -846,7 +830,7 @@ struct ExportView: View {
             let keepUnboundPoster = preserveExistingPoster
             preparation.start { requestID in
                 exportError = nil
-                ngvResult = nil
+                cancelNotice = nil
                 try Task.checkCancellation()
                 guard ownerKey != nil, editor.openWorkingCopyKey == ownerKey else {
                     throw ToolError("The project changed while choosing the export destination.")
@@ -863,13 +847,9 @@ struct ExportView: View {
                     )
                     try Task.checkCancellation()
                     selectedJobID = job.id
-                    ngvResult = "Queued · \(job.id.prefix(8))"
                     return
                 }
-                _ = try await PipelineDeliveryStore.adoptCurrentTimeline(
-                    editor: editor,
-                    requireSequenceReview: requireSequenceReview
-                )
+                _ = try await PipelineDeliveryStore.adoptCurrentTimeline(editor: editor)
                 try Task.checkCancellation()
                 let target = deliveryTarget == .master ? "master" : "derivative"
                 let artworkRefs: [String]
@@ -882,7 +862,6 @@ struct ExportView: View {
                     timeline: editor.timeline,
                     format: format,
                     resolution: resolution,
-                    requireSequenceReview: requireSequenceReview,
                     extensionRefs: artworkRefs
                 )
                 let job = try await queue.enqueueDelivery(
@@ -896,17 +875,16 @@ struct ExportView: View {
                 )
                 try Task.checkCancellation()
                 selectedJobID = job.id
-                ngvResult = "Queued · \(job.id.prefix(8))"
             } failure: { error in
                 guard editor.openWorkingCopyKey == ownerKey else { return }
-                if error is CancellationError { ngvResult = "Export cancelled." }
+                if error is CancellationError { cancelNotice = "Export cancelled." }
                 else { exportError = error.localizedDescription }
             }
         }
     }
 
     private func startNGVExport() {
-        ngvResult = nil
+        cancelNotice = nil
         exportError = nil
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(Project.typeIdentifier) ?? .package]
@@ -940,10 +918,9 @@ struct ExportView: View {
                 )
                 try Task.checkCancellation()
                 selectedJobID = job.id
-                ngvResult = "Queued · \(job.id.prefix(8))"
             } failure: { error in
                 guard editor.openWorkingCopyKey == ownerKey else { return }
-                if error is CancellationError { ngvResult = "Export cancelled." }
+                if error is CancellationError { cancelNotice = "Export cancelled." }
                 else { exportError = error.localizedDescription }
             }
         }

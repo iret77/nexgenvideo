@@ -48,25 +48,21 @@ def release_notarization(run, jobs, source_sha):
             'producerArtifactSHA256': digest}
 
 
-def bind(run_id, source_sha, artifact_id, digest, *, verifier=None, packaging=None):
+def bind(run_id, source_sha, artifact_id, digest, *, verifier=None):
     if (run_id <= 0 or artifact_id <= 0 or not re.fullmatch('[0-9a-f]{40}', source_sha)
             or not re.fullmatch('[0-9a-f]{64}', digest)):
         raise ValueError('A complete original release runtime identity is required')
-    from retained_packaging import consumer_binding, consumer_source
-    packaging_binding = consumer_binding(run_id, source_sha, packaging)
-    producer_source = consumer_source(source_sha, packaging_binding)
-    subprocess.run(['git', 'merge-base', '--is-ancestor', producer_source, 'HEAD'], check=True)
+    subprocess.run(['git', 'merge-base', '--is-ancestor', source_sha, 'HEAD'], check=True)
     subprocess.run(['git', 'diff', '--exit-code', 'HEAD', '--'], check=True, stdout=subprocess.DEVNULL)
-    changed = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z', producer_source, 'HEAD']).decode()
+    changed = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z', source_sha, 'HEAD']).decode()
     run = api('/actions/runs/' + str(run_id))
     attempt = run.get('run_attempt')
     if type(attempt) is not int or attempt <= 0:
         raise ValueError('Original release has no execution attempt')
     jobs = api(f'/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100')
     artifact = api('/actions/artifacts/' + str(artifact_id))
-    options = {'packaging': packaging} if packaging is not None else {}
     mounted = (verifier or verify_signed_workspace)(run, jobs, artifact, run_id, source_sha, artifact_id, digest,
-                                         list(filter(None, changed.split('\0'))), **options)
+                                         list(filter(None, changed.split('\0'))))
     harness = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     producer = next(job for job in jobs['jobs'] if job['name'] == 'release')
     proof = dict(schema='nexgenvideo/retained-release-runtime/1', productSourceSHA=source_sha,
@@ -81,8 +77,6 @@ def bind(run_id, source_sha, artifact_id, digest, *, verifier=None, packaging=No
         notarized = release_notarization(run, jobs, source_sha)
         if notarized is not None:
             proof['releaseNotarization'] = notarized
-    if packaging_binding is not None:
-        proof.update(schema='nexgenvideo/retained-release-runtime/2', packaging=packaging_binding)
     return artifact, proof
 
 
@@ -117,30 +111,36 @@ def validate_app(directory, source_sha, receipt, *, proof=None):
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(pack)], check=True, timeout=120)
         subprocess.run(['xcrun', 'stapler', 'validate', str(pack)], check=True, timeout=120)
         return identity
-    from compiled_app_release import verify_retained_runtime_pack
-    reuse = verify_retained_runtime_pack(directory, source_sha, receipt, proof or {}, identity)
-    if reuse is None:
-        subprocess.run(['codesign', '--verify', '--strict', str(pack)], check=True, stdin=subprocess.DEVNULL, timeout=120)
-    else:
-        proof['packVerificationReuse'] = reuse
+    subprocess.run(['codesign', '--verify', '--strict', str(pack)], check=True, stdin=subprocess.DEVNULL, timeout=120)
     return identity
+
+
+def runtime_destination(directory):
+    if (os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('GITHUB_REPOSITORY') != 'iret77/nexgenvideo'
+            or sys.platform != 'darwin' or os.environ.get('GITHUB_RUN_ATTEMPT') != '1'):
+        raise ValueError('Unknown retained runtime execution')
+    temporary, workspace = Path(os.environ['RUNNER_TEMP']), Path(os.environ['GITHUB_WORKSPACE'])
+    job = os.environ.get('GITHUB_JOB')
+    expected = {'analyze': workspace / '.build', 'replay': temporary / 'chat-replay',
+                'acceptance': temporary / 'settings-runtime'}
+    if (job not in expected or directory.resolve() != expected[job].resolve()
+            or directory.is_symlink() or expected[job].is_symlink()):
+        raise ValueError('Retained runtime destination differs from its actual caller')
+    return workspace if job == 'analyze' else temporary
 
 
 def restore(artifact, proof, directory):
     if sys.platform != 'darwin' or os.environ.get('GITHUB_ACTIONS') != 'true':
         raise ValueError('Restore signed release runtime only on macrunner in GitHub Actions')
-    from compiled_app_release import SIGNED_RESUME, retained_runtime_destination, source_directory_identity
-    compiled = (proof['productSourceSHA'] == SIGNED_RESUME['sourceSHA']
-        or proof.get('schema') == 'nexgenvideo/retained-release-runtime/1')
-    if compiled:
-        base = retained_runtime_destination(directory)
-        if (artifact.get('id') != proof.get('runtimeArtifactID')
-                or artifact.get('digest') != 'sha256:' + proof.get('runtimeArtifactSHA256', '')
-                or artifact.get('workflow_run', {}).get('id') != proof.get('producerRunID')):
-            raise ValueError('Current runtime transfer differs from its authenticated original artifact')
-        bound_proof = json.dumps(proof, sort_keys=True)
-        directory.mkdir(parents=True, exist_ok=True)
-        anchor = source_directory_identity(directory, base)
+    from consume_bpy_distributable_source import source_directory_identity
+    base = runtime_destination(directory)
+    if (artifact.get('id') != proof.get('runtimeArtifactID')
+            or artifact.get('digest') != 'sha256:' + proof.get('runtimeArtifactSHA256', '')
+            or artifact.get('workflow_run', {}).get('id') != proof.get('producerRunID')):
+        raise ValueError('Current runtime transfer differs from its authenticated original artifact')
+    bound_proof = json.dumps(proof, sort_keys=True)
+    directory.mkdir(parents=True, exist_ok=True)
+    anchor = source_directory_identity(directory, base)
     transfer = directory.parent / (directory.name + '-retained-transfer')
     transfer.mkdir(parents=True, exist_ok=False)
     archive = transfer / 'original.zip'
@@ -148,24 +148,21 @@ def restore(artifact, proof, directory):
     payload = transfer / 'payload'
     payload.mkdir()
     extract_transfer(archive, payload, {'workspace-ui.tar.gz', 'workspace-ui-input.json', 'bpy-source-receipt.json'})
-    receipt = runtime_receipt(payload, {'sourceSHA': proof['productSourceSHA'], **({'packaging': proof['packaging']} if 'packaging' in proof else {})})
+    receipt = runtime_receipt(payload, {'sourceSHA': proof['productSourceSHA']})
     mounted = proof.get('mountedInternalImage')
     if mounted is not None:
         for name, key in [('workspace-ui-input.json', 'runtimeInputSHA256'),
                           ('bpy-source-receipt.json', 'bpySourceReceiptSHA256')]:
             if hashlib.sha256((payload / name).read_bytes()).hexdigest() != mounted[key]:
                 raise ValueError('Transferred workspace receipt differs from its DMG producer')
-    directory.mkdir(parents=True, exist_ok=True)
     if (directory / 'NexGenVideo.app').exists() or (directory / 'plugins').exists():
         raise ValueError('Refusing to replace an existing runtime')
-    if compiled:
-        if json.dumps(proof, sort_keys=True) != bound_proof:
-            raise ValueError('Current runtime producer binding changed during acquisition')
-        source_directory_identity(directory, base, anchor)
+    if json.dumps(proof, sort_keys=True) != bound_proof:
+        raise ValueError('Current runtime producer binding changed during acquisition')
+    source_directory_identity(directory, base, anchor)
     subprocess.run(['tar', '-xzf', str(payload / 'workspace-ui.tar.gz'), '-C', str(directory)],
                    check=True, stdin=subprocess.DEVNULL, timeout=180)
-    if compiled:
-        source_directory_identity(directory, base, anchor)
+    source_directory_identity(directory, base, anchor)
     identity = validate_app(directory, proof['productSourceSHA'], receipt, proof=proof)
     proof.update(archiveSHA256=receipt['archiveSHA256'], appTreeSHA256=identity['treeSHA256'],
                  executableSHA256=identity['executableSHA256'],
@@ -173,7 +170,6 @@ def restore(artifact, proof, directory):
 
 
 def main():
-    from retained_packaging import consumer_arguments, argument_selectors
     parser = argparse.ArgumentParser()
     parser.add_argument('mode', choices=('bind', 'restore'))
     parser.add_argument('--run-id', type=int, required=True)
@@ -182,12 +178,10 @@ def main():
     parser.add_argument('--artifact-sha256', required=True)
     parser.add_argument('--receipt', type=Path, required=True)
     parser.add_argument('--destination', type=Path)
-    consumer_arguments(parser)
     args = parser.parse_args()
     if (args.mode == 'restore') != (args.destination is not None):
         parser.error('Only restore requires a runtime destination')
-    artifact, proof = bind(args.run_id, args.source_sha, args.artifact_id, args.artifact_sha256,
-                           packaging=argument_selectors(args))
+    artifact, proof = bind(args.run_id, args.source_sha, args.artifact_id, args.artifact_sha256)
     if args.mode == 'restore':
         restore(artifact, proof, args.destination.resolve())
     args.receipt.parent.mkdir(parents=True, exist_ok=True)

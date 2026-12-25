@@ -166,7 +166,7 @@ class CIWorkflowTests(unittest.TestCase):
                     """))
                 (root / "scripts").mkdir()
                 shutil.copyfile(ROOT / "scripts/bpy_runtime_acceptance.py", root / "scripts/bpy_runtime_acceptance_impl.py")
-                for name in ("run_macos_tests.py", "isolated_test_home.py", "file_dialog_ui.py", "app_host_zombie_diagnostic.py", "verify_swift_test_output.py"):
+                for name in ("run_macos_tests.py", "isolated_test_home.py", "file_dialog_ui.py", "verify_swift_test_output.py"):
                     shutil.copyfile(ROOT / "scripts" / name, root / "scripts" / name)
                 (root / "scripts/bpy_runtime_acceptance.py").write_text(textwrap.dedent("""\
                     from contextlib import contextmanager
@@ -568,11 +568,10 @@ class CIWorkflowTests(unittest.TestCase):
                     "NGV_SOURCE_RUN": "", "NGV_VERIFIED_PR": "", "NGV_RELEASE_BINDING": ""}
         valid = [({}, "initial"),
                  ({"NGV_VERIFIED_PR": "123"}, "initial"),
-                 ({"NGV_VERIFIED_PR": "123", "NGV_COMPLETED_BACKENDS": "456", "NGV_APP_INVENTORY": "789"}, "initial"),
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "externalgui",
                    "NGV_RUNTIME_RUN": "123", "NGV_INTERFACE_SCALE": "1.25"}, "followup"),
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "settings",
-                   "NGV_RUNTIME_RUN": "123", "NGV_SETTINGS_SCOPE": "packrecovery100"}, "followup"),
+                   "NGV_RUNTIME_RUN": "123", "NGV_SETTINGS_SCOPE": "settings100"}, "followup"),
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "smartsearch",
                    "NGV_RUNTIME_RUN": "123"}, "followup"),
                  ({"NGV_MODE": "followup", "NGV_FOLLOWUP": "bpy",
@@ -585,20 +584,17 @@ class CIWorkflowTests(unittest.TestCase):
         followup = {"NGV_MODE": "followup", "NGV_FOLLOWUP": "externalgui", "NGV_RUNTIME_RUN": "123"}
         valid += [({"NGV_MODE": "followup", "NGV_FOLLOWUP": "settings", "NGV_RUNTIME_RUN": "123",
                     "NGV_SETTINGS_SCOPE": scope}, "followup")
-                  for scope in ("packrecovery", "packrecovery125", "packrecovery150")]
+                  for scope in ("all", "settings125", "settings150")]
         signed_settings = {"NGV_MODE": "followup", "NGV_FOLLOWUP": "settings", "NGV_RUNTIME_RUN": "123",
                            "NGV_SETTINGS_SCOPE": "settings150", "NGV_VERIFIED_PR": "456",
                            "NGV_RELEASE_BINDING": json.dumps({"runID": 123})}
         valid.append((signed_settings, "followup"))
         invalid = [{"NGV_MODE": ""}, {"NGV_MODE": "unknown"}, {"NGV_MODE": "followup"},
-                   {"NGV_VERIFIED_PR": "123", "NGV_COMPLETED_BACKENDS": "456", "NGV_APP_INVENTORY": "789",
-                    "NGV_SOURCE_CHECKS": "321"},
                    *[{"NGV_VERIFIED_PR": value} for value in ("0", "-1", " 123", "abc", "1.5")],
                    {**followup, "NGV_VERIFIED_PR": "123"},
                    {"NGV_MODE": "qualification", "NGV_VERIFIED_PR": "123"},
                    *[{"NGV_VERIFIED_PR": "123", key: "456"} for key in
-                     ("NGV_COMPLETED_FULL", "NGV_COMPLETED_BACKENDS", "NGV_APP_INVENTORY", "NGV_SOURCE_CHECKS",
-                      "NGV_APP_ASSERTIONS", "NGV_QUALIFICATION_RUN", "NGV_SOURCE_RUN")],
+                     ("NGV_QUALIFICATION_RUN", "NGV_SOURCE_RUN")],
                    {"NGV_RUNTIME_RUN": "123"}, {"NGV_FOLLOWUP": "settings"},
                    {"NGV_SETTINGS_SCOPE": "settings125"}, {"NGV_INTERFACE_SCALE": "1"},
                    *[{**followup, "NGV_RUNTIME_RUN": value} for value in ("", "0", "-1", " 123", "abc", "1.5")],
@@ -606,11 +602,11 @@ class CIWorkflowTests(unittest.TestCase):
                    {**followup, "NGV_SETTINGS_SCOPE": "settings100"},
                    {**followup, "NGV_INTERFACE_SCALE": "2"},
                    {**followup, "NGV_FOLLOWUP": "settings", "NGV_INTERFACE_SCALE": "1"},
-                   {**followup, "NGV_FOLLOWUP": "smartsearch", "NGV_SETTINGS_SCOPE": "settings"},
-                   {**followup, "NGV_FOLLOWUP": "bpy", "NGV_SETTINGS_SCOPE": "settings"},
+                   {**followup, "NGV_FOLLOWUP": "smartsearch", "NGV_SETTINGS_SCOPE": "settings100"},
+                   {**followup, "NGV_FOLLOWUP": "bpy", "NGV_SETTINGS_SCOPE": "settings100"},
                    {**followup, "NGV_FOLLOWUP": "bpy", "NGV_INTERFACE_SCALE": "1"},
                    {**followup, "NGV_FOLLOWUP": "settings", "NGV_SETTINGS_SCOPE": "unknown"},
-                   {**followup, "NGV_FOLLOWUP": "settings", "NGV_SETTINGS_SCOPE": "packrecovery172100"},
+                   {**followup, "NGV_FOLLOWUP": "settings", "NGV_SETTINGS_SCOPE": "settings"},
                    {"NGV_QUALIFICATION_RUN": "123"}, {**followup, "NGV_QUALIFICATION_RUN": "123"},
                    {"NGV_SOURCE_RUN": "456"}, {**followup, "NGV_SOURCE_RUN": "456"},
                    *[{"NGV_MODE": "qualification", "NGV_QUALIFICATION_RUN": value}
@@ -624,8 +620,7 @@ class CIWorkflowTests(unittest.TestCase):
         invalid += [signed_settings | {key: value} for key, value in
                     (("NGV_MODE", "initial"), ("NGV_FOLLOWUP", "externalgui"), ("NGV_RUNTIME_RUN", "124"),
                      ("NGV_VERIFIED_PR", ""), ("NGV_RELEASE_BINDING", "[]"),
-                     ("NGV_RELEASE_BINDING", json.dumps({"runID": "123"})), ("NGV_COMPLETED_BACKENDS", "789"),
-                     ("NGV_SOURCE_CHECKS", "789"))]
+                     ("NGV_RELEASE_BINDING", json.dumps({"runID": "123"})))]
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "outputs"
             for values, mode in valid:
@@ -644,23 +639,18 @@ class CIWorkflowTests(unittest.TestCase):
                     self.assertTrue(result.stderr.strip())
                     self.assertEqual(output.read_text(), "")
 
-    def test_settings_recovery_families_use_exact_stable_cases(self):
+    def test_settings_scopes_select_exact_stable_cases(self):
         text = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()
         selection = text.split("      - name: Select independently resumable native cases\n", 1)[1].split("\n  acceptance:", 1)[0]
-        from pack_recovery_owner_acceptance import NATIVE_LIMIT_SECONDS as pack_limits
         from settings_owner_acceptance import NATIVE_LIMIT_SECONDS as settings_limit
         acceptance = text.split("\n  acceptance:", 1)[1]
         self.assertIn("    timeout-minutes: ${{ matrix.timeout_minutes }}\n", acceptance)
-        self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.native_minutes }}\n"), 2)
+        self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.native_minutes }}\n"), 1)
         self.assertEqual(acceptance.count("        timeout-minutes: ${{ matrix.restore_minutes }}\n"), 2)
         code = selection.split("          python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
         code = "\n".join(line[10:] for line in code.splitlines())
-        groups = {
-            "settings": {"settings100", "settings125", "settings150"},
-            "packrecovery": {"packrecovery100", "packrecovery125", "packrecovery150"},
-        }
-        selections = {**groups, "all": set().union(*groups.values()),
-                      **{case: {case} for cases in groups.values() for case in cases}}
+        scales = {"settings100": 1, "settings125": 1.25, "settings150": 1.5}
+        selections = {"all": set(scales), **{case: {case} for case in scales}}
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "outputs"
             for scope, expected in selections.items():
@@ -673,23 +663,47 @@ class CIWorkflowTests(unittest.TestCase):
                     self.assertEqual({case["id"] for case in selected}, expected)
                     self.assertEqual(len(selected), len(expected))
                     for case in selected:
-                        family = next(name for name, cases in groups.items() if case["id"] in cases)
-                        self.assertEqual(case["family"], family)
-                        self.assertEqual(case["scale"], {"100": 1, "125": 1.25, "150": 1.5}[case["id"][-3:]])
-                        self.assertEqual(case["baseline_version"], "0.5.8")
-                        self.assertEqual(case["baseline_profile"], "stable-compatible")
-                        limit = (pack_limits[case["baseline_profile"]] if family != "settings" else settings_limit)
-                        self.assertGreaterEqual(case["native_minutes"] * 60, limit + 60)
+                        self.assertEqual(case["scale"], scales[case["id"]])
+                        self.assertGreaterEqual(case["native_minutes"] * 60, settings_limit + 60)
                         # The slowest finished restore (runtime plus bpy corresponding source) took 1200 s on macrunner.
                         self.assertGreaterEqual(case["restore_minutes"] * 60, 2 * 1200)
-                        self.assertGreater(case["timeout_minutes"], case["restore_minutes"] + case["native_minutes"])
-            for scope in ("packresume", "packrecovery172100", "packresume172200", "packresume172", "unknown"):
+                        self.assertGreater(case["timeout_minutes"],
+                                           case["restore_minutes"] + case["native_minutes"] + case["restart_minutes"])
+            for scope in ("settings", "settings200", "unknown", ""):
                 output.write_text("")
                 result = subprocess.run([sys.executable, "-c", code], capture_output=True,
                     env={**os.environ, "NGV_ACCEPTANCE_SCOPE": scope, "GITHUB_OUTPUT": str(output)})
                 with self.subTest(invalid=scope):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(output.read_text(), "")
+
+    def test_ci_app_producers_transfer_the_settings_baseline_they_built(self):
+        for name in ("ci.yml", "workspace-ui-acceptance.yml"):
+            with self.subTest(workflow=name):
+                text = (WORKFLOWS / name).read_text()
+                build = text.index("python3 scripts/settings_baseline_pack.py --config debug\n")
+                transfer = text.index('tar -czf "$RUNNER_TEMP/workspace-transfer/workspace-ui.tar.gz"')
+                self.assertLess(build, transfer)
+                self.assertIn("plugins/acceptance-baseline/musicvideo.ngvpack\n", text[transfer:transfer + 250])
+        acceptance = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()
+        self.assertIn('--built-baseline "$RUNNER_TEMP/settings-runtime/plugins/acceptance-baseline/musicvideo.ngvpack"', acceptance)
+        self.assertIn('bash scripts/relaunch_selftest.sh "$RUNNER_TEMP/settings-runtime/NexGenVideo.app" "$NGV_BASELINE_BUNDLE"', acceptance)
+
+    def test_the_restart_check_runs_without_an_accepted_published_pack(self):
+        for name in ("ci.yml", "release.yml"):
+            with self.subTest(workflow=name):
+                lines = (WORKFLOWS / name).read_text().splitlines()
+                start = next(i for i, line in enumerate(lines) if "bash scripts/relaunch_selftest.sh" in line)
+                call = "\n".join(line.strip() for line in lines[start:start + 4])
+                with tempfile.TemporaryDirectory() as directory:
+                    script = Path(directory) / "scripts/relaunch_selftest.sh"
+                    script.parent.mkdir()
+                    script.write_text('echo "$2"\n')
+                    for previous, expected in (("", ".build/plugins/acceptance-baseline/musicvideo.ngvpack"), ("/published", "/published")):
+                        environment = {**os.environ, "PREVIOUS_PACK": previous, "INSTALL_APP": "app", "PACK_BUNDLE": "pack"}
+                        result = subprocess.run(["bash", "-euc", call], cwd=directory, env=environment,
+                                                capture_output=True, text=True, check=True, timeout=10)
+                        self.assertEqual(result.stdout.strip(), expected)
 
     def test_settings_preflight_requires_all_identity_fields_and_exact_execution(self):
         text = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()

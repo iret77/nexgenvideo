@@ -18,7 +18,7 @@ struct PluginLifecycleTests {
 
     @Test("new project cannot use stale resident code")
     func staleResidentVersionRequiresRestart() {
-        let old = binding(version: "0.0.5", schema: "musicvideo/legacy")
+        let old = binding(version: "0.0.5", schema: "musicvideo/0.9.0")
         let current = binding(version: "0.0.6", schema: "musicvideo/1.0.0")
 
         #expect(

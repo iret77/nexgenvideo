@@ -479,11 +479,4 @@ struct ShotlistTests {
             _ = try Self.shotlist(mode: .beat, shots: shots)
         }
     }
-
-    @Test("a phrase-mode shot with nil section does NOT throw (documented exception)")
-    func phraseModeShotWithNilSectionDoesNotThrow() throws {
-        let shots = try [Self.shot(id: "s001", section: nil)]
-        let sl = try Self.shotlist(mode: .phrase, shots: shots)
-        #expect(sl.shots[0].section == nil)
-    }
 }

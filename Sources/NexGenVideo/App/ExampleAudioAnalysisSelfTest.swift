@@ -312,9 +312,7 @@ enum ExampleAudioAnalysisSelfTest {
         let packTreeSHA256 = try directoryTreeSHA256(configuration.packURL)
         let registry = PackCatalog.registry(activePack: record.id)
         AudioAnalysisRuntime.configure(registry)
-        guard registry.musicUnderstandingAnalyzer == nil else {
-            throw Failure("the macOS 26 acceptance run unexpectedly activated the macOS 27 adapter")
-        }
+        let usesSystemAnalyzer = registry.musicUnderstandingAnalyzer != nil
         guard registry.phases["analysis"] != nil,
               let artifactGate = registry.artifactWriteRequirements["analysis"],
               registry.artifactCandidateRequirements["analysis"] != nil,
@@ -384,18 +382,20 @@ enum ExampleAudioAnalysisSelfTest {
         if status != "resolved" {
             acceptanceFailures.append("canonical structure status is \(status), expected resolved")
         }
-        if method != "per_boundary_evidence" {
+        let expectedMethod = usesSystemAnalyzer ? "music_understanding_hierarchy" : "per_boundary_evidence"
+        if method != expectedMethod {
             acceptanceFailures.append(
-                "canonical structure method is \(method), expected per_boundary_evidence"
+                "canonical structure method is \(method), expected \(expectedMethod)"
             )
         }
-        if resolution["hierarchy"] != nil {
-            acceptanceFailures.append("macOS 26 analysis unexpectedly persisted a system hierarchy")
+        if (resolution["hierarchy"] != nil) != usesSystemAnalyzer {
+            acceptanceFailures.append("the persisted system hierarchy does not match the registered analyzer")
         }
         let downbeatSource = object["downbeat_source"] as? String ?? "missing"
-        if downbeatSource != "beat-transformer" {
+        let expectedDownbeatSource = usesSystemAnalyzer ? "music-understanding" : "beat-transformer"
+        if downbeatSource != expectedDownbeatSource {
             acceptanceFailures.append(
-                "downbeat source is \(downbeatSource), expected beat-transformer"
+                "downbeat source is \(downbeatSource), expected \(expectedDownbeatSource)"
             )
         }
         if sections.count != acceptedCount + 1 {
@@ -404,12 +404,14 @@ enum ExampleAudioAnalysisSelfTest {
             )
         }
         if !diagnostic(diagnostics, stage: "native_dsp", status: "succeeded")
-            || !diagnostic(diagnostics, stage: "music_understanding", status: "unavailable")
+            || !diagnostic(diagnostics, stage: "music_understanding",
+                           status: usesSystemAnalyzer ? "succeeded" : "unavailable")
             || !diagnostic(diagnostics, stage: "stem_separation", status: "succeeded")
-            || !diagnostic(diagnostics, stage: "neural_beat_grid", status: "succeeded")
+            || !diagnostic(diagnostics, stage: "neural_beat_grid",
+                           status: usesSystemAnalyzer ? "not_applicable" : "succeeded")
             || !diagnostic(diagnostics, stage: "chord_recognition", status: "succeeded") {
             acceptanceFailures.append(
-                "analysis did not exercise the complete macOS 26 production stack"
+                "analysis did not exercise the complete production stack of this system"
             )
         }
         if !lyricsFiles.isEmpty {
@@ -441,7 +443,7 @@ enum ExampleAudioAnalysisSelfTest {
                 ? "not_applicable"
                 : verifiedStatus("lyrics_alignment"),
             stemSeparation: verifiedStatus("stem_separation"),
-            beatGrid: verifiedStatus("neural_beat_grid"),
+            beatGrid: usesSystemAnalyzer ? "not_applicable" : verifiedStatus("neural_beat_grid"),
             chordRecognition: verifiedStatus("chord_recognition")
         )
         let systemStructure = diagnostics.first { $0["stage"] as? String == "music_understanding" }?["status"] as? String ?? "missing"

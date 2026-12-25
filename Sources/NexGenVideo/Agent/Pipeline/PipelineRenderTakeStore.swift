@@ -57,12 +57,15 @@ enum PipelineRenderTakeStore {
     static func indexPath(phase: String) -> String { "renders/takes/index-\(phase).v1.json" }
     static func takePath(id: String, phase: String) -> String { "renders/takes/\(phase)/\(id).v1.json" }
 
+    /// A take's extracted last frame stays recorded with the take, also while another take is selected.
+    static func lastFrameProofPath(id: String) -> String { "renders/last-frames/\(id).v1.json" }
+
     static func isRecoveryPath(_ path: String, phase: String) -> Bool {
         guard ["preview", "final"].contains(phase) else { return false }
         if path == indexPath(phase: phase) { return true }
-        let prefix = "renders/takes/\(phase)/"
         let suffix = ".v1.json"
-        guard path.hasPrefix(prefix), path.hasSuffix(suffix) else { return false }
+        guard let prefix = ["renders/takes/\(phase)/", "renders/last-frames/"].first(where: { path.hasPrefix($0) }),
+              path.hasSuffix(suffix) else { return false }
         let id = path.dropFirst(prefix.count).dropLast(suffix.count)
         return id.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
@@ -126,8 +129,9 @@ enum PipelineRenderTakeStore {
         return value
     }
 
+    /// The take history that goes with `manifest`: a shot keeps its selected take only while it is recorded as a video.
     static func prepare(completed: Completed?, provenance: RenderPublishedArtifactV1?, shotProof: RenderShotProvenanceProofV1?,
-                        manifest: RenderManifest, shotID: String, dataRoot: URL) throws -> Prepared {
+                        manifest: RenderManifest, shotID: String?, stillShotIDs: Set<String> = [], dataRoot: URL) throws -> Prepared {
         var index = try load(dataRoot: dataRoot, project: manifest.project, phase: manifest.phase)
         var files: [(path: String, data: Data)] = []
         var takeID: String?
@@ -137,10 +141,9 @@ enum PipelineRenderTakeStore {
                 guard manifest.phase == "final" else {
                     throw ToolError("A Draft→Final render is the shot's production take. Record it in the final phase.")
                 }
-                try PipelineProductionTakeGate.requireDraftToFinal(input: completed.generationInput, dataRoot: dataRoot,
-                    revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
+                try PipelineProductionTakeGate.requireDraftToFinal(input: completed.generationInput, dataRoot: dataRoot)
             }
-            guard !completed.eventID.isEmpty, let provenance, let proof = shotProof,
+            guard let shotID, !completed.eventID.isEmpty, let provenance, let proof = shotProof,
                   let entry = manifest.entries[shotID], entry.status == .rendered, let output = entry.output,
                   completed.generationInput.promptShotId == shotID,
                   completed.generationInput.promptShotFingerprint?.isEmpty == false else {
@@ -178,11 +181,15 @@ enum PipelineRenderTakeStore {
                 }
             }
         }
-        let selection = completed == nil ? nil
-            : completed?.reviewedSelection == true ? takeID : index.selected[shotID]
-        if index.selected[shotID] != selection {
-            index.decisions.append(.init(id: UUID().uuidString.lowercased(), shotID: shotID, takeID: selection,
-                reason: selection == nil ? "Render result cleared; historical takes retained."
+        let previous = index.selected
+        let videos = Set(manifest.entries.filter { $0.value.status == .rendered }.keys).subtracting(stillShotIDs)
+        var selected = previous.filter { videos.contains($0.key) }
+        if let shotID {
+            if completed == nil { selected[shotID] = nil } else if completed?.reviewedSelection == true { selected[shotID] = takeID }
+        }
+        for changed in Set(previous.keys).union(selected.keys).sorted() where previous[changed] != selected[changed] {
+            index.decisions.append(.init(id: UUID().uuidString.lowercased(), shotID: changed, takeID: selected[changed],
+                reason: selected[changed] == nil ? "Render result cleared; historical takes retained."
                     : "Selected the reviewed take.", recordedAt: currentTimestamp()))
         }
         if !files.isEmpty || !index.takeIDs.isEmpty { files.append((indexPath(phase: manifest.phase), try canonical(index))) }
@@ -216,7 +223,7 @@ enum PipelineRenderTakeStore {
         var revision = input
         revision.createdAt = nil; revision.spendTransactionId = nil; revision.imageURLs = nil
         revision.referenceImageURLs = nil; revision.referenceVideoURLs = nil; revision.referenceAudioURLs = nil
-        revision.takeRepairPlanID = nil
+        revision.takeRepairPlanID = nil; revision.retake = nil
         revision.compileRecipe = nil; revision.intent = nil
         revision.referenceReceipts = nil
         revision.generationPackageID = nil

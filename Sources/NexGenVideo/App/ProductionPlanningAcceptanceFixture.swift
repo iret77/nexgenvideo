@@ -52,15 +52,13 @@ enum ProductionPlanningAcceptanceFixture {
                            beforeBriefApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            documentFixture: Bool = false,
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
-                           stopBeforeTreatment: Bool = false, pinsCurrentKnowledge: Bool = false,
+                           stopBeforeTreatment: Bool = false,
                            directorStyle: String? = nil) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
         diagnosticStage("scaffold.before")
         let root = try ProjectScaffold.initProject(home: home, name: projectName, mode: .generic)
-        // A project created in the app pins the current production knowledge right after its pipeline.
-        if pinsCurrentKnowledge { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root) }
         diagnosticStage("scaffold.after")
         do {
             diagnosticStage("startup.timeline.before")
@@ -125,12 +123,9 @@ enum ProductionPlanningAcceptanceFixture {
                     resolutions: nil, aspectRatios: ["16:9"], qualities: nil, supportsImageReference: false, maxImages: 1
                 )), offers: [ProviderOffer(provider: .fal, providerRef: modelID)])
             ModelCatalog.shared.load(entries: ModelCatalog.launchEntries + [image])
-            briefArguments["model_preference"] = "other"
-            briefArguments["model_preference_other"] = "Seedance 2.5"
             briefArguments["frame_image_model"] = "other"
             briefArguments["frame_image_model_other"] = modelID
             briefArguments["bible_image_model"] = "other"
-            briefArguments["composite_image_model"] = "other"
             briefArguments["notes"] = "## Delivery notes\n\n- Keep the warm ending.\n- Preserve the original lyrics."
         }
         try await run("write_brief", args: briefArguments, in: context)
@@ -153,6 +148,8 @@ enum ProductionPlanningAcceptanceFixture {
         if stopBeforeTreatment { ready = true; return context }
         if documentFixture { try documentAudioFixture(dataRoot: workingRoot) }
         try await writeTreatment(in: context, documentFixture: documentFixture)
+        // The agent records the project's prompt technique in Treatment; no video prompt compiles without it.
+        try await OwnerFlowData.recordPromptTechnique(in: context)
         try await beforeTreatmentApproval?(context)
         let gates = try YAMLArtifactStore(dataRoot: context.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
         if !gates.get("treatment").approved { try await approve("treatment", in: context) }
@@ -352,8 +349,9 @@ enum ProductionPlanningAcceptanceFixture {
         return context
     }
 
-    static func makePromotion(withLookObligation: Bool = false, attachingSketches: Bool = true, agentService: AgentService? = nil,
-                              presentation: Presentation = .nativeWindow) async throws -> Context {
+    /// `withPerformer` shows one Bible character in the first shot and blocks it at the approved Design image.
+    static func makePromotion(withLookObligation: Bool = false, withPerformer: Bool = false, attachingSketches: Bool = true,
+                              agentService: AgentService? = nil, presentation: Presentation = .nativeWindow) async throws -> Context {
         let context = try await makeScript(agentService: agentService, presentation: presentation)
         var ready = false
         defer { if !ready { context.document.close() } }
@@ -361,7 +359,9 @@ enum ProductionPlanningAcceptanceFixture {
         _ = try await writeStoryboard(in: context)
         if attachingSketches { _ = try await attachSketches(in: context) }
         try await approve("storyboard", in: context)
-        let initialDraft = try await writeShotPlanning(in: context)
+        let initialDraft = try await writeShotPlanning(in: context, continuity: { shots in
+            withPerformer ? OwnerFlowData.continuity(shots, variant: .core) : emptyContinuity(shots)
+        })
         if withLookObligation {
             let intents = initialDraft.shots.map { shot in
                 ShotPlanningDraftV1.ShotIntent(shotID: shot.shotID, sourceMode: shot.sourceMode, camera: shot.camera,
@@ -372,8 +372,15 @@ enum ProductionPlanningAcceptanceFixture {
         }
         try await approve("shot_planning", in: context)
         try await writeBible(in: context)
-        let preparation = try await prepareAssets(in: context, includeDesignReference: withLookObligation)
-        if withLookObligation {
+        if withPerformer {
+            try await OwnerFlowData.writeTypedEntities(in: context, sheet: try await OwnerFlowData.importedSheet(in: context))
+            try await OwnerFlowData.prepareReferences(in: context)
+            try await OwnerFlowData.resolveObligations(in: context, includingLook: true)
+        } else {
+            _ = try await prepareAssets(in: context, includeDesignReference: withLookObligation)
+        }
+        let preparation = try PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: context.dataRoot)
+        if withLookObligation, !withPerformer {
             for shot in initialDraft.shots {
                 let shown = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: context.dataRoot)
                 guard shown.canAssign, let asset = shown.eligibleAssets(shotID: shot.shotID, obligationID: "look").first else {
@@ -387,8 +394,9 @@ enum ProductionPlanningAcceptanceFixture {
         try await approve("bible", in: context)
         let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot)
         let steps = Dictionary(uniqueKeysWithValues: board.storyboard.steps.map { ($0.id, $0) })
-        let referenceAsset = try PipelineShotPlanningPromotionStore.availableAssets(dataRoot: context.dataRoot).first
-        let shots = try board.timing.shots.map { planned -> PipelineProductionPlanWriter.ShotProposal in
+        let referenceAsset = try PipelineShotPlanningPromotionStore.availableAssets(dataRoot: context.dataRoot)
+            .first { !withPerformer || $0.path == "production_design/refs/lighting.png" }
+        let shots = try board.timing.shots.enumerated().map { index, planned -> PipelineProductionPlanWriter.ShotProposal in
             let action = try planned.stepIDs.map { id -> String in
                 guard let step = steps[id] else { throw GateBlocked("The fixture lost a canonical story step.") }
                 return step.action
@@ -400,10 +408,12 @@ enum ProductionPlanningAcceptanceFixture {
                     inputSlotID: CoreReferenceInputSlotIDV1.referenceImage,
                     modeID: ShotDeliveryModeResolverV1.timelineAnimatedStillModeID)]
             } else { demands = [] }
+            let shown = withPerformer && index == 0 ? [ProductionBibleEntityAcceptance.performerID] : []
             let shot = ExecutionShotV1(id: planned.id, sourceMode: .generated,
-                startState: .init(summary: "The pale background is unobstructed."),
-                endState: .init(summary: "The approved coloured shape fills its planned composition."),
+                startState: .init(summary: "The pale background is unobstructed.", entityStateIDs: shown),
+                endState: .init(summary: "The approved coloured shape fills its planned composition.", entityStateIDs: shown),
                 primaryAction: action, camera: .init(movementID: "static", framingID: planned.framing.scale),
+                blocking: shown.map { .init(entityID: $0, anchorAssetID: referenceAsset?.id, relation: "Beside the wall") },
                 renderability: .green,
                 acceptance: [.init(id: "composition", requirement: "Preserve the approved shape, colour and framing.", severity: "error")],
                 generationRequirement: .init(modalityID: "image", modeIDs: [ShotDeliveryModeResolverV1.timelineAnimatedStillModeID],
@@ -528,7 +538,7 @@ enum ProductionPlanningAcceptanceFixture {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: context.dataRoot)
         guard projection.shots.allSatisfy({ $0.sourceMode == .imported }) else { throw GateBlocked("This helper only assembles actual imported sources.") }
         try await run("next_render_shot", args: ["phase": "final"], in: context)
-        try await run("assemble_timeline", args: ["phase": "final"], in: context)
+        try await run("assemble_timeline", args: [:], in: context)
         return try PipelineProductionAssemblyWriter.requireCurrent(dataRoot: context.dataRoot)
     }
 
@@ -722,6 +732,15 @@ enum ProductionPlanningAcceptanceFixture {
         }.value
     }
 
+    /// The user's answer about planned subjects the abstract story does not name.
+    static func keepUnnamedSubjects(in context: Context) throws {
+        let story = try StoryContext.load(dataRoot: context.dataRoot)
+        guard !story.open.isEmpty else { return }
+        let plan = StoryDecisionPlan(context: story, phase: "shot_planning", questions: story.open.map { .init(topic: .object, open: $0) })
+        let kept = plan.initialSelections.mapValues { _ in Set([StoryEvidenceV1.Decision.Answer.keep.rawValue]) }
+        _ = try context.executor.applyStoryDecision(plan, selections: kept, editor: context.editor)
+    }
+
     static func makeStateVariantBible() async throws -> Context {
         let context = try await makeScript()
         var ready = false
@@ -738,6 +757,7 @@ enum ProductionPlanningAcceptanceFixture {
         }
         try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(intents),
             "continuity": try object(emptyContinuity(intents))], in: context)
+        try keepUnnamedSubjects(in: context)
         try await approve("shot_planning", in: context)
         var destinations: [String] = []
         for (index, identity) in [("shape", "Shape"), ("shape_blue", "Shape blue")].enumerated() {
@@ -746,7 +766,7 @@ enum ProductionPlanningAcceptanceFixture {
             try imageBytes(index: index).write(to: context.dataRoot.appendingPathComponent(original))
             try ConfirmedIdentityAssetStoreV1.recordIntake(role: .character, identityName: identity.1,
                 identitySlug: identity.0, paths: [original], dataRoot: context.dataRoot)
-            let destination = try ProductionWorkflowRecoveryMigration.outputPath(area: "bible",
+            let destination = try ProductionOutputNamespace.outputPath(area: "bible",
                 leaf: "refs/" + identity.0 + "/front.png", dataRoot: context.dataRoot)
             try await run("copy_project_file", args: ["from": original, "to": destination], in: context)
             destinations.append(destination)

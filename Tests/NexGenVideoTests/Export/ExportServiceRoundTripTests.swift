@@ -72,9 +72,7 @@ struct ExportServiceRoundTripTests {
             fpsNumerator: 30,
             colorSpace: "rec709-sdr",
             hdr: false,
-            audioLayout: "none",
-            captionMode: "none",
-            disclosureMode: "project-record"
+            audioLayout: "none"
         )
         let qc = try await PipelineDeliveryStore.probeOutput(
             outputURL: outURL,

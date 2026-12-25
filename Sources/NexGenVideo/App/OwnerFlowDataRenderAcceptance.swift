@@ -70,9 +70,8 @@ extension OwnerFlowData {
         if timingAudio { try MusicvideoGenerationHTTP.installPerformance(endpoint: modelID, output: outputBytes, imageCount: imageDemands) }
         else { try MusicvideoGenerationHTTP.install(endpoint: modelID, output: outputBytes, imageCount: imageDemands) }
         let executor = route.executor(editor: editor)
-        let selection = try PipelineProductionRouting.resolveAndWrite(shotID: shot.id, dataRoot: root,
-            activation: route.activation, candidateProvider: { _ in route.candidates },
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        let selection = try PipelineProductionRouting.requireCurrent(shotID: shot.id, dataRoot: root,
+            activation: route.activation, candidateProvider: { _ in route.candidates })
         let libraryBeforePreflight = editor.mediaAssets.map(\.id)
         let inputs = try await executor.productionVideoInputs(selection: selection, editor: editor, dataRoot: root)
         guard editor.mediaAssets.map(\.id) == libraryBeforePreflight else {
@@ -80,7 +79,7 @@ extension OwnerFlowData {
         }
         let compilerShot = try PromptCompiler.currentShotProjection(editor: editor, shotId: shot.id)
         let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: modelID,
-            modality: .video, aspectRatio: "16:9", durationSeconds: 8, editor: editor, shotId: shot.id,
+            modality: .video, editor: editor, shotId: shot.id,
             shot: compilerShot, modelCatalog: route.catalog)
         let inspected = try await PipelineRenderReviewWriter.capture(editor: editor)
         guard let reviewedShot = inspected.shots.first(where: { $0.shotID == shot.id }),

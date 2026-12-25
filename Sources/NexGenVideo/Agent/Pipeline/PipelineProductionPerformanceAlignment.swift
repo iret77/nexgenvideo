@@ -10,7 +10,7 @@ enum PipelineProductionPerformanceAlignment {
     }
 
     struct Binding: Codable, Sendable, Equatable {
-        let projectKey: String
+        var projectKey: String
         let shotID: String
         let segment: MaterializedMusicPerformanceSegmentV1
         let video: CanonicalArtifactReferenceV1
@@ -116,9 +116,9 @@ enum PipelineProductionPerformanceAlignment {
                 let writer = try PipelinePlanningWriteAccess(dataRoot: staging, declaration: access.declaration, phase: "render")
                 guard try candidate(shotID: binding.shotID,
                     projection: ProductionPlanningLineageV2.projection(dataRoot: staging), dataRoot: staging) == binding else { throw changed() }
-                let path = try ProductionWorkflowRecoveryMigration.outputPath(area: "execution/resources",
+                let path = try ProductionOutputNamespace.outputPath(area: "execution/resources",
                     leaf: "performance-alignment-" + UUID().uuidString + ".mov", dataRoot: staging)
-                try ProductionWorkflowRecoveryMigration.requireNewOutput(path, dataRoot: staging)
+                try ProductionOutputNamespace.requireNewOutput(path, dataRoot: staging)
                 let preview = PlanningWriterIO.reference(path, id: "performance-preview", role: "host.performance-alignment-preview", bytes: bytes)
                 let receipt = Receipt(schema: "native-performance-alignment/v1", binding: binding, preview: preview,
                     reviewer: "native-user", watchedAndListened: true, observation: note, recordedAt: currentTimestamp())
@@ -155,7 +155,7 @@ enum PipelineProductionPerformanceAlignment {
 
     static func requireCurrent(shotID: String, projection: ProductionPlanProjectionV1,
                                dataRoot: URL) throws -> [CanonicalArtifactReferenceV1] {
-        guard let expected = try candidate(shotID: shotID, projection: projection, dataRoot: dataRoot) else { return [] }
+        guard var expected = try candidate(shotID: shotID, projection: projection, dataRoot: dataRoot) else { return [] }
         let pointer = currentPath(shotID)
         do {
             let reference = try PlanningWriterIO.read(CanonicalArtifactReferenceV1.self, at: pointer, dataRoot: dataRoot)
@@ -163,6 +163,9 @@ enum PipelineProductionPerformanceAlignment {
                   reference.id == reference.sha256, reference.role == "host.native-performance-alignment" else { throw changed() }
             let bytes = try Data(contentsOf: ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: dataRoot))
             let receipt = try JSONDecoder().decode(Receipt.self, from: bytes)
+            guard ProjectIdentity.recognizesEvidence(of: receipt.binding.projectKey,
+                in: FrameInventory.projectHome(of: dataRoot)) else { throw changed() }
+            expected.projectKey = receipt.binding.projectKey
             try require(receipt, expected: expected, dataRoot: dataRoot)
             return try unique(expected.references + [receipt.preview, reference,
                 PlanningWriterIO.reference(pointer, id: shotID, role: "host.current-performance-alignment", dataRoot: dataRoot)])

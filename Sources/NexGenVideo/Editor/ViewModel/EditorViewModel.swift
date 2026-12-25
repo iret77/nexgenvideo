@@ -107,25 +107,6 @@ final class EditorViewModel {
         var mediaFolderId: String?
     }
 
-    /// The three canonical left-sidebar surfaces, presented as tabs of one sidebar (not separate columns).
-    enum LeftSidebarTab: String, CaseIterable, Sendable {
-        case media, project, agent
-        var label: String {
-            switch self {
-            case .media: "Media"
-            case .project: "Project"
-            case .agent: "Agent"
-            }
-        }
-        var sfSymbol: String {
-            switch self {
-            case .media: "photo.on.rectangle.angled"
-            case .project: "square.stack.3d.up"
-            case .agent: "sparkles"
-            }
-        }
-    }
-
     var focusedPanel: FocusedPanel?
     var maximizedPanel: FocusedPanel? {
         didSet { if !canPresentMarkerPanel { markerPanelPresented = false } }
@@ -160,7 +141,6 @@ final class EditorViewModel {
     }
     var isMarqueeSelecting: Bool = false
     var productionSequenceReviewDraft = ProductionSequenceReviewView.Draft()
-    var sequenceReviewDraft = SequenceReviewView.Draft()
     var sequenceFindingNavigation: (home: URL, target: SequenceFindingNavigation)?
     var sequenceFindingNotice: String?
     var selectedGap: GapSelection? {
@@ -218,20 +198,45 @@ final class EditorViewModel {
         }
     }
 
-    var selectedObjectRevisionTask: AgentTask? {
-        let context = AgentTaskSelectionContext.capture(editor: self)
+    var selectedObjectRevisionTask: AgentTask? { revisionTask(AgentTaskSelectionContext.capture(editor: self)) }
+
+    /// The displayed item and its source range, whatever else is selected in the workspace.
+    func revisionTask(for asset: MediaAsset) -> AgentTask? {
+        revisionTask(AgentTaskSelectionContext.capture(editor: self, displayed: asset))
+    }
+
+    private func revisionTask(_ context: AgentTaskSelectionContext) -> AgentTask? {
         guard let label = context.label, let target = context.target else { return nil }
         return AgentTask(title: "Revise: " + label, systemImage: "pencil",
             prompt: "Revise only this selected target: " + target + ". Apply the supplied correction through the existing project tools and respect phase gates.",
             requiresDirection: true, originContext: context.hint)
     }
 
-    /// Outside the Storyboard and V2 Shot List inspectors, any non-clip object stays inspectable; task capture shares this rule.
+    /// The Storyboard and the V2 Shot List inspect their own shot; media stays inspectable in every phase. Task capture shares this rule.
     func productionInspectorPresents(_ object: InspectedObject) -> Bool {
-        guard cockpitTab != .storyboard, !(cockpitTab == .shotlist && usesProductionPlanningV2) else { return false }
         switch object {
-        case .entity, .look, .shot, .shotUse, .mediaAsset, .projectReference: return true
+        case .mediaAsset, .projectReference: return true
+        case .entity, .look, .shot, .shotUse: return !hasShotInspector
         case .clip: return false
+        }
+    }
+
+    private var hasShotInspector: Bool { cockpitTab == .storyboard || (cockpitTab == .shotlist && usesProductionPlanningV2) }
+
+    /// A media item selected after the shot takes the place of the shot's inspector.
+    var productionInspectsMedia: Bool {
+        switch inspectedObject {
+        case .mediaAsset(let id)?: mediaAssets.contains { $0.id == id }
+        case .projectReference(let id)?: projectReferenceImage(id) != nil
+        default: false
+        }
+    }
+
+    /// Selecting a shot returns the inspector to it.
+    func inspectProductionShot() {
+        switch inspectedObject {
+        case .mediaAsset?, .projectReference?: inspectedObject = nil
+        default: break
         }
     }
 
@@ -342,7 +347,6 @@ final class EditorViewModel {
         didSet {
             guard projectURL != oldValue else { return }
             productionSelectedPhase = nil
-            storyboardSelection = nil
             showsAgentActivity = false
             _ = cancelAudioExtractionForProjectChange()
             if !pipelinePhaseRunCoordinator.hasRunningJobs {
@@ -418,9 +422,7 @@ final class EditorViewModel {
         sequenceFindingNavigation = nil
         sequenceFindingNotice = nil
         productionSequenceReviewDraft.clear()
-        sequenceReviewDraft.clear()
         productionSequenceReviewDraft = ProductionSequenceReviewView.Draft()
-        sequenceReviewDraft = SequenceReviewView.Draft()
         PipelineStoryboardEditor.resetHistory(editor: self)
         PipelineShotPlanningEditor.resetHistory(editor: self)
         PipelineBibleEditor.resetHistory(editor: self)
@@ -429,7 +431,6 @@ final class EditorViewModel {
         renderReviewDraftsByProject.removeAll()
         nativePlanningDraftRevision &+= 1
         productionSelectedPhase = nil
-        storyboardSelection = nil
         storyboardPlanningSelection = nil
         productionPlanSelection = nil
         cockpitPackSurfaceID = nil
@@ -472,6 +473,7 @@ final class EditorViewModel {
             activeWorkingCopyKey = preopenedWorkingCopy.key
             activeWorkingCopyGeneration = preopenedWorkingCopy.result.generation
             recoveredUnsavedWork = preopenedWorkingCopy.result.recoveredUnsaved
+            adoptRecoveredProductionStart()
             rebindProjectMediaURLs()
             refreshProductionPipelineMarker()
             verifyPackWiring()
@@ -515,10 +517,30 @@ final class EditorViewModel {
         activeWorkingCopyKey = key
         activeWorkingCopyGeneration = result.generation
         recoveredUnsavedWork = result.recoveredUnsaved
+        adoptRecoveredProductionStart()
         rebindProjectMediaURLs()
         refreshProductionPipelineMarker()
         verifyPackWiring()
         Task { [weak self] in await self?.refreshEngineState() }
+    }
+
+    /// A format chosen or a production started after the last save is not in the saved project; the open verified it.
+    private func adoptRecoveredProductionStart() {
+        guard recoveredUnsavedWork, let home = workingCopyHome, let projectURL, let key = activeWorkingCopyKey else { return }
+        if let chosen = UnsavedFormatChoice.recovered(from: home, packageURL: projectURL, key: key) {
+            activePluginName = chosen.id
+            declaredPluginName = chosen.id
+            declaredPluginBinding = chosen
+            return
+        }
+        guard declaredProductionContract == nil,
+              ProjectPluginSettings.bindingResolution(projectURL: home) == .absent else { return }
+        activePluginName = nil
+        declaredPluginName = nil
+        declaredPluginBinding = nil
+        if case .bound(let contract) = ProjectPluginSettings.productionContractResolution(projectURL: home) {
+            declaredProductionContract = contract
+        }
     }
 
     /// True when the project DECLARES a pack that the runtime can't actually see in this session — the
@@ -740,12 +762,6 @@ final class EditorViewModel {
             activePluginName = nil
             declaredPluginName = nil
             declaredPluginBinding = nil
-        case .legacy(let id):
-            activePluginName = id
-            declaredPluginName = id
-            declaredPluginBinding = projectURL.flatMap {
-                ProjectPackMigration.legacyTarget(for: $0)
-            }.flatMap { $0.id == id ? $0 : nil }
         case .bound(let binding):
             activePluginName = binding.id
             declaredPluginName = binding.id
@@ -790,12 +806,12 @@ final class EditorViewModel {
     /// (phases/bible/shotlist) are format-specific and switching would strand them. Generic counts as
     /// a started workflow once its pipeline exists on disk. Gates on the durable marker, not async
     /// state, so no load window can reopen it.
-    var canChangeFormat: Bool { !hasProductionPipeline && !productionStarting }
+    var canChangeFormat: Bool { !hasProductionPipeline && !productionStarting && declaredProductionContract == nil }
 
     /// Enforced at the MODEL so every surface (title-bar chip, project cockpit) honors the lock — not
     /// just the ones that remembered to check. A no-op once production has started.
     func setActivePlugin(_ name: String?) {
-        guard let home = workingCopyHome, canChangeFormat else { return }
+        guard let home = workingCopyHome, let projectURL, let key = activeWorkingCopyKey, canChangeFormat else { return }
         do {
             let binding: ProjectPackBinding?
             if let name {
@@ -805,16 +821,10 @@ final class EditorViewModel {
                     )
                     return
                 }
-                try ProjectPluginSettings.setActivePlugin(
-                    resolvedBinding,
-                    projectURL: home
-                )
+                try UnsavedFormatChoice.choose(resolvedBinding, workingCopy: home, packageURL: projectURL, key: key)
                 binding = resolvedBinding
             } else {
-                try ProjectPluginSettings.setActivePlugin(
-                    nil as ProjectPackBinding?,
-                    projectURL: home
-                )
+                try ProjectPluginSettings.setActivePlugin(nil, projectURL: home)
                 binding = nil
             }
             activePluginName = name
@@ -852,15 +862,13 @@ final class EditorViewModel {
               let url = projectURL, let key = openWorkingCopyKey, let generation = openWorkingCopyGeneration,
               !productionStarting, productionStartupTask == nil, !hasProductionPipeline,
               !agentService.isStreaming, !agentService.isComposerBlocked else { return }
-        if declaredPluginName == nil, declaredProductionContract == nil {
-            guard AppState.shared.activeProject?.editorViewModel === self else { return }
-            AppState.shared.enrollActiveProjectInProduction(expectedEditor: self)
-            return
-        }
         let home = ProjectWorkingCopy.home(key)
         let root = home.appendingPathComponent(DataRootResolver.pipelineDirname)
         let declaration = ProjectPackGate.MutationDeclaration(packName: declaredPluginName,
             binding: declaredPluginBinding, productionContract: declaredProductionContract)
+        // Without a format pack, the app's own production contract is declared together with the new pipeline.
+        let productionContract = declaration.packName == nil ? HostProductionContractBinding.current : nil
+        let declaresContract = productionContract != declaration.productionContract
         let projectID = projectId
         let coordinator = pipelinePhaseRunCoordinator
         guard workingRoot == home,
@@ -886,6 +894,7 @@ final class EditorViewModel {
         let task = Task { @MainActor [weak self] in
             var holdsLease = true
             var committed = false
+            var contractDeclared = false
             defer { if holdsLease { coordinator.endMutation(projectRoot: root, id: lease) } }
             guard let self else { return }
             defer {
@@ -918,15 +927,20 @@ final class EditorViewModel {
                     let transaction = try ProjectWorkingCopy.preparePipelineTransaction(at: root) { staging in
                         try Task.checkCancellation()
                         let stagingHome = FrameInventory.projectHome(of: staging)
+                        if declaresContract {
+                            try ProjectPluginSettings.setProductionContract(productionContract, projectURL: stagingHome)
+                        }
                         do {
-                            let created = try ProjectScaffold.initProject(home: stagingHome, name: name,
-                                mode: declaration.productionContract == .current ? .generic : .beat, extraDirs: extraDirs)
-                            // A new pipeline pins the current production knowledge; an existing one keeps its pin.
-                            try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: created)
-                        } catch ProjectScaffold.ScaffoldError.alreadyAProject {}
+                            _ = try ProjectScaffold.initProject(home: stagingHome, name: name,
+                                mode: productionContract == .current ? .generic : .beat, extraDirs: extraDirs)
+                        } catch ProjectScaffold.ScaffoldError.alreadyAProject {
+                            guard DataRootResolver.dataRoot(of: stagingHome) != nil else {
+                                throw GateBlocked("This project already has production files, but its project file can't be read. Nothing was changed.")
+                            }
+                        }
                         try Task.checkCancellation()
                         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: staging,
-                            expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract) else {
+                            expectedPack: declaration.binding, expectedProductionContract: productionContract) else {
                             throw GateBlocked("The new production workflow could not be read.")
                         }
                         if workflow.isProductionV2 {
@@ -945,9 +959,15 @@ final class EditorViewModel {
                     _ = try prepared.0.commit { _ in
                         try requireCurrent()
                         try prepared.1.requireCanonicalRootsUnchanged()
+                        if declaresContract {
+                            try ProjectPluginSettings.setProductionContract(productionContract, projectURL: home)
+                            contractDeclared = true
+                        }
                     }
                     committed = true
+                    self.declaredProductionContract = productionContract
                 } catch {
+                    if contractDeclared { try? ProjectPluginSettings.setProductionContract(nil, projectURL: home) }
                     await Task.detached(priority: .utility) { prepared.0.discard() }.value
                     throw error
                 }
@@ -1078,8 +1098,6 @@ final class EditorViewModel {
 
     var agentConversationHistoryPresented = false
 
-    @ObservationIgnored private var lastNonAgentSidebarTab: LeftSidebarTab = .media
-
     var mediaPanelVisible: Bool = {
         UserDefaults.standard.object(forKey: "mediaPanelVisible") as? Bool ?? true
     }() {
@@ -1173,21 +1191,9 @@ final class EditorViewModel {
             && (maximizedPanel == nil || maximizedPanel == .timeline)
     }
 
-    var leftSidebarTab: LeftSidebarTab = {
-        if let raw = UserDefaults.standard.string(forKey: "leftSidebarTab"),
-           let tab = LeftSidebarTab(rawValue: raw) { return tab }
-        return .media
-    }() {
-        didSet {
-            UserDefaults.standard.set(leftSidebarTab.rawValue, forKey: "leftSidebarTab")
-            if leftSidebarTab != .agent { lastNonAgentSidebarTab = leftSidebarTab }
-        }
-    }
-
     /// Selected tab of the Project cockpit. Kept on the view model (not local `@State`) so the status
     /// strip can deep-link into a specific panel (e.g. clicking it opens Project → Pipeline).
     var productionSelectedPhase: String?
-    var storyboardSelection: StoryboardShotSelection?
     var showsAgentActivity = false {
         didSet { if showsAgentActivity, workspaceFocus == .production { theaterActive = false } }
     }
@@ -1197,7 +1203,9 @@ final class EditorViewModel {
     var presentedMaximizedPanel: FocusedPanel? {
         theaterActive ? .preview : productionActivityVisible ? nil : maximizedPanel
     }
-    var cockpitTab: CockpitTab = .pipeline
+    var cockpitTab: CockpitTab = .pipeline {
+        didSet { if cockpitTab != oldValue, hasShotInspector { inspectProductionShot() } }
+    }
     var storyboardPlanningSelection: StoryboardPlanningSelection?
     var productionPlanSelection: ProductionPlanSelection?
     var acknowledgedReviewRequests: Set<String> = []
@@ -1426,29 +1434,6 @@ final class EditorViewModel {
         workflowHandoffPending = false
     }
 
-    func reloadProductionWorkflowDeclaration(ownedMutation: UUID? = nil) throws {
-        guard declaredPluginName == nil, declaredPluginBinding == nil, declaredProductionContract == nil,
-              let home = workingRoot, let root = DataRootResolver.dataRoot(of: home) else {
-            throw GateBlocked("The project changed before its production upgrade could be activated. Reopen it.")
-        }
-        let ownsMutation = ownedMutation.map { pipelinePhaseRunCoordinator.holdsMutation(projectRoot: root, id: $0) } ?? false
-        guard pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil || ownsMutation else {
-            throw GateBlocked("The project changed before its production upgrade could be activated. Reopen it.")
-        }
-        let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: home)
-        guard declaration.packName == nil, declaration.binding == nil, declaration.productionContract == .current else {
-            throw GateBlocked("The upgraded project has an unexpected production workflow. Reopen it.")
-        }
-        _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: nil, declaredBinding: nil,
-            declaredProductionContract: declaration.productionContract)
-        declaredProductionContract = declaration.productionContract
-        pipelineAgentHarness.reset()
-        resetNativePlanningHistory()
-        workflowHandoffPending = true
-        onPipelineChanged?()
-        setWorkspaceFocus(.production)
-    }
-
     /// Refresh every engine-read snapshot (pipeline state, Bible, shotlist) in one pass.
     func refreshEngineState() async {
         guard ProcessInfo.processInfo.environment["NGV_DIAGNOSTIC_REPLAY"] == nil else { return }
@@ -1577,7 +1562,7 @@ final class EditorViewModel {
             workflowHandoffPending = false
             return
         }
-        guard workflowHandoffPending else { return }
+        guard workflowHandoffPending, hasProductionPipeline else { return }
         let kickoff = reconciliation.agentPrompt
             ?? "The production pipeline is initialized. Continue from the next unapproved phase."
         if agentService.send(text: kickoff, mentions: [], hidden: true,
@@ -1634,6 +1619,9 @@ final class EditorViewModel {
     var mediaPanelCurrentFolderId: String?
     var mediaPanelPasteRequestTick: Int = 0
     var mediaPanelToast: MediaPanelToast?
+    var generationFailure: GenerationFailureReport?
+    /// The media asset whose inspector opens on Details, whatever tab was used last.
+    var requestedMediaDetailsID: String?
     var mediaImportProgress: MediaImportProgress?
     @ObservationIgnored var mediaImportTail: Task<MediaImportSummary, Never>?
     @ObservationIgnored var mediaImportCancellation: (() -> Void)?
@@ -1827,8 +1815,6 @@ final class EditorViewModel {
 
     func stepForward() { seekToFrame(currentFrame + 1) }
     func stepBackward() { seekToFrame(currentFrame - 1) }
-    func skipForward(frames: Int = 5) { seekToFrame(currentFrame + frames) }
-    func skipBackward(frames: Int = 5) { seekToFrame(currentFrame - frames) }
 
     // MARK: - Shared infrastructure
 

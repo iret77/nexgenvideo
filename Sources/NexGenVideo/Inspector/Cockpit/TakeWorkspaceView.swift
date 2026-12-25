@@ -13,7 +13,6 @@ struct TakeWorkspaceView: View {
     @State private var failure: String?
     @State private var loading = false
     @State private var canWrite = false
-    @State private var showsHistory = false
     @State private var loadedHome: URL?
     @State private var loadGeneration = UUID()
     @State private var queue: TakeReviewQueue?
@@ -59,13 +58,6 @@ struct TakeWorkspaceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                Picker("Take history", selection: $showsHistory) {
-                    Text("Current production").tag(false)
-                    Text("Previous workflows").tag(true)
-                }.pickerStyle(.segmented)
-                if showsHistory {
-                    HistoricalTakeView(maxTileHeight: maxTileHeight)
-                } else {
                 if editor.usesProductionPlanningV2 { ProductionAssemblyView() }
                 if editor.usesProductionPlanningV2 { ProductionPerformanceAlignmentView(canWrite: writesAvailable, maxTileHeight: maxTileHeight) }
                 HStack(alignment: .firstTextBaseline) {
@@ -124,7 +116,6 @@ struct TakeWorkspaceView: View {
                         FilmTileGrid { ForEach(group.items) { item in tile(item, group: group.title) } }
                     }
                 }
-                }
             }
             .padding(AppTheme.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -135,7 +126,6 @@ struct TakeWorkspaceView: View {
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
         .task(id: "\(editor.workingRoot?.path ?? ""):\(selectedID):\(attempt)") { await select() }
         .onDisappear { player?.pause() }
-        .onChange(of: showsHistory) { _, _ in player?.pause() }
     }
 
     private var maxTileHeight: CGFloat { max(AppTheme.Spacing.none, viewportHeight - 2 * AppTheme.Spacing.lg) }
@@ -181,35 +171,31 @@ struct TakeWorkspaceView: View {
             return
         }
         canWrite = (try? PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract)) != nil
         do {
             let productionV2 = editor.usesProductionPlanningV2
             let values = try await Task.detached(priority: .userInitiated) {
                 let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
                 let projection = productionV2 ? try ProductionPlanningLineageV2.projection(dataRoot: root) : nil
-                let shots = projection.map { $0.shots.map(\.id) } ?? (try? loadShotlist(dataRoot: root))?.shots.map(\.id) ?? []
+                let shots = projection?.shots.map(\.id) ?? []
                 let items = try ["preview", "final"].flatMap { phase -> [Item] in
                     let index = try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: phase)
                     let takes = try index.takeIDs.map { try PipelineRenderTakeStore.take(id: $0, dataRoot: root) }
                     let titles = TakeTilePresentation.titles(takes.map { .init($0) })
                     let selectedTakes = index.selected
-                    let manifest = phase == "final" && !productionV2 ? try? loadRenderManifest(dataRoot: root, phase: phase) : nil
                     return try takes.map { take -> Item in
                         let number = shots.firstIndex(of: take.shotID)
                         let indexed = phase == "final" && selectedTakes[take.shotID] == take.id
-                        let review = try TakeReview.load(take: take, dataRoot: root)
-                        let accepted = review?.accepted == true
-                        let selected = indexed && (productionV2
-                            ? (try? PipelineProductionRenderWriter.requireSelected(shotID: take.shotID, dataRoot: root)) != nil
-                            : TakeTilePresentation.isInFilm(output: take.output.path, accepted: accepted, entry: manifest?.entries[take.shotID]))
+                        let selected = indexed
+                            && (try? PipelineProductionRenderWriter.requireSelected(shotID: take.shotID, dataRoot: root)) != nil
                         var range: ReviewedTakeRange.Range?, rangeProblem: String?
                         if selected {
                             do { range = try TakeTilePresentation.selectedRange(of: take, dataRoot: root) }
                             catch { rangeProblem = String(localized: "The range selected for the film cannot be read. Review the take again and select its range.") }
                         }
-                        return Item(take: take, selected: selected, outdated: indexed && !selected && (productionV2 || accepted),
-                            review: review,
+                        return Item(take: take, selected: selected, outdated: indexed && !selected,
+                            review: try TakeReview.load(take: take, dataRoot: root),
                             title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 },
                             shotLabel: number.map { "Shot \($0 + 1)" } ?? (productionV2 ? "Previous plan shot" : take.shotID),
                             shotName: number.flatMap { projection?.shots[$0].primaryAction },

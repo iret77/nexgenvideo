@@ -122,5 +122,5 @@ job removes its fixture, report, and registry-auth directories after publication
 The acceptance run uses macrunner and verifies macOS 26 or later before downloading private data.
 A public runtime-identity artifact retains only the actual OS version/build, architecture, runner name and source SHA.
 This proves the shipping neural beat, stem, transcription, harmony, and evidence-resolution path.
-The dormant Music Understanding adapter is compiled with the macOS 27 SDK but is intentionally not
-activated while the app deployment target remains macOS 26, including on the macOS 27 VM.
+On macOS 27 and later the app uses Apple Music Understanding for the beat grid and song structure;
+on macOS 26 it uses the on-device neural path. The run checks the path of the system it runs on.

@@ -28,22 +28,10 @@ final class ProjectRegistry {
 
     private init() {
         // App state, not project data: the registry lives in Application Support (Apple's guidance),
-        // never in the user's projects folder. Migrate a legacy in-folder registry on first run.
-        let appStateURL = AppPaths.applicationSupport.appendingPathComponent(Project.registryFilename)
-        Self.migrateLegacyRegistry(to: appStateURL)
-        fileURL = appStateURL
+        // never in the user's projects folder.
+        fileURL = AppPaths.applicationSupport.appendingPathComponent(Project.registryFilename)
         disk = ProjectRegistryDisk(trash: ProjectRegistryDisk.moveToTrash)
         load()
-    }
-
-    /// One-time move of `project-registry.json` out of the projects folder into Application Support.
-    private nonisolated static func migrateLegacyRegistry(to newURL: URL) {
-        let fm = FileManager.default
-        guard !fm.fileExists(atPath: newURL.path) else { return }
-        let legacy = Project.storageDirectory.appendingPathComponent(Project.registryFilename)
-        guard fm.fileExists(atPath: legacy.path) else { return }
-        AppPaths.ensure(AppPaths.applicationSupport)
-        try? fm.moveItem(at: legacy, to: newURL)
     }
 
     init(fileURL: URL, trash: @escaping @Sendable (URL) throws -> Void = ProjectRegistryDisk.moveToTrash) {

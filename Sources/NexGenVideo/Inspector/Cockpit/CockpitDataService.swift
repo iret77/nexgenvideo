@@ -44,11 +44,6 @@ private struct CockpitErrorEnvelope: Decodable {
     let error: String
 }
 
-struct StoryboardReviewRead: Sendable {
-    let result: Result<StoryboardReviewSnapshot?, CockpitError>
-    let binding: StoryboardReviewBinding
-}
-
 enum CockpitDataService {
 
     /// Fetch and decode the Bible for a project. Returns `.success(nil)` when the project simply has
@@ -111,12 +106,6 @@ enum CockpitDataService {
         await decoded(kind: "shotlist", projectDir: projectDir, decodeError: "Couldn't read the shotlist.")
     }
 
-    /// Frame candidates per shot, straight from disk (`frames` read kind). Never null from the
-    /// engine; empty `shots` when nothing has been generated yet.
-    static func frames(projectDir: URL) async -> Result<FramesData?, CockpitError> {
-        await decoded(kind: "frames", projectDir: projectDir, decodeError: "Couldn't read the frames.")
-    }
-
     /// The Intent Ledger (`ledger` read kind). Never null; empty `objects` when nothing is recorded.
     static func ledger(projectDir: URL) async -> Result<LedgerData?, CockpitError> {
         await decoded(kind: "ledger", projectDir: projectDir, decodeError: "Couldn't read the ledger.")
@@ -135,28 +124,6 @@ enum CockpitDataService {
     /// The per-phase UI contract (`contract` read kind, projectless but tolerant of a project arg).
     static func contract(projectDir: URL, declaration: ProjectPackGate.MutationDeclaration? = nil) async -> Result<ContractData?, CockpitError> {
         await decoded(kind: "contract", projectDir: projectDir, decodeError: "Couldn't read the contract.", declaration: declaration)
-    }
-
-    /// The canonical storyboard bytes (`.success(nil)` until one exists), bound to `approval` in the same read.
-    static func storyboard(projectDir: URL, approval: GateApproval?) async -> StoryboardReviewRead {
-        await Task.detached(priority: .utility) { () -> StoryboardReviewRead in
-            guard let root = NativeCockpitReader.dataRoot(of: projectDir) else {
-                return StoryboardReviewRead(result: .failure(.notInitialized), binding: .unrelated)
-            }
-            let result: Result<StoryboardReviewSnapshot?, CockpitError>
-            do {
-                result = .success(try StoryboardReviewSnapshot.read(root: root))
-            } catch StoryboardReviewSnapshot.ReviewError.missing {
-                result = .success(nil)
-            } catch {
-                result = .failure(.decode("Couldn't read the storyboard."))
-            }
-            let shown = (try? result.get()) ?? nil
-            return StoryboardReviewRead(
-                result: result,
-                binding: StoryboardReviewBinding.resolve(approval: approval, dataRoot: root, shown: shown)
-            )
-        }.value
     }
 
     /// Shared run + decode for kinds that follow the Bible idiom: literal `null` → `.success(nil)`,
@@ -193,7 +160,7 @@ enum CockpitDataService {
     }
 
     /// In-process native read for a kind NativeCockpitReader serves. Projectless kinds (contract,
-    /// router, phases) answer without a data root; state/brief/treatment resolve `<projectDir>/pipeline`
+    /// router) answer without a data root; state/brief/treatment resolve `<projectDir>/pipeline`
     /// first and report `.notInitialized` (the calm "no pipeline yet" state) when it isn't a project.
     private static func nativeRun(kind: String, projectDir: URL, declaration: ProjectPackGate.MutationDeclaration? = nil) -> Result<Data, CockpitError> {
         let activePack = ProjectPluginSettings.activePlugin(projectURL: projectDir)
@@ -204,8 +171,6 @@ enum CockpitDataService {
                     if let declaration {
                         workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: declaration.binding,
                             expectedProductionContract: declaration.productionContract)
-                    } else if case .legacy = ProjectPluginSettings.bindingResolution(projectURL: projectDir) {
-                        workflow = nil
                     } else {
                         let captured = try ProjectPackGate.captureMutationDeclaration(projectURL: projectDir)
                         workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: captured.binding,
@@ -216,8 +181,6 @@ enum CockpitDataService {
                 return .failure(.engine("Production workflow unavailable. Restore this project's format settings or required pack, then reopen it."))
             }
             switch kind {
-            case "phases":
-                return .success(try NativeCockpitReader.phasesJSON(activePack: activePack, workflow: workflow))
             case "contract":
                 return .success(try NativeCockpitReader.contractJSON(activePack: activePack, workflow: workflow))
             case "router":
@@ -231,11 +194,9 @@ enum CockpitDataService {
                 case "brief": return .success(try NativeCockpitReader.briefJSON(dataRoot: root))
                 case "treatment": return .success(try NativeCockpitReader.treatmentJSON(dataRoot: root))
                 case "bible": return .success(try NativeCockpitReader.bibleJSON(dataRoot: root))
-                case "shotlist": return .success(try NativeCockpitReader.shotlistJSON(dataRoot: root, workflow: workflow))
-                case "sanity": return .success(try NativeCockpitReader.sanityJSON(dataRoot: root, activePack: activePack, workflow: workflow))
-                case "frames": return .success(try NativeCockpitReader.framesJSON(dataRoot: root, workflow: workflow))
+                case "shotlist": return .success(try NativeCockpitReader.shotlistJSON(dataRoot: root))
+                case "sanity": return .success(try NativeCockpitReader.sanityJSON(dataRoot: root, workflow: workflow))
                 case "ledger": return .success(try NativeCockpitReader.ledgerJSON(dataRoot: root))
-                case "cost": return .success(try NativeCockpitReader.costJSON(dataRoot: root, activePack: activePack))
                 default: return .failure(.process("Unsupported native kind \(kind)."))
                 }
             }

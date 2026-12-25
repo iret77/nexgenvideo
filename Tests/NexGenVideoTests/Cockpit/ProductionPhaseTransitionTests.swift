@@ -17,7 +17,7 @@ struct ProductionPhaseTransitionTests {
 
         try await NativeGateWriter.approve(projectDir: root, phase: "project_init",
             declaredPack: nil,
-            declaredProductionContract: nil, executionCoordinator: editor.pipelinePhaseRunCoordinator)
+            declaredProductionContract: .current, executionCoordinator: editor.pipelinePhaseRunCoordinator)
         await editor.refreshEngineState()
 
         #expect(editor.projectState?.nextPhaseName == "brief")
@@ -69,7 +69,7 @@ struct ProductionPhaseTransitionTests {
 
         try await NativeGateWriter.approve(projectDir: root, phase: "project_init",
             declaredPack: nil,
-            declaredProductionContract: nil, executionCoordinator: editor.pipelinePhaseRunCoordinator)
+            declaredProductionContract: .current, executionCoordinator: editor.pipelinePhaseRunCoordinator)
         await editor.refreshEngineState()
 
         #expect(editor.projectState?.nextPhaseName == "brief")
@@ -80,8 +80,7 @@ struct ProductionPhaseTransitionTests {
     private func fixture() throws -> (EditorViewModel, URL) {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("phase-transition-\(UUID().uuidString).ngv")
-        try Fixtures.prepareProjectPackage(at: home)
-        _ = try ProjectScaffold.initProject(home: home, name: "Phase transition", mode: .beat)
+        _ = try CurrentProductionProjectFixture.create(at: home, name: "Phase transition")
         let editor = EditorViewModel()
         editor.projectURL = home
         return (editor, home)

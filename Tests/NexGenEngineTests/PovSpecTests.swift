@@ -19,7 +19,7 @@ struct PovSpecTests {
 
     /// The forward vector flattened onto the ground plane and renormalized.
     private func horizontal(_ pov: PovSpec) -> SIMD3<Double> {
-        let f = pov.forwardDirection
+        let f = EquirectProjector.basis(pov).forward
         return simd_normalize(SIMD3(f.x, 0, f.z))
     }
 
@@ -56,16 +56,16 @@ struct PovSpecTests {
 
     @Test("all four share one downward tilt — a reverse angle does not tilt up")
     func sharedTilt() {
-        let ys = defaultFourWallPovs.map(\.forwardDirection.y)
+        let ys = defaultFourWallPovs.map { EquirectProjector.basis($0).forward.y }
         #expect(ys.allSatisfy { $0 < 0 })                          // tilted down
         #expect(ys.allSatisfy { abs($0 - ys[0]) < 1e-12 })          // identically so
     }
 
     @Test("pitch is signed: positive looks up, negative looks down")
     func pitchSign() {
-        #expect(close(PovSpec(name: "t", yawDegrees: 0, pitchDegrees: 90).forwardDirection, SIMD3(0, 1, 0)))
-        #expect(close(PovSpec(name: "t", yawDegrees: 0, pitchDegrees: -90).forwardDirection, SIMD3(0, -1, 0)))
-        #expect(PovSpec(name: "t", yawDegrees: 0, pitchDegrees: 0).forwardDirection.y == 0)
+        #expect(close(EquirectProjector.basis(PovSpec(name: "t", yawDegrees: 0, pitchDegrees: 90)).forward, SIMD3(0, 1, 0)))
+        #expect(close(EquirectProjector.basis(PovSpec(name: "t", yawDegrees: 0, pitchDegrees: -90)).forward, SIMD3(0, -1, 0)))
+        #expect(EquirectProjector.basis(PovSpec(name: "t", yawDegrees: 0, pitchDegrees: 0)).forward.y == 0)
     }
 
     /// Defaults are `pov.py::PovSpec`'s, not a rounder-looking pair. A 90° level lens would widen

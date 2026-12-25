@@ -47,15 +47,8 @@ struct ShotlistPanelModelTests {
         #expect(!unplanned[0].hasProductionPlan)
     }
 
-    @Test("SourceModeTag maps to the specified SF Symbols and engine mode")
-    func tagSymbolsAndEngineMode() {
-        #expect(SourceModeTag.generated.symbol == "sparkles")
-        #expect(SourceModeTag.imported.symbol == "square.and.arrow.down")
-        #expect(SourceModeTag.aiEnhanced.symbol == "wand.and.rays")
-        #expect(SourceModeTag.generated.engineMode == .generated)
-        #expect(SourceModeTag.imported.engineMode == .imported)
-        #expect(SourceModeTag.aiEnhanced.engineMode == .aiEnhanced)
-        // Raw values are shared with the engine enum.
+    @Test("SourceModeTag shares its raw values with the engine enum")
+    func tagRawValuesMatchTheEngine() {
         #expect(SourceModeTag.allCases.map(\.rawValue) == SourceMode.allCases.map(\.rawValue))
     }
 }

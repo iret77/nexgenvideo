@@ -22,20 +22,46 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_macos_tests import (host_binary_identity, owned_crash_report, read_stable_crash_report,
                              report_candidates, report_directories)
-from app_host_zombie_diagnostic import NativeReader
 from isolated_test_home import process_environment
 from file_dialog_ui import session
 
 
-class WorkerReader(NativeReader):
+class RUsageV4(ctypes.Structure):
+    _fields_ = [("ri_uuid", ctypes.c_uint8 * 16)] + [(name, ctypes.c_uint64) for name in (
+        "ri_user_time", "ri_system_time", "ri_pkg_idle_wkups", "ri_interrupt_wkups", "ri_pageins",
+        "ri_wired_size", "ri_resident_size", "ri_phys_footprint", "ri_proc_start_abstime", "ri_proc_exit_abstime",
+        "ri_child_user_time", "ri_child_system_time", "ri_child_pkg_idle_wkups", "ri_child_interrupt_wkups",
+        "ri_child_pageins", "ri_child_elapsed_abstime", "ri_diskio_bytesread", "ri_diskio_byteswritten",
+        "ri_cpu_time_qos_default", "ri_cpu_time_qos_maintenance", "ri_cpu_time_qos_background",
+        "ri_cpu_time_qos_utility", "ri_cpu_time_qos_legacy", "ri_cpu_time_qos_user_initiated",
+        "ri_cpu_time_qos_user_interactive", "ri_billed_system_time", "ri_serviced_system_time", "ri_logical_writes",
+        "ri_lifetime_max_phys_footprint", "ri_instructions", "ri_cycles", "ri_billed_energy", "ri_serviced_energy",
+        "ri_interval_max_phys_footprint", "ri_runnable_time")]
+
+
+class WorkerReader:
     def __init__(self):
-        super().__init__()
+        if sys.platform != "darwin":
+            raise OSError("Owned process diagnostics require macOS")
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        self.libc.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        self.libc.proc_pid_rusage.restype = ctypes.c_int
         self.libc.proc_listchildpids.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
         self.libc.proc_listchildpids.restype = ctypes.c_int
         self.libc.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
         self.libc.proc_pidinfo.restype = ctypes.c_int
         self.libc.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
         self.libc.proc_pidpath.restype = ctypes.c_int
+
+    def usage(self, pid):
+        value = RUsageV4()
+        if self.libc.proc_pid_rusage(pid, 4, ctypes.byref(value)):
+            raise OSError(ctypes.get_errno(), "Cannot read owned process usage")
+        return {"imageUUID": str(uuid.UUID(bytes=bytes(value.ri_uuid))),
+                "startAbsoluteTime": value.ri_proc_start_abstime,
+                "exitAbsoluteTime": value.ri_proc_exit_abstime,
+                "residentBytes": value.ri_resident_size,
+                "lifetimePeakPhysicalFootprintBytes": value.ri_lifetime_max_phys_footprint}
 
     def children(self, pid):
         values = (ctypes.c_int * 64)()
@@ -270,6 +296,21 @@ def capture_open_logs(output):
                 raise InterruptedError("CI interrupted open diagnostic cleanup")
     require(not cleanup_errors, "open diagnostic cleanup failed: " + "; ".join(cleanup_errors))
     require(not stopped_early, "open diagnostic stream stopped during app execution")
+
+
+def committed_inputs(paths):
+    """Digest the executed verifier files after proving them equal to the dispatched commit."""
+    git = lambda *arguments: subprocess.check_output(['git', *arguments])
+    head = git('rev-parse', 'HEAD').decode().strip()
+    require(head == os.environ['GITHUB_SHA'], 'Verifier checkout source differs')
+    values = {}
+    for name in sorted(set(paths)):
+        path = Path(name)
+        require(path.is_file() and not path.is_symlink(), 'Verifier input is not a regular file: ' + name)
+        raw = path.read_bytes()
+        require(raw == git('show', head + ':' + name), 'Verifier input differs from committed bytes: ' + name)
+        values[name] = hashlib.sha256(raw).hexdigest()
+    return values
 
 
 def require(condition, message):

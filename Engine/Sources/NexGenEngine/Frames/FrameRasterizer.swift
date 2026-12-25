@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Pixel-level crop execution for `CropPlanner`/`PanPairPlanner`, using
+/// Pixel-level crop execution for `CropPlanner`, using
 /// CGImage/ImageIO instead of the Python engine's Pillow. Geometry planning
 /// stays pure (no image I/O); this is only the raster step.
 public enum FrameRasterizerError: Swift.Error, Sendable, Equatable {
@@ -34,32 +34,6 @@ public enum FrameRasterizer {
         return plan
     }
 
-    /// Loads `masterPath`, plans a pan pair via `planPanPair`, and writes both
-    /// crops as PNGs. Port of `pan_pair.py::generate_pan_pair`.
-    @discardableResult
-    public static func generatePanPair(
-        masterPath: URL, startDest: URL, endDest: URL, targetAspect: String, direction: PanDirection,
-        travelPct: Double = 80.0
-    ) throws -> PanPairPlan {
-        guard FileManager.default.fileExists(atPath: masterPath.path) else {
-            throw FrameRasterizerError.masterNotFound(masterPath.path)
-        }
-        let image = try loadImage(at: masterPath)
-        let plan = try planPanPair(
-            masterSize: (image.width, image.height), targetAspect: targetAspect, direction: direction,
-            travelPct: travelPct
-        )
-        try FileManager.default.createDirectory(
-            at: startDest.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        try FileManager.default.createDirectory(
-            at: endDest.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        try cropAndSavePNG(image, box: plan.startBox, to: startDest)
-        try cropAndSavePNG(image, box: plan.endBox, to: endDest)
-        return plan
-    }
-
     public static func loadImage(at url: URL) throws -> CGImage {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -82,15 +56,14 @@ public enum FrameRasterizer {
     }
 
     /// Crops `image` to `box` (left, top, right, bottom — PIL convention) and
-    /// writes the result as PNG to `dest`. CGImage's origin is bottom-left,
-    /// so the PIL top-down box is flipped vertically before cropping.
+    /// writes the result as PNG to `dest`. `CGImage.cropping(to:)` counts from the
+    /// top-left pixel as well, so the box is used as it is.
     static func cropAndSavePNG(
         _ image: CGImage, box: (left: Int, top: Int, right: Int, bottom: Int), to dest: URL
     ) throws {
         let width = box.right - box.left
         let height = box.bottom - box.top
-        let flippedY = image.height - box.bottom
-        let rect = CGRect(x: box.left, y: flippedY, width: width, height: height)
+        let rect = CGRect(x: box.left, y: box.top, width: width, height: height)
         guard let cropped = image.cropping(to: rect) else {
             throw FrameRasterizerError.cropFailed
         }

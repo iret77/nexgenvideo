@@ -10,7 +10,7 @@ struct PluginVersionSelectionTests {
     private func entry(id: String, version: String, minApp: String) -> PluginCatalog.Entry {
         PluginCatalog.Entry(
             id: id, displayName: id, tagline: "", headline: nil, benefit: nil,
-            version: version, minAppVersion: minApp,
+            version: version, projectSchema: "\(id)/1.0.0", minAppVersion: minApp,
             url: URL(string: "https://ex.com/\(id)-\(version).zip")!, sha256: "x", badge: nil)
     }
 

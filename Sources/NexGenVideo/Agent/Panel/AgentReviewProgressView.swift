@@ -25,19 +25,27 @@ struct AgentReviewProgressView: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             Text("AI input review")
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-            if let proposal = run.proposal {
-                Text("Pages: \(proposal.pageCount) · Remaining: \(proposal.remainingPages) · Summaries: up to \(proposal.maximumSynthesisContexts)")
+            if run.state == .awaitingApproval, let proposal = run.proposal {
+                let model = proposal.modelID.map { ModelRegistry.displayName(for: $0) } ?? String(localized: "model confirmed by the first response")
+                Text(RenderReviewPresentation.pages(proposal))
+                Text(RenderReviewPresentation.summary(proposal)).foregroundStyle(AppTheme.Text.secondaryColor)
+                Text("\(proposal.backend) · \(model)").foregroundStyle(AppTheme.Text.secondaryColor)
+                Text(RenderReviewPresentation.billing(proposal)).foregroundStyle(AppTheme.Text.secondaryColor)
+                DisclosureSection("Details") {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                        Text(proposal.costDescription)
+                        Text("About \(proposal.estimatedInputTokens.formatted()) input tokens · Summaries: up to \(proposal.maximumSynthesisContexts)")
+                        Text("Your conversation stays unchanged during the review.")
+                    }
                     .foregroundStyle(AppTheme.Text.secondaryColor)
-                Text("\(proposal.backend) · \(proposal.modelID ?? "Model confirmed by the first response")")
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                Text(proposal.costDescription).textSelection(.enabled)
-                Text("Your conversation stays unchanged during the review.")
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .textSelection(.enabled)
+                }
             }
-            if run.state == .running || run.state == .stopping || run.state == .preparing {
-                ProgressView(run.currentStage)
-                Text("Pages recorded: \(run.completedPages)")
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            if run.state == .preparing {
+                ProgressView("Preparing review inputs…")
+            } else if run.state == .running || run.state == .stopping {
+                ProgressView(RenderReviewPresentation.progress(completedPages: run.completedPages,
+                    pageCount: run.proposal?.pageCount, stage: run.currentStage))
             }
             if let error = run.errorMessage ?? failure {
                 Text(error).foregroundStyle(AppTheme.Status.errorColor).textSelection(.enabled)

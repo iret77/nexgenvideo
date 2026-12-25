@@ -146,7 +146,7 @@ struct ProductionInputPreview: View {
     }
 }
 
-private struct ProductionAudioInputPreview: View {
+struct ProductionAudioInputPreview: View {
     let reference: CanonicalArtifactReferenceV1
     let dataRoot: URL
     let sourceRange: ProductionInputRange?
@@ -213,7 +213,7 @@ private struct ProductionAudioInputPreview: View {
     }
 }
 
-private struct ProductionVideoInspectionView: View {
+struct ProductionVideoInspectionView: View {
     let reference: CanonicalArtifactReferenceV1
     let dataRoot: URL
     let title: String

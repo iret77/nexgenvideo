@@ -58,4 +58,4 @@ Reads count only through receipts that match the archive; a self-reported readin
 
 - Live verification: the cold runs above, a Higgsfield sign-in through the Client ID Metadata Document, and a 3.6.0 render on a live-checked route have not run.
 - Catalog-gated features stay inert until the live catalog offers them: Kling 4.x and Gemini Omni containers, Draft→Final (which additionally needs a transport that sends the draft reference).
-- Native test inventories (migration hazard 2) need no regeneration: `scripts/fixtures/compiled-app-native-inventory.json` and `scripts/fixtures/app-cohort-native-inventory.json` pin fixed historical app sources, and `scripts/compiled_app_release.py` reads them only for a compiled-product continuation.
+- Native test inventories (migration hazard 2) are gone together with the compiled-product continuation that read them.

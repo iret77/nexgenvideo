@@ -78,7 +78,6 @@ public struct ProjectCreativeContextV1: Codable, Sendable, Equatable {
 
 public enum ExecutionPlanCompletenessV1: String, Codable, Sendable, Equatable {
     case complete
-    case legacyIncomplete = "legacy_incomplete"
 }
 
 public enum ExecutionSourceModeV1: String, Codable, Sendable, Equatable, CaseIterable {
@@ -231,7 +230,7 @@ public struct GenerationRequirementV1: Codable, Sendable, Equatable {
     public let sourceVideoAssetID: String?
     public let duration: RequestedDurationV1?
     public let resolution: String?
-    public let aspectRatio: String?
+    public private(set) var aspectRatio: String?
     public let requiresOutputAudio: Bool
     public let productionProfileRequirementIDs: [String]
     public let qualityTarget: String?
@@ -291,6 +290,12 @@ public struct GenerationRequirementV1: Codable, Sendable, Equatable {
         self.qualityTarget = qualityTarget
         self.maximumCost = maximumCost
         self.maximumLatencySeconds = maximumLatencySeconds
+    }
+
+    public func ordering(aspectRatio: String?) -> Self {
+        var copy = self
+        copy.aspectRatio = aspectRatio
+        return copy
     }
 }
 
@@ -429,120 +434,9 @@ public enum ExecutionPlanCanonicalCodec {
         return try encoder.encode(context)
     }
 
-    public static func decodePlan(_ data: Data) throws -> ExecutionPlanV1 {
-        let plan = try JSONDecoder().decode(ExecutionPlanV1.self, from: data)
-        try ExecutionPlanValidator.validate(plan)
-        return plan
-    }
-
     public static func decodeContext(_ data: Data) throws -> ProjectCreativeContextV1 {
         let context = try JSONDecoder().decode(ProjectCreativeContextV1.self, from: data)
         try ExecutionPlanValidator.validate(context)
         return context
-    }
-}
-
-public enum ShotlistV4ExecutionPlanAdapterError: Error, Sendable, Equatable {
-    case unsupportedSchema(String)
-    case projectMismatch(shotlist: String, context: String)
-}
-
-public enum ShotlistV4ExecutionPlanAdapter {
-    public static func project(
-        _ shotlist: Shotlist,
-        planID: String,
-        context: ProjectCreativeContextV1
-    ) throws -> ExecutionPlanV1 {
-        guard shotlist.schema_ == shotlistSchemaVersion else {
-            throw ShotlistV4ExecutionPlanAdapterError.unsupportedSchema(shotlist.schema_)
-        }
-        guard shotlist.project == context.projectID else {
-            throw ShotlistV4ExecutionPlanAdapterError.projectMismatch(
-                shotlist: shotlist.project,
-                context: context.projectID
-            )
-        }
-        try ExecutionPlanValidator.validate(context)
-
-        let contextData = try ExecutionPlanCanonicalCodec.encode(context)
-        let contextReference = CanonicalArtifactReferenceV1(
-            id: ExecutionPlanV1.creativeContextArtifactID,
-            role: ExecutionPlanV1.creativeContextArtifactRole,
-            path: PipelineLayout.creativeContextFile,
-            sha256: FileDigest.sha256(of: contextData)
-        )
-        let projectedShots = shotlist.shots.map { shot in
-            project(shot, media: context.media)
-        }
-        let plan = ExecutionPlanV1(
-            id: planID,
-            projectID: shotlist.project,
-            creativeContext: contextReference,
-            extensionReferences: context.extensions,
-            completeness: .legacyIncomplete,
-            incompleteReasons: [
-                "shotlist/v4 has no exact start and end execution states",
-                "shotlist/v4 has no execution acceptance criteria",
-                "shotlist/v4 has no format-neutral generation requirements",
-            ],
-            shots: projectedShots
-        )
-        try ExecutionPlanValidator.validateLegacyProjection(plan)
-        return plan
-    }
-
-    private static func project(
-        _ shot: Shot,
-        media: [ProjectMediaReferenceV1]
-    ) -> ExecutionShotV1 {
-        let productionPlan = shot.productionPlan
-        let sourceAssetID = shot.sourcePath.flatMap { sourcePath in
-            let matches = media.filter { $0.path == sourcePath }
-            return matches.count == 1 ? matches[0].id : nil
-        }
-        let sourceMode: ExecutionSourceModeV1
-        switch shot.sourceMode {
-        case .generated:
-            sourceMode = .generated
-        case .imported:
-            sourceMode = .imported
-        case .aiEnhanced:
-            sourceMode = .aiEnhanced
-        }
-        let renderability: ExecutionRenderabilityV1
-        switch productionPlan?.renderability {
-        case .green:
-            renderability = .green
-        case .yellow:
-            renderability = .yellow
-        case .red, nil:
-            renderability = .red
-        }
-
-        return ExecutionShotV1(
-            id: shot.id,
-            sourceMode: sourceMode,
-            sourceAssetID: sourceAssetID,
-            startState: ExecutionStateV1(summary: ""),
-            endState: ExecutionStateV1(summary: ""),
-            primaryAction: productionPlan?.primaryAction ?? "",
-            camera: ExecutionCameraPlanV1(
-                movementID: productionPlan?.cameraMovement.rawValue ?? "",
-                movementDetail: productionPlan?.cameraMovementDetail
-            ),
-            blocking: productionPlan?.blockingAnchors.map {
-                ExecutionBlockingV1(
-                    entityID: $0.characterRef,
-                    relation: $0.setAnchor
-                )
-            } ?? [],
-            continuityLocks: productionPlan?.continuityLocks ?? [],
-            transitionIntent: productionPlan?.matchActionCue,
-            renderability: renderability,
-            risks: productionPlan?.risks.map(\.rawValue) ?? [],
-            rescue: productionPlan?.rescueCut,
-            acceptance: [],
-            generationRequirement: nil
-        )
     }
 }

@@ -1,8 +1,8 @@
+import NexGenEngine
 import SwiftUI
 
-// Read-only Sanity cockpit panel: the consistency-audit findings — a color-coded count-by-level badge
-// plus a list of findings (level, code, shot id, message). Loaded via CockpitDataService.sanity, which
-// maps the engine's "no shotlist" case to a gentle placeholder. No mutations.
+// Read-only Sanity cockpit panel: a count-by-level badge and one row per rule with its shots; the full
+// check texts sit behind Details. CockpitDataService.sanity maps "no shotlist" to a gentle placeholder.
 
 struct SanityPanelView: View {
     @Environment(\.projectPalette) private var palette
@@ -48,16 +48,15 @@ struct SanityPanelView: View {
 
     @ViewBuilder
     private func loadedBody(_ data: SanityData) -> some View {
-        if data.isClean {
+        let rules = data.rules
+        if rules.isEmpty {
             CockpitStateView.empty(icon: "checkmark.seal", title: "All clear",
                                    message: "No consistency issues found.")
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
                     summaryBadge(data)
-                    ForEach(data.findings) { finding in
-                        findingRow(finding)
-                    }
+                    ForEach(rules) { ruleRow($0) }
                 }
                 .padding(.horizontal, AppTheme.Spacing.lg)
                 .padding(.vertical, AppTheme.Spacing.md)
@@ -67,11 +66,10 @@ struct SanityPanelView: View {
     }
 
     private func summaryBadge(_ data: SanityData) -> some View {
-        let accent = data.errorCount > 0 ? AppTheme.Status.errorColor
-            : (data.warningCount > 0 ? AppTheme.Accent.timecodeColor : AppTheme.Status.successColor)
+        let level = data.worstLevel ?? .info
+        let accent = level == .info ? AppTheme.Status.successColor : color(for: level)
         return HStack(spacing: AppTheme.Spacing.sm) {
-            Image(systemName: data.errorCount > 0 ? "exclamationmark.octagon.fill"
-                  : (data.warningCount > 0 ? "exclamationmark.triangle.fill" : "info.circle.fill"))
+            Image(systemName: icon(for: level))
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(accent)
             Text(data.summary)
@@ -88,39 +86,46 @@ struct SanityPanelView: View {
         )
     }
 
-    private func findingRow(_ finding: SanityFinding) -> some View {
-        let shotID = finding.shotId?.trimmingCharacters(in: .whitespaces)
-        let targetShot = (shotID?.isEmpty == false) ? shotID : nil
-        let isInspected = targetShot.map { editor.inspectedObject == .shot($0) } ?? false
+    private func ruleRow(_ rule: SanityRule) -> some View {
+        let isInspected = rule.shotID.map { editor.inspectedObject == .shot($0) } ?? false
         return HStack(alignment: .top, spacing: AppTheme.Spacing.smMd) {
-            Image(systemName: icon(for: finding.level))
+            Image(systemName: icon(for: rule.code.level))
                 .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(color(for: finding.level))
+                .foregroundStyle(color(for: rule.code.level))
                 .frame(width: AppTheme.IconSize.xs)
                 .padding(.top, AppTheme.Spacing.xxs)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                HStack(spacing: AppTheme.Spacing.sm) {
-                    Text(finding.code)
-                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold, design: .monospaced)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                        .lineLimit(1)
-                    if let shot = targetShot {
-                        Text(shot)
-                            .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.medium, design: .monospaced)
-                            .foregroundStyle(AppTheme.Text.mutedColor)
-                    }
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
+                    Text(rule.line)
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Text.primaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    if targetShot != nil {
+                    if rule.shotID != nil {
                         Image(systemName: "chevron.right")
                             .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
                             .foregroundStyle(AppTheme.Text.mutedColor)
                     }
                 }
-                Text(finding.message)
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                .contentShape(Rectangle())
+                .reviewAcceptanceProbe("sanity.finding." + rule.code.rawValue + "." + (rule.shotID ?? "project"),
+                                       text: rule.code.level.rawValue + ": " + rule.line)
+                .onTapGesture {
+                    // A finding points at a shot — clicking it inspects that shot (docs/UI_UX_CONCEPT.md §4).
+                    if let shot = rule.shotID {
+                        editor.inspectedObject = .shot(shot)
+                        editor.revealInspector()
+                    }
+                }
+                DisclosureSection("Details") {
+                    ForEach(Array(rule.messages.enumerated()), id: \.offset) { _, message in
+                        Text(message)
+                            .foregroundStyle(AppTheme.Text.secondaryColor)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .interfaceFont(size: AppTheme.Typography.metadata)
             }
         }
         .padding(AppTheme.Spacing.mdLg)
@@ -136,18 +141,9 @@ struct SanityPanelView: View {
                     lineWidth: isInspected ? AppTheme.BorderWidth.medium : AppTheme.BorderWidth.hairline
                 )
         )
-        .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-        .reviewAcceptanceProbe("sanity.finding." + finding.code + "." + (targetShot ?? "project"), text: finding.level.rawValue + ": " + finding.message)
-        .onTapGesture {
-            // A finding points at a shot — clicking it inspects that shot (docs/UI_UX_CONCEPT.md §4).
-            if let shot = targetShot {
-                editor.inspectedObject = .shot(shot)
-                editor.revealInspector()
-            }
-        }
     }
 
-    private func icon(for level: SanityLevel) -> String {
+    private func icon(for level: Level) -> String {
         switch level {
         case .error: return "exclamationmark.octagon.fill"
         case .warn: return "exclamationmark.triangle.fill"
@@ -155,7 +151,7 @@ struct SanityPanelView: View {
         }
     }
 
-    private func color(for level: SanityLevel) -> Color {
+    private func color(for level: Level) -> Color {
         switch level {
         case .error: return AppTheme.Status.errorColor
         case .warn: return AppTheme.Accent.timecodeColor

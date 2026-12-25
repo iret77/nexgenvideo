@@ -154,12 +154,8 @@ build_dmg() {
   DMG_GUIDE="$ROOT/scripts/Install NexGenVideo.txt"
   [ -d "$DMG_PACK" ] && [ ! -L "$DMG_PACK" ] \
     || { echo "!! joint DMG requires the separately signed Musicvideo pack" >&2; exit 1; }
-  if [ "${NGV_COMPILED_APP_RELEASE:-}" = true ]; then
-    python3 "$ROOT/scripts/compiled_app_release.py" verify-pack-copy --root "$DMG_PACK" --copy-context pre-dmg --archive "$ROOT/.build/plugins/musicvideo.ngvpack.zip"
-  else
-    codesign --verify --strict "$DMG_PACK"
-    xcrun stapler validate "$DMG_PACK"
-  fi
+  codesign --verify --strict "$DMG_PACK"
+  xcrun stapler validate "$DMG_PACK"
   python3 "$ROOT/scripts/plan_dmg_capacity.py" "$APP" "$DMG_CAPACITY_PLAN" --pack "$DMG_PACK" --guide "$DMG_GUIDE"
   DMG_APP="$APP" DMG_PACK="$DMG_PACK" DMG_GUIDE="$DMG_GUIDE" DMG_BG="$DMG_BG" DMG_VOLICON="$RESOURCES/AppIcon.icns" DMG_CAPACITY_PLAN="$DMG_CAPACITY_PLAN" \
     "$DMGBUILD_BIN" -s "$ROOT/scripts/dmg-settings.py" "$DMG_VOLNAME" "$DMG"
@@ -213,11 +209,7 @@ fi
 
 if [ "$MODE" = "notarize-app" ] || [ "$MODE" = "build-dmg" ] || [ "$MODE" = "notarize-dmg" ]; then
   [ "$CONFIG" = "release" ] || { echo "!! packaging requires release configuration" >&2; exit 1; }
-  if [ "$MODE" = notarize-app ] && [ "${NGV_COMPONENT_NOTARY_CONTINUATION:-}" = true ]; then
-    python3 "$ROOT/scripts/compiled_component_reuse.py" verify-native
-  else
-    codesign --verify --strict --verbose=2 "$APP"
-  fi
+  codesign --verify --strict --verbose=2 "$APP"
   prepare_packaging
   case "$MODE" in
     notarize-app) notarize_app ;;

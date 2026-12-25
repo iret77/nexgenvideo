@@ -39,7 +39,6 @@ struct MusicvideoProductionReviewView: View {
                 Text(failure).foregroundStyle(AppTheme.Status.errorColor)
                 Button("Reload music plan") { Task { await load() } }.buttonStyle(InlineActionButtonStyle())
             } else if let details {
-                Text(details.value.visualArc.concept).textSelection(.enabled)
                 DisclosureSection("Song and final mix", probe: "production.musicvideo.mix.open") { mix(details) }
                 DisclosureSection("Visual development · \(details.value.visualArc.sections.count) sections",
                                   probe: "production.musicvideo.arc.open") { arc(details) }
@@ -85,6 +84,7 @@ struct MusicvideoProductionReviewView: View {
 
     private func arc(_ details: Details) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+            field("Concept", details.value.visualArc.concept, probe: "production.musicvideo.concept")
             ForEach(details.value.visualArc.motifs, id: \.id) { motif in
                 field("Motif · \(details.name(motif.id))", motif.description)
                 if !motif.setupIDs.isEmpty { field("Setups", motif.setupIDs.map(details.name).joined(separator: ", ")) }

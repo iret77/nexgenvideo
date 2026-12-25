@@ -27,7 +27,9 @@ enum ProductionPlanToolContract {
             "expectedDraftFingerprint": hash, "expectedAssetGraphFingerprint": hash,
             "musicvideoPlan": PipelineArtifactWriteContract.musicvideoProductionPlan,
             "shots": array(object([
-                "execution": execution, "nativeDurationTicks": positiveInteger, "sourceInTicks": integer,
+                "execution": execution,
+                "nativeDurationTicks": described(positiveInteger, "Length to order for this shot's video. Omit it and generation_requirement.duration and the host sets both with the extra footage the Brief asks for."),
+                "sourceInTicks": described(integer, "Where the visible part starts in the source or ordered video. 0 when nativeDurationTicks is omitted for a generated video."),
                 "sourceInputRange": object(["shotID": text, "source": reference, "timebase": timebase,
                     "startTicks": integer, "durationTicks": positiveInteger], required: ["shotID", "source", "timebase", "startTicks", "durationTicks"]),
                 "coreInputs": coreInputs, "referenceDemands": array(demand), "selectedModelID": text,
@@ -54,7 +56,7 @@ enum ProductionPlanToolContract {
             "placement": text, "endpoint": text], required: ["movement_id"]),
         "blocking": array(object(["entity_id": text, "anchor_asset_id": text, "relation": text, "performance": text],
             required: ["entity_id", "relation"])),
-        "timed_action_beats": array(object(["time_seconds": number, "action": text], required: ["time_seconds", "action"])),
+        "timed_action_beats": array(object(["time_seconds": described(number, "Seconds from the start of the visible shot."), "action": text], required: ["time_seconds", "action"])),
         "continuity_locks": strings, "transition_intent": text,
         "renderability": enumeration(["green", "yellow", "red"]), "risks": strings, "rescue": text,
         "acceptance": array(object(["id": text, "requirement": text, "severity": text], required: ["id", "requirement", "severity"]), minimum: 1),
@@ -67,7 +69,7 @@ enum ProductionPlanToolContract {
         "requires_first_frame": boolean, "requires_last_frame": boolean, "source_video_asset_id": text,
         "duration": object(["preferred_seconds": number, "minimum_seconds": number, "maximum_seconds": number,
             "allows_automatic": boolean], required: ["allows_automatic"]),
-        "resolution": text, "aspect_ratio": text, "requires_output_audio": boolean,
+        "resolution": text, "aspect_ratio": described(text, "Omit it: the host orders the picture format of the Brief and refuses another one."), "requires_output_audio": boolean,
         "production_profile_requirement_ids": strings, "quality_target": text, "maximum_latency_seconds": number,
     ], required: ["modality_id", "mode_ids", "visible_entity_count", "identity_lock_asset_ids", "reference_demand_ids", "requires_first_frame", "requires_last_frame", "requires_output_audio", "production_profile_requirement_ids"]) }
 
@@ -83,6 +85,7 @@ enum ProductionPlanToolContract {
         "duration_seconds": number,
     ], required: ["id", "asset_id", "modality", "semantic_job_id", "is_required", "priority", "preservation_scope_ids", "exclusion_demand_ids", "input_slot_id", "mode_id"]) }
 
+    private static func described(_ schema: [String: Any], _ text: String) -> [String: Any] { schema.merging(["description": text]) { $1 } }
     private static func enumeration(_ values: [String]) -> [String: Any] { ["type": "string", "enum": values] }
     private static func array(_ items: [String: Any], minimum: Int = 0) -> [String: Any] { ["type": "array", "items": items, "minItems": minimum] }
     private static func object(_ properties: [String: [String: Any]], required: [String]) -> [String: Any] {

@@ -65,16 +65,6 @@ struct TimelineMarkerTests {
         #expect(timeline.totalFrames == 90)
         #expect(timeline.editingExtentFrames == 360)
     }
-
-    @Test("upstream marker names and comments migrate without losing identity")
-    func legacyMarkerFieldMigration() throws {
-        let data = Data(#"{"id":"marker-1","startFrame":9,"durationFrames":0,"name":"Old title","comment":"Old note"}"#.utf8)
-        let marker = try JSONDecoder().decode(TimelineMarker.self, from: data)
-
-        #expect(marker.id == "marker-1")
-        #expect(marker.title == "Old title")
-        #expect(marker.note == "Old note")
-    }
 }
 
 @MainActor

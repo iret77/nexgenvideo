@@ -67,6 +67,8 @@ struct CatalogPublicationTests {
         let entry = try #require(FalModelRegistry.model(for: "fal-ai/veo3")?.entry)
         #expect(CatalogDiscovery.progress(isRunning: true, checking: [.fal]).awaitsFirstCatalog(in: catalog))
         catalog.applyDiscovered([entry], for: .fal)
+        #expect(catalog.discoveredModalities(for: .fal) == "Video")
+        #expect(catalog.discoveredModalities(for: .higgsfield) == nil)
         #expect(!CatalogDiscovery.progress(isRunning: true, checking: [.fal]).awaitsFirstCatalog(in: catalog),
             "a persisted listing is used while it refreshes")
         #expect(CatalogDiscovery.progress(isRunning: true, checking: [.fal, .runway]).awaitsFirstCatalog(in: catalog))
@@ -131,7 +133,7 @@ struct CatalogPublicationTests {
         let now = Date()
         let keys: Set<GenerationProvider> = [.fal, .runway, .elevenlabs]
         let access = CatalogDiscovery.ProviderAccess(
-            hasMCPConfig: { $0 == .higgsfield },
+            hasMCPConfig: { $0 == .higgsfield || $0 == .ace },
             hasOAuthSignIn: { $0 == .higgsfield },
             hasKey: { keys.contains($0) }
         )
@@ -144,13 +146,14 @@ struct CatalogPublicationTests {
             access: access
         )
 
-        #expect(start.pending == [.fal, .runway, .higgsfield])
+        #expect(start.pending == [.fal, .runway, .higgsfield, .ace])
         #expect(!start.providers.contains(.elevenlabs), "a fresh listing is reused")
         #expect(start.configuredOAuthProviders == [.higgsfield])
         #expect(start.providerStates[.runway] == .ready(modelCount: 0))
         #expect(start.providerStates[.google] == .inactive)
         #expect(start.providerStates[.higgsfield] == .checking)
         #expect(start.providerStates[.openart] == .inactive)
+        #expect(start.providerStates[.ace] == .checking)
         #expect(start.directDiscoveries == [.fal, .runway])
         #expect(start.refreshingListings == [.fal])
         #expect(CatalogDiscovery.progress(isRunning: true, checking: start.pending).awaitsFirstCatalog(in: catalog))

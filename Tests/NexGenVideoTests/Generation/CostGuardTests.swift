@@ -108,6 +108,7 @@ struct CostGuardTests {
         limitCents: Int?,
         legacyCredits: Int? = nil,
         preparationError: ToolError? = nil,
+        replacedModelChoice: SpendModelRequirement? = nil,
         quoteLoader: @escaping GenerationBudgetGuard.QuoteLoader
     ) async throws -> (
         estimate: GenerationMoney?, preparations: Int, dispatches: Int, cancels: Int, approval: SpendApproval?
@@ -131,6 +132,7 @@ struct CostGuardTests {
             currentModelName: option.modelName, actionLabel: "Generate image", selectionScope: .image,
             pipelineTool: .generateImage, origin: .direct, alternatives: { [] }, exactOptions: { [option] },
             recommendedTarget: option.target,
+            replacedModelChoice: replacedModelChoice,
             cancel: { _ in cancels += 1 },
             prepare: { current, _ in
                 preparations += 1
@@ -166,6 +168,7 @@ struct CostGuardTests {
         try Data("project: spend-lease\nmode: test\n".utf8).write(
             to: pipeline.appendingPathComponent("project.yaml")
         )
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: pipeline)
         let editor = EditorViewModel()
         editor.projectURL = package
         let workingRoot = try #require(editor.workingRoot)
@@ -233,6 +236,21 @@ struct CostGuardTests {
             #expect(render.dispatches == (quoted.runs ? 1 : 0))
             #expect((render.approval == nil) == quoted.runs)
         }
+    }
+
+    @MainActor
+    @Test func aRequestThatReplacesTheUsersModelAsksBelowTheLimit() async throws {
+        let chosen = SpendModelRequirement(modelId: "chosen-model", modelName: "Chosen model", source: "this project",
+            unavailableReason: nil, isUserChoice: true)
+        let replaced = try await agentRender(provider: .fal, limitCents: 200, replacedModelChoice: chosen,
+            quoteLoader: quote(usd: 0.02, eur: 0.01))
+        #expect(replaced.dispatches == 0)
+        #expect(replaced.approval?.requiresConfirmation == true)
+        #expect(replaced.approval?.modelRequirement == chosen)
+
+        let kept = try await agentRender(provider: .fal, limitCents: 200, quoteLoader: quote(usd: 0.02, eur: 0.01))
+        #expect(kept.dispatches == 1)
+        #expect(kept.approval == nil)
     }
 
     @MainActor
@@ -635,7 +653,7 @@ struct CostGuardTests {
             }
         )
         try ProjectPluginSettings.setActivePlugin(
-            "musicvideo",
+            CurrentMusicvideoFixture.binding,
             projectURL: try #require(fixture.editor.workingRoot)
         )
 
@@ -745,65 +763,51 @@ struct CostGuardTests {
     }
 
     @MainActor
-    @Test func productionUpgradeDuringApprovalFailsBeforeCallingTheProvider() async throws {
-        let package = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("spend-upgrade-\(UUID().uuidString).ngv")
-        try Fixtures.prepareProjectPackage(at: package)
-        _ = try ProjectScaffold.initProject(home: package, name: "Spend upgrade", mode: .generic)
-        let editor = EditorViewModel()
-        editor.projectURL = package
+    @Test func approvalForAnotherProductionContractFailsBeforeCallingTheProvider() async throws {
+        let fixture = try coreProductionEditor()
         defer {
-            editor.releaseWorkingCopy()
-            try? FileManager.default.removeItem(at: package)
+            fixture.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: fixture.package)
         }
-        let home = try #require(editor.workingRoot)
-        let key = try #require(editor.openWorkingCopyKey)
-        let dataRoot = try #require(DataRootResolver.dataRoot(of: home))
-        #expect(editor.declaredProductionContract == nil)
-        let scope = try #require(
-            try ToolExecutor(editor: editor).spendPipelineScope(tool: .generateImage, editor: editor)
+        let current = try #require(
+            try ToolExecutor(editor: fixture.editor).spendPipelineScope(tool: .generateImage, editor: fixture.editor)
         )
-        #expect(scope.declaredProductionContract == nil)
+        let scope = SpendPipelineScope(
+            dataRoot: current.dataRoot,
+            phase: current.phase,
+            tool: current.tool,
+            declaredPack: current.declaredPack,
+            declaredBinding: current.declaredBinding,
+            declaredProductionContract: nil,
+            bindingResolution: current.bindingResolution
+        )
         let selected = option(modelId: "m1", name: "Model One", provider: .fal)
         var providerWasCalled = false
-        _ = try editor.agentService.requestSpendApproval(
+        _ = try fixture.editor.agentService.requestSpendApproval(
             SpendApproval(
-                id: "production-upgrade-during-approval",
+                id: "another-production-contract",
                 recommendedOptionId: selected.id,
                 options: [selected],
                 actionLabel: "Generate image"
             ),
             origin: .direct,
-            editor: editor,
+            editor: fixture.editor,
             pipelineScope: scope,
             execute: { _, _ in
                 providerWasCalled = true
                 return .ok("unexpected")
             }
         )
-        let coordinator = editor.pipelinePhaseRunCoordinator
-        let lease = try #require(coordinator.beginMutation(projectRoot: dataRoot, label: "Production workflow upgrade"))
-        var leaseHeld = true
-        defer { if leaseHeld { coordinator.endMutation(projectRoot: dataRoot, id: lease) } }
-        let intent = try ProductionWorkflowRecoveryMigration.preview(projectURL: package, sourceRoot: home,
-            source: .core, target: .core)
-        try ProjectPackMigration.migrateCoreWorkingCopy(projectURL: package, workingCopyKey: key, intent: intent)
-        try editor.reloadProductionWorkflowDeclaration(ownedMutation: lease)
-        coordinator.endMutation(projectRoot: dataRoot, id: lease)
-        leaseHeld = false
-        #expect(editor.declaredProductionContract == .current)
-        #expect(try ProjectPackGate.captureMutationDeclaration(projectURL: home).productionContract == .current)
-        #expect(DataRootResolver.dataRoot(of: home) == dataRoot)
 
-        await editor.agentService.approveSpend(selected)
+        await fixture.editor.agentService.approveSpend(selected)
 
         #expect(!providerWasCalled)
-        #expect(editor.agentService.pendingSpendApproval != nil)
+        #expect(fixture.editor.agentService.pendingSpendApproval != nil)
         #expect(
-            editor.agentService.spendApprovalError
+            fixture.editor.agentService.spendApprovalError
                 == "The project format changed while approval was open. Review the request and try again."
         )
-        editor.agentService.declineSpend()
+        fixture.editor.agentService.declineSpend()
     }
 
     @MainActor

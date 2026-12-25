@@ -226,9 +226,6 @@ enum AgentActivityAcceptance {
         if let error = service.streamError {
             return "The restored activity shows an agent error: \(error.localizedDescription)"
         }
-        if !visibleProbes("production.core.enroll", in: editorHost).isEmpty {
-            return "The restored project offers the legacy production workflow update"
-        }
         if visibleProbes("pipeline.overview.select.\(phase)", in: editorHost).count != 1 {
             return "The Workflow sidebar did not load the current \(phase) phase"
         }

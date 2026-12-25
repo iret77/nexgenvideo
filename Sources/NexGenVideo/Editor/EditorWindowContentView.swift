@@ -37,6 +37,10 @@ struct EditorWindowContentView: View {
             if editor.workspaceFocus == .production, let toast = editor.mediaPanelToast {
                 ProductionFeedbackBanner(toast: toast)
             }
+            if !editor.theaterActive, let report = editor.currentGenerationFailure {
+                GenerationFailureBanner(report: report)
+                    .task(id: editor.engineStateRevision) { await editor.recheckGenerationFailure() }
+            }
             if let notice = editor.sequenceFindingNotice {
                 HStack(spacing: AppTheme.Spacing.md) {
                     Text(notice)

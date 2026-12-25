@@ -20,19 +20,18 @@ struct BriefWriteContractTests {
         try Brief(
             schema: briefSchemaVersion, project: "p", generated: "g", generator: "gen",
             mission: .singleRelease, missionOther: "x", targetPlatform: "YouTube", targetAudience: "fans",
-            aspectRatio: .landscape16x9, aspectRatioOther: "x", lengthMode: "full_song",
-            projectMode: "section", modelPreference: .seedance2, modelPreferenceOther: "x",
+            aspectRatio: .landscape16x9, aspectRatioOther: "x",
+            projectMode: "section",
             frameImageModel: .googleGemini3Pro, frameImageModelOther: "x",
-            bibleImageModel: .falNanoBanana, compositeImageModel: .runwayGen4Image,
-            budgetEur: 50, budgetStopEur: 100,
+            bibleImageModel: .falNanoBanana, budgetEur: 50,
             conceptType: .narrative, conceptTypeOther: "x",
             visualMedium: .liveActionStylized, visualMediumOther: "x", visualMediumNotes: "gritty grade",
             tone: [.dark, .poetic], toneOther: "x", styleReferences: ["ref"],
             figures: .artistOnly, figuresOther: "x", figureCountHint: "1",
             lyricsIntegration: .literal, lyricsIntegrationOther: "x",
-            enableChordAnalysis: true, stemsProvider: .demucs, finalResolution: .res720p,
-            previewMode: .smallest, cutHandlesMode: .backToBack, directorPattern: "pat",
-            allowGenreCrossPatterns: true, allowTextOverlays: true, notes: "n")
+            finalResolution: .res720p,
+            cutHandlesMode: .backToBack, directorPattern: "pat",
+            allowTextOverlays: true, notes: "n")
     }
 
     @Test("drift guard: encoded Brief wire keys minus server-owned equal the contract's agent-facing keys")
@@ -51,22 +50,16 @@ struct BriefWriteContractTests {
         let expected: [String: [String]] = [
             "mission": Mission.allCases.map(\.rawValue),
             "aspect_ratio": AspectRatio.allCases.map(\.rawValue),
-            "model_preference": ModelPreference.allCases.map(\.rawValue),
             "frame_image_model": FrameImageModel.allCases.map(\.rawValue),
             "bible_image_model": FrameImageModel.allCases.map(\.rawValue),
-            "composite_image_model": FrameImageModel.allCases.map(\.rawValue),
             "concept_type": ConceptType.allCases.map(\.rawValue),
             "visual_medium": VisualMedium.allCases.map(\.rawValue),
             "figures": FigurePresence.allCases.map(\.rawValue),
             "lyrics_integration": LyricsIntegration.allCases.map(\.rawValue),
-            "stems_provider": StemsProvider.allCases.map(\.rawValue),
             "final_resolution": VideoResolution.allCases.map(\.rawValue),
-            "preview_mode": PreviewMode.allCases.map(\.rawValue),
             "cut_handles_mode": CutHandlesMode.allCases.map(\.rawValue),
             "tone": ToneTag.allCases.map(\.rawValue),
-            // Derived independently here: every real Mode EXCEPT the two the brief may not carry.
-            // A new Mode case appears automatically on both sides — that is intended.
-            "project_mode": Mode.allCases.map(\.rawValue).filter { $0 != "phrase" && $0 != "generic" },
+            "project_mode": ["beat", "section", "multicam"],
         ]
         // Every enum/enum-array field in the contract must be covered here, and match exactly.
         for field in BriefWriteContract.fields {
@@ -87,8 +80,8 @@ struct BriefWriteContractTests {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("write-brief-\(UUID().uuidString)", isDirectory: true)
         let home = tmp.appendingPathComponent("proj", isDirectory: true)
-        let dataRoot = try ProjectScaffold.initProject(home: home, name: "demo", mode: .beat)
-        return (ToolHarness(modelCatalog: catalog), dataRoot, tmp)
+        let harness = ToolHarness(modelCatalog: catalog)
+        return (harness, try harness.editor.openCoreBrief(at: home), tmp)
     }
 
     private func validArgs(dataRoot: URL) -> [String: Any] {
@@ -104,7 +97,7 @@ struct BriefWriteContractTests {
     @Test("a valid payload passes through the executor and reloads as a valid Brief")
     func validRoundTrip() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
 
         let res = try await h.runOK("write_brief", args: validArgs(dataRoot: dataRoot)) as? [String: Any]
         #expect(res?["written"] as? Bool == true)
@@ -129,7 +122,7 @@ struct BriefWriteContractTests {
         let catalog = ModelCatalog()
         catalog.load(entries: RunwayModelRegistry.discoveredEntries(availableModelIds: ["gen4_image_turbo"]))
         let (h, root, cleanup) = try scaffold(catalog: catalog)
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: root)
         args["frame_image_model"] = "other"
         for value in [nil, "unknown-image"] as [String?] {
@@ -149,7 +142,7 @@ struct BriefWriteContractTests {
     @Test("a successful writer records draft then exact persisted host state")
     func successfulWriterRecordsHostState() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         h.editor.agentService.newChat()
         let sessionID = try #require(h.editor.agentService.currentSessionId)
         h.editor.agentService.messages = [AgentMessage(
@@ -178,7 +171,7 @@ struct BriefWriteContractTests {
     @Test("a writer validation failure keeps the stored-byte result separate")
     func writerValidationFailureRecordsUnchangedAttempt() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         h.editor.agentService.newChat()
         let sessionID = try #require(h.editor.agentService.currentSessionId)
         h.editor.agentService.messages = [AgentMessage(
@@ -207,7 +200,7 @@ struct BriefWriteContractTests {
     @Test("rejected writes pause per phase even when the agent switches chat sessions")
     func repeatedRejectionsPauseAcrossSessions() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var invalid = validArgs(dataRoot: dataRoot)
         invalid["visual_medium"] = "2d_animation"
         h.editor.agentService.newChat()
@@ -234,7 +227,7 @@ struct BriefWriteContractTests {
     @Test("resume recovery chain keeps truthful host states and resets the limit on real progress")
     func resumeRecoveryChain() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         let service = h.editor.agentService
         service.newChat()
         let session = try #require(service.currentSessionId)
@@ -285,16 +278,16 @@ struct BriefWriteContractTests {
     @Test("the first shot list write has a host snapshot instead of an unverifiable outcome")
     func firstShotlistSnapshotIsAbsentNotUnknown() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         let snapshot = try #require(await h.executor.hostArtifactSnapshot(phase: "shotlist", dataRoot: dataRoot))
-        #expect(snapshot.path == PipelineLayout.shotlistVersionFile(1))
+        #expect(snapshot.path == ProductionPlanProjectionV1.versionPath(1))
         #expect(!snapshot.exists)
     }
 
     @Test("artifact snapshots reject project-local symlink escapes")
     func artifactSnapshotRejectsSymlinkEscape() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         let outside = cleanup.appendingPathComponent("outside-brief.yaml")
         try Data("outside".utf8).write(to: outside)
         let artifact = PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
@@ -318,11 +311,10 @@ struct BriefWriteContractTests {
     @Test("GPT Image 2.5 routes are schema-valid and round-trip through write_brief")
     func gptImage25RoutesRoundTrip() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args["frame_image_model"] = FrameImageModel.falGptImage25FlareEdit.rawValue
         args["bible_image_model"] = FrameImageModel.falGptImage25SunburstEdit.rawValue
-        args["composite_image_model"] = FrameImageModel.falGptImage25Flare.rawValue
 
         _ = try await h.runOK("write_brief", args: args)
         let brief = try YAMLArtifactStore(dataRoot: dataRoot).load(
@@ -331,14 +323,12 @@ struct BriefWriteContractTests {
         )
         #expect(brief.frameImageModel == .falGptImage25FlareEdit)
         #expect(brief.bibleImageModel == .falGptImage25SunburstEdit)
-        #expect(brief.compositeImageModel == .falGptImage25Flare)
-
     }
 
     @Test("an image model named in write_brief is the user's choice for Storyboard sketches, also Gemini 3 Pro")
     func namedImageModelIsTheSketchChoice() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
         func standing() -> PipelineStoryboardSketchModel.Choice? {
             PipelineStoryboardSketchModel.standing(editor: editor, dataRoot: dataRoot, references: true, catalog: ModelCatalog())
@@ -356,7 +346,7 @@ struct BriefWriteContractTests {
     @Test("an invalid enum value is rejected and names the field")
     func invalidEnumRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args["visual_medium"] = "hologram"
 
@@ -370,7 +360,7 @@ struct BriefWriteContractTests {
     @Test("a missing required field is rejected and names the field")
     func missingRequiredRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args.removeValue(forKey: "mission")
 
@@ -382,7 +372,7 @@ struct BriefWriteContractTests {
     @Test("visual_medium_notes required for a stylized medium — validation error names it")
     func stylizedMediumNeedsNotes() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args["visual_medium"] = "2d_animation"  // no visual_medium_notes
 
@@ -391,14 +381,12 @@ struct BriefWriteContractTests {
         #expect(ToolHarness.textOf(raw).contains("visual_medium_notes"))
     }
 
-    @Test("a deferred cut mode is rejected — project_mode is constrained, not free text")
-    func deferredProjectModeRejected() async throws {
+    @Test("the engine's generic mode is no cut mode — project_mode is constrained, not free text")
+    func unknownProjectModeRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
-        // `phrase` lacks an artifact and gate contract; the pack docs tell the agent to fall back from
-        // it. Before it was constrained, this wrote a brief no phase could execute.
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
-        args["project_mode"] = "phrase"
+        args["project_mode"] = "generic"
 
         let raw = await h.runRaw("write_brief", args: args)
         #expect(raw.isError)
@@ -412,7 +400,7 @@ struct BriefWriteContractTests {
     @Test("a server-owned field supplied by the agent is rejected as an unknown key")
     func serverOwnedFieldRejected() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
-        defer { try? FileManager.default.removeItem(at: cleanup) }
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
         var args = validArgs(dataRoot: dataRoot)
         args["generator"] = "agent-tried-to-set-this"
 
@@ -424,7 +412,7 @@ struct BriefWriteContractTests {
     @Test("new image models are refused for packs built before engine contract 10")
     func newImageModelsRequireTheirEngineContract() {
         let flare = FrameImageModel.falGptImage25Flare.rawValue
-        for key in ["frame_image_model", "bible_image_model", "composite_image_model"] {
+        for key in ["frame_image_model", "bible_image_model"] {
             #expect(ToolExecutor.briefModelContractViolation(key: key, value: flare, packContract: 9) != nil)
             #expect(ToolExecutor.briefModelContractViolation(key: key, value: flare, packContract: 10) == nil)
         }

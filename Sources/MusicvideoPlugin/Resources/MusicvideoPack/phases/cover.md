@@ -71,12 +71,13 @@ Add the format constraint to the intent:
 
 Compose the intent from the subject, format constraint, and Bible look. Import
 only the chosen Bible sheets, then call
-`compile_prompt(..., shotId="none")` and `generate_image` with the returned
-compiled prompt/token, the selected aspect ratio, optional reference media, and
-a descriptive media name. To group multiple compiled requests under one native
-usage review, use prepare_generation_batch instead of submitting those items
-separately. The host executes approved batch items; do not call generate_image
-again for the same requests.
+`compile_prompt(..., shotId="none")` with the optional reference media and
+`generate_image` with the returned compiled prompt/token, the same reference
+media in the same order, the selected aspect ratio, and a descriptive media
+name. To group multiple compiled requests under one native usage review, use
+prepare_generation_batch instead of submitting those items separately. The host
+executes approved batch items; do not call generate_image again for the same
+requests.
 
 The host owns spend approval. Never imply that a model is free or submit a paid
 generation without its spend card.
@@ -105,8 +106,9 @@ Brief, Treatment, or imported filenames.
 
 Select a runnable text-capable image model. Reuse the approved clean cover's
 existing media ID as a reference; do not import it again. Compile a new `shotId="none"` intent that asks the model to integrate
-the exact artist/title wording into the design, and call `generate_image` with a
-descriptive media name.
+the exact artist/title wording into the design, passing the clean cover as its
+reference, and call `generate_image` with the same reference and a descriptive
+media name.
 
 Show the generated variant and offer a granular Keep / Revise / Skip review.
 Keep or Skip proceeds to the next format

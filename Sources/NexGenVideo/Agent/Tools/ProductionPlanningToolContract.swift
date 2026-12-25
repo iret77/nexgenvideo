@@ -46,15 +46,6 @@ enum ProductionPlanningToolContract {
         "scale": text, "composition": text, "cameraView": text,
     ], required: ["scale", "composition", "cameraView"]) }
 
-    static var renderReview: [String: Any] { object([
-        "project_dir": text, "expected_fingerprint": ["type": "string", "pattern": "^[a-f0-9]{64}$"],
-        "findings": array(object([
-            "id": text, "kind": enumeration(["structuralError", "unresolved", "semanticConcern", "creativeAdvice", "information"]),
-            "category": enumeration(SequenceReviewCategoryV1.allCases.map(\.rawValue)),
-            "shotIDs": array(text, minimum: 1), "message": text, "evidence": array(reference, minimum: 1),
-        ], required: ["id", "kind", "category", "shotIDs", "message", "evidence"])),
-    ], required: ["expected_fingerprint", "findings"]) }
-
     static var script: [String: Any] { object([
         "project_dir": text, "origin": origins, "summary": text,
         "scenes": array(object([
@@ -94,6 +85,7 @@ enum ProductionPlanningToolContract {
                 ], required: ["id", "offsetTicks", "intent"])),
             ], required: ["primaryStepID", "additionalStepIDs", "startTicks", "durationTicks", "framing", "moments"]), minimum: 1),
             "continuity": continuity(target: "moment", shot: false),
+            "unusedEvents": array(object(["eventID": text, "reason": text], required: ["eventID", "reason"])),
         ], required: ["summary", "steps", "bindings", "timebase", "mode", "rangeStartTicks", "rangeDurationTicks", "shots"]),
     ], required: ["origin", "proposal"]) }
 
@@ -117,7 +109,16 @@ enum ProductionPlanningToolContract {
             "chainKind": enumeration(["none", "frameContinuation", "nativeExtension"]), "predecessorShotID": text,
         ], required: ["shotID", "sourceMode", "camera", "obligations", "chainKind"]), minimum: 1),
         "continuity": continuity(target: "planned shot", shot: true),
-    ], required: ["origin", "shots"]) }
+        "storyEvidence": storyEvidence,
+    ], required: ["origin"]) }
+
+    private static var storyEvidence: [String: Any] {
+        var rows = array(object(["shotID": text, "obligationID": text, "quote": text], required: ["shotID", "obligationID"]))
+        rows["description"] = "One entry per planned subject the host reports as not named in the story. quote is the exact passage you mean, copied word for "
+            + "word from the Script, the Storyboard or a message of the user, for example when it uses another word or language. Omit quote when there is "
+            + "none; never invent one. The host then asks the user once."
+        return rows
+    }
 
     private static func enumeration(_ values: [String]) -> [String: Any] { ["type": "string", "enum": values] }
     private static func array(_ items: [String: Any], minimum: Int = 0) -> [String: Any] {

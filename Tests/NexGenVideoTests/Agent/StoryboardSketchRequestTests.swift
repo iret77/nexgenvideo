@@ -98,6 +98,27 @@ struct StoryboardSketchRequestTests {
         #expect(value.notes.contains { $0.contains("Rex") })
     }
 
+    @Test func theLockedDecisionsOfTheShownSubjectsAndNoOthersAreStated() async throws {
+        func lock(_ text: String) -> [String: Attribute] { ["decision": Attribute(tag: text, locked: true)] }
+        let project = try PromptComposerShotTests.project(shots: [try PromptComposerShotTests.shot(height: .eyeLevel, framing: .wide)],
+            ledger: Ledger(objects: ["character:cleo": lock("Cleo keeps her red hat on"), "character:cleo_base": lock("Cleo has a torn ear"), "location:saloon": lock("green saloon lamps"),
+                "prop:letter": lock("the letter stays sealed"), "character:rex": lock("Rex wears a tin star"),
+                "location:main_street": lock("the street clock reads noon")]))
+        let editor = EditorViewModel(); editor.projectURL = project
+        defer { PromptComposerShotTests.removeProject(project, editor: editor) }
+        let value = try #require(moments([.init(id: "m1", scene: "s1", action: "Cleo waits", intent: "Cleo waits at the bar")],
+            bible: bible(extraLocation: true), rows: [.init(targetID: "m1", shows: [
+                .init(kind: .character, entityID: "cleo"), .init(kind: .location, entityID: "saloon"),
+                .init(kind: .prop, entityID: "letter", holderEntityID: "cleo", holding: .held),
+            ])]).first)
+        let families = ContinuityFamiliesV1(variants: [.init(baseEntityID: "cleo_base", variantEntityID: "cleo", changedAttributes: [:],
+            inheritedIdentityPaths: [])])
+        let text = try await PromptCompiler.compile(intent: "Cleo waits at the bar", modelId: "openai/gpt-image-2", modality: .image,
+            editor: editor, subjects: Context.ledgerSubjects(value, families: families)).text
+        for shown in ["Cleo keeps her red hat on", "Cleo has a torn ear", "green saloon lamps", "the letter stays sealed"] { #expect(text.contains(shown)) }
+        for absent in ["Rex wears a tin star", "the street clock reads noon"] { #expect(!text.contains(absent)) }
+    }
+
     @Test func theHeldPropAndItsStateAreStatedInThePrompt() throws {
         var value = try moment("Cleo walks away", action: "Cleo walks away", bible: bible())
         value.stateText = "Sealed letter: still sealed; held by Cleo."
@@ -599,6 +620,38 @@ struct StoryboardSketchRequestTests {
         #expect(service.pendingSpendResultPhase == "storyboard")
         service.declineSpend()
         #expect(service.pendingSpendResultPhase == nil)
+    }
+
+    @Test func aSketchOfAnEarlierMomentTextIsJudgedAndRepeatedButNotAssigned() async throws {
+        let context = try await shotListProject()
+        defer { context.document.close() }
+        let editor = context.editor, root = context.dataRoot
+        let shot = try #require(PlanningWriterIO.sketchedStoryboard(dataRoot: root).timing.shots.first)
+        var input = GenerationInput(prompt: "The circle rests.", model: "fixture-image", duration: 0, aspectRatio: "16:9")
+        input.promptShotId = "none"
+        input.storyboardCompileReceipt = try PipelineStoryboardSketchGeneration.CompileSelection.store(shotID: shot.id, momentID: "moment-1",
+            intentSHA256: FileDigest.sha256(of: Data("The circle rests".utf8)), dataRoot: root)
+        let url = try #require(editor.workingRoot).appendingPathComponent(Project.mediaDirectoryName).appendingPathComponent("earlier-sketch.png")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Fixture.imageBytes(index: 0).write(to: url)
+        let sha256 = try FileDigest.sha256(of: url)
+        editor.mediaAssets.append(MediaAsset(id: "earlier-sketch", url: url, type: .image, name: "Sketch", generationInput: input))
+
+        var next = input
+        next.prompt = "The circle leaves."
+        next.retake = GenerationRetake(previousAssetID: "earlier-sketch", previousSHA256: sha256, cause: .wording,
+            finding: "The sketch shows the earlier moment.", change: "The new moment text.")
+        func check() throws {
+            try GenerationRetake.requireChecked(target: .moment(shotID: shot.id, momentID: "moment-1"), input: next,
+                history: #require(GenerationRunHistory(editor: editor)))
+        }
+        #expect(throws: GenerationRequestError.self) { try check() }
+        try await ImageVerdictFixture.recordMatches([(media: "earlier-sketch",
+            subject: .init(kind: .sketch, entityID: "moment-1", name: "moment-1"))], in: context)
+        try check()
+        #expect(throws: GateBlocked.self) {
+            try ImageVerdictReview.load(dataRoot: root).requireSketch(sha256: sha256, mediaID: "earlier-sketch", shotID: shot.id, momentID: "moment-1")
+        }
     }
 
     @Test func aPreparedSketchIsNotSentOnceTheUserChoseThatMomentsImage() async throws {

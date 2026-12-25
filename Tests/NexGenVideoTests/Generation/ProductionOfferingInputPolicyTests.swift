@@ -562,34 +562,25 @@ struct ProductionOfferingInputPolicyTests {
     @Test("generation reference labels use persisted semantic slots")
     @MainActor
     func referenceLabelsUseSemanticSlots() {
-        let source = MediaAsset(
-            id: "source",
-            url: URL(fileURLWithPath: "/tmp/source.mp4"),
-            type: .video,
-            name: "source"
-        )
-        let image = MediaAsset(
-            id: "image",
-            url: URL(fileURLWithPath: "/tmp/reference.png"),
-            type: .image,
-            name: "image"
-        )
         var sourceInput = GenerationInput(
             prompt: "test",
             model: "provider-neutral-model",
             duration: 5,
             aspectRatio: "16:9"
         )
-        sourceInput.imageURLAssetIds = [source.id, image.id]
-        sourceInput.sourceVideoAssetId = source.id
-        sourceInput.referenceImageAssetIds = [image.id]
+        let hash = String(repeating: "a", count: 64)
+        sourceInput.referenceReceipts = [("source", "video"), ("image", "image")].map {
+            GenerationReferenceReceipt(assetID: $0.0, displayName: nil, type: $0.1, sourceSHA256: hash, submittedSHA256: hash)
+        }
+        sourceInput.sourceVideoAssetId = "source"
 
-        let labels = GenerationReferencesStrip.slots(
-            for: sourceInput,
-            in: [source, image]
-        ).map(\.0)
-
-        #expect(labels == ["Source", "Image Ref"])
+        let inputs = MediaInspectorInputs.resolve(input: sourceInput, package: nil, library: [:], subjects: [:])
+        guard case .recorded(let recorded) = inputs else {
+            Issue.record("the recorded inputs are missing")
+            return
+        }
+        #expect(recorded.map(\.label) == ["Source video", "Reference 1"])
+        #expect(recorded.map(\.assetID) == ["source", "image"])
     }
 
     private func endpointPolicy(

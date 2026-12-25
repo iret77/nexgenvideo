@@ -154,7 +154,6 @@ final class AppDelegate: AppCommandResponder, NSApplicationDelegate {
                 Log.export.error("render recovery failed: \(error.localizedDescription)")
             }
             Project.ensureStorageDirectory()
-            ProjectStorageMigration.cleanUpProjectsFolder()
             // Retire idle working copies + caches (frees both stores). Open docs and still-present
             // recents are the "keep" set, keyed by each project's package UUID.
             let liveKeys = await MainActor.run { () -> Set<String> in

@@ -211,6 +211,9 @@ final class ToolExecutor {
     private var pipelineRepairAttempts = PipelineRepairAttempts()
     private(set) var lastPipelineWriteFailed = false
 
+    /// Refused prompts waiting for their one rewrite, by refusal id.
+    var openPromptRefusals = OpenPromptRefusals()
+
     func resetPipelineRepairAttempts() { pipelineRepairAttempts.reset() }
 
     let imageObservations = ImageObservationCache()
@@ -266,7 +269,7 @@ final class ToolExecutor {
         dataRoot: URL,
         editor: EditorViewModel
     ) throws -> UUID? {
-        guard tool != .runPhase, tool != .getRenderReviewInputs, tool != .writeRenderReview, tool.isDurableWrite else { return nil }
+        guard tool != .runPhase, tool != .getRenderReviewInputs, tool.isDurableWrite else { return nil }
         return try reservePipelineMutation(
             label: phase ?? tool.rawValue,
             dataRoot: dataRoot,
@@ -308,7 +311,6 @@ final class ToolExecutor {
         return try editor.pipelineAgentHarness.guardCurrentPhaseWork(
             tool: tool,
             dataRoot: dataRoot,
-            declaredPack: declaration.packName,
             declaredBinding: declaration.binding,
             declaredProductionContract: declaration.productionContract
         )
@@ -367,6 +369,8 @@ final class ToolExecutor {
         var mutationLease: (root: URL, id: UUID)?
         var ledgerTransaction: PipelineLedgerWriter.ToolTransaction?
         var artifactBefore: HostArtifactSnapshot?
+        // Shot Planning's writer also asks the user about the current draft, which writes no draft.
+        let writesArtifact = tool.isCanonicalArtifactWriter && !(tool == .writeShotPlanningDraft && args["shots"] == nil)
         var writerEntered = false
         var writerReturnedSuccess = false
         var phaseRecordFailed = false
@@ -388,6 +392,11 @@ final class ToolExecutor {
             telemetry: "Agent tool started",
             data: ["tool": tool.rawValue, "projectId": editor.projectId ?? "unknown"]
         )
+        if enforceHardGates, tool.usesCurrentPipelinePhase,
+           let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            await editor.pipelineAgentHarness.prepareApprovedBible(tool: tool, dataRoot: root,
+                declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        }
         do {
             if let reason = ColorReferenceComparisonStore.refusal(tool: tool, editor: editor, origin: origin, turn: hostTurnReference) {
                 throw ToolError(reason)
@@ -410,14 +419,11 @@ final class ToolExecutor {
             }
             try validateToolInput(in: args, against: schema, path: tool.rawValue)
             let resolved = try expandingIdPrefixes(in: args, editor: editor)
-            if let reason = try productionV2Refusal(tool: tool, args: resolved, editor: editor) {
-                throw ToolError(reason)
-            }
             if tool == .getRenderReviewInputs {
                 let root = try resolveDataRoot(resolved, editor: editor)
                 try await PipelineRenderReviewWriter.waitForNativeCapture(editor: editor, root: root)
             }
-            if tool.isCanonicalArtifactWriter {
+            if writesArtifact {
                 hostStatePhase = tool.advancingPhase(args: resolved)
                 hostStateRoot = try? resolveDataRoot(resolved, editor: editor)
             }
@@ -435,7 +441,6 @@ final class ToolExecutor {
                         tool: tool,
                         phase: phase,
                         dataRoot: root,
-                        declaredPack: declaration.packName,
                         declaredBinding: declaration.binding,
                         declaredProductionContract: declaration.productionContract
                     )
@@ -448,7 +453,6 @@ final class ToolExecutor {
                     guardedPhase = try editor.pipelineAgentHarness.guardCurrentPhaseWork(
                         tool: tool,
                         dataRoot: root,
-                        declaredPack: declaration.packName,
                         declaredBinding: declaration.binding,
                         declaredProductionContract: declaration.productionContract
                     )
@@ -507,7 +511,7 @@ final class ToolExecutor {
                     throw ToolError(error.localizedDescription, kind: .reopenProject)
                 }
             }
-            if tool.isCanonicalArtifactWriter,
+            if writesArtifact,
                artifactBefore == nil,
                let hostStateRoot {
                 artifactBefore = await hostArtifactSnapshot(
@@ -516,7 +520,7 @@ final class ToolExecutor {
                     declaredPack: guardedDeclaration?.packName
                 )
             }
-            if tool.isCanonicalArtifactWriter, let phase = hostStatePhase {
+            if writesArtifact, let phase = hostStatePhase {
                 editor.agentService.recordHostState(
                     AgentHostStateRecord(
                         id: hostStateID,
@@ -547,7 +551,7 @@ final class ToolExecutor {
                 ledgerTransaction = try PipelineLedgerWriter.ToolTransaction(editor: editor, dataRoot: root,
                     declaration: declaration, lease: mutationLease.id)
             }
-            writerEntered = tool.isCanonicalArtifactWriter
+            writerEntered = writesArtifact
             result = try await run(
                 tool,
                 editor,
@@ -559,7 +563,7 @@ final class ToolExecutor {
                 hostTurnReference: hostTurnReference,
                 ledgerTransaction: ledgerTransaction
             )
-            writerReturnedSuccess = tool.isCanonicalArtifactWriter
+            writerReturnedSuccess = writesArtifact
                 && !result.isError
                 && result.turnDisposition == .continueTurn
             if let transaction = ledgerTransaction {
@@ -573,10 +577,7 @@ final class ToolExecutor {
             if tool != .runPhase,
                ![ToolName.setLedgerAttribute, .lockLedgerAttribute, .removeLedgerAttribute].contains(tool),
                !ProductionWorkflowV2.newWriterNames.contains(tool.rawValue),
-               !([ToolName.writeBrief, .writeTreatment].contains(tool)
-                    && (guardedDeclaration?.productionContract != nil
-                        || guardedDeclaration?.binding?.projectSchema == HostWorkflowKey.musicvideoV2Schema)),
-               tool != .writeShotlist,
+               ![ToolName.writeBrief, .writeTreatment, .writeShotlist].contains(tool),
                !result.isError,
                result.turnDisposition == .continueTurn,
                let phase = guardedPhase,
@@ -596,17 +597,9 @@ final class ToolExecutor {
                 }
                 do {
                     let captureLineage = tool.writesPhaseArtifact(args: resolved, dataRoot: root)
-                    let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
-                        expectedPack: declaration.binding, expectedProductionContract: declaration.productionContract)
-                    if workflow?.isProductionV2 == true {
-                        // V2 render lineage needs the assembled film; the assembly writer captures it.
-                        try await editor.pipelineAgentHarness.recordPhaseMutation(phase: phase, dataRoot: root,
-                            captureLineage: captureLineage && phase != "render", declaredPack: declaration.packName,
-                            declaredBinding: declaration.binding, declaredProductionContract: declaration.productionContract)
-                    } else {
-                        try await phaseMutationRecorder(editor, phase, root, captureLineage,
-                            declaration.packName, declaration.binding, declaration.productionContract)
-                    }
+                    // Render lineage needs the assembled film; the assembly writer captures it.
+                    try await phaseMutationRecorder(editor, phase, root, captureLineage && phase != "render",
+                        declaration.packName, declaration.binding, declaration.productionContract)
                     await editor.refreshEngineState()
                 } catch {
                     phaseRecordFailed = true
@@ -636,6 +629,7 @@ final class ToolExecutor {
         }
         let state = await hostStateRecord(
             tool: tool,
+            writesArtifact: writesArtifact,
             args: args,
             result: result,
             phase: hostStatePhase ?? guardedPhase,
@@ -678,7 +672,7 @@ final class ToolExecutor {
            tool.isDurableWrite {
             editor.onPipelineChanged?()
         }
-        if tool.isCanonicalArtifactWriter {
+        if writesArtifact {
             lastPipelineWriteFailed = result.isError
             let failure = PipelineRepairAttempts.noProgress(
                 isError: result.isError,
@@ -737,6 +731,7 @@ final class ToolExecutor {
 
     private func hostStateRecord(
         tool: ToolName,
+        writesArtifact: Bool,
         args: [String: Any],
         result: ToolResult,
         phase guardedPhase: String?,
@@ -752,7 +747,7 @@ final class ToolExecutor {
         hostStateID: UUID
     ) async -> AgentHostStateRecord? {
         let phase = guardedPhase ?? tool.advancingPhase(args: args)
-        if tool.isCanonicalArtifactWriter, let phase {
+        if writesArtifact, let phase {
             guard writerEntered else {
                 let action = failureKind.hostAction
                 guard action != .agentCorrection else { return nil }
@@ -942,15 +937,14 @@ final class ToolExecutor {
                     case "shot_planning": path = ShotPlanningDraftV1.currentPath
                     case "bible": path = PipelineLayout.bibleFile
                     case "shotlist":
-                        let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-                        path = ProductionPlanProjectionV1.versionPath(projection.header.revision)
+                        path = ProductionPlanProjectionV1.versionPath(try ProductionPlanningLineageV2.latestProjectionRevision(dataRoot: dataRoot) ?? 1)
                     case "sanity": path = PipelineLayout.sanityReportFile
                     case "frames": path = PipelineLayout.framesManifestFile
                     case "render_review": path = RenderReviewV1.currentPath
                     case "render": path = PipelineLayout.renderManifestFile(phase: "final")
                     default: return nil
                     }
-                    return try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
+                    return PipelineLayout.url(path, in: dataRoot)
                 }
             } catch { return nil }
         }
@@ -969,9 +963,7 @@ final class ToolExecutor {
         case "shotlist":
             relative = PipelineLayout.shotlistVersionFile(latestShotlistVersion(dataRoot: dataRoot) ?? 1)
         default:
-            relative = (try? PhaseContractRuntime.contract(activePack: declaredPack)).flatMap {
-                GenericPhaseExtensionWriter.artifactRelativePath(contract: $0, phase: phase)
-            }
+            return nil
         }
         return relative.map { PipelineLayout.url($0, in: dataRoot) }
     }
@@ -1046,12 +1038,13 @@ final class ToolExecutor {
         case .addTexts:      return try addTexts(editor, args)
         case .addCaptions:   return try await addCaptions(editor, args)
         case .exportProject: return try await exportProject(editor, args)
-        case .showDialog: return try showDialog(editor, args, origin: origin)
+        case .showDialog: return try await showDialog(editor, args, origin: origin)
         case .showBlocks: return try showBlocks(args)
         case .showResultSummary: return try showResultSummary(args)
         case .recordPromptTechnique: return try await recordPromptTechnique(editor, args, turn: hostTurnReference)
+        case .recordImageVerdict: return try await recordImageVerdictTool(editor, args)
         case .recordStoryVariants: return try await recordStoryVariantsTool(editor, args)
-        case .compilePrompt: return try await compilePrompt(editor, args)
+        case .compilePrompt: return try await compilePrompt(editor, args, origin: origin)
         case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args, origin: origin)
         case .assignStoryboardSketch: return try assignStoryboardSketchTool(editor, args)
         case .generateVideo:
@@ -1105,20 +1098,15 @@ final class ToolExecutor {
         case .writeBrief:           return try await writeProductionBriefTool(editor, args)
         case .writeProductionDesign: return try writeProductionDesignTool(editor, args)
         case .writeTreatment:       return try writeTreatmentTool(editor, args)
-        case .writeStoryboard:      return try writeStoryboardTool(editor, args)
         case .writeScript: return try writeScriptTool(editor, args)
         case .writeStoryboardBundle: return try writeStoryboardBundleTool(editor, args)
-        case .writeShotPlanningDraft: return try writeShotPlanningDraftTool(editor, args)
+        case .writeShotPlanningDraft: return try writeShotPlanningDraftTool(editor, args, origin: origin)
         case .prepareProductionAssets: return try await prepareProductionAssetsTool(editor, args)
         case .getRenderReviewInputs:
             return try await renderReviewInputsTool(editor, args, origin: origin, toolUseID: toolUseID)
-        case .writeRenderReview:
-            return try await writeRenderReviewTool(editor, args, origin: origin, toolUseID: toolUseID)
         case .writeBible:           return try await writeBibleTool(editor, args)
-        case .writeShotlist:        return try await writeShotlistTool(editor, args)
-        case .writePhaseExtension:  return try writePhaseExtensionTool(editor, args)
+        case .writeShotlist:        return try await writeProductionPlanTool(editor, args)
         case .getPattern:           return try getPatternTool(editor, args)
-        case .initProject:          return try initProjectTool(editor, args)
         case .approveGate:
             return try await approveGateTool(
                 editor,
@@ -1138,15 +1126,13 @@ final class ToolExecutor {
                 args,
                 currentPhase: guardedPhase
             )
-        case .recoverConfirmedIdentityProvenance:
-            return try recoverConfirmedIdentityProvenanceTool(editor, args)
         case .runPhase:             return try await runPhaseTool(editor, args)
         case .attachSong:           return try await attachSongTool(editor, args)
         case .nextRenderShot:       return try await nextRenderShotTool(editor, args)
         case .recordRender:         return try await recordRenderTool(editor, args)
-        case .getRenderManifest:    return try getRenderManifestTool(editor, args)
+        case .getRenderManifest:    return try await getRenderManifestTool(editor, args)
         case .getFramesManifest:    return try getFramesManifestTool(editor, args)
-        case .saveFrameAudit:       return try saveFrameAuditTool(editor, args)
+        case .saveFrameAudit:       return try await saveFrameAuditTool(editor, args)
         case .getFrameAudit:        return try getFrameAuditTool(editor, args)
         case .cropToAspect:         return try await cropToAspectTool(editor, args)
         case .extractScene3dPovs:   return try extractScene3dPovsTool(editor, args)

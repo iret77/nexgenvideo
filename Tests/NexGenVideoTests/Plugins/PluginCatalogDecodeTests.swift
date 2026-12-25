@@ -16,6 +16,7 @@ struct PluginCatalogDecodeTests {
               "displayName": "Music Video Studio",
               "tagline": "Structured AI music-video production.",
               "version": "0.0.1",
+              "projectSchema": "musicvideo/1.0.0",
               "minAppVersion": "0.1.0",
               "url": "https://github.com/iret77/nexgenvideo/releases/download/plugins/musicvideo-0.0.1.ngvpack.zip",
               "sha256": "abc123"
@@ -30,7 +31,7 @@ struct PluginCatalogDecodeTests {
         #expect(entry.id == "musicvideo")
         #expect(entry.displayName == "Music Video Studio")
         #expect(entry.version == "0.0.1")
-        #expect(entry.projectSchema == "musicvideo/legacy")
+        #expect(entry.projectSchema == "musicvideo/1.0.0")
         #expect(entry.migratesFrom.isEmpty)
         #expect(entry.minAppVersion == "0.1.0")
         #expect(entry.sha256 == "abc123")

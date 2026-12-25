@@ -19,7 +19,7 @@ import yaml
 
 from isolated_test_home import environment
 from retained_app_test_products import api, checksum, command, download, require, verify_artifact, write
-from scene_history_hierarchy import scoped_files, scoped_success
+from scene_history_evidence import scoped_files, scoped_success
 from production_spatial_ui_evidence import validate_cases
 from spatial_evaluated_geometry_evidence import verify as verify_geometry
 from release_checkpoint import internal_image_evidence

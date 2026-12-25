@@ -42,7 +42,7 @@ struct FrameFindingsReviewView: View {
                     let manifest = try loadFramesManifest(dataRoot: root)
                     return try manifest.shots.flatMap { shot in
                         try shot.frames.compactMap { frame in
-                            guard let audit = try loadFrameAudit(dataRoot: root, shotId: shot.shotId, role: frame.role),
+                            guard let audit = try loadFrameAudit(dataRoot: root, shotId: shot.shotId, frame: frame),
                                   !FrameAuditAcceptanceStoreV1.unresolvedChecks(audit).isEmpty else { return nil }
                             if (try? FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: root)) != nil { return nil }
                             return Item(audit: audit, snapshot: try FrameAuditAcceptanceStoreV1.snapshot(audit: audit, dataRoot: root))

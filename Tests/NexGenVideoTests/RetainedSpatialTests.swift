@@ -143,7 +143,7 @@ final class RetainedSpatialTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try YAMLArtifactStore(dataRoot: root).save(ProjectMeta(project: "fixture", mode: .generic), to: PipelineLayout.projectFile)
-        try savePipelineAssetProof(.init(project: "fixture", scope: "bible"), dataRoot: root)
+        try JSONArtifactStore(dataRoot: root).save(PipelineAssetProof(project: "fixture", scope: "bible"), to: PipelineLayout.assetProofFile(scope: "bible"))
         let location = try Location(id: "room", name: "Room", visualPrompt: "A room.", referenceImages: ["fixture.png"])
         var bible = try Bible(project: "fixture", generated: "fixture", generator: "fixture", locations: [location])
         XCTAssertNoThrow(try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: root, validateVariants: false))

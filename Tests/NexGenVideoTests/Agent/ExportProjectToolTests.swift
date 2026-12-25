@@ -305,8 +305,7 @@ struct ExportProjectToolTests {
             targetKind: .derivative,
             timeline: timeline,
             format: .h264,
-            resolution: .r720p,
-            requireSequenceReview: false
+            resolution: .r720p
         )
         let interruptedAttempt = DeliveryAttemptV1(
             id: interruptedID,

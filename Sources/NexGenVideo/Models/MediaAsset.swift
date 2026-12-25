@@ -96,6 +96,9 @@ final class MediaAsset: Identifiable {
     var isGenerating: Bool {
         generationStatus == .generating || generationStatus == .downloading || generationStatus == .rendering
     }
+    /// The provider delivered a result; only fetching it failed.
+    var hasFailedDownload: Bool { pendingDownloadURL != nil && generationStatus.isFailed }
+    var isRetryingDownload: Bool { pendingDownloadURL != nil && generationStatus == .downloading }
     var generatingLabel: String {
         switch generationStatus {
         case .downloading: "Downloading..."

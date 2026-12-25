@@ -102,28 +102,14 @@ struct ShotSummary: Decodable, Sendable, Equatable, Identifiable {
     var sourceModeTag: SourceModeTag { SourceModeTag(raw: sourceMode) }
 }
 
-/// App-side descriptor for a shot's source mode (hybrid production, issue #129): the SF Symbol,
-/// short label, and the raw engine value shared by the shotlist panel badge, the mode filter, and
-/// the shot inspector menu. Mirrors NexGenEngine's `SourceMode` snake_case raw values.
-enum SourceModeTag: String, CaseIterable, Identifiable {
+/// How a shot is sourced, with the raw values of the engine's `SourceMode`. Labels the shot inspector's Source row.
+enum SourceModeTag: String, CaseIterable {
     case generated
     case imported
     case aiEnhanced = "ai_enhanced"
 
-    var id: String { rawValue }
-
     init(raw: String) { self = SourceModeTag(rawValue: raw) ?? .generated }
 
-    /// SF Symbol per mode: generated = sparkles, live = video, enhanced = wand.and.rays.
-    var symbol: String {
-        switch self {
-        case .generated: "sparkles"
-        case .imported: "square.and.arrow.down"
-        case .aiEnhanced: "wand.and.rays"
-        }
-    }
-
-    /// Compact tag label for the per-row badge.
     var label: String {
         switch self {
         case .generated: "Generated"
@@ -131,7 +117,4 @@ enum SourceModeTag: String, CaseIterable, Identifiable {
         case .aiEnhanced: "Enhanced"
         }
     }
-
-    /// The engine `SourceMode` this tag writes back (shared snake_case raw value).
-    var engineMode: SourceMode { SourceMode(rawValue: rawValue) ?? .generated }
 }

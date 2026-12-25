@@ -51,7 +51,7 @@ struct ChatSessionDecision: Codable, Equatable {
         if dialog.purpose == .workflowIntake {
             return intakeKey != nil && origin == .direct
         }
-        guard [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice].contains(dialog.purpose), intakeKey == nil else { return false }
+        guard [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision].contains(dialog.purpose), intakeKey == nil else { return false }
         switch origin {
         case .direct: return true
         case .inAppChat(let id), .embeddedRuntime(let id, _): return id == sessionID

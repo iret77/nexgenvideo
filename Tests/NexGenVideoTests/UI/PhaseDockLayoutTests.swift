@@ -123,6 +123,8 @@ struct PhaseDockLayoutTests {
         #expect(line(.resolve(phase: phase, current: checking, settled: ready, saving: false), checking) == nil)
         #expect(line(.resolve(phase: phase, current: ready, settled: ready, saving: true), ready) == nil)
         #expect(line(readyLayout, ready, postponed: true) != nil)
+        let noted = PhaseDockReadiness(phase: phase, mutation: .ready, approval: .init(blocker: nil, note: "Not shown from the Script: a sign falls (cut)."))
+        #expect(line(.resolve(phase: phase, current: noted, settled: noted, saving: false), noted) != nil)
         #expect(line(.resolve(phase: phase, current: incomplete, settled: incomplete, saving: false), incomplete) != nil)
     }
 

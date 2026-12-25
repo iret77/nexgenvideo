@@ -12,7 +12,7 @@ struct NewProjectFormatTests {
     ) -> PluginCatalog.Entry {
         PluginCatalog.Entry(
             id: id, displayName: "Catalog \(id)", tagline: "Workflow", version: version,
-            minAppVersion: minimum, engineContract: contract,
+            projectSchema: "\(id)/1.0.0", minAppVersion: minimum, engineContract: contract,
             url: URL(string: "https://example.com/\(id)-\(version).zip")!, sha256: "abc"
         )
     }
@@ -28,16 +28,15 @@ struct NewProjectFormatTests {
         #expect(choices.map(\.id) == [nil, "musicvideo", "trailer"])
     }
 
-    @Test func hostOfContractTwelveNeverSelectsTheBibleFirstPack() throws {
+    @Test func hostNeverSelectsAPackBelowItsContract() throws {
         let catalog = try PluginCatalogService.decode(Data("""
         {"schema":"plugins/v2","plugins":[
-        {"id":"musicvideo","displayName":"Music Video","tagline":"Workflow","version":"0.7.0","projectSchema":"musicvideo/3.0.0",
-        "minAppVersion":"0.8.0","engineContract":13,"url":"https://example.com/musicvideo-0.7.0.ngvpack.zip","sha256":"abc"},
-        {"id":"musicvideo","displayName":"Music Video","tagline":"Workflow","version":"0.6.0","projectSchema":"musicvideo/3.0.0",
-        "minAppVersion":"0.8.0","url":"https://example.com/musicvideo-0.6.0.ngvpack.zip","sha256":"abc"}]}
+        {"id":"musicvideo","displayName":"Music Video","tagline":"Workflow","version":"0.7.4","projectSchema":"musicvideo/3.0.0",
+        "minAppVersion":"0.8.0","engineContract":\(EngineContract.current),"url":"https://example.com/musicvideo-0.7.4.ngvpack.zip","sha256":"abc"},
+        {"id":"musicvideo","displayName":"Music Video","tagline":"Workflow","version":"0.7.5","projectSchema":"musicvideo/3.0.0",
+        "minAppVersion":"0.8.0","engineContract":\(EngineContract.minimumCompatible - 1),"url":"https://example.com/musicvideo-0.7.5.ngvpack.zip","sha256":"abc"}]}
         """.utf8)).plugins
-        #expect(PluginManager.selectCompatiblePerPack(catalog, appVersion: "0.8.0", engine: 12).map(\.version) == ["0.6.0"])
-        #expect(PluginManager.selectCompatiblePerPack(catalog, appVersion: "0.8.0").map(\.version) == ["0.7.0"])
+        #expect(PluginManager.selectCompatiblePerPack(catalog, appVersion: "0.8.0").map(\.version) == ["0.7.4"])
     }
 
     @Test func loadedPackWinsWithoutHidingOtherCatalogIDs() {
@@ -58,6 +57,7 @@ struct NewProjectFormatTests {
         defer { try? FileManager.default.removeItem(at: bundle) }
         let plist: [String: Any] = [
             PluginBundleInfo.Key.id: id, PluginBundleInfo.Key.version: "0.6.0",
+            PluginBundleInfo.Key.projectSchema: "\(id)/1.0.0",
             PluginBundleInfo.Key.minAppVersion: "1.8.0", PluginBundleInfo.Key.engineContract: EngineContract.current,
             PluginBundleInfo.Key.principalClass: "StalePackEntry"
         ]

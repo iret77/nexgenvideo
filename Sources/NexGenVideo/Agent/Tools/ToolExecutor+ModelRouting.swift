@@ -10,21 +10,37 @@ extension ToolExecutor {
         ).modelID
     }
 
-    /// An explicit model wins; without one the user's one-time choice for the task in this chat session, then the
-    /// routed model, when the tool offers it, else `fallback`. The job uses up a one-time choice either way.
-    func generationModelID(
+    struct GenerationModel {
+        let id: String
+        /// The user's choice this request deviates from; the user confirms the request then.
+        let replacedChoice: SpendModelRequirement?
+    }
+
+    /// A model the agent names; without one the user's one-time choice for the task in this chat session, then the
+    /// routed model, when the tool offers it, else `fallback`. The job uses up a one-time choice either way. Any
+    /// result that isn't the user's one-time or project choice names that choice; a setup default is none.
+    func generationModel(
         requested: String?,
         task: GenerationTask?,
         editor: EditorViewModel,
         origin: ToolCallOrigin,
         available: [String],
         fallback: String?
-    ) -> String? {
+    ) -> GenerationModel? {
         let oneTime = task.flatMap { reserveOneTimeModelID(for: $0, editor: editor, origin: origin) }
-        if let requested { return requested }
-        if let oneTime, available.contains(oneTime) { return oneTime }
-        if let task, let routed = routedModelID(for: task, editor: editor), available.contains(routed) { return routed }
-        return fallback
+        let offered = [oneTime, task.flatMap { routedModelID(for: $0, editor: editor) }].compactMap { $0 }
+        guard let id = requested ?? offered.first(where: available.contains) ?? fallback else { return nil }
+        let preferences = editor.projectModelPreferences
+        guard let task, let chosen = oneTime ?? (preferences.isUnreadable ? nil : preferences.modelID(for: task)) else {
+            return GenerationModel(id: id, replacedChoice: nil)
+        }
+        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        guard !PipelineStoryboardSketchModel.isSameModel(id, chosen, index: index) else {
+            return GenerationModel(id: id, replacedChoice: nil)
+        }
+        return GenerationModel(id: id, replacedChoice: SpendModelRequirement(
+            modelId: chosen, modelName: index.listing(chosen)?.displayName ?? ModelCatalog.deriveLogicalId(chosen),
+            source: oneTime == nil ? "this project" : "this time only", unavailableReason: nil, isUserChoice: true))
     }
 
     /// The chat session's one-time model for the task, reserved for the current generation job; none outside a job.

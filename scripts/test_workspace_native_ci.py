@@ -211,7 +211,7 @@ class NativeQualificationTests(unittest.TestCase):
         for defect in ("missing-workbench", "missing-activity", "failed-native", "missing-image", "corrupt-image",
                        "wrong-scale", "missing-inspector", "changed-gates", "shown-other-bytes", "pipeline-other-bytes",
                        "revision-not-shown", "unrevised", "unrevised-file", "approval-other-file", "approval-not-ready",
-                       "legacy-contract", "legacy-enrollment", "gates-bytes-changed", "project-bytes-changed",
+                       "legacy-contract", "workflow-hidden", "gates-bytes-changed", "project-bytes-changed",
                        "missing-utility-image"):
             changed = copy.deepcopy(rows)
             if defect == "missing-workbench": changed.pop(1)
@@ -230,7 +230,7 @@ class NativeQualificationTests(unittest.TestCase):
             elif defect == "approval-other-file": changed[0]["requestedStoryboardSHA256"] = "5" * 64
             elif defect == "approval-not-ready": changed[0]["approvalReadyForRequestedRevision"] = False
             elif defect == "legacy-contract": changed[0]["productionContract"] = ""
-            elif defect == "legacy-enrollment": changed[1]["productionScreens"][1]["enrollmentOffered"] = True
+            elif defect == "workflow-hidden": changed[1]["productionScreens"][1]["workflowSidebarShown"] = False
             elif defect == "gates-bytes-changed": changed[0]["gatesSHA256After"] = "5" * 64
             elif defect == "project-bytes-changed": changed[0]["projectSHA256After"] = "5" * 64
             elif defect == "missing-utility-image": changed[2]["screenshots"].pop()
@@ -363,6 +363,13 @@ class NativeQualificationTests(unittest.TestCase):
                     ci.verify_runtime(runtime, self.identity_file, ci.sha(self.identity_file))
             self.identity_file.write_text(json.dumps(identity)); archive.write_bytes(b'changed-app')
             with self.assertRaises(ValueError): ci.verify_runtime(runtime, self.identity_file, ci.sha(self.identity_file))
+
+    def test_identity_of_an_app_built_in_this_run_allows_only_its_own_fields(self):
+        built = {'schema': 'nexgenvideo/native-input/1', 'sourceSHA': 'a' * 40, 'runtimeReceiptsArtifactID': 9}
+        self.assertEqual(ci.execution_source(built), 'a' * 40)
+        for extra in ('packaging', 'harnessSourceSHA', 'retainedRelease', 'mountedInternalImage'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'outside its schema'):
+                ci.execution_source(built | {extra: {}})
 
     def lane_publication(self, destination, plan, lane, entries, attempt):
         """entries: id -> (evidence directory, recorded exit code); archives them exactly as a lane does."""
@@ -698,7 +705,7 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertTrue(frozen['sourceReuse']['semanticSourceValidationPerformed'])
         self.assertEqual(frozen['sourceReuseSHA256'], ci.sha(self.root / 'bpy-source-in-run.json'))
         (self.root / 'bpy-source-in-run.json').unlink()
-        for changed in ({'schema': 'nexgenvideo/native-input/2'}, {'packaging': {}}, {'retainedRelease': {}}):
+        for changed in ({'schema': 'nexgenvideo/native-input/2'}, {'retainedRelease': {}}):
             self.identity_file.write_text(json.dumps({**identity, **changed}))
             with self.subTest(changed=changed), patch.object(consume, 'qualified_handoff', return_value=source), \
                  patch.object(ci, 'outputs'), self.assertRaises(ValueError):

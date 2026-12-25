@@ -92,7 +92,8 @@ struct ProductionRuntimeContextTests {
         let timeline = fixture.editor.timeline
         let resolver = fixture.editor.mediaResolver.snapshot()
         let prepared = try await Task.detached {
-            try PipelineProductionRuntimeContext.prepare(dataRoot: root, declaration: declaration, timeline: timeline, resolver: resolver)
+            try PipelineProductionRuntimeContext.prepare(dataRoot: root, declaration: declaration, videoModel: nil,
+                                                     timeline: timeline, resolver: resolver)
         }.value
         let output = root.appendingPathComponent("renders/unrelated-download.partial")
         try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)

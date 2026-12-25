@@ -4,10 +4,8 @@ import Foundation
 /// Static single-frame crop from a Bible master. Port of
 /// `engine/nexgen_engine/frames/crop_from_master.py`.
 ///
-/// Sister of `PanPairPlanner`: there the crop box travels from the master's
-/// start to its end for pan/tilt. Here it stays static — for establishing
-/// shots with unchanging framing that the Bible master already shows in full
-/// wide geometry.
+/// The crop box stays static: for establishing shots with unchanging framing
+/// that the Bible master already shows in full wide geometry.
 public enum CropAnchor: String, Sendable {
     case center
     case left
@@ -56,7 +54,9 @@ func parseAspect(_ s: String) throws -> Double {
     guard let w = Double(wStr), let h = Double(hStr), w > 0, h > 0 else {
         throw CropPlannerError.invalidAspect(s)
     }
-    return w / h
+    let aspect = w / h
+    guard aspect.isFinite, aspect > 0 else { throw CropPlannerError.invalidAspect(s) }
+    return aspect
 }
 
 /// Python `//` (floor division) for non-negative integer operands, which is
@@ -96,7 +96,7 @@ public func planCrop(
     if masterAspect > aspect {
         // Master is wider — full height, adjust width.
         let targetH = mh
-        let targetW = pythonRound(Double(targetH) * aspect)
+        let targetW = max(1, pythonRound(Double(targetH) * aspect))
         let delta = mw - targetW
         let left: Int
         switch anchor {
@@ -112,7 +112,7 @@ public func planCrop(
 
     // Master is narrower — full width, adjust height.
     let targetW = mw
-    let targetH = pythonRound(Double(targetW) / aspect)
+    let targetH = max(1, pythonRound(Double(targetW) / aspect))
     let delta = mh - targetH
     let top: Int
     switch anchor {

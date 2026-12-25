@@ -12,7 +12,7 @@ struct ProductionBibleGateTests {
     private func guardedPhase(_ tool: ToolName, _ context: Fixture.Context) throws -> String? {
         let editor = context.editor
         return try editor.pipelineAgentHarness.guardCurrentPhaseWork(tool: tool, dataRoot: context.dataRoot,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract)
     }
 
@@ -49,6 +49,7 @@ struct ProductionBibleGateTests {
         try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(intents),
             "continuity": try Fixture.object(Fixture.emptyContinuity(intents))], in: context)
         #expect(refusal(.generateImage, context)?.contains("Courier (character, not in the Bible)") == true)
+        try Fixture.keepUnnamedSubjects(in: context)
         try await Fixture.approve("shot_planning", in: context)
 
         // The Bible phase makes the anchors; everything else still waits and names what is missing.
@@ -58,6 +59,31 @@ struct ProductionBibleGateTests {
         try await Fixture.writeBible(in: context)
         await #expect(throws: (any Error).self) { try await Fixture.approve("bible", in: context) }
         #expect(context.editor.projectState?.nextPhaseName == "bible")
+    }
+
+    @Test func theSketchPassChecksAnUnchangedBibleOnce() async throws {
+        let context = try await Fixture.makePromotion(attachingSketches: false)
+        defer { context.document.close() }
+        let editor = context.editor, harness = editor.pipelineAgentHarness, root = context.dataRoot
+        harness.reset()
+        await harness.prepareApprovedBible(tool: .prepareGenerationBatch, dataRoot: root, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract)
+        let prepared = try #require(harness.bibleCheck)
+        for tool in Self.sketchTools {
+            #expect(try guardedPhase(tool, context) == "shotlist")
+            #expect(harness.bibleCheck === prepared, "\(tool.rawValue) checked the unchanged Bible again")
+        }
+
+        // An image the approved Bible relies on, stored beside the pipeline folder.
+        let url = try ProjectLocalFile.resolve("production_design/refs/lighting.png", dataRoot: root)
+        #expect(!url.path.hasPrefix(root.standardizedFileURL.path + "/"))
+        let bytes = try Data(contentsOf: url)
+        try Data("changed".utf8).write(to: url)
+        #expect(refusal(.generateImage, context) != nil)
+        #expect(harness.bibleCheck == nil)
+        try bytes.write(to: url)
+        #expect(try guardedPhase(.generateImage, context) == "shotlist")
+        #expect(harness.bibleCheck != nil && harness.bibleCheck !== prepared)
     }
 
     @Test func sketchPassFollowsTheBibleKeepsApprovalsAndCompletesTheShotList() async throws {

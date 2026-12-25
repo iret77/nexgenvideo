@@ -7,12 +7,6 @@ import Foundation
 /// Python duck-types `shot` with `getattr`; Swift models the read surface as a
 /// small protocol so callers can pass a real `Shot` or a lightweight stand-in.
 public enum ComplianceLinter {
-    /// The gaze the drift check reads from `character_blocking[]`.
-    public struct BlockingGaze: Sendable, Equatable {
-        public let gaze: String
-        public init(gaze: String) { self.gaze = gaze }
-    }
-
     /// Read surface the compliance linter needs from a shot. Field names/values
     /// map to Python's `_enum_val(...)` normalization: framing/height are the
     /// lowercased enum raw values (or nil).

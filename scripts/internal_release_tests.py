@@ -126,7 +126,7 @@ def bind(expected, source, run_id):
                        'Bump version', 'Build the exact release test configuration', 'Stage release test runtime inputs',
                        TEST_STEP, 'Verify release tests did not mutate tracked source',
                        'Retain the Release test result for the candidate seal', 'Retain original internal test inputs'))
-    files, inputs = acquire(run, tester, 'internal-test-inputs', ({'internal-test-inputs.json'},))
+    files, inputs = acquire(run, tester, 'internal-test-inputs', {'internal-test-inputs.json'})
     original = files['internal-test-inputs.json']
     require(original['sourceSHA'] == head, 'Release test source does not match the run')
     extra = {}
@@ -135,7 +135,7 @@ def bind(expected, source, run_id):
         extra['carryOver'] = carry_over(original, expected)
     else:
         require(original == expected, 'Original Release test inputs differ')
-    files, origin = acquire(run, tester, TESTS_RESULT, ({'suite.json'},))
+    files, origin = acquire(run, tester, TESTS_RESULT, {'suite.json'})
     if 'selection' in files['suite.json']:
         from internal_test_selection import verify_selected
         require(not extra, 'Selected tests cannot cross another source change')
@@ -152,7 +152,7 @@ def sealed_tests(run, jobs, identity):
     gate = job_named(jobs, 'release-gate', run_id, source, ('macrunner',))
     completed(gate, ('Bind exact PR source checks', 'Verify the original internal Release test run against the merged PR',
                      'Retain the verified internal Release test binding'))
-    files, origin = acquire(run, gate, PROOF, ({'internal-tests.json'},))
+    files, origin = acquire(run, gate, PROOF, {'internal-tests.json'})
     proof = files['internal-tests.json']
     require(origin['sha256'] == os.environ['INTERNAL_TEST_PROOF'] and run['head_branch'] == BASE
             and proof['inputs']['runID'] == int(os.environ['INTERNAL_TEST_RUN'])

@@ -2,15 +2,13 @@ import Foundation
 import NexGenEngine
 
 enum PromptDialectRegistry {
-    /// The video dialect a model compiles in for a project's knowledge revision. Legacy (3.1.1)
-    /// projects keep the dialects their compiled records were bound to. From 3.6.0 on, Kling 4.x and
-    /// Gemini Omni get their vendor containers; both are reached only for a model the catalog offers,
-    /// since every compile resolves the model of a catalog route or the agent's catalog choice.
+    /// The video dialect a model compiles in. Kling 4.x and Gemini Omni get their vendor containers;
+    /// both are reached only for a model the catalog offers, since every compile resolves the model of
+    /// a catalog route or the agent's catalog choice.
     static func requireVideoDialect(
         modelID: String,
         endpointID: String? = nil,
-        modeID: String,
-        revision: ProductionKnowledgeRevisionV1
+        modeID: String
     ) throws -> VideoPromptDialectV1 {
         let identity = [modelID, endpointID ?? ""]
             .joined(separator: " ")
@@ -32,7 +30,7 @@ enum PromptDialectRegistry {
                 evidence: "MiniMax H3 official prompt-writing guides 2026-09-02"
             )
         }
-        if revision.appliesEconomyDoctrine, isKling4(identity) {
+        if isKling4(identity) {
             return VideoPromptDialectV1(
                 id: "kling-4",
                 version: 1,
@@ -48,7 +46,7 @@ enum PromptDialectRegistry {
                 evidence: "ai-film-production/platforms-models ch.21"
             )
         }
-        if revision.appliesEconomyDoctrine, isGeminiOmni(identity) {
+        if isGeminiOmni(identity) {
             return VideoPromptDialectV1(
                 id: "gemini-omni",
                 version: 1,
@@ -105,8 +103,7 @@ enum PromptDialectRegistry {
 
     /// Image-model notes from production knowledge 3.6.0 (style-control §2 and §3, image-model-logic
     /// 24g), returned with the compiled still prompt. They never change the prompt text.
-    static func imageDialectNotes(modelID: String, revision: ProductionKnowledgeRevisionV1) -> [String] {
-        guard revision.appliesEconomyDoctrine else { return [] }
+    static func imageDialectNotes(modelID: String) -> [String] {
         let id = modelID.lowercased()
         if id.contains("gpt-image-2.6") || id.contains("gpt_image_2_6") {
             return [

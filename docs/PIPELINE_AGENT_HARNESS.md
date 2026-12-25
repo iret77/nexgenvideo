@@ -44,9 +44,11 @@ Music Video `project_init` follows the separate observable intake contract in
 1. a schema-validated writer or deterministic runner;
 2. a structural gate requirement for the canonical artifact;
 3. a cumulative input/output lineage fingerprint;
-4. the packaged instructions for that exact phase.
+4. the common phase text followed by the packaged instructions for that exact phase.
 
-## Legacy phase artifacts
+## Phase artifacts
+
+Paths are relative to the pipeline data root; `N` identifies the immutable revision.
 
 | Phase | Canonical writer | Canonical artifact |
 |---|---|---|
@@ -54,37 +56,25 @@ Music Video `project_init` follows the separate observable intake contract in
 | Audio Analysis | `run_phase`, `write_analysis_interpretation` | measured and interpreted `analysis/` |
 | Brief | `record_affect`, then `write_brief` | `analysis/affect.json`, `brief.yaml`, synchronized `project.yaml` |
 | Production Design | `write_production_design` | `production_design/production_design.yaml` and referenced files |
-| Treatment | `write_treatment` | versioned treatment plus `treatment/current.md` |
-| Storyboard | `write_storyboard` | versioned storyboard plus `storyboard/current.yaml` |
+| Treatment | `PipelineTreatmentWriterV2` / `write_treatment` | versioned treatment plus `treatment/current.md`; versioned/current causality JSON alongside it |
+| Script | `PipelineScriptWriter` / `write_script` | `script/vN.v1.json`, `script/current.v1.json` |
+| Storyboard | `PipelineStoryboardBundleWriter` / `write_storyboard_bundle` | `storyboard/vN.v2.yaml` and `current.v2.yaml`; versioned/current causality, timing and identity JSON alongside it |
+| Shot Planning | `PipelineShotPlanningWriter` / `write_shot_planning_draft` | `shot-planning/vN.v1.json`, `shot-planning/current.v1.json` |
 | Bible | `write_bible` | `bible/bible.yaml`, generated-asset proof, and referenced files |
-| Shot List | `PipelineShotlistWriter` via `write_shotlist` or native source-mode edit | latest versioned shot list, canonical execution plan, and source-mode-owned production plans |
+| Shot List | `PipelineProductionPlanWriter` / `write_shotlist` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json` |
 | Sanity | `run_sanity` | `sanity/report.json` |
-| Frames | `run_phase`, `record_render`, `save_frame_audit` | role-aware Frames manifest, exact images, exact audits |
+| Frames | `run_phase`, `crop_to_aspect`, `record_render`, `save_frame_audit` | role-aware Frames manifest, exact images, exact audits |
+| Render Review | `PipelineRenderReviewWriter` / host page review started by `get_render_review_inputs` | `render-review/vN.v1.json`, `render-review/current.v1.json`, exact bound receipts under `render-review/receipts/` |
 | Render | `run_phase`, `record_render`, `assemble_timeline` | final render manifest, render-proof sidecar, exact provider videos or accepted animated stills, and exact timeline assembly proof |
 
-## V2 planning artifacts
-
-Paths are relative to the pipeline data root; `N` identifies the immutable revision. Unchanged
-phases retain their canonical artifacts. V2 adds or replaces these planning writers:
-
-| Phase | Canonical writer | Canonical artifact |
-|---|---|---|
-| Script | `PipelineScriptWriter` / `write_script` | `script/vN.v1.json`, `script/current.v1.json` |
-| Visual Storyboard | `PipelineStoryboardBundleWriter` / `write_storyboard_bundle` | `storyboard/vN.v2.yaml` and `current.v2.yaml`; versioned/current causality, timing and identity JSON alongside it |
-| Shot Planning | `PipelineShotPlanningWriter` / `write_shot_planning_draft` | `shot-planning/vN.v1.json`, `shot-planning/current.v1.json` |
-| Shot List promotion | `PipelineProductionPlanWriter` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json` |
-| Render Review | `PipelineRenderReviewWriter` / `write_render_review` | `render-review/vN.v1.json`, `render-review/current.v1.json`, exact bound receipts under `render-review/receipts/` |
-
-Storyboard timing owns V2 editorial duration. Shot Planning and promotion bind that timing,
+Storyboard timing owns editorial duration. Shot Planning and promotion bind that timing,
 stable shot identities, sources and execution choices; they cannot silently change the approved edit.
 
-Only these canonical artifact writers may capture fresh phase lineage. Legacy agent and native Shot List
-edits converge on `PipelineShotlistWriter`; neither entry surface may persist or validate a Shot List
-independently. Adjacent actions such as preview
+Only these canonical artifact writers may capture fresh phase lineage. Adjacent actions such as preview
 assembly, media inspection, generation, copying, or cropping may support a phase but cannot legitimize
 an artifact written outside its validated writer. File staging is restricted to image-asset paths in
-Production Design and Bible; it cannot read from or overwrite canonical pipeline artifacts. V2
-native sketch import separately validates real images and binds host-owned `storyboard/sketches/`
+Production Design and Bible; it cannot read from or overwrite canonical pipeline artifacts. Native
+sketch import separately validates real images and binds host-owned `storyboard/sketches/`
 bytes through its canonical sketch writer; it does not widen generic file staging. Scene3D
 extraction accepts only pipeline-local panoramas and writes only beneath the matching Bible location.
 
@@ -93,17 +83,52 @@ those updates apply to subsequent compiled prompts and do not retroactively inva
 media. Exact generated-media proofs retain the provider prompt that was actually used.
 
 The harness also exposes an explicit capability set per phase for both phase-bound writers/runners and
-current-phase support tools. In V1, planning phases cannot invoke rendering tools; Production Design and Bible
+current-phase support tools. Planning phases cannot invoke rendering tools; Production Design and Bible
 may generate stills; Frames may generate/crop stills; Render may generate final media. A tool outside
 the current phase's capability set is rejected before it can spend money or mutate the project.
 
-V2 Storyboard supports only `compile_prompt` and `import_media` and is approved without images; every
-shot needs at least one planned moment. V2 Shot List adds `compile_storyboard_sketch`,
+Storyboard supports only `compile_prompt` and `import_media` and is approved without images; every
+shot needs at least one planned moment. Shot List adds `compile_storyboard_sketch`,
 `assign_storyboard_sketch`, `generate_image` and `prepare_generation_batch` for sketches of those
 moments; `generate_image` accepts only a compiled sketch request there. An assigned sketch is written to
 `storyboard/sketch-assignments.v1.json`, which no phase lineage reads, so the approved Storyboard, Shot
 Planning and Bible stay valid. A generated sketch never replaces an image the user chose. Shot List
 approval requires a verified sketch for every Storyboard moment.
+
+Every generated still that is not a frame gets one recorded look in `image-verdicts.v1.json`, written by
+`record_image_verdict` and bound to the project, the exact file, its request, its target and the approved
+text. A generated Production Design reference or lighting anchor, every generated image a Bible binds and a
+generated sketch need a current match before they are bound or assigned. `GeneratedImageGate` decides this
+for the writers and approvals of both phases; it recognizes a generated image by its generation receipt or
+staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. Frames
+keep `save_frame_audit`.
+
+The same gate covers the free references of an agent's image or video order, single or batch: before the
+prompt is compiled or priced, and again right before the request is sent. In Production Design and Bible a
+generated reference needs a current match; later phases record no such looks and refuse only an image that was
+recorded as a mismatch. One repeat may send a mismatching image: the one that edits it, for the same target and
+with `retake` naming it (`GenerationEdit`); the new image needs its own look. The references of planned
+sketches, frames and videos passed their own approval, and what the user sends from the Generation panel is
+the user's choice.
+
+The sketch pass relies on the approved Bible. `ApprovedBibleCheck` runs its full check once, away from the main
+actor, and holds until a file it read changes. Every later step of a batch, including the one right before a
+request is sent, only confirms by file stamps that nothing changed; after a change the full check runs again.
+
+From the second run on for the same storyboard moment, shot frame, Production Design look, reference
+obligation and view, or shot video, a request carries `retake`: the newest result, the finding, one cause
+(wording, reference, model or chance) and, except for chance, one line that names what changes. A look is
+its name: every image request in Production Design states it in `look`, and a number or a word such as "new"
+makes no other look. `TakeRepairPlan.requireForGeneration` checks `retake` before the approval, before
+submission and before dispatch, for single and batch requests alike. It rests on the image verdict, the
+frame audit, or for a video the user's take review or the `inspect_media` receipt. A sketch is judged
+against the moment it was compiled for. A run without a result and the variants of one order are no repeats.
+
+Under a phase approval or an automatic amount, at most two repeats of a frame, a look or a reference with
+an open finding start on their own, counted by the runs actually started. After that the user decides on the card of
+the next run, as for a frame or reference that passed its check, a frame the user chose or whose deviation
+the user accepted, and every repeat of a Storyboard sketch. "Rerun" on such a result starts an agent task;
+free library media reruns directly.
 
 Upgrading a Music Video 0.6.0 project keeps the approvals up to and including Script when their evidence
 still verifies and restarts at Storyboard. The former Storyboard, its sketches and all later planning move
@@ -153,10 +178,7 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   `production_plan`; imported shots omit it. Active core production profiles determine which
   conditional fields and sanity checks apply. Legacy shot lists remain readable without invented
   values and are explicitly warned until revised. The approval gate enforces plan ownership for the
-  canonical agent writer while preserving that explicit legacy tolerance. For projects on
-  production knowledge 3.1.1, prompt compilation projects the approved action, camera move,
-  continuity locks, and match-action cue; render iteration returns that exact plan and its rescue
-  cut. For projects pinned to 3.6.0, prompt compilation projects the approved action, states,
+  canonical agent writer while preserving that explicit legacy tolerance. Prompt compilation projects the approved action, states,
   blocking and Production Design look; camera move, continuity locks, match-action cue and rescue
   cut enter a video prompt only through a recorded steering entry with its reason, except where a
   model's container requires them (the Veo camera line).
@@ -249,6 +271,22 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
   static cameras retain their declared constraints unless explicit end values override them. Start
   geometry remains owned by the Shot List. Historical audits stay readable without granting current
   approval when execution inputs are stale.
+- A production frame is one image without a mask. In Frames and Render, an image, video or upscale
+  that belongs to no shot is a free request: the user confirms each one, also below the cost limit
+  and under a phase approval, and it stays a library item. The same confirmation applies
+  when a request runs on another model than the user's one-time or project choice.
+- The compile token binds the prompt together with the lyrics, style instructions and references of
+  the request, for a References image also with the obligation it fulfils, whose locked decisions the
+  prompt states. A changed value needs a new compile before any spend.
+- `run_provider_tool` runs only operations NGV names, and only when the live input schema matches the
+  checked one before the approval and is still the same at the call.
+- An upscale of a recorded frame candidate is a new candidate of the same shot and role. Its receipt
+  binds the source candidate, and it needs its own audit.
+- A Script event that no Storyboard step uses needs one reason. The reasons are bound to the Script
+  and Storyboard version and appear in the Storyboard approval.
+- Every new frame audit needs the observation receipt that `inspect_media` returned for the exact
+  current image. The audit and its acceptance belong to that image; auditing another candidate of the
+  same shot and role leaves them in place.
 - Read-only image inspection never changes phase artifacts. Bounded transient observations become
   durable exact-byte evidence only when their canonical audit is saved. Minor/blocking findings
   require repair or native user acceptance of the exact audit, image and style with a reason. This

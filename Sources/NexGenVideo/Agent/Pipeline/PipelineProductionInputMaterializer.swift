@@ -56,12 +56,9 @@ enum PipelineProductionInputMaterializer {
         let originalGraph = try PipelineShotPlanningPromotionStore.plannedGraph(promotion: promotion, dataRoot: root)
         let originalDemand = try PipelineShotPlanningPromotionStore.plannedDemands(for: shotID, promotion: promotion, dataRoot: root)
         let plannedRoute = try PipelineShotPlanningPromotionStore.route(for: shotID, promotion: promotion, dataRoot: root)
-        guard let routeRef = promotion.routes.first(where: { $0.shotID == shotID })?.route,
-              let candidate = catalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation()).first(where: {
-                  $0.candidate.providerActivated && $0.candidate.liveAvailable && $0.target != nil
-                    && $0.candidate.capabilities.offering == plannedRoute.offering
-                    && (try? ProductionRequirementResolverV1.fingerprints(requirement: requirement, candidate: $0.candidate).capabilitiesSHA256) == plannedRoute.capabilitiesSHA256
-              }) else { throw changed() }
+        guard let routeRef = promotion.routes.first(where: { $0.shotID == shotID })?.route else { throw changed() }
+        let (candidate, target) = try PipelineProductionRouting.liveRoute(plannedRoute,
+            candidates: catalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation()))
         var assets = Dictionary(uniqueKeysWithValues: originalGraph.assets.map { ($0.path, $0) })
         var demands = originalDemand.demands
         var inputs: [CanonicalArtifactReferenceV1] = []
@@ -75,7 +72,7 @@ enum PipelineProductionInputMaterializer {
             }
             let proof = try PipelineRenderRecordWriter.requireCurrentShotProvenance(dataRoot: root, phase: "final", shotID: chain.predecessorShotID)
             var preparedTail: CanonicalArtifactReferenceV1?
-            let path: String, hash: String, job: PipelineProductionInputsWriter.CoreInputJob, mode: String
+            let path: String, hash: String, job: PipelineProductionCoreInputs.CoreInputJob, mode: String
             let modality: AssetPhysicalModalityV1
             if chain.kind == .frameContinuation {
                 guard let frame = selected.selection.lastFrame, let selectedMode = template.coreInputs.predecessorLastFrameModeID,
@@ -100,7 +97,7 @@ enum PipelineProductionInputMaterializer {
                 } else { path = selected.record.output.path; hash = selected.record.output.sha256 }
             }
             _ = try ProjectLocalFile.requireHash(hash, at: path, dataRoot: root)
-            let asset = try PipelineProductionInputsWriter.upsertingAsset(path: path, modality: modality, semanticJobID: job.semanticJobID,
+            let asset = try PipelineProductionCoreInputs.upsertingAsset(path: path, modality: modality, semanticJobID: job.semanticJobID,
                 provenance: .init(kindID: preparedTail == nil ? CoreAssetProvenanceKindIDV1.renderFrame : "core.selected-predecessor-range",
                     sourceShotID: chain.predecessorShotID,
                     sourceRoleID: chain.kind == .frameContinuation ? CoreReferenceSemanticJobIDV1.lastFrame : CoreReferenceSemanticJobIDV1.sourceVideo,
@@ -108,7 +105,7 @@ enum PipelineProductionInputMaterializer {
                     recordedAt: proof.proof.renderEntry.updatedAt ?? ""),
                 durationSeconds: modality == .video ? sourceRange.timebase.seconds(for: sourceRange.endTicks - sourceRange.startTicks) : nil,
                 assetsByPath: &assets, dataRoot: root)
-            demands.append(PipelineProductionInputsWriter.coreDemand(job, shotID: shotID, assetID: asset.id, modeID: mode,
+            demands.append(PipelineProductionCoreInputs.coreDemand(job, shotID: shotID, assetID: asset.id, modeID: mode,
                 durationSeconds: asset.durationSeconds, expectedSourceShotID: chain.kind == .frameContinuation ? chain.predecessorShotID : nil))
             let alias = CanonicalArtifactReferenceV1(id: asset.id, role: job.semanticJobID, path: asset.path, sha256: asset.sha256)
             predecessor = .init(shotID: chain.predecessorShotID, takeID: selected.record.takeID, selectionReceipt: selected.reference,
@@ -121,19 +118,19 @@ enum PipelineProductionInputMaterializer {
                 .init(id: "predecessor-proof", role: "core.render-proof", path: proof.artifact.path, sha256: proof.artifact.sha256)]
             if let frame = predecessor?.lastFrame { inputs.append(frame) }
         }
-        for (role, job, mode) in [("start", PipelineProductionInputsWriter.CoreInputJob.firstFrame, template.coreInputs.firstFrameModeID),
+        for (role, job, mode) in [("start", PipelineProductionCoreInputs.CoreInputJob.firstFrame, template.coreInputs.firstFrameModeID),
                                   ("end", .lastFrame, template.coreInputs.lastFrameModeID)] {
             guard let mode else { continue }
             let proof = try PipelineRenderRecordWriter.requireCurrentShotProvenance(dataRoot: root, phase: "frames", shotID: shotID)
             guard let frame = proof.proof.frames?.frames.first(where: { $0.role == role }),
                   let recordedAt = proof.proof.renderEntry.updatedAt else { throw changed() }
             _ = try FrameRasterizer.loadImage(at: ProjectLocalFile.resolve(frame.path, dataRoot: root))
-            let asset = try PipelineProductionInputsWriter.upsertingAsset(path: frame.path, modality: .image,
+            let asset = try PipelineProductionCoreInputs.upsertingAsset(path: frame.path, modality: .image,
                 semanticJobID: job.semanticJobID, provenance: .init(kindID: CoreAssetProvenanceKindIDV1.approvedFrame,
                     sourceShotID: shotID, sourceRoleID: job.semanticJobID,
                     sourceProofPath: proof.artifact.path, sourceProofSHA256: proof.artifact.sha256, recordedAt: recordedAt),
                 assetsByPath: &assets, dataRoot: root)
-            demands.append(PipelineProductionInputsWriter.coreDemand(job, shotID: shotID, assetID: asset.id, modeID: mode))
+            demands.append(PipelineProductionCoreInputs.coreDemand(job, shotID: shotID, assetID: asset.id, modeID: mode))
             inputs.append(.init(id: "frame-proof-" + shotID, role: "core.frame-proof", path: proof.artifact.path, sha256: proof.artifact.sha256))
         }
         var materializedRequirement = requirement
@@ -147,11 +144,11 @@ enum PipelineProductionInputMaterializer {
             try Task.checkCancellation()
             try revalidate?()
             let media = try PlanningWriterIO.read(PipelineProductionInputMedia.Receipt.self, at: mediaRef.path, dataRoot: root)
-            let asset = try PipelineProductionInputsWriter.upsertingAsset(path: media.output.path, modality: .video,
+            let asset = try PipelineProductionCoreInputs.upsertingAsset(path: media.output.path, modality: .video,
                 semanticJobID: CoreReferenceSemanticJobIDV1.sourceVideo,
                 provenance: .init(kindID: "core.selected-source-range", sourceAssetID: selected.source.id, recordedAt: media.recordedAt),
                 durationSeconds: Double(media.durationValue) / Double(media.durationTimescale), assetsByPath: &assets, dataRoot: root)
-            demands.append(PipelineProductionInputsWriter.coreDemand(.sourceVideo, shotID: shotID, assetID: asset.id, modeID: mode,
+            demands.append(PipelineProductionCoreInputs.coreDemand(.sourceVideo, shotID: shotID, assetID: asset.id, modeID: mode,
                 durationSeconds: asset.durationSeconds))
             preparedMedia.append(mediaRef)
             inputs += [selected.source, media.output]
@@ -198,20 +195,34 @@ enum PipelineProductionInputMaterializer {
         let identity = FileDigest.sha256(of: try PlanningWriterIO.json(Identity(workflow: workflow, projectKey: projectKey,
             plan: planRef, promotion: promotionRef, plannedRoute: routeRef, graphSHA256: FileDigest.sha256(of: graphBytes),
             media: preparedMedia, demands: demands, predecessor: predecessor, requirement: materializedRequirement,
-            inputs: inputs, candidate: candidate.candidate, target: candidate.target, modelID: candidate.modelID)))
+            inputs: inputs, candidate: candidate.candidate, target: target, modelID: candidate.modelID)))
         let directory = "execution/materialized/\(shotID)/\(identity)"
         let graphRef = PlanningWriterIO.reference(directory + "/asset-graph.v1.json", id: graph.id, role: AssetGraphV1.artifactRole, bytes: graphBytes)
         let demand = ReferenceDemandSetV1(id: "materialized-demands-" + shotID, projectID: projection.header.projectID,
             shotID: shotID, assetGraph: graphRef, demands: demands)
         let demandBytes = try AssetGraphCanonicalCodecV1.encode(demand)
         let demandRef = PlanningWriterIO.reference(directory + "/demands.v1.json", id: demand.id, role: ReferenceDemandSetV1.artifactRole, bytes: demandBytes)
-        guard case .matched(let route, _) = try ProductionRequirementResolverV1.resolve(requirement: materializedRequirement,
-            demandSet: demand, assetGraph: graph, dataRoot: root, candidates: [candidate.candidate], assetGraphPath: graphRef.path),
-              case .plan(let referencePlan) = try ReferencePlannerV2.plan(id: "materialized-plan-" + shotID,
-                dataRoot: root, route: route, requirement: materializedRequirement, demandSet: demand, graph: graph,
-                candidate: candidate.candidate, assetGraphPath: graphRef.path, demandSetPath: demandRef.path),
-              PipelineProductionRouting.providerAdapterSupports(referencePlan: referencePlan, route: route,
-                target: candidate.target!, modelID: candidate.modelID, requirement: materializedRequirement) else { throw changed() }
+        let route: ProductionRouteV1
+        switch try ProductionRequirementResolverV1.resolve(requirement: materializedRequirement,
+            demandSet: demand, assetGraph: graph, dataRoot: root, candidates: [candidate.candidate], assetGraphPath: graphRef.path) {
+        case .matched(let matched, _): route = matched
+        case .noMatch(let noMatch): throw PipelineProductionRouting.unsupportedRequest(modelID: candidate.modelID, noMatch)
+        }
+        let referencePlan: ReferencePlanV2
+        switch try ReferencePlannerV2.plan(id: "materialized-plan-" + shotID, dataRoot: root, route: route,
+            requirement: materializedRequirement, demandSet: demand, graph: graph, candidate: candidate.candidate,
+            assetGraphPath: graphRef.path, demandSetPath: demandRef.path) {
+        case .plan(let plan): referencePlan = plan
+        case .requiredInputsUnsupported(let failure):
+            throw PipelineProductionRouting.unsupportedRequest(modelID: candidate.modelID,
+                failure.deficits.map { $0.code.rawValue.replacingOccurrences(of: "_", with: " ") + " " + $0.scopeID })
+        }
+        guard PipelineProductionRouting.providerAdapterSupports(referencePlan: referencePlan, route: route,
+            target: target, modelID: candidate.modelID, requirement: materializedRequirement) else {
+            throw PipelineProductionRouting.unsupportedRequest(modelID: candidate.modelID,
+                [PipelineProductionRouting.providerAdapterDeficit(referencePlan: referencePlan, route: route,
+                    target: target, modelID: candidate.modelID, requirement: materializedRequirement)].compactMap { $0 })
+        }
         let routeBytes = try PlanningWriterIO.json(route)
         let materializedRoute = PlanningWriterIO.reference(directory + "/route.v1.json", id: route.id, role: "core.production-route", bytes: routeBytes)
         let referenceBytes = try ReferencePlanCanonicalCodecV2.encode(referencePlan)
@@ -268,7 +279,7 @@ enum PipelineProductionInputMaterializer {
         guard let reference = references.first(where: { $0.role == "host.production-input-materialization" }) else { throw changed() }
         let receipt = try PlanningWriterIO.read(Receipt.self, at: reference.path, dataRoot: root)
         guard receipt.schema == "production-input-materialization/v1", receipt.shotID == shotID, receipt.requirement == requirement,
-              receipt.projectKey == ProjectIdentity.existingUUID(for: FrameInventory.projectHome(of: root)),
+              ProjectIdentity.recognizesEvidence(of: receipt.projectKey, in: FrameInventory.projectHome(of: root)),
               receipt.projection.path == ProductionPlanProjectionV1.versionPath(projection.header.revision) else { throw changed() }
         let chain = projection.chains.first(where: { $0.shotID == shotID })
         if let chain {

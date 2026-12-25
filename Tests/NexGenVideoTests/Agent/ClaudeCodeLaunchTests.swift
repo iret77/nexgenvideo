@@ -42,7 +42,7 @@ struct ClaudeCodeLaunchTests {
         #expect(manual.contains(AgentInstructions.presentationContract))
         #expect(manual.count > AgentInstructions.presentationContract.count * 2)
         #expect(manual.contains("On a production task, resume, or phase transition, use get_production_knowledge"))
-        #expect(manual.contains("record cut handles, director pattern and preview routing in the Brief"))
+        #expect(manual.contains("record cut handles and director pattern in the Brief"))
         // And the args builder emits it verbatim.
         let cfg = ClaudeCodeLaunchConfig(workingDirectory: URL(fileURLWithPath: "/tmp/proj"), appendSystemPrompt: manual)
         #expect(valueAfter("--append-system-prompt", ClaudeCodeLaunch.arguments(cfg)) == manual)
@@ -263,17 +263,14 @@ struct ClaudeCodeLocatorTests {
 
 @Suite("Agent backend preference")
 struct AgentBackendPreferenceTests {
-    @Test func explicitPreferenceAndLegacyValueResolveDeterministically() throws {
+    @Test func onlyASelectablePreferenceReplacesTheDefault() throws {
         let suite = "AgentBackendPreferenceTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         #expect(AgentBackendPreference.selected(in: defaults) == .anthropicAPI)
-        defaults.set(true, forKey: AgentBackendPreference.legacyKey)
+        defaults.set(AgentBackend.claudeCode.rawValue, forKey: AgentBackendPreference.key)
         #expect(AgentBackendPreference.selected(in: defaults) == .claudeCode)
-        defaults.set(AgentBackend.anthropicAPI.rawValue, forKey: AgentBackendPreference.key)
-        #expect(AgentBackendPreference.selected(in: defaults) == .anthropicAPI)
-        defaults.removeObject(forKey: AgentBackendPreference.legacyKey)
         defaults.set(AgentBackend.codexAppServer.rawValue, forKey: AgentBackendPreference.key)
         #expect(AgentBackendPreference.selected(in: defaults) == .anthropicAPI)
         #expect(!AgentBackend.selectableCases.contains(.codexAppServer))

@@ -549,7 +549,12 @@ extension EditorViewModel {
             mediaAssets.append(asset)
         }
         let entry = asset.toManifestEntry(projectURL: workingRoot)
-        mediaManifest.entries.append(entry)
+        // A retried download finalizes an asset that may already have its entry.
+        if let index = mediaManifest.entries.firstIndex(where: { $0.id == asset.id }) {
+            mediaManifest.entries[index] = entry
+        } else {
+            mediaManifest.entries.append(entry)
+        }
         Log.project.notice(
             "media imported asset=\(asset.id.prefix(8)) type=\(asset.type.rawValue)",
             telemetry: "Media asset imported",

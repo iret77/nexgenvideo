@@ -4,7 +4,6 @@ import NexGenEngine
 enum PipelineTechniqueDecision {
     static func requireRecordedBeforeTreatment(dataRoot: URL) throws {
         guard TreatmentStore.versions(dataRoot: dataRoot).isEmpty,
-              try ProductionTechniqueStoreV1.offersMenu(dataRoot: dataRoot),
               try ProductionTechniqueStoreV1.load(dataRoot: dataRoot) == nil else { return }
         throw ToolError("Call record_prompt_technique from the approved Brief and Production Design before the Treatment path. Do not ask the user.")
     }
@@ -41,8 +40,8 @@ extension ToolExecutor {
                                turn: AgentHostTurnReference?) async throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         try requirePhaseIdle(editor, dataRoot: root)
-        let prepared = try PipelinePhaseAccess.prepare(dataRoot: root, declaredPack: editor.declaredPluginName,
-            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+        let prepared = try PipelinePhaseAccess.prepare(dataRoot: root, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract)
         let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: prepared.order)
         guard let contract = prepared.contract,
               prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2",

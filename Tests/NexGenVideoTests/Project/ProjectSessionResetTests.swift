@@ -368,7 +368,7 @@ struct ProjectSessionResetTests {
             try JSONEncoder().encode(timeline).write(to: package.appendingPathComponent(Project.timelineFilename))
             try JSONEncoder().encode(MediaManifest()).write(to: package.appendingPathComponent(Project.manifestFilename))
             try JSONEncoder().encode(GenerationLog()).write(to: package.appendingPathComponent(Project.generationLogFilename))
-            try ProjectPluginSettings.setActivePlugin(nil as String?, projectURL: package)
+            try ProjectPluginSettings.setActivePlugin(nil, projectURL: package)
             key = try ProjectIdentity.key(for: package)
         }
 

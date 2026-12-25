@@ -123,7 +123,11 @@ struct ProvidersPane: View {
             case .checking, .inactive, .none: return connectionState(p).oauthConnected
             case .actionRequired, .unavailable: return false
             }
-        case .localApp: return connectionState(p).localEnabled
+        case .localApp:
+            switch catalog.providerDiscovery[p] {
+            case .ready, .stale: return connectionState(p).localEnabled
+            case .checking, .inactive, .actionRequired, .unavailable, .none: return false
+            }
         case .apiKey:
             switch catalog.providerDiscovery[p] {
             case .unavailable, .actionRequired: return false
@@ -133,7 +137,7 @@ struct ProvidersPane: View {
     }
 
     private func providerHeader(_ provider: GenerationProvider) -> some View {
-        SettingsRow(title: provider.displayName, subtitle: provider.modalities) {
+        SettingsRow(title: provider.displayName, subtitle: provider.modalities ?? catalog.discoveredModalities(for: provider)) {
             linkButton(provider)
             statusPill(provider)
         }
@@ -168,7 +172,14 @@ struct ProvidersPane: View {
                 (label, tone) = ready ? ("Signed in", .success) : ("Not configured", .neutral)
             }
         case .localApp:
-            (label, tone) = ready ? ("Enabled", .success) : ("Disabled", .neutral)
+            switch catalog.providerDiscovery[provider] {
+            case .checking where connectionState(provider).localEnabled:
+                (label, tone) = ("Checking…", .neutral)
+            case .unavailable where connectionState(provider).localEnabled:
+                (label, tone) = ("Connection failed", .error)
+            default:
+                (label, tone) = ready ? ("Enabled", .success) : ("Disabled", .neutral)
+            }
         case .apiKey:
             switch catalog.providerDiscovery[provider] {
             case .checking where connectionState(provider).hasKey:
@@ -234,6 +245,7 @@ struct ProvidersPane: View {
         }
     }
 
+    @ViewBuilder
     private func localAppControl(_ provider: GenerationProvider) -> some View {
         SettingsRow(title: "Enable connection", subtitle: provider.mcpCapability?.note) {
             Toggle("Enable \(provider.displayName)", isOn: Binding(
@@ -244,6 +256,10 @@ struct ProvidersPane: View {
                 }))
                 .labelsHidden().toggleStyle(.switch).controlSize(.regular)
                 .reviewAcceptanceProbe("settings.provider.local." + provider.id, text: String(connectionState(provider).localEnabled))
+        }
+        if connectionState(provider).localEnabled,
+           let message = discoveryMessage(catalog.providerDiscovery[provider]) {
+            SettingsNotice(text: message, systemImage: "exclamationmark.triangle", tone: .warning)
         }
     }
 

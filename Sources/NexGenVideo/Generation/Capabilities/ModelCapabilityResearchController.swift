@@ -166,15 +166,6 @@ enum ModelCapabilityResearchTargetBuilder {
         )
     }
 
-    private static func preferredCapability(
-        _ capabilities: [ResolvedOfferingCapabilityProfileV1],
-        modelID: String
-    ) -> ResolvedOfferingCapabilityProfileV1? {
-        let providerID = GenerationProvider.servicing(modelId: modelID).rawValue
-        return capabilities.first(where: { $0.offering.providerID == providerID })
-            ?? capabilities.first
-    }
-
     private static func target(
         capability: ResolvedOfferingCapabilityProfileV1,
         modelDisplayName: String,

@@ -53,6 +53,7 @@ struct ResolvedPhaseContract: Sendable {
         manifest.postPipelineCapabilities.contains(tool.rawValue)
     }
 
+    /// In a project on the host's production workflow, the common phase text followed by the pack's own text.
     func instructions(for phase: String) throws -> String {
         guard let declaration = self.phase(phase)?.declaration else {
             throw PhaseContractError.unknownPhase(phase)
@@ -61,7 +62,10 @@ struct ResolvedPhaseContract: Sendable {
             declaration.instructions,
             inside: resourceRoot
         )
-        return try String(contentsOf: url, encoding: .utf8)
+        let document = try String(contentsOf: url, encoding: .utf8)
+        guard packID != CoreProductionKnowledge.packID, Set(ProductionWorkflowV2.corePhases).isSubset(of: order),
+              let common = try CoreProductionPhaseContract.document(for: phase) else { return document }
+        return common + "\n\n" + document
     }
 
     static let revisionOverlayDirectory = "revisions"
@@ -79,7 +83,7 @@ struct ResolvedPhaseContract: Sendable {
 
     static func overlayPath(for phase: String, revision: ProductionKnowledgeRevisionV1,
                             in contract: ResolvedPhaseContract) -> String? {
-        guard revision != .legacy, let declaration = contract.phase(phase)?.declaration else { return nil }
+        guard let declaration = contract.phase(phase)?.declaration else { return nil }
         return "\(revisionOverlayDirectory)/\(revision.rawValue)/\(declaration.instructions)"
     }
 }
@@ -200,11 +204,9 @@ enum PackResourceLocator {
 
 struct PhaseContractHostRegistry: Sendable {
     struct WriterSelector: Sendable {
-        let expectedPhase: String?
+        let expectedPhase: String
         let requiredTools: Set<ToolName>
     }
-
-    static let genericSelector = "host.generic_json_extension"
 
     let artifactSelectors: [String: String]
     let writerSelectors: [String: WriterSelector]
@@ -249,14 +251,10 @@ struct PhaseContractHostRegistry: Sendable {
                 expectedPhase: "treatment",
                 requiredTools: [.writeTreatment]
             ),
-            "host.storyboard_writer": .init(
-                expectedPhase: "storyboard",
-                requiredTools: [.writeStoryboard]
-            ),
             "host.script_writer": .init(expectedPhase: "script", requiredTools: [.writeScript]),
             "host.storyboard_bundle_writer": .init(expectedPhase: "storyboard", requiredTools: [.writeStoryboardBundle]),
             "host.shot_planning_writer": .init(expectedPhase: "shot_planning", requiredTools: [.writeShotPlanningDraft]),
-            "host.render_review_writer": .init(expectedPhase: "render_review", requiredTools: [.writeRenderReview]),
+            "host.render_review_writer": .init(expectedPhase: "render_review", requiredTools: []),
             "host.bible_writer": .init(
                 expectedPhase: "bible",
                 requiredTools: [.writeBible]
@@ -276,10 +274,6 @@ struct PhaseContractHostRegistry: Sendable {
             "host.render_writer": .init(
                 expectedPhase: "render",
                 requiredTools: [.runPhase, .recordRender]
-            ),
-            genericSelector: .init(
-                expectedPhase: nil,
-                requiredTools: [.writePhaseExtension]
             ),
         ],
         hostRunnerSelectors: [
@@ -356,11 +350,6 @@ enum PhaseContractResolver {
             if supporting.contains(where: { !$0.usesCurrentPipelinePhase }) {
                 throw PhaseContractError.registryMismatch(
                     "\(phase.id) grants a supporting tool without a current-phase host guard"
-                )
-            }
-            if phaseBound.contains(.writePhaseExtension), phase.extensionArtifact == nil {
-                throw PhaseContractError.registryMismatch(
-                    "\(phase.id) grants write_phase_extension without an extension artifact"
                 )
             }
             try validateSelectors(
@@ -559,52 +548,7 @@ enum PhaseContractResolver {
             guard !instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw PhaseContractError.malformed("\(phase.id) runtime instructions are empty")
             }
-            if let extensionArtifact = phase.extensionArtifact {
-                guard phase.selectors.artifact == PhaseContractHostRegistry.genericSelector,
-                      phase.selectors.writer == PhaseContractHostRegistry.genericSelector,
-                      phase.selectors.gate == PhaseContractHostRegistry.genericSelector,
-                      phase.selectors.lineage == PhaseContractHostRegistry.genericSelector else {
-                    throw PhaseContractError.malformed(
-                        "\(phase.id) extension artifact must use the generic host selectors"
-                    )
-                }
-                guard extensionArtifact.relativePath.hasPrefix("extensions/"),
-                      extensionArtifact.relativePath.hasSuffix(".json"),
-                      PackResourceLocator.validateRelativePath(extensionArtifact.relativePath),
-                      PackResourceLocator.validateRelativePath(extensionArtifact.schemaResource) else {
-                    throw PhaseContractError.malformed(
-                        "\(phase.id) extension artifact paths are invalid"
-                    )
-                }
-                let schemaURL = try PackResourceLocator.file(
-                    extensionArtifact.schemaResource,
-                    inside: resourceRoot
-                )
-                _ = try PhaseExtensionSchema.load(from: schemaURL)
-            } else if [
-                phase.selectors.artifact,
-                phase.selectors.writer,
-                phase.selectors.gate,
-                phase.selectors.lineage ?? "",
-            ].contains(PhaseContractHostRegistry.genericSelector) {
-                throw PhaseContractError.malformed(
-                    "\(phase.id) uses a generic selector without extensionArtifact"
-                )
-            }
         }
-
-        try requireUnique(
-            manifest.phases.compactMap {
-                $0.extensionArtifact?.relativePath
-                    .precomposedStringWithCanonicalMapping
-                    .folding(
-                        options: [.caseInsensitive],
-                        locale: Locale(identifier: "en_US_POSIX")
-                    )
-                    .precomposedStringWithCanonicalMapping
-            },
-            context: "extension artifact paths"
-        )
 
         let knownPhases = Set(ids)
         try requireUnique(hardSteps.declaredPhases, context: "hard-step phase declarations")
@@ -641,17 +585,13 @@ enum PhaseContractResolver {
         host: PhaseContractHostRegistry,
         allowsMissingRegistryGate: Bool
     ) throws {
-        if phase.selectors.artifact != PhaseContractHostRegistry.genericSelector {
-            guard host.artifactSelectors[phase.selectors.artifact] == phase.id else {
-                throw PhaseContractError.registryMismatch(
-                    "unknown artifact selector \(phase.selectors.artifact) for \(phase.id)"
-                )
-            }
+        guard host.artifactSelectors[phase.selectors.artifact] == phase.id else {
+            throw PhaseContractError.registryMismatch(
+                "unknown artifact selector \(phase.selectors.artifact) for \(phase.id)"
+            )
         }
         guard let writer = host.writerSelectors[phase.selectors.writer],
-              (writer.expectedPhase == phase.id
-                  || (writer.expectedPhase == nil
-                      && phase.selectors.writer == PhaseContractHostRegistry.genericSelector)),
+              writer.expectedPhase == phase.id,
               writer.requiredTools.isSubset(of: phaseBound) else {
             throw PhaseContractError.registryMismatch(
                 "writer selector \(phase.selectors.writer) is unknown or not granted by \(phase.id)"
@@ -674,17 +614,14 @@ enum PhaseContractResolver {
                 }
             }
         }
-        if phase.selectors.gate != PhaseContractHostRegistry.genericSelector {
-            let hasRegisteredGate = registry.gateRequirements[phase.id] != nil
-            guard phase.selectors.gate == "registry.\(phase.id)",
-                  hasRegisteredGate != allowsMissingRegistryGate else {
-                throw PhaseContractError.registryMismatch(
-                    "gate selector \(phase.selectors.gate) does not match the exact registered gates"
-                )
-            }
+        let hasRegisteredGate = registry.gateRequirements[phase.id] != nil
+        guard phase.selectors.gate == "registry.\(phase.id)",
+              hasRegisteredGate != allowsMissingRegistryGate else {
+            throw PhaseContractError.registryMismatch(
+                "gate selector \(phase.selectors.gate) does not match the exact registered gates"
+            )
         }
-        if let lineage = phase.selectors.lineage,
-           lineage != PhaseContractHostRegistry.genericSelector {
+        if let lineage = phase.selectors.lineage {
             guard lineage == "registry.\(phase.id)",
                   registry.phaseLineageProviders[phase.id] != nil else {
                 throw PhaseContractError.registryMismatch(
@@ -752,7 +689,6 @@ enum PhaseContractResolver {
         let selectedArtifactPhases = Set(shotlistIndex.map { index in
             manifest.phases[..<index].compactMap { phase in
                 phase.selectors.lineage?.hasPrefix("registry.") == true
-                    && phase.extensionArtifact == nil
                     ? phase.id
                     : nil
             }
@@ -816,7 +752,7 @@ enum PhaseContractResolver {
     ) -> String? {
         let arguments: [String: Any]
         switch tool {
-        case .runPhase, .writePhaseExtension:
+        case .runPhase:
             arguments = ["phase": declaredPhase]
         case .nextRenderShot, .recordRender:
             arguments = [
@@ -1034,7 +970,7 @@ enum HistoricalPhaseContractCompatibility {
             "brief": "host.brief_writer",
             "production_design": "host.production_design_writer",
             "treatment": "host.treatment_writer",
-            "storyboard": "host.storyboard_writer",
+            "storyboard": "host.storyboard_bundle_writer",
             "bible": "host.bible_writer",
             "shotlist": "host.shotlist_writer",
             "sanity": "host.sanity_runner",
@@ -1258,12 +1194,6 @@ enum PhaseContractStore {
             return contracts.values.map(\.contract)
         }
 
-        func removeAll() {
-            lock.lock()
-            contracts.removeAll()
-            lock.unlock()
-        }
-
         func remove(_ packID: String) {
             lock.lock()
             contracts.removeValue(forKey: packID)
@@ -1297,8 +1227,6 @@ enum PhaseContractStore {
     }
 
     static func remove(packID: String) { store.remove(packID) }
-
-    static func removeAllForTesting() { store.removeAll() }
 }
 
 enum PhaseContractRuntime {
@@ -1343,19 +1271,8 @@ enum PhaseContractRuntime {
         registry: EngineRegistry
     ) throws -> EngineRegistry.GateRequirement? {
         guard let resolved = try contract(activePack: activePack),
-              let declaration = resolved.phase(phase)?.declaration else {
-            return registry.gateRequirements[phase]
-        }
-        if declaration.selectors.gate == PhaseContractHostRegistry.genericSelector {
-            return { dataRoot in
-                try GenericPhaseExtensionWriter.requireCurrent(
-                    contract: resolved,
-                    phase: phase,
-                    dataRoot: dataRoot
-                )
-            }
-        }
-        guard resolved.manifest.contractID == "musicvideo.pipeline.v1", let check = registry.gateRequirements[phase] else {
+              resolved.phase(phase) != nil,
+              resolved.manifest.contractID == "musicvideo.pipeline.v1", let check = registry.gateRequirements[phase] else {
             return registry.gateRequirements[phase]
         }
         switch phase {
@@ -1379,15 +1296,6 @@ enum PhaseContractRuntime {
         guard let resolved = try contract(activePack: activePack),
               let declaration = resolved.phase(phase)?.declaration else {
             return registry.phaseLineageProviders[phase]
-        }
-        if declaration.selectors.lineage == PhaseContractHostRegistry.genericSelector {
-            return { dataRoot in
-                try GenericPhaseExtensionWriter.lineageSnapshot(
-                    contract: resolved,
-                    phase: phase,
-                    dataRoot: dataRoot
-                )
-            }
         }
         guard declaration.selectors.lineage != nil else { return nil }
         return registry.phaseLineageProviders[phase]

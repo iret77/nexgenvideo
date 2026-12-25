@@ -58,6 +58,8 @@ struct GenerationBatchReviewProjection: Equatable {
         let destinationLabel: String
         let priceEUR: Double?
         let referenceCount: Int
+        /// What changes in a repeated run; nil for a first run.
+        let retakeLine: String?
     }
 
     struct Section: Equatable, Identifiable {
@@ -108,14 +110,15 @@ struct GenerationBatchReviewProjection: Equatable {
                 id: value.id,
                 manifestIndex: index,
                 purpose: value.purpose,
-                group: Group.classify(value.purpose),
+                group: value.sheetSubject.map { Group.classify($0.kind.rawValue) } ?? Group.classify(value.purpose),
                 routeID: routeID,
                 routeLabel: routeLabels[routeID]!,
                 outputCount: value.package.payload.outputCount,
                 destination: value.package.payload.destination,
                 destinationLabel: destinationName(value.package.payload.destination),
                 priceEUR: value.package.payload.estimate?.eurAmount,
-                referenceCount: value.package.payload.references.count
+                referenceCount: value.package.payload.references.count,
+                retakeLine: value.package.payload.generationInput.retake?.approvalLine
             )
         }
         sections = Group.allCases.compactMap { group in

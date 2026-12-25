@@ -19,26 +19,21 @@ struct PackCatalogTests {
         #expect(PackCatalog.pack(named: "nope") == nil)
     }
 
-    @Test("no active pack yields core checks only")
+    @Test("no active pack adds nothing to the core")
     func noPackIsCoreOnly() {
-        let checks = PackCatalog.registry(activePack: nil).sanityChecks
-        #expect(checks["coverage"] != nil)          // a core check
-        #expect(checks["tempo"] == nil)             // a pack check — absent
+        #expect(PackCatalog.registry(activePack: nil).uiContracts["analysis"] == nil)
         #expect(PackCatalog.projectDirs(activePack: nil).isEmpty)
     }
 
-    @Test("active musicvideo folds in its checks, contract, and project dirs")
+    @Test("active musicvideo folds in its contract, and project dirs")
     func musicvideoActiveFoldsIn() {
         PackCatalog.register(MusicvideoPack())
         let registry = PackCatalog.registry(activePack: "musicvideo")
-        #expect(registry.sanityChecks["coverage"] != nil)   // core still present
-        #expect(registry.sanityChecks["tempo"] != nil)      // pack check added
         #expect(registry.uiContracts["analysis"] != nil)    // pack UI contract added
         #expect(registry.declarativeCockpitSurface?.id == "analysis")
         #expect(registry.declarativeCockpitSurface?.phase == "analysis")
         #expect(registry.declarativeCockpitSurface?.dataFile == "analysis/{songStem}.json")
         #expect(registry.declarativeCockpitSurface?.layout.count == 3)
-        #expect(registry.cockpitSurfaces.isEmpty)
         let dirs = PackCatalog.projectDirs(activePack: "musicvideo")
         #expect(dirs.contains("audio"))
         #expect(dirs.contains("analysis"))

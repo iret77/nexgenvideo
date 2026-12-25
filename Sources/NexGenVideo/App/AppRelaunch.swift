@@ -181,9 +181,7 @@ enum AppRelaunch {
             return
         }
         pendingAction = action
-        pendingOpenArguments = ProductionPackRecoveryAcceptance.isRequested
-            ? ProductionPackRecoveryAcceptance.reopenArguments(reopenArguments)
-            : AppRelaunchSelfTest.reopenArguments(reopenArguments)
+        pendingOpenArguments = AppRelaunchSelfTest.reopenArguments(reopenArguments)
         let editStates = NSDocumentController.shared.documents.map(\.isDocumentEdited)
         guard AppRelaunchDocumentPolicy.requiresReview(editStates: editStates) else {
             documentReviewCompleted(true)
@@ -229,7 +227,7 @@ enum AppRelaunch {
             presentFailure(RelaunchFailure.appBundleMissing)
             return
         }
-        let launchMode: LaunchMode = ProductionPackRecoveryAcceptance.isRequested || AppTerminationSelfTest.isRequested
+        let launchMode: LaunchMode = AppTerminationSelfTest.isRequested
             ? .executable : AppRelaunchSelfTest.reopenLaunchMode
         let launchCommandAvailable = launchMode == .executable
             || FileManager.default.isExecutableFile(atPath: "/usr/bin/open")
@@ -272,9 +270,6 @@ enum AppRelaunch {
             }
             try task.runCoordinated()
             AppTerminationSelfTest.record("reopener-started", childPID: task.processIdentifier)
-            if ProductionPackRecoveryAcceptance.isRequested {
-                try ProductionPackRecoveryAcceptance.recordOwnedProcess(role: "reopener", pid: task.processIdentifier)
-            }
             reopenerTask = task
         } catch {
             if task.isRunning {
@@ -285,8 +280,7 @@ enum AppRelaunch {
             clearRequest()
             Log.app.error("relaunch preparation failed: \(error.localizedDescription)")
             AppTerminationSelfTest.record("reopener-failed")
-            guard !AppTerminationSelfTest.isRequested, !AppRelaunchSelfTest.isRequested,
-                  !ProductionPackRecoveryAcceptance.isRequested else { return }
+            guard !AppTerminationSelfTest.isRequested, !AppRelaunchSelfTest.isRequested else { return }
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "NexGenVideo couldn't reopen automatically"

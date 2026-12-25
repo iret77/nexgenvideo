@@ -5,7 +5,6 @@ import SwiftUI
 
 @MainActor
 enum SettingsOwnerAcceptance {
-    private static let recoveryDefaultsSuiteName = "native-pack-recovery.settings"
     static var isRequested: Bool { ProcessInfo.processInfo.environment["NGV_SETTINGS_OWNER_ACCEPTANCE"] == "1" }
 
     struct PackFixture: Decodable {
@@ -20,6 +19,8 @@ enum SettingsOwnerAcceptance {
         let displayName: String
         let baseline: Version
         let target: Version
+        /// Published for an older engine contract, so this app must refuse it.
+        let refused: Version
 
         func entry(_ value: Version) throws -> PluginCatalog.Entry {
             let bytes = try Data(contentsOf: URL(fileURLWithPath: value.zipPath))
@@ -294,7 +295,7 @@ enum SettingsOwnerAcceptance {
             try driver.capture("storage", target: window)
             try await tab(.general, driver: driver, window: window)
             try await driver.wait("visible diagnostics restart notice") { probe("settings.general.telemetry.restart", in: window) != nil }
-            try await packs(pack, services: services, isolatedHome: isolatedHome, driver: driver, window: window)
+            try await packs(pack, local: local, services: services, isolatedHome: isolatedHome, driver: driver, window: window)
             controller.close()
             controller.show(tab: .general)
             try await driver.wait("actual Settings reopened") { driver.text("settings.general.notifications", in: window) == "true" }
@@ -324,11 +325,13 @@ enum SettingsOwnerAcceptance {
         try requireIsolatedPacks(isolatedHome)
         let baseline = try pack.entry(pack.baseline)
         let target = try pack.entry(pack.target)
+        let refused = try pack.entry(pack.refused)
         guard let before = SemanticVersion(baseline.version), let after = SemanticVersion(target.version), after > before else {
             throw GateBlocked("Settings acceptance needs two actual increasing pack versions.")
         }
         let oldBytes = try Data(contentsOf: URL(fileURLWithPath: pack.baseline.zipPath))
         let newBytes = try Data(contentsOf: URL(fileURLWithPath: pack.target.zipPath))
+        let refusedBytes = try Data(contentsOf: URL(fileURLWithPath: pack.refused.zipPath))
         let loaded = try await PluginInstaller.install(baseline, appVersion: AppVersion.marketing, fetch: { _ in oldBytes })
         guard loaded.isLoaded else { throw GateBlocked("The actual baseline pack did not load.") }
         let pinnedProject = local.directory.appendingPathComponent("Pinned original format.ngv", isDirectory: true)
@@ -342,8 +345,9 @@ enum SettingsOwnerAcceptance {
         let manager = PluginManager(services: .init(installed: live.installed, reload: live.reload, versions: live.versions,
             fetch: { .success(.init(plugins: [target])) }, install: { entry in
                 try requireIsolatedPacks(isolatedHome)
-                guard entry == target else { throw GateBlocked("The native pack request left its isolated fixture.") }
-                _ = try await PluginInstaller.install(entry, appVersion: AppVersion.marketing, fetch: { _ in newBytes })
+                guard entry == target || entry == refused else { throw GateBlocked("The native pack request left its isolated fixture.") }
+                let bytes = entry == target ? newBytes : refusedBytes
+                _ = try await PluginInstaller.install(entry, appVersion: AppVersion.marketing, fetch: { _ in bytes })
             }, uninstall: { version in
                 try requireIsolatedPacks(isolatedHome)
                 try live.uninstall(version)
@@ -391,33 +395,6 @@ enum SettingsOwnerAcceptance {
             modelDiscovery: .init(isRefreshing: { local.catalogRefreshing }, refresh: {
                 local.catalogRefreshRequests += 1; local.catalogRefreshing = true
             }))
-    }
-
-    static func packRecoveryServices(directory: URL, pack: PackFixture, isolatedHome: URL) async throws -> (services: SettingsServices, projectURL: URL) {
-        try requireIsolatedPacks(isolatedHome)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard let defaults = UserDefaults(suiteName: recoveryDefaultsSuiteName) else {
-            throw GateBlocked("The isolated pack Settings store could not be opened.")
-        }
-        let local = LocalState(defaults: defaults, directory: directory)
-        let preferences = ModelPreferences(defaults: defaults)
-        let catalog = ModelCatalog(preferences: preferences)
-        let research = ModelCapabilityResearchController(store: .init(fileURL: directory.appendingPathComponent("unused-research.json")),
-            locateExecutable: { nil }, catalog: catalog)
-        let original = try await services(local: local, catalog: catalog, preferences: preferences,
-            research: research, pack: pack, isolatedHome: isolatedHome)
-        let projectURL = try requireOne(original.pluginActions.projectEntries()).url
-        ProjectRegistry.shared.register(projectURL)
-        let live = SettingsServices(defaults: original.defaults, catalog: original.catalog, preferences: original.preferences,
-            research: original.research, providers: original.providers, agent: original.agent,
-            externalMCP: original.externalMCP, storage: original.storage, plugins: original.plugins,
-            pluginActions: .live, providerActivation: original.providerActivation, general: original.general,
-            modelDiscovery: original.modelDiscovery)
-        return (live, projectURL)
-    }
-
-    static func clearPackRecoverySettings() {
-        UserDefaults.standard.removePersistentDomain(forName: recoveryDefaultsSuiteName)
     }
 
     static func requireIsolatedPacks(_ home: URL) throws {
@@ -684,7 +661,7 @@ enum SettingsOwnerAcceptance {
         try driver.capture("agent-and-mcp", target: window)
     }
 
-    private static func packs(_ pack: PackFixture, services: SettingsServices, isolatedHome: URL,
+    private static func packs(_ pack: PackFixture, local: LocalState, services: SettingsServices, isolatedHome: URL,
                               driver: ProductionVisualSourcesDriver, window: NSWindow) async throws {
         try await tab(.plugins, driver: driver, window: window)
         try await driver.wait("actual installed baseline") { services.plugins.versions(for: pack.id).contains { $0.version == pack.baseline.version } }
@@ -692,6 +669,12 @@ enum SettingsOwnerAcceptance {
         let before = try FileDigest.sha256(of: baselineURL.appendingPathComponent("Contents/Info.plist"))
         let project = try requireOne(services.pluginActions.projectEntries()).url
         let projectBefore = try Data(contentsOf: project.appendingPathComponent("ngv.json"))
+        let refused = try pack.entry(pack.refused)
+        let refusedInstalled = await services.plugins.install(refused)
+        try await driver.wait("older contract refusal visible") { driver.text("settings.pack.error", in: window) != nil }
+        try driver.capture("older-contract-refused", target: window)
+        try driver.record("older contract refused", fields: ["version": pack.refused.version, "installed": refusedInstalled,
+            "sentence": driver.text("settings.pack.error", in: window) ?? ""])
         try await driver.click("settings.pack.update." + pack.id, in: window)
         try await driver.wait("real staged update installed", seconds: 60) {
             services.plugins.versions(for: pack.id).contains { $0.version == pack.target.version && $0.isPresentOnDisk }
@@ -701,6 +684,9 @@ enum SettingsOwnerAcceptance {
             throw GateBlocked("Installing the new pack rewrote the pinned baseline.")
         }
         try driver.capture("side-by-side-pack-update", target: window)
+        try await driver.wait("restart offered for the installed update") { probe("settings.pack.apply." + pack.id, in: window) != nil }
+        try await driver.click("settings.pack.apply." + pack.id, in: window)
+        try await driver.wait("restart requested for the installed update") { local.relaunchRequests == 1 }
         try await driver.click("settings.pack.remove." + pack.id + "@" + pack.baseline.version, in: window)
         let sheet = try await driver.sheet("settings.pack.removal.cancel", parent: window)
         guard driver.text("settings.pack.removal.message", in: sheet)?.contains("Pinned original format") == true else {

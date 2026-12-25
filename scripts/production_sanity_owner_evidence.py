@@ -49,7 +49,8 @@ def validate(directory):
             and old["timings"] == new["timings"] and old_shots[0]["id"] == shot,
             "Repair replaced actual Shot identity or editorial timing")
     require(len(old_shots[0]["blocking"]) == 1 and old_shots[0]["blocking"][0].get("anchor_asset_id") is None
-            and all(not value["blocking"] for value in new_shots), "The alleged missing-anchor correction never changed that real requirement")
+            and new_shots[0]["blocking"] == [{**old_shots[0]["blocking"][0], "anchor_asset_id": new_shots[0]["blocking"][0].get("anchor_asset_id")}]
+            and new_shots[0]["blocking"][0]["anchor_asset_id"], "The alleged missing-anchor correction never changed that real requirement")
     for original, corrected in zip(old_shots, new_shots):
         require({key: value for key, value in original.items() if key != "blocking"}
                 == {key: value for key, value in corrected.items() if key != "blocking"}, "Scoped repair changed unrelated execution intent")

@@ -192,7 +192,7 @@ def _film(states, interactions, directory, delivery):
     finished = json.loads((directory / "owner-v2-finished-evidence.json").read_text())
     return (attempt.get("schema") == "delivery-attempt/v1" and attempt.get("status") == "succeeded"
             and attempt.get("output_sha256") == delivery["outputSHA256"] and attempt.get("output_byte_count") == movie.stat().st_size
-            and attempt.get("probe_qc", {}).get("passed") is True and "sequence_review_sha256" not in attempt
+            and attempt.get("probe_qc", {}).get("passed") is True
             and finished["schema"] == "production-finished-evidence/v1" and checks.sha256_string(finished["timelineSHA256"])
             and finished["timelineSHA256"] == attempt["finished_timeline_sha256"]
             and finished["review"]["path"] == "reviews/sequence/current.v2.json"

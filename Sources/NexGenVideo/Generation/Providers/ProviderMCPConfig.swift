@@ -56,15 +56,6 @@ enum ProviderMCP {
         NotificationCenter.default.post(name: .providerKeysChanged, object: nil)
     }
 
-    static func setToken(_ token: String?, for p: GenerationProvider) {
-        let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmed, !trimmed.isEmpty {
-            KeychainStore.save(trimmed, account: tokenAccount(p))
-        } else {
-            KeychainStore.delete(account: tokenAccount(p))
-        }
-    }
-
     /// An NGV-as-client for this provider's MCP, or nil when there's no endpoint. Resolves the bearer
     /// just-in-time (OAuth access token refreshed as needed / forwarded API key), so a long editing
     /// session never sends a stale token. An OAuth access token the server rejects with HTTP 401 is

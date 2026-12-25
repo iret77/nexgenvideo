@@ -173,6 +173,22 @@ struct PipelineProductionRoutingTests {
     }
 
     @MainActor
+    @Test("fal image-to-video accepts the planned aspect its start image carries")
+    func falImageToVideoEnvelopeCarriesNoAspectField() throws {
+        let modelID = "bytedance/seedance-2.5/image-to-video"
+        let model = try #require(FalModelRegistry.model(for: modelID))
+        let input = Self.generationInput(requirement: Self.requirement(requiresFirstFrame: true), modelID: modelID)
+        func validate(startFrame: String?) throws {
+            let params = VideoGenerationParams(prompt: "Compiled prompt.", duration: .seconds(5), aspectRatio: "16:9",
+                resolution: "720p", startFrameURL: startFrame, generateAudio: true)
+            try PipelineProductionRouting.validateFalProviderEnvelope(genInput: input, params: params,
+                input: FalInputBuilder.videoInput(params, model: model), model: model)
+        }
+        try validate(startFrame: "https://example.invalid/start.png")
+        #expect(throws: PipelineProductionRoutingError.self) { try validate(startFrame: nil) }
+    }
+
+    @MainActor
     @Test("MCP adapter requires endpoint-backed outputs and exact media roles")
     func mcpAdapterRequiresSchemaBackedFieldsAndRoles() throws {
         let requirement = Self.requirement(requiresFirstFrame: true)

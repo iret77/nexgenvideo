@@ -22,21 +22,17 @@ enum PipelinePhaseMutationRecorder {
             throw ToolError(error.localizedDescription)
         }
         let registry = PackCatalog.registry(activePack: packName)
-        let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-            expectedProductionContract: declaredProductionContract)
-        let order = try workflow.map { try PhaseContractRuntime.order(workflow: $0) }
-            ?? PhaseContractRuntime.order(activePack: packName)
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract) else {
+            throw ToolError("This project has no production pipeline. Start a production in the app first.")
+        }
+        let order = try PhaseContractRuntime.order(workflow: workflow)
         guard let index = order.firstIndex(of: phase) else {
             throw ToolError("The pipeline has no registered phase named '\(phase)'.")
         }
         let lineageSnapshot: PhaseLineageSnapshot?
         let lineageFailure: String?
-        let provider: EngineRegistry.PhaseLineageProvider?
-        if let workflow {
-            provider = try PhaseContractRuntime.lineageProvider(workflow: workflow, phase: phase, registry: registry)
-        } else {
-            provider = try PhaseContractRuntime.lineageProvider(activePack: packName, phase: phase, registry: registry)
-        }
+        let provider = try PhaseContractRuntime.lineageProvider(workflow: workflow, phase: phase, registry: registry)
         if captureLineage, let provider {
             do {
                 lineageSnapshot = try provider(dataRoot)
@@ -97,21 +93,6 @@ enum PipelinePhaseMutationRecorder {
                 try PipelineLineageStore.record(
                     phase: phase,
                     snapshot: lineageSnapshot,
-                    dataRoot: dataRoot
-                )
-            }
-            if captureLineage, phase == "shotlist", workflow?.isProductionV2 != true {
-                _ = try ProjectPackGate.requireMutation(
-                    projectURL: FrameInventory.projectHome(of: dataRoot),
-                    declaredPack: declaredPack,
-                    declaredBinding: declaredBinding,
-                    declaredProductionContract: declaredProductionContract
-                )
-                try PipelineLineageStore.record(
-                    phase: PipelineExecutionPlanWriter.lineagePhaseID,
-                    snapshot: try PipelineExecutionPlanWriter.lineageSnapshot(
-                        dataRoot: dataRoot
-                    ),
                     dataRoot: dataRoot
                 )
             }

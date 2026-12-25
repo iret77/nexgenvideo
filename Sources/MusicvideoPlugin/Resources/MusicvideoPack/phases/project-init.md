@@ -1,11 +1,4 @@
-# Phase K0 — Project Init
-
-After this phase’s required work and independent checks pass, request phase approval directly through approve_gate. The native gate card alone records approval; a show_dialog answer never approves this phase.
-
-> **Orchestrator instruction (main-session context).** Never spawn this
-> phase as a sub-agent. Use the **interface language supplied by the host**
-> unless the user explicitly requests another language;
-> everything written into provider-facing fields is **English**.
+# Music Video: Project Init
 
 ## Goal
 
@@ -13,7 +6,7 @@ Confirm the song identity and request approval for Project Init.
 
 The NexGenVideo host owns pipeline creation and startup intake. By the time
 you work on this phase, the project is already scaffolded and the Track and
-Lyrics cards are complete. Do not call `init_project`, do not create folders,
+Lyrics cards are complete. Do not create folders,
 and do not ask for either file again.
 
 ## Canonical startup intake
@@ -80,7 +73,6 @@ issue.
 
 - Do not run audio analysis in this phase.
 - Do not ask for cut mode or budget; both belong in later guided decisions.
-- Do not call `init_project`.
 - Do not create or move project folders manually.
 - Do not present file-intake dialogs for pack hard steps.
 - Do not proceed without a real track.

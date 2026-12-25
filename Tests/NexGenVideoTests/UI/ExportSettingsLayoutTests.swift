@@ -19,7 +19,7 @@ struct ExportSettingsLayoutTests {
                     labels: ["export.mode.label", "export.target.label", "export.codec.label",
                              "export.resolution.label", "export.fps.label"],
                     pickers: ["export.mode", "export.target", "export.codec", "export.resolution"],
-                    fullWidth: ["export.require-sequence", "export.description", "export.artwork"],
+                    fullWidth: ["export.description", "export.artwork"],
                     in: host, width: width, scale: scale)
             }
         }

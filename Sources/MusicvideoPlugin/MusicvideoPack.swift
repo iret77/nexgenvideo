@@ -15,7 +15,6 @@ let musicvideoMinAppVersion = "0.8.0"
 /// Shot/sanity logic stays format-neutral. Port of `pack.py::_DURATION_BANDS`.
 private let musicDurationBands: [String: (min: Double, max: Double)] = [
     "beat": (4.0, 15.0),
-    "phrase": (4.0, 15.0),
     "section": (6.0, 60.0),
     "multicam": (30.0, 600.0),
 ]
@@ -33,7 +32,7 @@ public struct MusicDurationPolicy: DurationPolicy {
 
 public struct MusicvideoPack: Pack, PackResourceRootProviding {
     public let name = "musicvideo"
-    public let version = "0.7.3"
+    public let version = "0.7.4"
 
     static let productionProfiles: [ProductionProfile] = [
         StandardProductionProfiles.generativeFilm,
@@ -263,22 +262,6 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
     /// A music video's genre is evident to the skill's loading map: Music Film / Musical.
     static let evidentGenre = [ProductionKnowledgeLoadingMapV1.genreValueKey: "music film"]
 
-    private static func migrateToMeasuredStructure(_ projectURL: URL) throws {
-        guard let dataRoot = DataRootResolver.dataRoot(of: projectURL) else {
-            throw GateBlocked(
-                "Can't upgrade the Music Video project: its pipeline data root is invalid."
-            )
-        }
-        let store = YAMLArtifactStore(dataRoot: dataRoot)
-        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
-        _ = try GatesOperations.rewindTo(
-            &gates,
-            target: "analysis",
-            order: MusicvideoPipelineLineage.phases
-        )
-        try store.save(gates, to: PipelineLayout.gatesFile)
-    }
-
     /// Values mirror the retired `plugins/musicvideo/ngv-plugin.json`. The badge ships INSIDE the
     /// pack's resources (self-contained — cut from the owner's badge masters in
     /// `docs/design/plugin-badges/`, one per planned pack, uniform style).
@@ -298,10 +281,7 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
         PackStarter(
             id: "start",
             title: "Start the music video",
-            prompt: MusicvideoPack.phasePrompt(
-                phase: "project_init",
-                handoff: "The host initialized this music-video pipeline and collected the required Track plus optional Lyrics."
-            )
+            prompt: "The host initialized this music-video pipeline and collected the required Track plus optional Lyrics."
         )
     ]
 
@@ -313,10 +293,7 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
             return [PackStarter(
                 id: "continue",
                 title: "Continue — next: \(label)",
-                prompt: Self.phasePrompt(
-                    phase: next,
-                    handoff: "Continue from the durable project state with \(label). Earlier approved phases stay approved."
-                )
+                prompt: "Continue from the durable project state with \(label). Earlier approved phases stay approved."
             )]
         }
         return [PackStarter(
@@ -327,20 +304,6 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
                 handoff: "Every pipeline phase, including Render, is approved. Run the optional post-pipeline Cover utility without changing pipeline state."
             )
         )]
-    }
-
-    private static func phasePrompt(phase: String, handoff: String) -> String {
-        let resourceName: String
-        switch phase {
-        case "frames": resourceName = "frame"
-        default: resourceName = phase.replacingOccurrences(of: "_", with: "-")
-        }
-        let packInstructions = (try? PackKnowledge.phaseDoc(name: resourceName))?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !packInstructions.isEmpty else {
-            return handoff
-        }
-        return "\(handoff)\n\nFollow these packaged instructions for the current phase:\n\n\(packInstructions)"
     }
 
     private static func utilityPrompt(resourceName: String, handoff: String) -> String {
@@ -376,43 +339,7 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
 
     public var packResourceRootURL: URL? { PackKnowledge.resourceRootURL() }
 
-    private func registerHardenedGate(
-        _ phase: String,
-        registry: EngineRegistry,
-        check: @escaping EngineRegistry.GateRequirement
-    ) {
-        registry.registerPhaseLineageProvider(phase) {
-            try MusicvideoPipelineLineage.snapshot(
-                phase: phase,
-                dataRoot: $0
-            )
-        }
-        if MusicvideoPipelineLineage.executionInputPhases.contains(phase) {
-            registry.registerPhaseArtifactProvider(phase) {
-                try MusicvideoPipelineLineage.artifactPaths(
-                    phase: phase,
-                    dataRoot: $0
-                )
-            }
-        }
-        registry.registerGateRequirement(phase) {
-            try check($0)
-            try MusicvideoPipelineLineage.requireCurrent(
-                phase: phase,
-                dataRoot: $0
-            )
-        }
-    }
-
     public func register(_ registry: EngineRegistry) {
-        for source in ["musicvideo/legacy", "musicvideo/1.0.0", "musicvideo/2.0.0"] {
-            registry.registerProjectSchemaMigration(from: source, to: "musicvideo/3.0.0") { projectURL in
-                let values = try projectURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                guard values.isDirectory == true, values.isSymbolicLink != true else {
-                    throw GateBlocked("Choose a regular Recovery working copy for this production upgrade.")
-                }
-            }
-        }
         registry.registerPhasePlacement("script", after: "treatment")
         registry.registerPhasePlacement("storyboard", after: "script")
         registry.registerPhasePlacement("shot_planning", after: "storyboard")
@@ -429,39 +356,7 @@ public struct MusicvideoPack: Pack, PackResourceRootProviding {
         }
         // Agent-callable pattern query surface (suggest/get) — the live path to the pattern library.
         registry.registerPatternProvider(MusicvideoPatternProvider())
-        let referencePlanner = MusicvideoReferencePlanProvider()
-        registry.registerReferencePlanProvider(referencePlanner)
-        registry.registerFrameReferencePlanProvider(referencePlanner)
         registry.registerProjectDirs(["audio", "lyrics", "analysis"])
-        registry.registerSanityCheck("tempo", MusicvideoChecks.tempoCheck)
-        registry.registerSanityCheck("pacing", MusicvideoChecks.pacingCheck)
-        registry.registerSanityCheck("bible_integration", MusicvideoChecks.bibleReferenceIntegrityCheck)
-        registry.registerSanityCheck("blocking", MusicvideoChecks.noBlockingAtT0Check)
-        registry.registerSanityCheck("content_block", MusicvideoChecks.contentBlockRiskCheck)
-        registry.registerSanityCheck("prompt_language", MusicvideoChecks.promptLanguageCheck)
-        registry.registerSanityCheck("still_only_discipline", MusicvideoChecks.stillOnlyDisciplineCheck)
-        registry.registerSanityCheck("variation", MusicvideoChecks.variationCheck)
-        registry.registerSanityCheck("redundancy", MusicvideoChecks.redundancyCheck)
-        registry.registerSanityCheck("keyframe_anchor", MusicvideoChecks.keyframeAnchorCheck)
-        registry.registerSanityCheck("location_view", MusicvideoChecks.locationViewCheck)
-        registry.registerSanityCheck("proportion_anchor", MusicvideoChecks.proportionAnchorCheck)
-        registry.registerSanityCheck("composition", MusicvideoChecks.compositionCheck)
-        registry.registerSanityCheck("provider_consistency", MusicvideoChecks.providerConsistencyCheck)
-        registry.registerSanityCheck("reference_mode_prompt", MusicvideoChecks.referenceModePromptCheck)
-        registry.registerSanityCheck("literal", MusicvideoChecks.literalCheck)
-        registry.registerSanityCheck("plausibility", MusicvideoChecks.plausibilityCheck)
-        registry.registerSanityCheck("compatibility", MusicvideoChecks.compatibilityCheck)
-        registry.registerSanityCheck("pattern_drift", MusicvideoChecks.patternDriftCheck)
-        registry.registerSanityCheck("expanding_camera", MusicvideoChecks.expandingCameraCheck)
-        registry.registerSanityCheck("seedance_camera", MusicvideoChecks.seedanceDisciplineCheck)
-        registry.registerSanityCheck("references", MusicvideoChecks.referenceBudgetCheck)
-        registry.registerSanityCheck("frame_ratio", MusicvideoChecks.frameRatioCheck)
-        registry.registerSanityCheck("frame_size", MusicvideoChecks.frameSizeCheck)
-        registry.registerSanityCheck("builder_bypass", MusicvideoChecks.builderBypassCheck)
-        registry.registerSanityCheck("plan_adherence", MusicvideoChecks.planAdherenceCheck)
-        registry.registerSanityCheck("handle_discipline", MusicvideoChecks.handleDisciplineCheck)
-        registry.registerSanityCheck("scene3d_geometry", MusicvideoChecks.scene3dGeometryCheck)
-        registry.registerSanityCheck("frame_audit_bridge", MusicvideoChecks.frameAuditBridgeCheck)
         // The runner resolves the audio decoder from the registry at run time
         // (weak capture — the registry outlives the call; no retain cycle). A
         // missing decoder surfaces as an actionable error, not a crash.

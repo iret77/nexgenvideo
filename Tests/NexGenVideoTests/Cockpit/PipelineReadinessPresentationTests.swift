@@ -1,28 +1,10 @@
 import Foundation
 import NexGenEngine
 import Testing
-@testable import MusicvideoPlugin
 @testable import NexGenVideo
 
 @Suite("Pipeline readiness presentation")
 struct PipelineReadinessPresentationTests {
-    @Test("References failures carry a typed requirement without exposing diagnostics")
-    func missingBible() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        do {
-            try MusicvideoGateChecks.requireRealBible(dataRoot: root)
-            Issue.record("A missing Bible must block approval")
-        } catch let failure as PhaseArtifactFailure {
-            #expect(failure.requirement == .document)
-            #expect(failure.diagnostic.contains("bible/bible.yaml"))
-            let message = PipelineReadinessPresentation.message(for: failure.requirement, phase: "bible")
-            #expect(message.contains("References"))
-            #expect(message.contains("reference images"))
-            #expect(!message.contains("bible.yaml"))
-            #expect(!message.contains(root.path))
-        }
-    }
-
     @Test("References approval names every subject that still needs an approved image")
     func missingAnchorNames() {
         let missing = BibleAnchorCoverageV1.Missing(gaps: [

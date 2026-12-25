@@ -150,11 +150,6 @@ public enum LyricsAlignment {
         return out
     }
 
-    /// Returns one alignment per mapped lyric line.
-    public static func align(lyrics: String, transcript: [TranscriptToken]) -> [AlignmentLine] {
-        alignDetailed(lyrics: lyrics, transcript: transcript).lines
-    }
-
     static func alignDetailed(
         lyrics: String,
         transcript: [TranscriptToken]

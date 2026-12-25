@@ -75,11 +75,6 @@ struct VideoPromptLintV1Tests {
             let brokenTimeline = !fixture.expected.fails.filter { $0.hasPrefix("beats: ") }.isEmpty
             let mustFail = report.negations > 1 || report.absoluteMeasures > 0 || brokenTimeline
             #expect(report.passes == !mustFail, "\(fixture.name)")
-            if mustFail {
-                #expect(throws: VideoPromptLintV1.LintFailure.self) { try report.requireDeliverable() }
-            } else {
-                try report.requireDeliverable()
-            }
         }
     }
 

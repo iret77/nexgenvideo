@@ -26,17 +26,12 @@ struct ShowFormattersTests {
         defer { try? FileManager.default.removeItem(at: home) }
         let dataRoot = try ProjectScaffold.initProject(home: home, name: "demo")
 
-        #expect(ShowArtifact.gate("brief", dataRoot: dataRoot) == "_Nothing for gate `brief` yet._")
-        #expect(ShowArtifact.gate("treatment", dataRoot: dataRoot) == "_Nothing for gate `treatment` yet._")
+        for gate in ["brief", "treatment", "script", "storyboard", "shot_planning", "shotlist", "render"] {
+            #expect(ShowArtifact.gate(gate, dataRoot: dataRoot) == "_Nothing for gate `\(gate)` yet._")
+        }
         #expect(ShowArtifact.gate("bible", dataRoot: dataRoot) == "_No bible.yaml exists._")
-        #expect(ShowArtifact.gate("shotlist", dataRoot: dataRoot) == "_No shotlist/current.yaml exists._")
         #expect(ShowArtifact.gate("analysis", dataRoot: dataRoot) == "_No analysis/ directory exists — analysis has not run._")
         #expect(ShowArtifact.gate("production_design", dataRoot: dataRoot) == "_No production_design.yaml exists — Production Design has not run._")
-        #expect(ShowArtifact.gate("storyboard", dataRoot: dataRoot) == "_No storyboard `current` exists — Storyboard has not run._")
-
-        let renders = ShowArtifact.gate("render", dataRoot: dataRoot)
-        #expect(renders.hasPrefix("## Renders · demo · preview"))
-        #expect(renders.contains("render phase R1 has not run"))
     }
 
     @Test("brief gate renders the artifact once written")

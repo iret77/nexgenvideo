@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 // MARK: - Canonical request
 
@@ -122,6 +123,8 @@ enum GenerationRequestError: LocalizedError {
     case gate(String)
     case storage(String)
     case budget(String)
+    /// A repeat without a valid check of the previous result; the agent has to act before the user is asked.
+    case retake(String)
 
     var errorDescription: String? {
         switch self {
@@ -131,6 +134,7 @@ enum GenerationRequestError: LocalizedError {
         case .gate(let m): return m
         case .storage(let m): return m
         case .budget(let m): return m
+        case .retake(let m): return m
         }
     }
 }
@@ -171,9 +175,11 @@ enum GenerationController {
         let replacementTarget: GenerationClipReplacement.Snapshot?
         private(set) var reviewedPackage: GenerationPackageV1?
         private(set) var batchItem: GenerationBatchAuthorization?
-        /// Compile-time facts for the Render Slate of a prompt in a 3.6.0 project (intent, crew
+        /// Compile-time facts for the Render Slate of a prompt (intent, crew
         /// choices, prompt-package revision). WP4 sets this from its compile result before review.
         var renderSlateFacts: RenderSlateCompileFactsV1?
+        /// What a single agent image must show; a batch item keeps it beside its batch.
+        var storyRequest: StoryImageRequestV1?
         private var submitted = false
 
         init(request: GenerationRequest, submission: PreparedSubmission, target: ResolvedGenerationTarget,
@@ -307,6 +313,9 @@ enum GenerationController {
             try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
         }
         if let error = generation.preflight?() { throw GenerationRequestError.optionsInvalid(error) }
+        if let story = generation.storyRequest, let root = generation.home.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            try StoryEvidenceStore.save(story, id: package.id, dataRoot: root)
+        }
         try generation.attachReview(package)
         return package
     }
@@ -348,16 +357,16 @@ enum GenerationController {
             routeReceipt: .init(target: generation.target, checks: ModelCatalog.shared.routeChecks,
                 capabilitySnapshot: input.productionRouting?.route.capabilitySnapshot), estimate: estimate,
             pricingFailure: pricingFailure)
-        // Skill 3.6.0 rule 11: every prompt executed in a 3.6.0 project carries its Render Slate, whose
-        // Lint row the package recounts from the prompt bytes. Legacy projects keep slate-free packages.
-        if try GenerationPackageV1.knowledgeRevision(home: generation.home).appliesEconomyDoctrine {
-            payload.renderSlate = try GenerationPackageV1.renderSlate(
-                payload: payload, parameters: parameters.parameters, projectTitle: projectTitle,
-                modelName: ModelRegistry.displayName(for: generation.target.modelId),
-                facts: generation.renderSlateFacts,
-                canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
-                authorship: generation.request.origin == .agentTool ? .agent : .director)
-        }
+        // No package is made for a project whose knowledge pin is missing or unknown.
+        _ = try PromptComposer.knowledgeRevision(projectDir: generation.home)
+        // Skill 3.6.0 rule 11: every executed prompt carries its Render Slate, whose Lint row the
+        // package recounts from the prompt bytes.
+        payload.renderSlate = try GenerationPackageV1.renderSlate(
+            payload: payload, parameters: parameters.parameters, projectTitle: projectTitle,
+            modelName: ModelRegistry.displayName(for: generation.target.modelId),
+            facts: generation.renderSlateFacts,
+            canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
+            authorship: generation.request.origin == .agentTool ? .agent : .director)
         return try GenerationPackageV1(payload: payload)
     }
 
@@ -380,7 +389,7 @@ enum GenerationController {
     }
 
     static func prepare(
-        _ request: GenerationRequest, editor: EditorViewModel, preflight: Preflight? = nil
+        _ request: GenerationRequest, editor: EditorViewModel, preflight: Preflight? = nil, storyRequest: StoryImageRequestV1? = nil
     ) async -> Result<PreparedGeneration, GenerationRequestError> {
         let requestHome = editor.workingRoot
         let musicTimeline = request.modality == .music ? editor.timeline : nil
@@ -441,6 +450,7 @@ enum GenerationController {
         let musicPreflight: Preflight?
         do {
             prepared = try PreparedSubmission(request.submission, compiledPrompt: compiled)
+            if request.origin == .agentTool { try requireFinishedPrompt(request, prepared: prepared, compiled: compiled, binding: binding) }
             if case .music(let music) = prepared {
                 guard editor.timeline == musicTimeline, editor.openWorkingCopyGeneration == musicGeneration,
                       editor.validSelectedTimelineRange == musicRange, editor.selectedClipIds == musicClips else {
@@ -515,6 +525,9 @@ enum GenerationController {
                 referenceSnapshot = try await GenerationReferenceSnapshot.prepare(references: [upscale.source], trim: upscale.trimmedSource)
             default: referenceSnapshot = nil
             }
+            if let bound = request.precompiled?.binding.requestInputs, let referenceSnapshot, !bound.covers(referenceSnapshot.receipts) {
+                throw GenerationRequestError.optionsInvalid("A reference changed after its prompt was compiled. Compile the request again.")
+            }
         } catch { return .failure(.optionsInvalid(error.localizedDescription)) }
         do {
             let recipe = request.precompiled.flatMap {
@@ -525,8 +538,14 @@ enum GenerationController {
                 var input = video.genInput
                 input.compileRecipe = recipe
                 input.referenceReceipts = referenceSnapshot?.receipts
-                repairPlanID = try await TakeRepairPlan.requireForGeneration(input: input, home: requestHome)
+                repairPlanID = try await TakeRepairPlan.requireForGeneration(input: input, type: .video, editor: editor)
                 try await PipelineProductionTakeGate.requireForGeneration(input: input, home: requestHome)
+            } else if case .image(let image, _) = prepared {
+                var input = image.genInput
+                input.compileRecipe = recipe
+                input.referenceReceipts = referenceSnapshot?.receipts
+                repairPlanID = try await TakeRepairPlan.requireForGeneration(input: input, type: .image, frameRole: binding.frameRole,
+                    story: storyRequest, editor: editor)
             } else { repairPlanID = nil }
             guard editor.workingRoot == requestHome,
                   try await PromptCompiler.currentBinding(editor: editor, shotId: binding.shotId,
@@ -545,8 +564,10 @@ enum GenerationController {
                 recipe: recipe, repairPlanID: repairPlanID, references: referenceSnapshot, preflight: effectivePreflight, replacementTarget: replacementTarget)
             generation.renderSlateFacts = try GenerationController.renderSlateFacts(request, compiledPrompt: compiled, binding: binding,
                 recipe: recipe, home: requestHome)
+            generation.storyRequest = storyRequest
             return .success(generation)
-        } catch { return .failure(.gate(error.localizedDescription)) }
+        } catch let error as GenerationRequestError { return .failure(error) }
+        catch { return .failure(.gate(error.localizedDescription)) }
     }
 
     @discardableResult
@@ -578,16 +599,23 @@ enum GenerationController {
                 return .failure(.gate("The approved direction changed. Prepare and review the generation again."))
             }
             try await referenceSnapshot?.requireUnchanged()
+            try await StoryImageRequestCheck.requireCurrent(generation, editor: editor)
             if case .video(let video, _) = prepared {
                 try referenceSnapshot?.requireIdentity(video.references)
                 var input = video.genInput
                 input.compileRecipe = generation.recipe
                 input.referenceReceipts = referenceSnapshot?.receipts
-                guard try await TakeRepairPlan.requireForGeneration(input: input, home: requestHome) == generation.repairPlanID else {
+                guard try await TakeRepairPlan.requireForGeneration(input: input, type: .video, batch: generation.batchItem,
+                    editor: editor) == generation.repairPlanID else {
                     return .failure(.gate("The iteration decision changed. Review the generation again."))
                 }
             } else if case .image(let image, _) = prepared {
                 try referenceSnapshot?.requireIdentity(image.references)
+                var input = image.genInput
+                input.compileRecipe = generation.recipe
+                input.referenceReceipts = referenceSnapshot?.receipts
+                _ = try await TakeRepairPlan.requireForGeneration(input: input, type: .image, frameRole: generation.binding.frameRole,
+                    story: generation.storyRequest, packageID: generation.reviewedPackage?.id, batch: generation.batchItem, editor: editor)
             } else if case .audio(let audio, _) = prepared {
                 try referenceSnapshot?.requireIdentity(audio.references)
             } else if case .preparedUpscale(let upscale, _) = prepared {
@@ -621,6 +649,7 @@ enum GenerationController {
         } catch { return .failure(.budget(error.localizedDescription)) }
         do {
             try await referenceSnapshot?.requireUnchanged()
+            try await StoryImageRequestCheck.requireCurrent(generation, editor: editor)
             if let package = authorization.generationPackage,
                ["image", "video", "audio"].contains(package.payload.modality) {
                 try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
@@ -659,6 +688,23 @@ enum GenerationController {
     }
 
     // MARK: - Compile
+
+    /// Every agent request passes here before it is priced: single, batch item and phase approval.
+    private static func requireFinishedPrompt(_ request: GenerationRequest, prepared: PreparedSubmission, compiled: String,
+                                              binding: PromptBinding) throws {
+        let isSketch: Bool
+        switch prepared {
+        case .image(let image, _): isSketch = image.genInput.storyboardCompileReceipt != nil
+        case .video: isSketch = false
+        default: return
+        }
+        let recipe = request.precompiled.flatMap {
+            PromptCompiler.rememberedRecipe(token: $0.token, text: compiled, modelId: request.modelId)
+        }
+        let source = FinishedPromptGate.source(binding: binding, modality: request.composerModality,
+                                               isStoryboardSketch: isSketch, recipe: recipe)
+        try FinishedPromptGate.require(compiled, modality: request.composerModality, modelID: request.modelId, source: source)
+    }
 
     private static func compilePrompt(
         _ request: GenerationRequest, editor: EditorViewModel
@@ -746,6 +792,8 @@ enum GenerationController {
     ) -> String {
         let service = editor.generationService
         let projectURL = editor.workingRoot
+        var authorization = authorization
+        authorization.reportsFailures = reportsFailures(request)
 
         switch prepared {
         case .video(let submission, let parameters):
@@ -941,6 +989,12 @@ enum GenerationController {
         }
     }
 
+    /// Agent failures return through the tool result, and the other placements show theirs at the clip.
+    static func reportsFailures(_ request: GenerationRequest) -> Bool {
+        if case .mediaLibrary = request.placement { return request.origin != .agentTool }
+        return false
+    }
+
     static func failureHandler(
         _ request: GenerationRequest, editor: EditorViewModel,
         snapshot: GenerationClipReplacement.Snapshot? = nil,
@@ -953,14 +1007,6 @@ enum GenerationController {
                     if let snapshot { snapshot.clearPending(editor: editor) }
                     else { editor.clearPendingReplacement(clipId: clipId) }
                 }
-                onFailure?()
-            }
-        case .mediaLibrary where request.origin != .agentTool:
-            // Uniform failure surface for library placements: the failed tile can sit below the
-            // fold, so name the failure where the user is looking. Agent failures return through
-            // the tool result instead.
-            return { [weak editor] in
-                editor?.mediaPanelToast = "Generation failed — open the item for details."
                 onFailure?()
             }
         default:

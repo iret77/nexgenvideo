@@ -31,6 +31,8 @@ enum PipelineRenderReviewWriter {
         let modelID: String?
         let sourceInput: CanonicalArtifactReferenceV1?
         let sourceInputRange: SourceInputRange?
+        /// The model-owned axes the compiled prompt states, each with its reason.
+        var steering: [PromptSteeringV1] = []
         let review: RenderReviewV1.ShotReview
     }
 
@@ -52,7 +54,6 @@ enum PipelineRenderReviewWriter {
         let findings: [RenderReviewV1.Finding]
         let submittedFindings: [RenderReviewV1.Finding]
         let previousReview: CanonicalArtifactReferenceV1?
-        let agentEvidence: HostAgentReviewEvidence?
         let context: CanonicalArtifactReferenceV1?
         let reviewedAt: String
         let aggregate: CanonicalArtifactReferenceV1?
@@ -71,12 +72,15 @@ enum PipelineRenderReviewWriter {
 
     /// Read-only: whether shown inputs still match the project, so showing them again needs no preparation lease.
     static func isStillCurrent(_ snapshot: Snapshot, editor: EditorViewModel) async -> Bool {
-        guard editor.projectId == snapshot.projectKey,
-              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
         let check = Task.detached(priority: .userInitiated) {
             (try? PipelineRenderReviewSnapshotCheck.capture(snapshot, root: root)) != nil
         }
         return await withTaskCancellationHandler { await check.value } onCancel: { check.cancel() }
+    }
+
+    private static func owns(_ snapshot: Snapshot, editor: EditorViewModel) -> Bool {
+        editor.workingRoot.map { ProjectIdentity.recognizesEvidence(of: snapshot.projectKey, in: $0) } == true
     }
 
     static func capture(editor: EditorViewModel,
@@ -100,7 +104,7 @@ enum PipelineRenderReviewWriter {
             }
             try revalidate?()
             guard editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root,
-                  editor.projectId == snapshot.projectKey else { throw GateBlocked("The active project changed while loading the review.") }
+                  owns(snapshot, editor: editor) else { throw GateBlocked("The active project changed while loading the review.") }
             return snapshot
         }
         let access: PipelinePlanningWriteAccess
@@ -151,7 +155,7 @@ enum PipelineRenderReviewWriter {
             captureDiagnostic("capture.projection.before")
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
             captureDiagnostic("capture.projection.after")
-            let board = try PlanningWriterIO.storyboard(dataRoot: root)
+            let sketches = try storyboardEvidence(dataRoot: root)
             captureDiagnostic("capture.storyboard.after")
             let frames = try ProductionPlanFramesV1.requireCurrent(projection: projection, dataRoot: root)
             captureDiagnostic("capture.frames.after")
@@ -161,9 +165,9 @@ enum PipelineRenderReviewWriter {
             let refs = try ProductionPlanFramesV1.artifactReferences(projection: projection, dataRoot: root)
                 + ProductionPlanAuditV1.artifactReferences(projection: projection, dataRoot: root)
                 + [reference(PipelineLayout.sanityReportFile, root: root)]
-            return (projection, board, frames, projectionRef, refs)
+            return (projection, sketches, frames, projectionRef, refs)
         }
-        let (projection, board, frames, projectionRef, initialRefs) = try await withTaskCancellationHandler {
+        let (projection, sketches, frames, projectionRef, initialRefs) = try await withTaskCancellationHandler {
             try await preparation.value
         } onCancel: { preparation.cancel() }
         try validatePreparation()
@@ -174,15 +178,14 @@ enum PipelineRenderReviewWriter {
             try access.revalidate()
             var evidence = [projectionRef]
             if let source = projection.source(for: shot.id) { evidence.append(source) }
-            if let planned = board.timing.shots.first(where: { $0.id == shot.id }) {
-                evidence += planned.moments.compactMap(\.asset).flatMap { [$0.image, $0.proof] }
-            }
+            evidence += sketches[shot.id] ?? []
             let framePaths = (frames.shot(shot.id)?.frames ?? []).map(\.path)
             evidence += try await background { try framePaths.map { try reference($0, root: root) } }
             try validatePreparation()
             let reviewed: RenderReviewV1.ShotReview
             let promptText: String?
             let modelID: String?
+            var steering: [PromptSteeringV1] = []
             if shot.sourceMode == .imported {
                 reviewed = .init(shotID: shot.id, evidence: evidence)
                 promptText = nil
@@ -204,7 +207,8 @@ enum PipelineRenderReviewWriter {
                     let packagePath = "generation-packages/\(usage.generationPackageID).json"
                     let packageBytes = try Data(contentsOf: ProjectLocalFile.resolve(packagePath, dataRoot: root))
                     let package = try JSONDecoder().decode(GenerationPackageV1.self, from: packageBytes)
-                    guard package.id == usage.generationPackageID, package.payload.binding.projectKey == projectKey,
+                    guard package.id == usage.generationPackageID,
+                          ProjectIdentity.recognizesEvidence(of: package.payload.binding.projectKey, in: FrameInventory.projectHome(of: root)),
                           package.payload.binding.shotId == shot.id, package.payload.prompt == frame.providerPrompt,
                           package.payload.target.modelId == frame.runwayModel else {
                         throw GateBlocked("The animated still does not bind its original compiled generation request.")
@@ -255,12 +259,9 @@ enum PipelineRenderReviewWriter {
                 }
                 let inputs = try PipelineProductionPromptCompiler.videoInputs(shotID: shot.id, dataRoot: root,
                     editor: editor, catalog: editor.generationBatchCoordinator.modelCatalog)
-                guard let timing = projection.timing(for: shot.id) else { throw GateBlocked("The production shot has no exact timing.") }
                 try ProjectWorkingCopy.markDirty(key: workingCopyKey)
                 let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: inputs.modelID,
-                    modality: .video, aspectRatio: shot.generationRequirement?.aspectRatio ?? "",
-                    durationSeconds: projection.timebase.seconds(for: timing.nativeDurationTicks ?? timing.durationTicks),
-                    editor: editor, shotId: shot.id,
+                    modality: .video, editor: editor, shotId: shot.id,
                     shot: PipelineProductionPromptCompiler.shotProjection(shotID: shot.id, dataRoot: root),
                     modelCatalog: editor.generationBatchCoordinator.modelCatalog, revalidate: validatePreparation)
                 try validatePreparation()
@@ -275,6 +276,7 @@ enum PipelineRenderReviewWriter {
                     conditioning: inputs.conditioning, predecessor: inputs.predecessor)
                 promptText = compiled.text
                 modelID = inputs.modelID
+                steering = compiled.projection?.steering ?? []
             }
             refs += reviewed.evidence + reviewed.conditioning + [reviewed.compiledPrompt, reviewed.route].compactMap { $0 }
                 + (reviewed.predecessor?.permittedOriginalReferences ?? [])
@@ -292,10 +294,12 @@ enum PipelineRenderReviewWriter {
                 sourceRange = .init(timebase: selected.timebase, startTicks: selected.startTicks, durationTicks: selected.durationTicks)
             } else { sourceRange = nil }
             shots.append(.init(shotID: shot.id, sourceMode: shot.sourceMode,
-                compiledPrompt: promptText, modelID: modelID, sourceInput: sourceInput, sourceInputRange: sourceRange, review: reviewed))
+                compiledPrompt: promptText, modelID: modelID, sourceInput: sourceInput, sourceInputRange: sourceRange,
+                steering: steering, review: reviewed))
         }
         var absent: [String] = []
-        for path in [PipelineLayout.ledgerFile, ResolvedProductionStyleV1.relativePath] {
+        for path in [PipelineLayout.ledgerFile, ResolvedProductionStyleV1.relativePath, PipelineStoryboardSketchAssignments.path,
+                     RenderReviewSteering.path] {
             let candidate = root.appendingPathComponent(path)
             if FileManager.default.fileExists(atPath: candidate.path)
                 || (try? FileManager.default.destinationOfSymbolicLink(atPath: candidate.path)) != nil {
@@ -319,6 +323,17 @@ enum PipelineRenderReviewWriter {
         return snapshot
     }
 
+    /// The sketches the user sees for each shot with their proofs, later sketch assignments included.
+    nonisolated static func storyboardEvidence(dataRoot: URL) throws -> [String: [CanonicalArtifactReferenceV1]] {
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: dataRoot)
+        guard board.sketchProblems.isEmpty else {
+            throw GateBlocked("A Storyboard sketch is missing or changed. Replace it in the Storyboard, then prepare the review again.")
+        }
+        return Dictionary(uniqueKeysWithValues: board.timing.shots.map { shot in
+            (shot.id, shot.moments.compactMap(\.asset).flatMap { [$0.image, $0.proof] })
+        })
+    }
+
     static func recordNativeReview(snapshot: Snapshot, findings: [RenderReviewV1.Finding],
                                    editor: EditorViewModel) async throws -> RenderReviewV1 {
         let access = try access(editor: editor)
@@ -329,13 +344,8 @@ enum PipelineRenderReviewWriter {
         return try await publishTransaction(snapshot: snapshot, access: access, lease: lease, editor: editor) { writer in
             try publishValue(snapshot: snapshot, findings: findings,
                 reviewer: .init(kind: .nativeUser, reviewerID: "nexgenvideo.native-render-review/v1"),
-                agentEvidence: nil, aggregate: nil, verifiedAggregate: nil, access: writer)
+                aggregate: nil, verifiedAggregate: nil, access: writer)
         }
-    }
-
-    static func recordAgentReview(snapshot: Snapshot, findings: [RenderReviewV1.Finding],
-                                  evidence: HostAgentReviewEvidence, editor: EditorViewModel) throws -> RenderReviewV1 {
-        throw GateBlocked("New model reviews must complete the host-owned page review and synthesis. Prepare the review in its workspace.")
     }
 
     static func recordAggregateReview(snapshot: Snapshot, aggregate: CanonicalArtifactReferenceV1,
@@ -353,7 +363,7 @@ enum PipelineRenderReviewWriter {
                 let verified = try PipelineRenderReviewRunVerification.verify(aggregate, snapshot: snapshot, dataRoot: writer.dataRoot)
                 return try publishValue(snapshot: snapshot, findings: verified.aggregate.findings,
                     reviewer: .init(kind: .model, reviewerID: verified.responseID, modelID: verified.modelID),
-                    agentEvidence: nil, aggregate: aggregate, verifiedAggregate: verified, access: writer)
+                    aggregate: aggregate, verifiedAggregate: verified, access: writer)
             }
     }
 
@@ -361,12 +371,12 @@ enum PipelineRenderReviewWriter {
         editor: EditorViewModel, revalidate: @escaping @MainActor @Sendable () throws -> Void = {},
         mutation: @escaping @Sendable (PipelinePlanningWriteAccess) throws -> RenderReviewV1) async throws -> RenderReviewV1 {
         let root = access.dataRoot
-        guard editor.projectId == snapshot.projectKey, let key = editor.openWorkingCopyKey,
+        guard owns(snapshot, editor: editor), let key = editor.openWorkingCopyKey,
               let generation = editor.openWorkingCopyGeneration else { throw GateBlocked("Reopen the review project.") }
         let validate: @MainActor @Sendable () throws -> Void = {
             try Task.checkCancellation()
             try revalidate()
-            guard editor.projectId == snapshot.projectKey, editor.openWorkingCopyKey == key,
+            guard owns(snapshot, editor: editor), editor.openWorkingCopyKey == key,
                   editor.openWorkingCopyGeneration == generation,
                   editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root,
                   editor.pipelinePhaseRunCoordinator.holdsMutation(projectRoot: root, id: lease) else {
@@ -431,11 +441,9 @@ enum PipelineRenderReviewWriter {
               finding.acceptance == nil, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw GateBlocked("Only a current semantic concern or creative suggestion can be explicitly accepted with a reason.")
         }
-        guard let projectKey = ProjectIdentity.existingUUID(for: FrameInventory.projectHome(of: root)),
-              editor.projectId == projectKey else { throw GateBlocked("Reopen the review project.") }
         let snapshot = try PlanningWriterIO.read(Receipt.self, at: current.reviewEvidence.path, dataRoot: root).snapshot
         return try await publishTransaction(snapshot: snapshot, access: access, lease: lease, editor: editor) { writer in
-            try acceptValue(current: current, finding: finding, reason: reason, projectKey: projectKey, access: writer)
+            try acceptValue(current: current, finding: finding, reason: reason, projectKey: snapshot.projectKey, access: writer)
         }
     }
 
@@ -488,7 +496,7 @@ enum PipelineRenderReviewWriter {
         try requireSnapshot(receipt.snapshot, root: root)
         if let aggregate = receipt.aggregate {
             let verified = try PipelineRenderReviewRunVerification.verify(aggregate, snapshot: receipt.snapshot, dataRoot: root)
-            guard receipt.agentEvidence == nil, receipt.context == verified.aggregate.manifest,
+            guard receipt.context == verified.aggregate.manifest,
                   try PlanningWriterIO.json(receipt.submittedFindings) == PlanningWriterIO.json(verified.aggregate.findings),
                   receipt.reviewer.kind == .model, receipt.reviewer.modelID == verified.modelID,
                   receipt.reviewer.reviewerID == verified.responseID,
@@ -501,32 +509,6 @@ enum PipelineRenderReviewWriter {
                   (verified.references + [aggregate]).allSatisfy({ reference in
                       review.header.inputs.contains { $0.path == reference.path && $0.sha256 == reference.sha256 }
                   }) else { throw GateBlocked("The model review has no complete host-bound page and synthesis evidence.") }
-        } else if let model = receipt.agentEvidence {
-            guard let arguments = try JSONSerialization.jsonObject(with: Data(model.response.toolInputJSON.utf8)) as? [String: Any],
-                  let rawFindings = arguments["findings"], model.response.matchesHostTool("write_render_review") else {
-                throw GateBlocked("The review has no actual structured model response.")
-            }
-            let proposed = try JSONDecoder().decode([RenderReviewV1.Finding].self,
-                from: JSONSerialization.data(withJSONObject: rawFindings))
-            guard model.response.toolInputSHA256 == (try AgentModelResponseEvidence.inputHash(model.response.toolInputJSON)),
-                  arguments["expected_fingerprint"] as? String == receipt.snapshot.fingerprint,
-                  proposed == receipt.submittedFindings else { throw GateBlocked("The review findings do not match the actual model tool response.") }
-            guard receipt.reviewer.kind == .model, model.response.messageID == receipt.reviewer.reviewerID,
-                  model.response.modelID == receipt.reviewer.modelID,
-                  model.chatSessionID == model.response.sessionID, model.logicalTurnID == model.response.turnID else {
-                throw GateBlocked("The review does not bind its actual model response.")
-            }
-            guard let context = receipt.context, review.reviewer.promptPath == context.path,
-                  review.reviewer.promptSHA256 == context.sha256 else { throw GateBlocked("The model review lost its actual delivered inputs.") }
-            let delivered = try PipelineRenderReviewContextDelivery.verify(context, snapshot: receipt.snapshot,
-                evidence: model, dataRoot: root)
-            guard delivered.allSatisfy({ ref in review.header.inputs.contains { $0.path == ref.path && $0.sha256 == ref.sha256 } }) else {
-                throw GateBlocked("The review does not bind every actual delivered input byte.")
-            }
-            guard review.reviewer.kind == .model, review.reviewer.reviewerID == receipt.reviewer.reviewerID,
-                  review.reviewer.modelID == receipt.reviewer.modelID,
-                  review.reviewer.responsePath == review.reviewEvidence.path,
-                  review.reviewer.responseSHA256 == review.reviewEvidence.sha256 else { throw GateBlocked("The review model provenance changed.") }
         } else {
             guard receipt.context == nil, receipt.reviewer.kind == .nativeUser, review.reviewer == receipt.reviewer else {
                 throw GateBlocked("The native review cannot claim a model execution.")
@@ -569,7 +551,7 @@ enum PipelineRenderReviewWriter {
     }
 
     nonisolated private static func publishValue(snapshot: Snapshot, findings: [RenderReviewV1.Finding], reviewer: SequenceReviewerProvenanceV1,
-                                agentEvidence: HostAgentReviewEvidence?, aggregate: CanonicalArtifactReferenceV1?,
+                                aggregate: CanonicalArtifactReferenceV1?,
                                 verifiedAggregate: PipelineRenderReviewRunVerification.Verified?,
                                 access: PipelinePlanningWriteAccess) throws -> RenderReviewV1 {
         let root = access.dataRoot
@@ -606,14 +588,10 @@ enum PipelineRenderReviewWriter {
         if let aggregate, let verifiedAggregate {
             context = verifiedAggregate.aggregate.manifest
             delivered = verifiedAggregate.references + [aggregate]
-        } else if let agentEvidence {
-            let actual = try PipelineRenderReviewContextDelivery.reference(snapshot: snapshot, evidence: agentEvidence, dataRoot: root)
-            context = actual
-            delivered = try PipelineRenderReviewContextDelivery.verify(actual, snapshot: snapshot, evidence: agentEvidence, dataRoot: root)
         } else { context = nil; delivered = [] }
         let receipt = Receipt(schema: "render-review-receipt/\(version)", id: id, snapshot: snapshot,
             reviewer: reviewer, findings: mergedFindings, submittedFindings: findings, previousReview: previousReview,
-            agentEvidence: agentEvidence, context: context, reviewedAt: currentTimestamp(), aggregate: aggregate)
+            context: context, reviewedAt: currentTimestamp(), aggregate: aggregate)
         let receiptBytes = try PlanningWriterIO.json(receipt)
         let receiptRef = PlanningWriterIO.reference(receiptPath, id: id, role: "host.render-review-receipt", bytes: receiptBytes)
         guard let planRef = snapshot.references.first(where: { $0.path == ProductionPlanProjectionV1.versionPath(snapshot.projection.header.revision) }) else {
@@ -692,7 +670,7 @@ enum PipelineRenderReviewWriter {
     }
 
     nonisolated static func requireSnapshot(_ value: Snapshot, root: URL) throws {
-        guard value.projectKey == ProjectIdentity.existingUUID(for: FrameInventory.projectHome(of: root)),
+        guard ProjectIdentity.recognizesEvidence(of: value.projectKey, in: FrameInventory.projectHome(of: root)),
               try PhaseContractRuntime.resolveWorkflow(dataRoot: root,
                 expectedPack: value.workflow.packID.flatMap { id in value.workflow.packVersion.flatMap { ProjectPackBinding(id: id, version: $0, projectSchema: value.workflow.projectSchema) } },
                 expectedProductionContract: value.workflow.packID == nil ? .current : nil) == value.workflow,
@@ -716,8 +694,9 @@ enum PipelineRenderReviewWriter {
                     throw GateBlocked("A prompting-technique candidate compile is the director's test, not a production compile.")
                 }
                 guard record.projectID == value.projection.header.projectID, record.shotID == shot.shotID,
-                      record.binding.projectKey == value.projectKey, record.modelID == shot.modelID,
-                      record.text == shot.compiledPrompt, record.binding.promptIRSHA256 == shot.review.promptIRSHA256 else {
+                      ProjectIdentity.recognizesEvidence(of: record.binding.projectKey, in: FrameInventory.projectHome(of: root)),
+                      record.modelID == shot.modelID,
+                      record.text == shot.compiledPrompt, record.steering ?? [] == shot.steering, record.binding.promptIRSHA256 == shot.review.promptIRSHA256 else {
                     throw GateBlocked("The captured compiler evidence changed.")
                 }
             }

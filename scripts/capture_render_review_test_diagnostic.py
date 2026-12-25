@@ -574,60 +574,9 @@ class TestProcessObservation:
         self.swift_events.close()
 
 
-def validate_framework_selection(swift_runs, xctest_runs, app_only, without_probe, command, core_resume=None, app_assertion_resume=None):
-    if core_resume is not None and app_assertion_resume is not None:
-        raise ValueError("Select only one Core continuation")
-    if core_resume is not None or app_assertion_resume is not None:
-        driver = Path(__file__).resolve().with_name("run_macos_tests.py")
-        allowed = {"--scope": "app-swift-testing", "--cache-path": None, "--evidence": None}
-        pairs = list(zip(command[2::2], command[3::2]))
-        if (app_only or swift_runs != 1 or xctest_runs != 0 or not without_probe
-                or len(command) != 8 or command[0] != "python3"
-                or Path(command[1]).resolve() != driver or len(dict(pairs)) != 3
-                or set(dict(pairs)) != set(allowed)
-                or any(not value or allowed[flag] is not None and value != allowed[flag] for flag, value in pairs)):
-            raise ValueError("Core resume requires the complete normal App backend and retained successful backends")
-        if app_assertion_resume is not None:
-            from resume_core_app_assertions import verify_local
-            verify_local(app_assertion_resume)
-        else:
-            from resume_core_tests import verify_local
-            verify_local(core_resume)
-        return
-    if not app_only:
-        if min(swift_runs, xctest_runs) < 1:
-            raise ValueError("Both selected framework run counts must be positive")
-        return
-    driver = Path(__file__).resolve().with_name("run_macos_tests.py")
-    if (swift_runs != 1 or xctest_runs != 0 or not without_probe or len(command) < 4
-            or Path(command[1]).resolve() != driver
-            or any(value.startswith(("--filter=", "--scope=", "--app-diagnostic=", "--product-source-sha=", "--bin-root=")) for value in command)):
-        raise ValueError("App-only capture requires an explicit owned diagnostic")
-
-    def argument(flag):
-        if command.count(flag) != 1 or command.index(flag) + 1 >= len(command):
-            raise ValueError("Missing or duplicated App diagnostic argument")
-        return command[command.index(flag) + 1]
-
-    profile = argument("--app-diagnostic")
-    if profile == "zombies":
-        if "--filter" in command or "--bin-root" in command:
-            raise ValueError("Zombie capture requires the complete original App backend")
-    elif profile == "glow-reproduction":
-        if argument("--filter") != "GlowKernelTests" or not Path(argument("--bin-root")).is_absolute():
-            raise ValueError("Glow capture requires the retained products and exact Glow selection")
-    elif profile == "app-reproduction":
-        if "--filter" in command or not Path(argument("--bin-root")).is_absolute():
-            raise ValueError("Full App capture requires retained products and no filter")
-    else:
-        raise ValueError("Unknown App-only diagnostic profile")
-    for flag, value in (("--scope", "app-swift-testing"),):
-        if command.count(flag) != 1 or command.index(flag) + 1 >= len(command) or command[command.index(flag) + 1] != value:
-            raise ValueError("App-only capture requires its owned backend")
-    flag = "--product-source-sha"
-    if (command.count(flag) != 1 or command.index(flag) + 1 >= len(command)
-            or not re.fullmatch(r"[a-f0-9]{40}", command[command.index(flag) + 1])):
-        raise ValueError("App-only capture requires its exact original product source")
+def validate_framework_selection(swift_runs, xctest_runs):
+    if min(swift_runs, xctest_runs) < 1:
+        raise ValueError("Both selected framework run counts must be positive")
 
 
 def main():
@@ -637,17 +586,13 @@ def main():
     parser.add_argument("--swift-testing-runs", required=True, type=int)
     parser.add_argument("--xctest-runs", required=True, type=int)
     parser.add_argument("--without-runloop-probe", action="store_true")
-    parser.add_argument("--app-only", action="store_true")
-    parser.add_argument("--core-resume", type=Path)
-    parser.add_argument("--app-assertion-resume", type=Path)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("The existing swift test command is required")
     try:
-        validate_framework_selection(args.swift_testing_runs, args.xctest_runs, args.app_only,
-                                     args.without_runloop_probe, command, args.core_resume, args.app_assertion_resume)
+        validate_framework_selection(args.swift_testing_runs, args.xctest_runs)
     except ValueError as error:
         parser.error(str(error))
     args.evidence.mkdir(parents=True, exist_ok=False)

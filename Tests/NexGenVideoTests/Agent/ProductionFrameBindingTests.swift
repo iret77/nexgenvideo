@@ -117,6 +117,22 @@ struct ProductionFrameBindingTests {
         }
     }
 
+    @Test("A steered rescue cut reaches the video directives of a planned shot")
+    func rescueCutIsStatedOnlyWhenSteered() throws {
+        let base = boundaryShot()
+        let shot = ExecutionShotV1(id: base.id, sourceMode: base.sourceMode, startState: base.startState, endState: base.endState,
+            primaryAction: base.primaryAction, camera: base.camera, renderability: .yellow, rescue: "Cut to the empty window")
+        let intent = ShotPlanningDraftV1.ShotIntent(shotID: shot.id, sourceMode: .generated,
+            camera: .init(framing: .init(scale: "wide", composition: "left wall", cameraView: "low angle"), movement: .static), obligations: [])
+        let projected = PromptComposer.ShotProjection(execution: shot, intent: intent,
+            bible: try Bible(project: "fixture", generated: "fixture", generator: "fixture"))
+        let steered = try VideoPromptProjectionV1(revision: .v3_6_0,
+            steering: [.init(axis: .rescueCut, reason: .failedBatch, basis: "The last batch failed.")])
+        #expect(projected.videoDirectives(projection: steered).contains { $0.contains("Cut to the empty window") })
+        let plain = try VideoPromptProjectionV1(revision: .v3_6_0, steering: [])
+        #expect(!projected.videoDirectives(projection: plain).contains { $0.contains("Cut to the empty window") })
+    }
+
     @Test("Frame roles cannot be attached to free generation")
     func freeGenerationRejectsBoundaryRole() async {
         for modality in [PromptComposer.Modality.image, .video] {

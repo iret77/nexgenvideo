@@ -55,7 +55,7 @@ struct AgentTaskSelectionContext: Codable, Sendable, Equatable {
     }
 
     @MainActor
-    static func capture(editor: EditorViewModel) -> Self {
+    static func capture(editor: EditorViewModel, displayed: MediaAsset? = nil) -> Self {
         let editing = editor.workspaceFocus == .edit || editor.workspaceFocus == .postproduction
         let sourceFocus = editing || editor.workspaceFocus == .media
         var range: FrameRange?
@@ -66,14 +66,31 @@ struct AgentTaskSelectionContext: Codable, Sendable, Equatable {
         var planningShotID: String?
         var planningRevision: Int?
         var planningFingerprint: String?
-        if editor.workspaceFocus == .production, editor.usesProductionPlanningV2,
-           editor.cockpitTab == .shotlist, let selected = editor.productionPlanSelection,
+        func bindSource(_ asset: MediaAsset) {
+            let selected = editor.sourceFrameRange(for: asset)
+            let marks = editor.sourcePreviewStates[asset.id] ?? SourcePreviewState()
+            source = SourceBinding(assetID: asset.id, name: asset.libraryDisplayName,
+                range: selected.map { FrameRange(start: $0.lowerBound, end: $0.upperBound) },
+                inSeconds: marks.inSeconds.flatMap { $0.isFinite ? $0 : nil },
+                outSeconds: marks.outSeconds.flatMap { $0.isFinite ? $0 : nil },
+                playheadFrame: editor.sourcePlayheadFrame, targetTrackID: marks.targetTrackID)
+            label = "Source “" + asset.libraryDisplayName + "”"
+            target = "media asset ID " + asset.id
+            if let selected {
+                label = "Source “" + asset.libraryDisplayName + "” · " + timeLabel(selected.lowerBound, selected.upperBound, fps: editor.timeline.fps)
+                target = "media asset ID " + asset.id + " source range [\(selected.lowerBound), \(selected.upperBound)) in the \(editor.timeline.fps) fps editing grid"
+            }
+        }
+        if let displayed {
+            bindSource(displayed)
+        } else if editor.workspaceFocus == .production, editor.usesProductionPlanningV2,
+           editor.cockpitTab == .shotlist, !editor.productionInspectsMedia, let selected = editor.productionPlanSelection,
            selected.home == editor.workingRoot, let shot = selected.shot {
             planningShotID = shot.id; planningRevision = selected.snapshot.projection.header.revision
             label = "Shot \(selected.snapshot.number(shot.id) ?? 0)"
             target = "production shot ID " + shot.id
         } else if editor.workspaceFocus == .production, editor.usesProductionPlanningV2,
-                  editor.cockpitTab == .storyboard, let selected = editor.storyboardPlanningSelection,
+                  editor.cockpitTab == .storyboard, !editor.productionInspectsMedia, let selected = editor.storyboardPlanningSelection,
                   selected.home == editor.workingRoot {
             planningShotID = selected.shot.id; planningFingerprint = selected.fingerprint
             label = "Storyboard Shot \(selected.number)"
@@ -90,19 +107,7 @@ struct AgentTaskSelectionContext: Codable, Sendable, Equatable {
             }
         } else if sourceFocus, case .mediaAsset(let id, _, _) = editor.activePreviewTab,
                   let asset = editor.mediaAssets.first(where: { $0.id == id }) {
-            let selected = editor.sourceFrameRange(for: asset)
-            let marks = editor.sourcePreviewStates[id] ?? SourcePreviewState()
-            source = SourceBinding(assetID: id, name: asset.libraryDisplayName,
-                range: selected.map { FrameRange(start: $0.lowerBound, end: $0.upperBound) },
-                inSeconds: marks.inSeconds.flatMap { $0.isFinite ? $0 : nil },
-                outSeconds: marks.outSeconds.flatMap { $0.isFinite ? $0 : nil },
-                playheadFrame: editor.sourcePlayheadFrame, targetTrackID: marks.targetTrackID)
-            label = "Source “" + asset.libraryDisplayName + "”"
-            target = "media asset ID " + id
-            if let selected {
-                label = "Source “" + asset.libraryDisplayName + "” · " + timeLabel(selected.lowerBound, selected.upperBound, fps: editor.timeline.fps)
-                target = "media asset ID " + id + " source range [\(selected.lowerBound), \(selected.upperBound)) in the \(editor.timeline.fps) fps editing grid"
-            }
+            bindSource(asset)
         } else if editing, editor.activePreviewTab == .timeline, !editor.selectedClipIds.isEmpty {
             ids = editor.selectedClipIds
             label = editor.selectedClipIds.count > 1 ? "\(editor.selectedClipIds.count) timeline clips" : editor.selectionContextHint

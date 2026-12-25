@@ -18,8 +18,7 @@ struct DecisionDockIdentityTests {
             harness.editor.releaseWorkingCopy()
             try? FileManager.default.removeItem(at: directory)
         }
-        _ = try harness.openProject(dataRoot: try ProjectScaffold.initProject(
-            home: directory.appendingPathComponent("proj", isDirectory: true), name: "demo", mode: .beat))
+        try openProduction(harness, at: directory.appendingPathComponent("proj", isDirectory: true))
         try harness.editor.agentService.presentDialog(AgentDialog(id: "dock-question", title: "Create a second variant?", symbol: "photo",
             intro: nil, costHint: nil, confirmLabel: "Continue", textField: nil, sections: [
                 AgentDialog.Section(id: "variant", label: "Create a second variant?",
@@ -60,8 +59,7 @@ struct DecisionDockIdentityTests {
             harness.editor.releaseWorkingCopy()
             try? FileManager.default.removeItem(at: directory)
         }
-        _ = try harness.openProject(dataRoot: try ProjectScaffold.initProject(
-            home: directory.appendingPathComponent("proj", isDirectory: true), name: "demo", mode: .beat))
+        try openProduction(harness, at: directory.appendingPathComponent("proj", isDirectory: true))
 
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 580), styleMask: [.titled], backing: .buffered, defer: false)
@@ -97,5 +95,9 @@ struct DecisionDockIdentityTests {
         let after = try #require(dockHeight(Self.missing), "The question never appeared.")
         #expect(actionsShown(), "The question's actions are cut off: the dock is \(after) pt high, the one before was \(before) pt.")
         #expect(after > before, "The question is not taller than the dock before it, so this test proves nothing.")
+    }
+
+    private func openProduction(_ harness: ToolHarness, at home: URL) throws {
+        _ = try harness.openProject(dataRoot: CurrentProductionProjectFixture.create(at: home, name: "demo"))
     }
 }

@@ -68,6 +68,19 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
         }
     }
 
+    /// The provider ended this job without a result.
+    @MainActor
+    func recordFailure(detail: String, editor: EditorViewModel) throws {
+        guard let home = editor.workingRoot else { throw GenerationRequestError.storage("The batch project is closed.") }
+        let snapshot = try GenerationBatchStore.load(id: batchID, home: home)
+        guard let state = snapshot.journal.executions.first(where: { $0.itemID == itemID })?.state,
+              [.submitting, .running].contains(state) else { return }
+        let blank = detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        _ = try GenerationBatchStore.update(snapshot, editor: editor) {
+            try $0.stop(itemID: itemID, state: .failed, detail: blank ? "The provider ended this job without a result." : detail)
+        }
+    }
+
     @MainActor
     func settle(editor: EditorViewModel) async throws {
         guard let home = editor.workingRoot else { throw GenerationRequestError.storage("The batch project is closed.") }
@@ -104,7 +117,9 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
                 try journal.finish(itemID: itemID, outputAssetIDs: ready.map(\.id), batch: snapshot.batch)
             } else if execution.state != .blocked {
                 let failure = assets.compactMap { asset -> String? in
-                    if case .failed(let message) = asset.generationStatus { return message }
+                    if case .failed(let message) = asset.generationStatus {
+                        return asset.hasFailedDownload ? "The result exists; only its download failed: \(message)" : message
+                    }
                     return nil
                 }.first
                 try journal.stop(itemID: itemID, state: .blocked,
@@ -144,8 +159,7 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
             default: throw GenerationRequestError.gate("The approved batch operation is not supported by this phase.")
             }
             let phase = try editor.pipelineAgentHarness.guardCurrentPhaseWork(
-                tool: tool, dataRoot: root, declaredPack: editor.declaredPluginName,
-                declaredBinding: editor.declaredPluginBinding,
+                tool: tool, dataRoot: root, declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract)
             guard phase == snapshot.batch.payload.phase else {
                 throw GenerationRequestError.gate("The pipeline phase changed after batch approval.")

@@ -530,20 +530,6 @@ public struct ShotProductionPlan: Codable, Sendable, Equatable {
             && value.range(of: singleDirectiveSchemaPattern, options: .regularExpression) != nil
     }
 
-    public var providerDirectives: [String] {
-        var directives = ["Single approved subject action: \(primaryAction)"]
-        directives.append(contentsOf: stillProviderDirectives)
-        if let cue = matchActionCue?.trimmingCharacters(in: .whitespacesAndNewlines), !cue.isEmpty {
-            directives.append("Match-action cue: \(cue)")
-        }
-        if renderability != .green,
-           let rescueCut = rescueCut?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rescueCut.isEmpty {
-            directives.append("Approved rescue-cut fallback: \(rescueCut)")
-        }
-        return directives
-    }
-
     public var stillProviderDirectives: [String] {
         continuityLocks.map { "Continuity lock: \($0)" }
     }
@@ -559,7 +545,7 @@ public struct ShotProductionPlan: Codable, Sendable, Equatable {
 /// One shot. Port of `shotlist/schema.py::Shot`.
 public struct Shot: Codable, Sendable, Equatable {
     public var id: String
-    /// nil in multicam mode (and optionally in phrase mode).
+    /// nil in multicam mode.
     public var section: String?
     public var timeStart: Double
     public var timeEnd: Double
@@ -666,15 +652,6 @@ public struct Shot: Codable, Sendable, Equatable {
                 + "\(blocking.pose), \(blocking.relationToSet) \(anchor), "
                 + "gaze \(blocking.gaze)"
         }
-    }
-
-    public var videoProductionPromptRequirements: [String] {
-        guard let productionPlan else { return [] }
-        return [
-            productionPlan.cameraMovement.promptProse(
-                detail: productionPlan.cameraMovementDetail
-            ),
-        ] + productionPlan.providerDirectives + productionBlockingDirectives
     }
 
     public var stillProductionPromptRequirements: [String] {
@@ -1059,9 +1036,7 @@ public struct Shotlist: Codable, Sendable, Equatable {
                 guard shot.cameraId == nil, shot.cameraLabel == nil else {
                     throw ValidationError.cameraFieldsSetOutsideMulticam(shotId: shot.id, mode: mode)
                 }
-                // Phrase mode is the documented exception: not every phrase
-                // belongs to an official section label (e.g. instrumental phrases).
-                if mode != .phrase, shot.section == nil {
+                if shot.section == nil {
                     throw ValidationError.missingSectionLabel(shotId: shot.id, mode: mode)
                 }
             }
@@ -1119,12 +1094,10 @@ public func loadShotlist(dataRoot: URL) throws -> Shotlist? {
 }
 
 extension ShotProductionPlan {
-    /// The plan directives a video prompt states under `projection`. The legacy projection returns
-    /// exactly `providerDirectives`; from 3.6.0 on the approved action is always stated and the
+    /// The plan directives a video prompt states under `projection`: the approved action always, the
     /// continuity locks, match-action cue and rescue cut only when steered with a recorded reason.
     /// The plan itself stays complete and approved either way.
     public func providerDirectives(projection: VideoPromptProjectionV1) -> [String] {
-        guard projection.appliesEconomy else { return providerDirectives }
         var directives = ["Single approved subject action: \(primaryAction)"]
         if projection.projects(.continuityLocks) {
             directives.append(contentsOf: stillProviderDirectives)
@@ -1136,35 +1109,21 @@ extension ShotProductionPlan {
         if projection.projects(.rescueCut), renderability != .green,
            let rescueCut = rescueCut?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rescueCut.isEmpty {
-            directives.append("Approved rescue-cut fallback: \(rescueCut)")
+            directives.append(Self.rescueCutDirective(rescueCut))
         }
         return directives
     }
+
+    public static func rescueCutDirective(_ rescueCut: String) -> String { "Approved rescue-cut fallback: \(rescueCut)" }
 }
 
 extension Shot {
     /// The plan directives a compiled video prompt states under `projection`, camera line first.
-    /// The legacy projection returns exactly `videoProductionPromptRequirements`.
     public func videoProductionPromptRequirements(projection: VideoPromptProjectionV1) -> [String] {
-        guard projection.appliesEconomy else { return videoProductionPromptRequirements }
         guard let productionPlan else { return [] }
         let camera = projection.projects(.camera)
             ? [productionPlan.cameraMovement.promptProse(detail: productionPlan.cameraMovementDetail)]
             : []
         return camera + productionPlan.providerDirectives(projection: projection) + productionBlockingDirectives
-    }
-
-    /// What a Render gate requires in a stored video prompt of a project on `revision`: every plan
-    /// directive for legacy projects; from 3.6.0 on the unsteered core (approved action and blocking).
-    /// A steered directive is admissible only verbatim from the plan, which the camera policy and
-    /// the compile token enforce.
-    /// `cameraDuty` is the model container's camera duty (`VideoPromptCameraDutyV1`, Veo): its
-    /// approved camera line is required in every 3.6.0 prompt.
-    public func requiredVideoPromptDirectives(
-        revision: ProductionKnowledgeRevisionV1,
-        cameraDuty: Bool = false
-    ) -> [String] {
-        guard revision.appliesEconomyDoctrine else { return videoProductionPromptRequirements }
-        return videoProductionPromptRequirements(projection: .unsteered(revision, cameraDuty: cameraDuty))
     }
 }

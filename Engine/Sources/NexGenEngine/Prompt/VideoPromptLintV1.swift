@@ -56,21 +56,6 @@ public enum VideoPromptLintV1 {
 
         /// True when every machine-counted measure holds (the script's exit code 0).
         public var passes: Bool { fails.isEmpty }
-
-        /// Throws when a machine-counted measure fails: such a prompt is repaired, never delivered.
-        public func requireDeliverable() throws {
-            guard passes else { throw LintFailure(report: self) }
-        }
-    }
-
-    /// A failed machine-counted measure.
-    public struct LintFailure: Error, LocalizedError, Sendable, Equatable {
-        public let report: Report
-
-        public var errorDescription: String? {
-            "The video prompt fails its Lint row (\(report.fails.joined(separator: "; "))). "
-                + "Repair it in the rule-15 order (remove, change, add) without making it longer."
-        }
     }
 
     // MARK: - Conventions (lint_prompt.py, same names)

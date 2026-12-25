@@ -162,7 +162,7 @@ struct ProductionPlanTechnicalEditor: View {
                 Picker("Model", selection: $candidateID) {
                     Text(snapshot.currentChange.candidateID == nil ? "Choose an available model" : "Choose model").tag(String?.none)
                     ForEach(snapshot.candidates) { candidate in
-                        Text("\(candidate.displayName) · \(candidate.offering.providerID)").tag(Optional(candidate.id))
+                        Text("\(candidate.displayName) · \(ProductionPlanPresentation.provider(candidate.offering.providerID))").tag(Optional(candidate.id))
                     }
                 }.labelsHidden().reviewAcceptanceProbe("production.technical.model", state: editable, text: candidateID ?? "")
             }

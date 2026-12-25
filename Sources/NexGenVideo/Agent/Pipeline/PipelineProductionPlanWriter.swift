@@ -127,9 +127,8 @@ enum PipelineProductionPlanWriter {
               proposal.shots.map(\.execution.id) == draft.shots.map(\.shotID) else { throw changed() }
         let graph = try PlanningWriterIO.read(AssetGraphV1.self, at: preparation.graph.path, dataRoot: root)
         try AssetGraphValidatorV1.validateProjectFiles(graph, dataRoot: root)
-        let knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
         let identitySubjects: Set<String>
-        if ProductionReferencePlanningRevisionV1.applies(knowledgeRevision), let bible = try loadBible(dataRoot: root) {
+        if let bible = try loadBible(dataRoot: root) {
             identitySubjects = ProductionReferenceIdentityPolicyV1.subjectEntityIDs(bible: bible)
         } else { identitySubjects = [] }
         let resolutions = try PipelineShotPlanningPromotionStore.resolutions(preparation: preparation,
@@ -171,16 +170,17 @@ enum PipelineProductionPlanWriter {
                   proposed.sourceAssetID == nil || proposed.sourceAssetID == source?.id else {
                 throw GateBlocked("Production details must preserve the exact draft source, camera and Storyboard action.")
             }
-            // 3.6.0: a generated or AI-enhanced shot's declared risks are catalog IDs the renderability audit reads.
+            // A generated or AI-enhanced shot's declared risks are catalog IDs the renderability audit reads.
             let risks = try mode == .imported ? proposed.risks
-                : ProductionFailureClassCatalogV1.declaredRiskIDs(proposed.risks, shotID: intent.shotID, revision: knowledgeRevision)
+                : ProductionFailureClassCatalogV1.declaredRiskIDs(proposed.risks, shotID: intent.shotID)
             let shot = ExecutionShotV1(id: intent.shotID, sourceMode: mode, sourceAssetID: source?.id,
                 startState: proposed.startState, endState: proposed.endState, primaryAction: action,
                 camera: .init(movementID: intent.camera.movement.rawValue, movementDetail: intent.camera.movementDetail,
                               framingID: intent.camera.framing.scale, placement: proposed.camera.placement, endpoint: proposed.camera.endpoint),
                 blocking: proposed.blocking, timedActionBeats: proposed.timedActionBeats, continuityLocks: proposed.continuityLocks,
                 transitionIntent: proposed.transitionIntent, renderability: proposed.renderability, risks: risks,
-                rescue: proposed.rescue, acceptance: proposed.acceptance, generationRequirement: proposed.generationRequirement)
+                rescue: proposed.rescue, acceptance: proposed.acceptance,
+                generationRequirement: try orderingBriefFormat(input, in: candidates, dataRoot: root))
             let selectedRange: SourceFootageRangeV1?
             if let range = intent.sourceInputRange { selectedRange = range }
             else if let obligationID = intent.sourceObligationID {
@@ -246,11 +246,12 @@ enum PipelineProductionPlanWriter {
                     }
                 } else {
                     guard let selectedModes = input.coreInputs, let selectedModel = input.selectedModelID,
-                          let offering = input.selectedOffering,
-                          let selected = candidates.first(where: { $0.modelID == selectedModel && $0.candidate.capabilities.offering == offering && $0.target != nil }),
-                          selected.candidate.providerActivated, selected.candidate.liveAvailable else {
-                        throw GateBlocked("Choose an actually available model from an enabled provider for this shot.")
+                          let offering = input.selectedOffering else {
+                        throw GateBlocked("Choose a model, its offering and its input modes for this shot.")
                     }
+                    let selected = selectedCandidate(input, in: candidates)
+                    _ = try PipelineProductionRouting.requireLive(modelID: selectedModel, providerID: offering.providerID,
+                        candidate: selected?.candidate, target: selected?.target)
                     modes = selectedModes
                     candidate = selected
                 }
@@ -267,7 +268,7 @@ enum PipelineProductionPlanWriter {
                 } else if requirement.sourceVideoAssetID != nil { throw changed() }
                 try validateRealDemands(input.referenceDemands, requirement: requirement, graph: graph)
                 try ProductionReferenceIdentityPolicyV1.requireIdentityReferences(demands: input.referenceDemands,
-                    requirement: requirement, graph: graph, subjects: identitySubjects, revision: knowledgeRevision)
+                    requirement: requirement, graph: graph, subjects: identitySubjects)
                 let demand = ReferenceDemandSetV1(id: "planned-demands-" + shot.id, projectID: draft.header.projectID,
                     shotID: shot.id, assetGraph: graphRef, demands: input.referenceDemands)
                 try AssetGraphValidatorV1.validate(demand, against: graph, assetGraphPath: graphPath)
@@ -386,6 +387,32 @@ enum PipelineProductionPlanWriter {
         return projection
     }
 
+    nonisolated static func selectedCandidate(_ input: ShotProposal, in candidates: [CandidateInput]) -> CandidateInput? {
+        candidates.first { $0.modelID == input.selectedModelID && $0.candidate.capabilities.offering == input.selectedOffering }
+    }
+
+    /// The plan orders the Brief's picture format, so every later step takes it from the plan.
+    nonisolated private static func orderingBriefFormat(_ input: ShotProposal, in candidates: [CandidateInput],
+                                                        dataRoot: URL) throws -> GenerationRequirementV1? {
+        guard let requirement = input.execution.generationRequirement,
+              let selected = selectedCandidate(input, in: candidates) else { return input.execution.generationRequirement }
+        let brief = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
+        do { return try orderingBriefFormat(requirement, from: selected.candidate, brief: brief) }
+        catch let error as GateBlocked { throw GateBlocked("Shot \(input.execution.id): \(error.message)") }
+    }
+
+    nonisolated static func orderingBriefFormat(_ requirement: GenerationRequirementV1, from candidate: ProductionRouteCandidateV1,
+                                                brief: Brief) throws -> GenerationRequirementV1 {
+        let format: String
+        do { format = try Aspect.resolveBriefAspect(aspectRatio: brief.aspectRatio.rawValue, aspectRatioOther: brief.aspectRatioOther) }
+        catch let error as Aspect.Unresolvable { throw GateBlocked(error.message) }
+        let route = ProductionRouteDisciplineV1(capabilityProfile: candidate.capabilities.effective)
+        switch Aspect.order(requirement.aspectRatio, brief: format, offered: route.aspectRatios ?? []) {
+        case .ratio(let ratio): return requirement.ordering(aspectRatio: ratio)
+        case .refused(let reason): throw GateBlocked(reason)
+        }
+    }
+
     nonisolated private static func sourceAsset(intent: ShotPlanningDraftV1.ShotIntent, assets: [String: AssetGraphNodeV1],
                                     resolutions: [ShotPlanningPromotionV1.Resolution]) throws -> CanonicalArtifactReferenceV1? {
         guard intent.sourceMode != .generated else { return nil }
@@ -419,7 +446,7 @@ enum PipelineProductionPlanWriter {
                                sourceDurationSeconds: Double?, audioDurationSeconds: Double? = nil) -> ReferenceDemandSetV1 {
         var demands = real.demands
         let modes = template.coreInputs
-        for (job, mode) in [(PipelineProductionInputsWriter.CoreInputJob.firstFrame, modes.firstFrameModeID),
+        for (job, mode) in [(PipelineProductionCoreInputs.CoreInputJob.firstFrame, modes.firstFrameModeID),
                             (.lastFrame, modes.lastFrameModeID), (.predecessorLastFrame, modes.predecessorLastFrameModeID),
                             (.sourceVideo, modes.sourceVideoModeID), (.audioTiming, modes.audioTimingModeID)] {
             guard let mode else { continue }
@@ -429,7 +456,7 @@ enum PipelineProductionPlanWriter {
             else { duration = nil }
             let assetID = job == .sourceVideo ? (requirement.sourceVideoAssetID ?? "invalid-source-recipe")
                 : "recipe." + job.semanticJobID + "." + intent.shotID
-            demands.append(PipelineProductionInputsWriter.coreDemand(job, shotID: intent.shotID, assetID: assetID,
+            demands.append(PipelineProductionCoreInputs.coreDemand(job, shotID: intent.shotID, assetID: assetID,
                 modeID: mode, durationSeconds: duration, expectedSourceShotID: job == .predecessorLastFrame ? intent.predecessorShotID : nil))
         }
         return .init(id: real.id, projectID: real.projectID, shotID: real.shotID, assetGraph: real.assetGraph, demands: demands)

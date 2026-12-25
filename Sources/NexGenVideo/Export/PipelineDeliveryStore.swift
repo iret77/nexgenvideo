@@ -50,8 +50,7 @@ enum PipelineDeliveryStore {
 
     @MainActor
     static func adoptCurrentTimeline(
-        editor: EditorViewModel,
-        requireSequenceReview: Bool
+        editor: EditorViewModel
     ) async throws -> FinishedState {
         try Task.checkCancellation()
         guard let home = editor.workingRoot,
@@ -73,7 +72,7 @@ enum PipelineDeliveryStore {
                     dataRoot: dataRoot,
                     timeline: boundTimeline,
                     resolver: boundResolver,
-                    requireSequenceReview: requireSequenceReview, production: production,
+                    production: production,
                     isCancelled: { cancellationFlag.isCancelled }
                 )
             }.value
@@ -223,34 +222,6 @@ enum PipelineDeliveryStore {
                 isCancelled: isCancelled
             )
         }
-        if let expectedAssembly = plan.assemblyManifestSHA256 {
-            if isCancelled() { throw CancellationError() }
-            let currentAssembly = try requireCancellableHash(
-                expectedAssembly,
-                at: AssemblyManifestV1.relativePath,
-                dataRoot: dataRoot,
-                isCancelled: isCancelled
-            )
-            _ = currentAssembly
-            guard let assembly = try PipelineAssemblyStore.load(dataRoot: dataRoot),
-                  assembly.manifest.timelineFingerprint == timelineSHA256 else {
-                throw ToolError("The bound assembly is no longer the current cut.")
-            }
-        }
-        if let expectedReview = plan.sequenceReviewSHA256 {
-            if isCancelled() { throw CancellationError() }
-            _ = try requireCancellableHash(
-                expectedReview,
-                at: SequenceReviewV1.relativePath,
-                dataRoot: dataRoot,
-                isCancelled: isCancelled
-            )
-            _ = try PipelineSequenceReviewStore.requireCurrent(
-                dataRoot: dataRoot,
-                timeline: timeline
-            )
-            if isCancelled() { throw CancellationError() }
-        }
         let productionReview = try requireProductionFinished(dataRoot: dataRoot, timeline: timeline,
             resolver: resolver, plan: plan, planData: planData, manifest: manifest, manifestData: manifestData)
         return .init(plan: plan, planData: planData, manifest: manifest, manifestData: manifestData, productionReview: productionReview)
@@ -263,7 +234,6 @@ enum PipelineDeliveryStore {
         timeline: Timeline,
         format: ExportFormat,
         resolution: ExportResolution,
-        requireSequenceReview: Bool,
         extensionRefs: [String] = []
     ) throws -> DeliverySpecV1 {
         guard format != .xml, format != .fcpxml else {
@@ -277,12 +247,6 @@ enum PipelineDeliveryStore {
             $0.type == .audio && !$0.muted && !$0.clips.isEmpty
         }
         var requirements = [
-            DeliveryRequirementV1(
-                id: "core.sequence-review",
-                state: .enforced,
-                required: requireSequenceReview,
-                value: requireSequenceReview ? "current" : "optional"
-            ),
             DeliveryRequirementV1(
                 id: "core.offline-media",
                 state: .enforced,
@@ -317,9 +281,6 @@ enum PipelineDeliveryStore {
             colorSpace: format.isHDR ? "bt2020-hlg" : "rec709-sdr",
             hdr: format.isHDR,
             audioLayout: hasAudio ? "present" : "none",
-            captionMode: TextLayerStyle.hasVisibleText(in: timeline)
-                ? "burned-in" : "none",
-            disclosureMode: "project-record",
             requirements: requirements,
             extensionRefs: extensionRefs
         )
@@ -382,24 +343,6 @@ enum PipelineDeliveryStore {
         let productionReview = try requireProductionFinished(dataRoot: dataRoot, timeline: timeline, resolver: resolver,
             plan: finished.plan, planData: finished.planData, manifest: finished.manifest, manifestData: finished.manifestData)
         guard productionReview == finished.productionReview else { throw ToolError("The finished production review changed.") }
-        if let assemblySHA256 = finished.plan.assemblyManifestSHA256 {
-            if isCancelled() { throw CancellationError() }
-            _ = try requireCancellableHash(
-                assemblySHA256,
-                at: AssemblyManifestV1.relativePath,
-                dataRoot: dataRoot,
-                isCancelled: isCancelled
-            )
-        }
-        if let sequenceReviewSHA256 = finished.plan.sequenceReviewSHA256 {
-            if isCancelled() { throw CancellationError() }
-            _ = try requireCancellableHash(
-                sequenceReviewSHA256,
-                at: SequenceReviewV1.relativePath,
-                dataRoot: dataRoot,
-                isCancelled: isCancelled
-            )
-        }
     }
 
     static func extensionFiles(
@@ -466,12 +409,6 @@ enum PipelineDeliveryStore {
                 resolver: resolver
             )
         }
-        let requiresReview = spec.requirements.contains {
-            $0.id == "core.sequence-review" && $0.required
-        }
-        guard !requiresReview || finished.plan.sequenceReviewSHA256 != nil || finished.productionReview != nil else {
-            throw ToolError("This delivery spec requires a current sequence review.")
-        }
         guard productionExport != nil || !spec.requirements.contains(where: { $0.id == "core.production-output-range" }) else {
             throw ToolError("A production output interval can only be bound by the native exporter.")
         }
@@ -479,7 +416,6 @@ enum PipelineDeliveryStore {
             id: id,
             spec: spec,
             finishedTimelineSHA256: finished.manifest.timelineSHA256,
-            sequenceReviewSHA256: finished.plan.sequenceReviewSHA256,
             status: .queued,
             outputPath: outputURL.path,
             createdAt: currentTimestamp()
@@ -492,14 +428,13 @@ enum PipelineDeliveryStore {
             let boundSpec = DeliverySpecV1(id: spec.id, targetKind: spec.targetKind, container: spec.container,
                 videoCodec: spec.videoCodec, width: spec.width, height: spec.height, fpsNumerator: spec.fpsNumerator,
                 fpsDenominator: spec.fpsDenominator, colorSpace: spec.colorSpace, hdr: spec.hdr,
-                audioLayout: spec.audioLayout, loudnessTarget: spec.loudnessTarget, captionMode: spec.captionMode,
-                disclosureMode: spec.disclosureMode,
+                audioLayout: spec.audioLayout,
                 requirements: spec.requirements.filter { !["core.production-output-range", "core.sequence-review"].contains($0.id) }
                     + [.init(id: "core.sequence-review", state: .enforced, required: true, value: "current"),
                        .init(id: "core.production-output-range", state: .enforced, required: true, value: FileDigest.sha256(of: bytes))],
                 extensionRefs: spec.extensionRefs)
             attempt = DeliveryAttemptV1(id: attempt.id, spec: boundSpec,
-                finishedTimelineSHA256: attempt.finishedTimelineSHA256, sequenceReviewSHA256: attempt.sequenceReviewSHA256,
+                finishedTimelineSHA256: attempt.finishedTimelineSHA256,
                 status: attempt.status, outputPath: attempt.outputPath, createdAt: attempt.createdAt)
             let path = ProductionDeliveryRangeExpectation.path(attemptID: id)
             let target = dataRoot.appendingPathComponent(path)
@@ -572,8 +507,7 @@ enum PipelineDeliveryStore {
         )
         try DeliveryValidatorV1.validateSuccessfulAttempt(
             succeeded,
-            finishedTimelineSHA256: finished.manifest.timelineSHA256,
-            requiredSequenceReviewSHA256: finished.plan.sequenceReviewSHA256
+            finishedTimelineSHA256: finished.manifest.timelineSHA256
         )
         try record(succeeded, dataRoot: dataRoot, terminal: true, hdrQC: evidence.hdrQC)
         var selectionWarning: String?
@@ -792,7 +726,6 @@ enum PipelineDeliveryStore {
         dataRoot: URL,
         timeline: Timeline,
         resolver: MediaResolver,
-        requireSequenceReview: Bool,
         production: ProductionExportBinding.Snapshot?,
         isCancelled: @Sendable () -> Bool
     ) throws -> AdoptionPreparation {
@@ -809,65 +742,22 @@ enum PipelineDeliveryStore {
         let timelinePath = "\(timelinesDirectory)/\(timelineSHA256).json"
 
         let assemblyIsCurrent: Bool
+        let productionReview: CanonicalArtifactReferenceV1?
         if production != nil {
             let assembly = try PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: dataRoot)
             try PipelineProductionAssemblyWriter.requireExportTimeline(assembly, dataRoot: dataRoot, timeline: timeline,
                 mediaURLs: resolver.expectedURLMap(for: Set(timeline.tracks.flatMap(\.clips).map(\.mediaRef))))
             assemblyIsCurrent = (try? PipelineProductionAssemblyWriter.requireCurrentTimeline(assembly, timeline: timeline,
                 mediaURLs: resolver.expectedURLMap(for: Set(timeline.tracks.flatMap(\.clips).map(\.mediaRef))))) != nil
-        } else {
-            let assembly = try PipelineAssemblyStore.load(dataRoot: dataRoot)
-            assemblyIsCurrent = assembly.map { $0.manifest.timelineFingerprint == timelineSHA256 } ?? false
-        }
-        let assemblyManifestSHA256: String? = if production == nil && assemblyIsCurrent {
-            try cancellableSHA256(
-                of: ProjectLocalFile.resolve(
-                    AssemblyManifestV1.relativePath,
-                    dataRoot: dataRoot
-                ),
-                isCancelled: isCancelled
-            )
-        } else {
-            nil
-        }
-
-        let sequenceReviewSHA256: String?
-        let productionReview: CanonicalArtifactReferenceV1?
-        if production != nil {
             _ = try PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: dataRoot, timeline: timeline, resolver: resolver)
             productionReview = try PipelineProductionSequenceReviewStore.artifactReference(dataRoot: dataRoot)
-            sequenceReviewSHA256 = nil
         } else {
+            assemblyIsCurrent = false
             productionReview = nil
-            do {
-                if isCancelled() { throw CancellationError() }
-                _ = try PipelineSequenceReviewStore.requireCurrent(
-                    dataRoot: dataRoot,
-                    timeline: timeline,
-                    resolver: resolver
-                )
-                if isCancelled() { throw CancellationError() }
-                sequenceReviewSHA256 = try cancellableSHA256(
-                    of: ProjectLocalFile.resolve(
-                        SequenceReviewV1.relativePath,
-                        dataRoot: dataRoot
-                    ),
-                    isCancelled: isCancelled
-                )
-            } catch {
-                if isCancelled() { throw CancellationError() }
-                if requireSequenceReview {
-                    throw ToolError("Record a current sequence review without blocking findings before preparing this delivery.")
-                }
-                sequenceReviewSHA256 = nil
-            }
         }
-
         let plan = FinishPlanV1(
             projectID: metadata.project,
             sourceTimelineSHA256: timelineSHA256,
-            assemblyManifestSHA256: assemblyManifestSHA256,
-            sequenceReviewSHA256: sequenceReviewSHA256,
             operations: []
         )
         try DeliveryValidatorV1.validate(plan: plan)
@@ -923,12 +813,6 @@ enum PipelineDeliveryStore {
 
     private static func validateSupportedSpec(_ spec: DeliverySpecV1) throws {
         try DeliveryValidatorV1.validate(spec: spec)
-        guard ["present", "none"].contains(spec.audioLayout),
-              ["burned-in", "none"].contains(spec.captionMode),
-              spec.disclosureMode == "project-record",
-              spec.loudnessTarget == nil else {
-            throw ToolError("The requested delivery setting is not implemented by the current exporter.")
-        }
         if spec.hdr {
             let conversion = spec.requirements.first { $0.id == "core.hdr-conversion" }
             let qc = spec.requirements.first { $0.id == "core.hdr-qc" }
@@ -942,12 +826,6 @@ enum PipelineDeliveryStore {
                   qc?.required == true,
                   qc?.value == DeliveryHDRQCV1.schemaVersion else {
                 throw ToolError("HDR delivery requires Main10 BT.2020 HLG conversion and QC evidence.")
-            }
-        } else {
-            guard ["mp4", "mov"].contains(spec.container),
-                  ["avc1", "hvc1", "apcn"].contains(spec.videoCodec),
-                  spec.colorSpace == "rec709-sdr" else {
-                throw ToolError("The requested SDR delivery setting is not implemented by the current exporter.")
             }
         }
         for path in spec.extensionRefs {
@@ -1260,7 +1138,6 @@ enum PipelineDeliveryStore {
             id: attempt.id,
             spec: attempt.spec,
             finishedTimelineSHA256: attempt.finishedTimelineSHA256,
-            sequenceReviewSHA256: attempt.sequenceReviewSHA256,
             status: status,
             outputPath: outputPath ?? attempt.outputPath,
             outputSHA256: outputSHA256 ?? attempt.outputSHA256,

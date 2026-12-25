@@ -85,7 +85,7 @@ class EmbeddedProductionToolsEvidenceTests(unittest.TestCase):
             self.assertEqual(validate(root), expected)
 
     def test_schema_inventory_identity_result_sequence_and_exact_bytes_are_required(self):
-        for defect in ('null', 'missing', 'direct-writer', 'foreign-session', 'stale-accepted', 'changed-model-input',
+        for defect in ('null', 'missing', 'foreign-session', 'stale-accepted', 'changed-model-input',
                        'replacement-result', 'unapproved-references', 'early-shotlist', 'foreign-plan', 'changed-bytes'):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory); fixture(root)
@@ -93,7 +93,6 @@ class EmbeddedProductionToolsEvidenceTests(unittest.TestCase):
                 value = json.loads(path.read_text())
                 if defect == 'null': value[1]['response']['result']['tools'][0]['inputSchema']['properties']['items']['maximum'] = None
                 elif defect == 'missing': value[1]['response']['result']['tools'].pop()
-                elif defect == 'direct-writer': value[1]['response']['result']['tools'].append({'name': 'write_render_review', 'inputSchema': {}})
                 elif defect == 'foreign-session': value[5]['sessionID'] = 'another-chat'
                 elif defect == 'stale-accepted': value[8]['status'] = 200
                 elif defect == 'changed-model-input':

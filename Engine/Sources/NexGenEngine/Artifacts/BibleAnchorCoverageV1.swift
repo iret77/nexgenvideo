@@ -57,14 +57,13 @@ public enum BibleAnchorCoverageV1 {
         var seen = Set<String>()
         var result: [Gap] = []
         for obligation in draft.shots.flatMap(\.obligations) where obligation.required {
+            guard let kind = Self.kind(of: obligation) else { continue }
             let candidates: [Entity]
-            let kind: Kind
-            switch obligation.kind {
-            case .characterIdentity: (candidates, kind) = (people, .character)
-            case .locationAppearance: (candidates, kind) = (locations, .location)
-            case .prop: (candidates, kind) = (props, .prop)
-            case .stateVariant: (candidates, kind) = (people + props + locations, .state)
-            case .look, .geometry, .sourceFootage: continue
+            switch kind {
+            case .character: candidates = people
+            case .location: candidates = locations
+            case .prop: candidates = props
+            case .state: candidates = people + props + locations
             }
             let matches = named(obligation.subject, in: candidates)
             guard !matches.contains(where: \.anchored) else { continue }
@@ -77,6 +76,31 @@ public enum BibleAnchorCoverageV1 {
     public static func requireCovered(bible: Bible, draft: ShotPlanningDraftV1) throws {
         let open = gaps(bible: bible, draft: draft)
         guard open.isEmpty else { throw Missing(gaps: open) }
+    }
+
+    /// The obligations that name this entity, in shot order. `kind` is the entity's own kind; a state obligation can name any.
+    public static func obligations(namingID id: String, name: String, kind: Kind,
+                                   in draft: ShotPlanningDraftV1) -> [(shotID: String, obligation: ShotPlanningDraftV1.Obligation)] {
+        let target = entity(id, name, [:], [])
+        var result: [(shotID: String, obligation: ShotPlanningDraftV1.Obligation)] = []
+        for shot in draft.shots {
+            for obligation in shot.obligations {
+                guard let asked = Self.kind(of: obligation), asked == kind || asked == .state,
+                      !named(obligation.subject, in: [target]).isEmpty else { continue }
+                result.append((shotID: shot.shotID, obligation: obligation))
+            }
+        }
+        return result
+    }
+
+    private static func kind(of obligation: ShotPlanningDraftV1.Obligation) -> Kind? {
+        switch obligation.kind {
+        case .characterIdentity: return .character
+        case .locationAppearance: return .location
+        case .prop: return .prop
+        case .stateVariant: return .state
+        case .look, .geometry, .sourceFootage: return nil
+        }
     }
 
     /// An exact ID wins, then an exact name, then the longest name inside a phrase. A single word such as `old_lamp` names only

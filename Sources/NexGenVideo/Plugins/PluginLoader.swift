@@ -516,10 +516,7 @@ enum PluginLoader {
             guard let info = PluginBundleInfo(bundleURL: url),
                   PluginPaths.isValidID(info.id),
                   SemanticVersion(info.version) != nil else { continue }
-            let key = "\(info.id)@\(info.version)"
-            if unique[key] == nil || !isLegacyInstall(url) {
-                unique[key] = (info, url)
-            }
+            unique["\(info.id)@\(info.version)"] = (info, url)
         }
         return unique.values.map { (info: $0.0, url: $0.1) }
     }
@@ -574,10 +571,5 @@ enum PluginLoader {
     ) -> String {
         "\(AppVersion.marketing ?? "dev")#\(AppVersion.build ?? "dev")"
             + "#\(EngineContract.current)|\(id)@\(version)"
-    }
-
-    private static func isLegacyInstall(_ url: URL) -> Bool {
-        url.deletingLastPathComponent().standardizedFileURL
-            == PluginPaths.installDirectory.standardizedFileURL
     }
 }

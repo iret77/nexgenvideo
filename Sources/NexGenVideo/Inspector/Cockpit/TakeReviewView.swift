@@ -176,7 +176,7 @@ struct TakeReviewView: View {
         queue = nil
         guard let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home) else { return }
         canWrite = (try? PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
-            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract)) != nil
         do {
             let productionV2 = editor.usesProductionPlanningV2
