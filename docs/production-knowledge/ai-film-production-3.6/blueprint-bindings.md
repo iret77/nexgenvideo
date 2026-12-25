@@ -57,4 +57,3 @@ Recipe checks are review criteria, not imaginary machine observations. Structura
 - A frame-only review cannot pass a timing or sequence criterion. An unseen take cannot be accepted through fabricated aesthetic findings.
 - Musicvideo uses the same visual blueprints while retaining original-song ownership and its approved section/energy arc.
 - A take that fails an aesthetic Verify check is flagged, not rerolled; the director's keep-or-repair decision is logged with the criterion.
-- A project pinned to 3.1.1 keeps its resolved style and recipe version unchanged.

@@ -114,7 +114,7 @@ public enum ProductionPlanningLineageV2 {
                 + (spatial.map { [ProductionSpatialInventoryV1.currentPath] + $0.references.map(\.path) } ?? [])
         case "treatment":
             let value = try TreatmentCausalityStoreV2.requireCurrent(dataRoot: dataRoot, approval: false)
-            let authorship = try StoryCausalityAuthorshipStoreV1.artifactPaths(revision: value.header.revision, dataRoot: dataRoot)
+            let authorship = StoryCausalityAuthorshipStoreV1.artifactPaths(revision: value.header.revision)
             paths = [PipelineLayout.treatmentCurrentFile, PipelineLayout.treatmentVersionFile(value.header.revision),
                 TreatmentCausalityV2.currentPath, TreatmentCausalityV2.versionPath(value.header.revision)] + value.header.inputs.map(\.path)
                 + authorship

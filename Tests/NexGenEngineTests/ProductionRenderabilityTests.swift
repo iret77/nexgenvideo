@@ -15,13 +15,9 @@ struct ProductionRenderabilityTests {
         #expect(ProductionVideoModelFamilyV1.classify("minimax-h3") == .minimaxH3)
     }
 
-    @Test func failureClassesAreAddedOnlyFor360() {
-        #expect(ProductionFailureClassCatalogV1.addedClasses(revision: .v3_6_0).map(\.riskID)
-            == ["subtle_acting", "empty_vehicle_or_room"])
-        #expect(ProductionFailureClassCatalogV1.addedClasses(revision: .v3_1_1).isEmpty)
-        #expect(ProductionFailureClassCatalogV1.knownRiskIDs(revision: .v3_1_1) == RenderabilityRisk.allCases.map(\.rawValue))
-        #expect(Array(ProductionFailureClassCatalogV1.knownRiskIDs(revision: .v3_6_0).suffix(2))
-            == ["subtle_acting", "empty_vehicle_or_room"])
+    @Test func knownRisksAreTheRenderRisksAndTheAddedClasses() {
+        #expect(ProductionFailureClassCatalogV1.knownRiskIDs
+            == RenderabilityRisk.allCases.map(\.rawValue) + ["subtle_acting", "empty_vehicle_or_room"])
     }
 
     @Test func subtleActingSharingItsTakeIsFlagged() {
@@ -60,21 +56,15 @@ struct ProductionRenderabilityTests {
         ])
     }
 
-    @Test func lightingFragmentMustBeReusedVerbatimOn360() throws {
+    @Test func aPromptWithoutTheVerbatimLightingFragmentIsNamed() {
         let fragment = "a low warm key from one fixed side, one source only"
         let prompts = [
             "shot-1": "Anna crosses the yard. a low warm key from one fixed side, one source only. No subtitles.",
             "shot-2": "Anna stops. a low warm key from one fixed side,\n one source only",
             "shot-3": "Anna stops. Warm sunlight from the side.",
         ]
-        #expect(ProductionLightingFragmentV1.shotsMissingVerbatimFragment(fragment: fragment, promptsByShotID: prompts,
-                                                                          revision: .v3_6_0) == ["shot-3"])
-        #expect(throws: GateBlocked.self) {
-            try ProductionLightingFragmentV1.requireVerbatimFragment(fragment: fragment, promptsByShotID: prompts,
-                                                                     revision: .v3_6_0)
-        }
-        try ProductionLightingFragmentV1.requireVerbatimFragment(fragment: fragment, promptsByShotID: prompts,
-                                                                 revision: .v3_1_1)
+        #expect(ProductionLightingFragmentV1.shotsMissingVerbatimFragment(fragment: fragment, promptsByShotID: prompts)
+            == ["shot-3"])
     }
 
     @Test func lightingFragmentComesFromTheBibleLookGuide() throws {

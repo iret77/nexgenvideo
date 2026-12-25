@@ -103,8 +103,8 @@ struct VideoPromptContainerTests {
     }
 
     /// SKILL rule 7 admits a reasoned technical value: a steered camera keeps its lens and stop word
-    /// for word under 3.6.0, in every layout that states the camera. The legacy path keeps its strip.
-    @Test("a steered camera keeps its technical values verbatim under 3.6.0; the legacy path is unchanged")
+    /// for word in every layout that states the camera.
+    @Test("a steered camera keeps its technical values verbatim")
     func steeredCameraValuesVerbatim() throws {
         let camera = "35mm, f/2, locked-off camera"
         let steering = [PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "The look is a locked-off 35mm frame.")]
@@ -122,11 +122,6 @@ struct VideoPromptContainerTests {
             #expect(!prompt.contains("normal lens feel"), "\(family) \(technique)")
             #expect(!prompt.contains("shallow depth of field"), "\(family) \(technique)")
         }
-
-        // Legacy: the same IR compiles exactly as before, through the slop strip.
-        let legacy = try VideoPromptDialectCompilerV1.compile(shot, dialect: dialect(.cameraFirst), projection: .legacy)
-        #expect(legacy.contains("OPTICS / CAMERA: medium two-shot normal lens feel, shallow depth of field, locked-off camera."))
-        #expect(!legacy.contains("35mm"))
     }
 
     // MARK: - Gemini Omni
@@ -203,18 +198,6 @@ struct VideoPromptContainerTests {
         #expect(try compile(ir(), family: .h3, technique: .captionSpine) == compile(ir(), family: .h3))
     }
 
-    @Test("legacy projects compile Kling 4.x and Gemini Omni ids in the legacy camera-first and generic bytes")
-    func legacyBytesForNewFamilies() throws {
-        let kling = try VideoPromptDialectCompilerV1.compile(ir(), dialect: dialect(.kling4))
-        let cameraFirst = try VideoPromptDialectCompilerV1.compile(ir(), dialect: dialect(.cameraFirst))
-        #expect(kling == cameraFirst)
-        let omni = try VideoPromptDialectCompilerV1.compile(ir(), dialect: dialect(.geminiOmni))
-        let generic = try VideoPromptDialectCompilerV1.compile(ir(), dialect: dialect(.generic))
-        #expect(omni == generic)
-        #expect(!kling.contains("\n"))
-        #expect(kling.hasSuffix("OUTPUT: 5s, 16:9, mode reference-to-video."))
-    }
-
     // MARK: - Veo 3.1
 
     @Test("a Veo 3.6.0 prompt without its camera line is red; one scene per clip")
@@ -234,24 +217,19 @@ struct VideoPromptContainerTests {
         #expect(throws: VideoPromptContainerErrorV1.veoOneScenePerClip(shotCount: 2)) {
             _ = try VideoPromptDialectCompilerV1.compile(ir(shotCount: 2), dialect: veo, projection: projection)
         }
-        // Legacy projects keep their Veo bytes.
-        #expect(try VideoPromptDialectCompilerV1.compile(ir(camera: ""), dialect: veo).contains("OUTPUT:"))
         // Kling 3.x shares the camera-first family without the duty.
         #expect(try VideoPromptDialectCompilerV1.compile(
             ir(camera: ""), dialect: dialect(.cameraFirst), projection: .unsteered(.v3_6_0)
         ).contains("OPTICS / CAMERA: medium two-shot."))
     }
 
-    @Test("the Veo camera duty projects the camera axis only under knowledge 3.6.0")
+    @Test("the Veo camera duty projects the camera axis and nothing else")
     func cameraDutyProjection() throws {
         let duty = try VideoPromptProjectionV1(revision: .v3_6_0, cameraDuty: true)
         #expect(duty.projects(.camera))
         #expect(!duty.projects(.continuityLocks))
         let unsteered = try VideoPromptProjectionV1(revision: .v3_6_0)
         #expect(!unsteered.projects(.camera))
-        let legacy = try VideoPromptProjectionV1(revision: .v3_1_1, cameraDuty: true)
-        #expect(legacy == VideoPromptProjectionV1.legacy)
-        #expect(VideoPromptProjectionV1.unsteered(.v3_1_1, cameraDuty: true) == VideoPromptProjectionV1.unsteered(.v3_1_1))
 
         #expect(throws: PromptEconomyErrorV1.candidateWithoutTechnique) {
             _ = try VideoPromptProjectionV1(revision: .v3_6_0, techniqueCandidate: true)
@@ -282,8 +260,8 @@ struct VideoPromptContainerTests {
         #expect(throws: VideoPromptContainerErrorV1.mixedAudioNotation) {
             _ = try compile(mixed, family: .seedance)
         }
-        // Only the Seedance family reads the symbols; legacy bytes never change.
-        #expect(try VideoPromptDialectCompilerV1.compile(mixed, dialect: dialect(.seedance)).contains("<ari>"))
+        // Only the Seedance family reads the symbols.
+        #expect(try compile(mixed, family: .generic).contains("{We leave at dawn}"))
     }
 
     // MARK: - Lint and the multi-line layout

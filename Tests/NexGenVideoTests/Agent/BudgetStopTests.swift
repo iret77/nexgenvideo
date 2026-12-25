@@ -16,6 +16,7 @@ struct BudgetStopTests {
         try Data("project: demo\nmode: beat\n".utf8).write(
             to: dataRoot.appendingPathComponent(PipelineLayout.projectFile)
         )
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot)
         let brief = try Brief(
             project: "demo",
             generated: "2026-01-01",
