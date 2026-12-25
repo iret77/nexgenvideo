@@ -2851,6 +2851,9 @@ extension ToolExecutor {
                 + unchecked.map { $0.image.title + " (media \($0.id))" }.joined(separator: "; ") + ".")
         }
         try validateDialogMediaChoices(dialog, editor: editor)
+        for picture in dialog.sections.compactMap(\.picture) {
+            _ = try plannedObligation(shotID: picture.shotID, id: picture.obligationID, editor: editor)
+        }
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
         try editor.agentService.presentDialog(dialog, origin: origin)
         // Canvas projection (A3, #124): reveal the Review gallery at the shot so its candidates are

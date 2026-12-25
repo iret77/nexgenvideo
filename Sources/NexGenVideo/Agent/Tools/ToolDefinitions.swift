@@ -348,6 +348,8 @@ enum ToolDefinitions {
                                 "multiline": ["type": "boolean", "description": "text sections only: tall field for a longer answer. Default false."],
                                 "offersProposals": ["type": "boolean", "description": "text sections only: also show the answer 'Suggest options for me'. When the user picks it, reply with a choices section of concrete suggestions."],
                                 "defaultOn": ["type": "boolean", "description": "toggle sections only"],
+                                "referenceShotID": ["type": "string", "minLength": 1, "description": "Only when this question asks what the picture on a planned object shows (canvas, painting, poster, photo): the shot of that object's obligation, together with obligationID. The user's answer then decides that picture and the image request is not asked about again."],
+                                "obligationID": ["type": "string", "minLength": 1, "description": "Only with referenceShotID: the obligation of that object, as in generate_image."],
                                 "options": [
                                     "type": "array",
                                     "minItems": 2,

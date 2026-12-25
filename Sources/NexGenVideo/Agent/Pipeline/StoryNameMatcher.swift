@@ -40,9 +40,23 @@ enum StoryNameMatcher {
         return words.map { singular($0) }.joined(separator: " ")
     }
 
-    /// Words that carry content, without articles, prepositions and painting or colour terms.
+    /// Words that carry content, without articles, prepositions, painting or colour terms, and "one ... seen" or "visible".
     static func contentWords(_ text: String) -> [String] {
-        rawWords(text).map(\.folded).filter { $0.count > 2 && !fillers.contains($0) && !descriptors.contains($0) }
+        rawWords(text).map(\.folded).filter {
+            $0.count > 2 && !fillers.contains($0) && !descriptors.contains($0) && !presentations.contains($0)
+        }
+    }
+
+    /// "Sitting" or "standing": says something only next to another posture or action.
+    static func isPosture(_ word: String) -> Bool { postures.contains(word) }
+    static func statesAction(_ text: String) -> Bool { containsAny(of: postures.union(actions), in: text) }
+
+    /// The text from the first of these words on; nil when it names none of them.
+    static func tail(of text: String, from subjects: [String]) -> String? {
+        let words = occurrences(in: text)
+        let keys = subjects.map { Key(tokens: [$0], needsCapital: false) }
+        guard let first = words.indices.first(where: { index in keys.contains { matches($0, words, at: index) } }) else { return nil }
+        return words[first...].map(\.folded).joined(separator: " ")
     }
 
     static func contains(word: String, in text: String) -> Bool {
@@ -211,6 +225,15 @@ enum StoryNameMatcher {
         "it", "into", "over", "under", "near", "behind", "front", "und", "oder", "von", "vom", "mit", "im", "am", "auf", "aus", "bei",
         "zu", "zum", "zur", "fur", "uber", "unter", "vor", "hinter", "ist", "sind", "the", "der", "die", "das", "ein", "eine", "some",
         "that", "this", "which", "shows", "showing", "view", "scene", "image", "sheet", "reference"]
+    /// Only for picture contents: in a name, "One" tells two things apart.
+    private static let presentations: Set<String> = ["one", "single", "seen", "visible", "einzeln", "einzelne", "einzelner", "einzelnes",
+        "gesehen", "sichtbar"]
+    private static let postures: Set<String> = ["sitting", "sits", "seated", "standing", "stands", "sitzt", "sitzend", "sitzende",
+        "sitzender", "steht", "stehend", "stehende", "stehender"]
+    private static let actions: Set<String> = ["lying", "lies", "kneeling", "kneels", "crouching", "crouches", "sleeping", "sleeps",
+        "running", "runs", "walking", "walks", "jumping", "jumps", "leaping", "leaps", "climbing", "climbs", "flying", "flies",
+        "swimming", "swims", "dancing", "dances", "riding", "rides", "liegt", "kniet", "schlaft", "rennt", "lauft", "geht", "springt",
+        "klettert", "fliegt", "schwimmt", "tanzt", "reitet"]
     private static let descriptors: Set<String> = ["old", "young", "new", "small", "little", "big", "large", "tall", "short", "long", "main",
         "red", "blue", "green", "yellow", "black", "white", "grey", "gray", "brown", "golden", "gold", "silver", "orange", "purple", "pink",
         "dark", "bright", "pale", "warm", "cold", "wooden", "wood", "metal", "glass", "leather", "broken", "torn", "open", "closed", "empty",
