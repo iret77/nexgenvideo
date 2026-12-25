@@ -23,8 +23,25 @@ enum PipelineProductionFrameCandidates {
         var decisions: [Decision]
     }
 
+    /// One frame a shot needs. The number counts every shot of the Shot List, also those that need no frame.
+    struct Boundary: Equatable, Sendable {
+        let shotNumber: Int
+        let shotID: String
+        let role: String
+
+        func image(_ candidate: Candidate, id: String, number: Int, home: URL, root: URL) -> ProductionImage {
+            .init(id: id, home: home, root: root, path: candidate.receipt.frame.path, title: title(candidate: number),
+                  group: shotID + "/" + role, sha256: candidate.usage.outputSHA256, object: .shot(shotID))
+        }
+
+        func title(candidate number: Int) -> String { "Shot \(shotNumber) · \(role) · Candidate \(number)" }
+    }
+
     struct Item: Sendable, Identifiable {
         let id: String
+        /// Position among the candidates of its boundary, as shown to the user.
+        let number: Int
+        let image: ProductionImage
         let candidate: Candidate
         let unavailable: String?
         let problems: [SanityFindingCodeV1]
@@ -32,6 +49,8 @@ enum PipelineProductionFrameCandidates {
 
     struct Snapshot: Sendable {
         let home: URL
+        let root: URL
+        let shotNumber: Int
         let index: Index
         let projectionSHA256: String
         let items: [Item]
@@ -139,6 +158,16 @@ enum PipelineProductionFrameCandidates {
             }
         }
         return ref
+    }
+
+    /// The request for the agent carries the exact identifiers; the visible decision names shot and candidates by number.
+    static func controlTurn(kind: IterationKind, shotNumber: Int, shotID: String, role: String, candidateNumbers: [Int],
+                            iteration: CanonicalArtifactReferenceV1, note: String) -> AgentControlTurn {
+        AgentControlTurn(command:
+            "Generate one new \(role) frame for shot \(shotID) using the host-recorded frame iteration \(iteration.path), SHA256 \(iteration.sha256). Compile the exact canonical boundary intent with frameRole=\(role). Preserve every required canonical and candidate reference in the host frame plan. Prepare its generation package for approval and record the completed image; do not replace the current candidate selection. " + GenerationRetake.instruction,
+            selections: [.init(label: "Action", values: [kind.rawValue]), .init(label: "Shot", values: [String(shotNumber)]),
+                .init(label: "Frame role", values: [role]), .init(label: "Candidates", values: candidateNumbers.sorted().map(String.init))],
+            typedText: note)
     }
 
     static func iterationBindings(_ value: Iteration) -> [FrameReferenceBindingV1] {
@@ -250,29 +279,35 @@ enum PipelineProductionFrameCandidates {
         return files
     }
 
+    static func boundaries(of projection: ProductionPlanProjectionV1) -> [Boundary] {
+        projection.shots.enumerated().flatMap { index, shot in
+            projection.requiredFrameRoles(for: shot.id).map { Boundary(shotNumber: index + 1, shotID: shot.id, role: $0) }
+        }
+    }
+
     static func capture(home: URL) async throws -> [Snapshot] {
         try await Task.detached(priority: .userInitiated) {
             guard let root = DataRootResolver.dataRoot(of: home) else { throw changed() }
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
             let hash = FileDigest.sha256(of: try PlanningWriterIO.json(projection))
             let images = try ProductionFrameImageAuditV1(projection: projection, dataRoot: root)
-            return try projection.shots.flatMap { shot in
-                try projection.requiredFrameRoles(for: shot.id).map { role in
-                    let index = try load(shotID: shot.id, role: role, project: projection.header.projectID, dataRoot: root)
-                    let items = try index.candidates.map { ref in
-                        let value = try candidate(ref, index: index, dataRoot: root)
-                        var failure: String?
-                        var problems: [Finding] = []
-                        do {
-                            _ = try PipelineProductionFramesWriter.requireEvidence(receipt: value.receipt, usage: value.usage,
-                                projection: projection, dataRoot: root)
-                            problems = try images.findings(shotID: shot.id, frame: value.receipt.frame, dataRoot: root)
-                        } catch { failure = error.localizedDescription }
-                        return Item(id: ref.id, candidate: value, unavailable: failure,
-                                    problems: problems.compactMap { SanityFindingCodeV1(rawValue: $0.code) })
-                    }
-                    return Snapshot(home: home, index: index, projectionSHA256: hash, items: items)
+            return try boundaries(of: projection).map { boundary in
+                let index = try load(shotID: boundary.shotID, role: boundary.role, project: projection.header.projectID, dataRoot: root)
+                let items = try index.candidates.enumerated().map { position, ref in
+                    let value = try candidate(ref, index: index, dataRoot: root)
+                    var failure: String?
+                    var problems: [Finding] = []
+                    do {
+                        _ = try PipelineProductionFramesWriter.requireEvidence(receipt: value.receipt, usage: value.usage,
+                            projection: projection, dataRoot: root)
+                        problems = try images.findings(shotID: boundary.shotID, frame: value.receipt.frame, dataRoot: root)
+                    } catch { failure = error.localizedDescription }
+                    return Item(id: ref.id, number: position + 1,
+                                image: boundary.image(value, id: ref.id, number: position + 1, home: home, root: root),
+                                candidate: value, unavailable: failure,
+                                problems: problems.compactMap { SanityFindingCodeV1(rawValue: $0.code) })
                 }
+                return Snapshot(home: home, root: root, shotNumber: boundary.shotNumber, index: index, projectionSHA256: hash, items: items)
             }
         }.value
     }

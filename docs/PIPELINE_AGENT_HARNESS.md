@@ -106,10 +106,10 @@ video, a request carries `retake`: the newest result, the finding, one cause (wo
 chance) and, except for chance, one line that names what changes. `TakeRepairPlan.requireForGeneration`
 checks it before the approval, before submission and before dispatch, for single and batch requests alike.
 The look it rests on is the image verdict, the frame audit, or for a video the user's take review or the
-`inspect_media` receipt. A run without a result and the variants of one order are no repeats. After two
-started repeats of a frame with an open finding, or for a frame that passed its check or that the user chose,
-a phase approval or an automatic amount does not cover the next run; the user decides on its card. "Rerun"
-on such a result starts an agent task; free library media reruns directly.
+`inspect_media` receipt. A sketch is judged against the moment it was compiled for. A run without a result and the variants of one order are no repeats. After two
+started repeats of a frame with an open finding, for a frame that passed its check or that the user chose, and
+for every repeat of a Storyboard sketch, a phase approval or an automatic amount does not cover the next run;
+the user decides on its card. "Rerun" on such a result starts an agent task; free library media reruns directly.
 
 Upgrading a Music Video 0.6.0 project keeps the approvals up to and including Script when their evidence
 still verifies and restarts at Storyboard. The former Storyboard, its sketches and all later planning move
@@ -266,7 +266,8 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
 - A Script event that no Storyboard step uses needs one reason. The reasons are bound to the Script
   and Storyboard version and appear in the Storyboard approval.
 - Every new frame audit needs the observation receipt that `inspect_media` returned for the exact
-  current image.
+  current image. The audit and its acceptance belong to that image; auditing another candidate of the
+  same shot and role leaves them in place.
 - Read-only image inspection never changes phase artifacts. Bounded transient observations become
   durable exact-byte evidence only when their canonical audit is saved. Minor/blocking findings
   require repair or native user acceptance of the exact audit, image and style with a reason. This

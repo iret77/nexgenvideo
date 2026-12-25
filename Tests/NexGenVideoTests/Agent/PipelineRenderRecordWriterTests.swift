@@ -169,7 +169,14 @@ struct PipelineRenderRecordWriterTests {
             sha256: try FileDigest.sha256(of: frameURL)
         )])
         let frameData = try Data(contentsOf: frameURL)
-        try Data("replaced-frame".utf8).write(to: frameURL, options: .atomic)
+        try PipelineRenderRecordWriter.reading {
+            let first = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: fixture.dataRoot, phase: "frames")
+            #expect(first == publication)
+            // A second verification in the same read would hash the changed file and throw.
+            try Data("replaced-frame".utf8).write(to: frameURL, options: .atomic)
+            let second = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: fixture.dataRoot, phase: "frames")
+            #expect(second == publication)
+        }
         #expect(throws: PipelineRenderRecordError.self) {
             _ = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(
                 dataRoot: fixture.dataRoot,
@@ -400,6 +407,9 @@ struct PipelineRenderRecordWriterTests {
         let takeIndexPath = PipelineRenderTakeStore.indexPath(phase: "preview")
         let initialIndex = try PipelineRenderTakeStore.load(dataRoot: fixture.dataRoot, project: "project-001", phase: "preview")
         #expect(initialIndex.takeIDs.count == 1)
+        let takeID = try #require(initialIndex.takeIDs.first)
+        #expect(try PlanningWriterIO.read(RenderLastFrameProofV1.self, at: PipelineRenderTakeStore.lastFrameProofPath(id: takeID),
+            dataRoot: fixture.dataRoot) == firstProof)
         let takePaths = [takeIndexPath] + initialIndex.takeIDs.map { PipelineRenderTakeStore.takePath(id: $0, phase: "preview") }
         let takeBytes = try Dictionary(uniqueKeysWithValues: takePaths.map {
             ($0, try Data(contentsOf: fixture.dataRoot.appendingPathComponent($0)))
@@ -419,6 +429,7 @@ struct PipelineRenderRecordWriterTests {
             for path in takePaths { #expect(try Data(contentsOf: fixture.dataRoot.appendingPathComponent(path)) == takeBytes[path]) }
             let failedTakeID = PipelineRenderTakeStore.identity(eventID: "event-two", outputSHA256: outputSHA)
             #expect(!FileManager.default.fileExists(atPath: fixture.dataRoot.appendingPathComponent(PipelineRenderTakeStore.takePath(id: failedTakeID, phase: "preview")).path))
+            #expect(!FileManager.default.fileExists(atPath: fixture.dataRoot.appendingPathComponent(PipelineRenderTakeStore.lastFrameProofPath(id: failedTakeID)).path))
             #expect(try PipelineRenderTakeStore.load(dataRoot: fixture.dataRoot, project: "project-001", phase: "preview") == initialIndex)
             #expect(try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: fixture.dataRoot, phase: "preview") == initialPublication)
         }
@@ -588,6 +599,32 @@ struct PipelineRenderRecordWriterTests {
         )
 
         #expect(snapshot.manifest.phase == "frames")
+        #expect(!FileManager.default.fileExists(atPath: lockURL.path))
+    }
+
+    @Test("An interrupted selection with a recorded last frame is rolled back")
+    func interruptedLastFrameSelectionRecovers() throws {
+        let fixture = try makeDataRoot()
+        defer { try? FileManager.default.removeItem(at: fixture.cleanup) }
+        let transactionID = UUID().uuidString.lowercased()
+        let proofPath = PipelineRenderTakeStore.lastFrameProofPath(id: String(repeating: "a", count: 64))
+        let proofURL = PipelineLayout.url(proofPath, in: fixture.dataRoot)
+        try FileManager.default.createDirectory(at: proofURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("half-written".utf8).write(to: proofURL)
+        let staging = PipelineLayout.url("renders/.record-final-\(transactionID)", in: fixture.dataRoot)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let paths = [PipelineLayout.renderManifestFile(phase: "final"), PipelineLayout.renderProofFile(phase: "final"),
+            PipelineLayout.renderRoutingProofFile(phase: "final"), RenderRecordPublicationV1.artifactPath(phase: "final"),
+            RenderShotProvenancePublicationV1.artifactPath(phase: "final"), proofPath]
+        try JSONSerialization.data(withJSONObject: ["schema": "render-record-recovery/v1", "phase": "final",
+            "files": paths.map { ["path": $0] }] as [String: Any]).write(to: staging.appendingPathComponent("recovery.json"))
+        let lockURL = PipelineLayout.url("renders/.record-final.in-progress", in: fixture.dataRoot)
+        try Data(transactionID.utf8).write(to: lockURL)
+
+        _ = try PipelineRenderRecordWriter.loadMutationSnapshot(dataRoot: fixture.dataRoot, phase: "final",
+            declaredProductionContract: nil)
+
+        #expect(!FileManager.default.fileExists(atPath: proofURL.path))
         #expect(!FileManager.default.fileExists(atPath: lockURL.path))
     }
 

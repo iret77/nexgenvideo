@@ -175,7 +175,7 @@ final class ProductionSourceModeGenerationAcceptance {
         let inputs = try await executor.productionVideoInputs(selection: selection, editor: editor, dataRoot: root)
         let compilerShot = try PromptCompiler.currentShotProjection(editor: editor, shotId: shotID)
         let compiled = try await PromptCompiler.compile(intent: shot.primaryAction, modelId: modelID,
-            modality: .video, aspectRatio: "16:9", durationSeconds: Double(seconds), editor: editor, shotId: shotID,
+            modality: .video, editor: editor, shotId: shotID,
             shot: compilerShot, modelCatalog: catalog)
         let inspected = try await PipelineRenderReviewWriter.capture(editor: editor)
         guard let reviewed = inspected.shots.first(where: { $0.shotID == shotID }),

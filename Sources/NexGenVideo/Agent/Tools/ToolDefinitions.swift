@@ -348,6 +348,8 @@ enum ToolDefinitions {
                                 "multiline": ["type": "boolean", "description": "text sections only: tall field for a longer answer. Default false."],
                                 "offersProposals": ["type": "boolean", "description": "text sections only: also show the answer 'Suggest options for me'. When the user picks it, reply with a choices section of concrete suggestions."],
                                 "defaultOn": ["type": "boolean", "description": "toggle sections only"],
+                                "referenceShotID": ["type": "string", "minLength": 1, "description": "Only when this question asks what the picture on a planned object shows (canvas, painting, poster, photo): the shot of that object's obligation, together with obligationID. The user's answer then decides that picture and the image request is not asked about again."],
+                                "obligationID": ["type": "string", "minLength": 1, "description": "Only with referenceShotID: the obligation of that object, as in generate_image."],
                                 "options": [
                                     "type": "array",
                                     "minItems": 2,
@@ -1732,7 +1734,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .getRenderManifest,
-            description: "Every shot of the production plan in plan order, with what is recorded and what is missing. Read-only.\n\n`shots` lists each shot with its required images (`frames`) or its delivery and output (`final`), and a status; `missing` names the shot ids that still have open work. A recorded file whose bytes or evidence changed counts as missing and carries the reason. `final` also returns the retained takes with their review findings and generation packages. Pass `take_id` to return one take with its complete exact generation package or a repairable package error. Use `estimate_cost` for project spend and `get_frames_manifest` for the audits of start and end images. `project_dir` is the pipeline data root; omit for the open project.",
+            description: "Every shot of the production plan in plan order, with what is recorded and what is missing. Read-only.\n\n`shots` lists each shot with its required images (`frames`) or its delivery and output (`final`), and a status: `rendered`, `pending` or `invalid`. `missing` names the pending shots, with work not recorded yet; `invalid` names the shots whose recorded file or evidence changed or is gone, each with the reason in `invalid_reason` (`final`) or `changed_roles` (`frames`). `publication_error` appears when the shared record of the final renders does not check out as a whole. `final` also returns the retained takes with their review findings and generation packages. Pass `take_id` to return one take with its complete exact generation package or a repairable package error. Use `estimate_cost` for project spend and `get_frames_manifest` for the audits of start and end images. `project_dir` is the pipeline data root; omit for the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1744,7 +1746,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .getFramesManifest,
-            description: "The authoritative role-aware Frames artifact. Read-only.\n\nReturns every shot's keyframe strategy and start/end entries with project path, media_ref, exact compiled provider prompt, and the stored vision audit. Each audit includes `current_image`, which is true only when its SHA-256 still matches the current frame bytes. Use this for resume, completion, inspection, and pre-gate reconciliation; never infer frame-role completion from get_render_manifest. Returns `{exists:false}` before the first frame is recorded. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "The authoritative role-aware Frames artifact. Read-only.\n\nReturns every shot's keyframe strategy and start/end entries with project path, media_ref, exact compiled provider prompt, and the vision audit of exactly this image; `audit.exists` is false until this image was audited. Use this for resume, completion, inspection, and pre-gate reconciliation; never infer frame-role completion from get_render_manifest. Returns `{exists:false}` before the first frame is recorded. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1774,12 +1776,13 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .getFrameAudit,
-            description: "The stored vision-audit for a keyframe and its routing verdict. Read-only.\n\nReturns `{exists, shot_id, role, overall, verdict, has_blocking, has_minor, auto_rerender_attempt, attempts_left, auditor, render_sha256, render_path, auto_rerender_patch, checks}` — or `{exists:false}` when no audit was saved for that shot+role. Read the verdict here rather than recomputing routing policy. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "The stored vision-audit of one image for a keyframe and its routing verdict: the recorded frame, or the image at `path`. Read-only.\n\nReturns `{exists, shot_id, role, overall, verdict, has_blocking, has_minor, auto_rerender_attempt, attempts_left, auditor, render_sha256, render_path, auto_rerender_patch, checks}` — or `{exists:false}` when no audit was saved for that image. Read the verdict here rather than recomputing routing policy. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
                     "shot_id": ["type": "string", "description": "The shot id."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "Keyframe role (default \"start\")."],
+                    "path": ["type": "string", "description": "Image path (project-home-relative or absolute) of a candidate that is not the recorded frame."],
                 ],
                 required: ["shot_id"]
             )

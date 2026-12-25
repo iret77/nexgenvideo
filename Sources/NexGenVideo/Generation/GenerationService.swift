@@ -194,6 +194,7 @@ final class GenerationService {
                 if validatesVideoGeneration {
                     try PipelineProductionRouting.validateSubmission(
                         genInput: authorizedGenInput,
+                        binding: authorization.generationPackage?.payload.binding,
                         target: target,
                         references: references,
                         editor: editor
@@ -324,7 +325,8 @@ final class GenerationService {
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
                 try authorization.generationPackage?.payload.destination.requireCurrent(editor: editor)
                 if validatesVideoGeneration {
-                    try PipelineProductionRouting.validateSubmission(genInput: finalGenInput, target: target, references: references, editor: editor)
+                    try PipelineProductionRouting.validateSubmission(genInput: finalGenInput,
+                        binding: authorization.generationPackage?.payload.binding, target: target, references: references, editor: editor)
                 }
                 await self.runJob(
                     placeholders: placeholders,

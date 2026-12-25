@@ -51,4 +51,31 @@ struct FrameCropToolTests {
         let unchanged = try await fixture.object("get_render_manifest", ["phase": "frames"])
         #expect(unchanged["missing"] as? [String] == [planned[1]])
     }
+
+    @Test("the manifest separates what is missing from what no longer checks out")
+    func manifestSeparatesMissingFromInvalid() async throws {
+        let fixture = try await ProductionFramesFixture.make()
+        defer { fixture.context.document.close() }
+        let shots = try ProductionPlanningLineageV2.projection(dataRoot: fixture.root).shots
+        try #require(shots.count == 2)
+        let empty = try await fixture.object("get_render_manifest", ["phase": "final"])
+        #expect(empty["missing"] as? [String] == shots.map(\.id))
+        #expect(empty["invalid"] as? [String] == [])
+        #expect(empty["publication_error"] == nil)
+
+        let still = ShotDeliveryModeResolverV1.resolve(shots[0]) == .timelineAnimatedStill
+        for path in [still ? PipelineProductionRenderWriter.stillPath(shots[0].id) : PipelineProductionRenderWriter.currentPath(shots[0].id),
+                     RenderRecordPublicationV1.artifactPath(phase: "final")] {
+            let file = fixture.root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("damaged".utf8).write(to: file)
+        }
+        let damaged = try await fixture.object("get_render_manifest", ["phase": "final"])
+        #expect(damaged["missing"] as? [String] == [shots[1].id])
+        #expect(damaged["invalid"] as? [String] == [shots[0].id])
+        #expect(damaged["publication_error"] is String)
+        let rows = try #require(damaged["shots"] as? [[String: Any]])
+        #expect(rows.first?["invalid_reason"] is String)
+        #expect(rows.last?["status"] as? String == "pending")
+    }
 }
