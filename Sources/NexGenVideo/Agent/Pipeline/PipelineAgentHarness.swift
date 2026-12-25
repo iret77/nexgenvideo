@@ -58,35 +58,14 @@ enum PipelinePhaseAccess {
 
     static func prepare(
         dataRoot: URL,
-        declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
         declaredProductionContract: HostProductionContractBinding?
     ) throws -> Prepared {
-        if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-            expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
-            return try prepare(workflow: workflow)
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract) else {
+            return Prepared(packName: nil, contract: nil, order: coreGatePhases, manifest: nil)
         }
-        let projectURL = FrameInventory.projectHome(of: dataRoot)
-        let packName: String?
-        do {
-            packName = try ProjectPackGate.requireLiveMutation(
-                projectURL: projectURL,
-                declaredPack: declaredPack,
-                declaredBinding: declaredBinding,
-                declaredProductionContract: declaredProductionContract
-            )
-        } catch {
-            throw GateBlocked(error.localizedDescription)
-        }
-        guard let packName else {
-            return Prepared(
-                packName: nil,
-                contract: nil,
-                order: coreGatePhases,
-                manifest: nil
-            )
-        }
-        return try prepare(packName: packName)
+        return try prepare(workflow: workflow)
     }
 
     static func prepare(workflow: HostWorkflowKey) throws -> Prepared {
@@ -94,41 +73,9 @@ enum PipelinePhaseAccess {
         return Prepared(packName: workflow.packID, contract: contract, order: contract.order, manifest: contract.hardSteps)
     }
 
-    static func prepare(packName: String?) throws -> Prepared {
-        guard let packName else {
-            return Prepared(
-                packName: nil,
-                contract: nil,
-                order: coreGatePhases,
-                manifest: nil
-            )
-        }
-        guard PackCatalog.pack(named: packName) != nil else {
-            throw GateBlocked(
-                "The \(packName) workflow contract is unavailable. Reopen the project before continuing."
-            )
-        }
-        let contract: ResolvedPhaseContract
-        do {
-            guard let resolved = try PhaseContractRuntime.contract(activePack: packName) else {
-                throw PhaseContractError.unavailable(packName)
-            }
-            contract = resolved
-        } catch {
-            throw GateBlocked(error.localizedDescription)
-        }
-        return Prepared(
-            packName: packName,
-            contract: contract,
-            order: contract.order,
-            manifest: contract.hardSteps
-        )
-    }
-
     static func requireCurrentPhaseAndIntake(
         _ phase: String,
         dataRoot: URL,
-        declaredPack: String? = nil,
         declaredBinding: ProjectPackBinding? = nil,
         declaredProductionContract: HostProductionContractBinding?
     ) throws {
@@ -137,7 +84,6 @@ enum PipelinePhaseAccess {
             dataRoot: dataRoot,
             prepared: prepare(
                 dataRoot: dataRoot,
-                declaredPack: declaredPack,
                 declaredBinding: declaredBinding,
                 declaredProductionContract: declaredProductionContract
             )
@@ -149,16 +95,11 @@ enum PipelinePhaseAccess {
         dataRoot: URL,
         prepared: Prepared
     ) throws {
-        guard prepared.contract != nil || prepared.packName != nil else { return }
+        guard let contract = prepared.contract, let manifest = prepared.manifest else { return }
         let packName = prepared.packName ?? "Core production"
         guard prepared.order.contains(phase) else {
             throw GateBlocked(
                 "The \(packName) workflow has no registered phase named \"\(phase)\"."
-            )
-        }
-        guard let manifest = prepared.manifest else {
-            throw GateBlocked(
-                "The \(packName) workflow contract is unavailable. Reopen the project before continuing."
             )
         }
         try requireCurrentPhase(phase, dataRoot: dataRoot, order: prepared.order)
@@ -166,27 +107,11 @@ enum PipelinePhaseAccess {
             manifest.steps(for: phase),
             dataRoot: dataRoot,
             ledger: IntakeLedger.load(dataRoot: dataRoot),
-            workflowID: prepared.contract?.manifest.contractID
+            workflowID: contract.manifest.contractID
         ) else { return }
         throw GateBlocked(
             "Complete the host-owned \(step.title) card before working on \(PhaseDisplay.label(phase))."
         )
-    }
-
-    /// Approval admits only the current unapproved phase, also in legacy generic projects without a contract.
-    nonisolated static func requireCurrentApprovalPhase(
-        _ phase: String,
-        dataRoot: URL,
-        prepared: Prepared
-    ) throws {
-        guard prepared.contract == nil, prepared.packName == nil else {
-            try requireCurrentPhaseAndIntake(phase, dataRoot: dataRoot, prepared: prepared)
-            return
-        }
-        guard prepared.order.contains(phase) else {
-            throw GateBlocked("The pipeline has no registered phase named \"\(phase)\".")
-        }
-        try requireCurrentPhase(phase, dataRoot: dataRoot, order: prepared.order)
     }
 
     nonisolated private static func requireCurrentPhase(
@@ -237,61 +162,9 @@ final class PipelineAgentHarness {
     }
 
     private struct Context {
-        let dataRoot: URL
-        let packName: String
-        let videoModel: String?
-        let pack: any Pack
         let contract: ResolvedPhaseContract
         let manifest: HardStepManifest
-        let snapshot: ProjectStateBuilder.ProjectState
-
-        var phase: String? { snapshot.nextPhase }
-
-        func agentPrompt() throws -> String? {
-            try assembledPrompt(includeStarter: true)
-        }
-
-        func runtimeInstructions() throws -> String? {
-            try assembledPrompt(includeStarter: false)
-        }
-
-        private func assembledPrompt(includeStarter: Bool) throws -> String? {
-            let progress = PackProgress(
-                nextPhase: snapshot.nextPhase,
-                approvedPhases: snapshot.phases.filter(\.approved).count,
-                totalPhases: snapshot.phases.count
-            )
-            var prompt = includeStarter ? pack.starters(for: progress).first?.prompt : nil
-            guard let phase = snapshot.nextPhase else { return prompt }
-            let phaseDocument = try contract.instructions(for: phase,
-                revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
-            let instructions = phaseDocument.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let existing = prompt {
-                if !instructions.isEmpty, !existing.contains(instructions) {
-                    prompt = "\(existing)\n\nFollow these packaged instructions for the current phase:\n\n\(instructions)"
-                }
-            } else if !instructions.isEmpty {
-                prompt = includeStarter ? instructions : phaseDocument
-            }
-            guard var prompt else { return nil }
-            if let lyrics = try PipelineRecognizedLyricsContext.prompt(dataRoot: dataRoot, phase: phase, packName: packName) {
-                prompt += "\n\n" + lyrics
-            }
-            if let iteration = try TakeRepairPlan.runtimeInstructions(phase: phase, dataRoot: dataRoot) {
-                prompt += "\n\n" + iteration
-            }
-            if let sequenceRepair = PipelineSequenceReviewStore.repairInstructions(
-                dataRoot: dataRoot,
-                phase: phase
-            ) {
-                prompt += "\n\n" + sequenceRepair
-            }
-            if let style = try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase) {
-                prompt += "\n\n" + style
-            }
-            return try PipelineProductionKnowledgeContext.append(to: prompt,
-                dataRoot: dataRoot, phase: phase, packName: packName, videoModel: videoModel)
-        }
+        let phase: String?
     }
 
     private struct OfferedIntake {
@@ -394,10 +267,11 @@ final class PipelineAgentHarness {
             declaredPack: editor.declaredPluginName,
             declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract
-        ) else {
+        ), let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
+            expectedPack: editor.declaredPluginBinding, expectedProductionContract: editor.declaredProductionContract) else {
             throw ToolError("The workflow contract is unavailable. Reopen the project and try again.")
         }
-        let context = try loadContext(dataRoot: dataRoot, packName: packName, expectedBinding: editor.declaredPluginBinding)
+        let context = try loadContext(dataRoot: dataRoot, workflow: workflow)
         guard let phase = context.phase, phase == offered.step.phase else {
             let current = context.phase.map { PhaseDisplay.label($0) }
                 ?? "the completed workflow"
@@ -422,8 +296,7 @@ final class PipelineAgentHarness {
                 try GateGuard.checkApprovable(
                     phase: prior,
                     dataRoot: dataRoot,
-                    requirement: try intakeGateRequirement(phase: prior, dataRoot: dataRoot,
-                        binding: editor.declaredPluginBinding, registry: registry)
+                    requirement: try PhaseContractRuntime.gateRequirement(workflow: workflow, phase: prior, registry: registry)
                 )
             }
         } catch let blocked as GateBlocked {
@@ -472,10 +345,12 @@ final class PipelineAgentHarness {
         }
         let context: Context
         do {
-            if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
-                expectedPack: editor.declaredPluginBinding, expectedProductionContract: editor.declaredProductionContract),
-               workflow.packID == nil {
-                let runtime = try runtimeContext(dataRoot: dataRoot, declaredPack: nil, declaredBinding: nil,
+            guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
+                expectedPack: editor.declaredPluginBinding, expectedProductionContract: editor.declaredProductionContract) else {
+                return Reconciliation(isReady: true, agentPrompt: nil, failure: nil)
+            }
+            if workflow.packID == nil {
+                let runtime = try runtimeContext(dataRoot: dataRoot, declaredBinding: nil,
                     declaredProductionContract: editor.declaredProductionContract,
                     videoModel: editor.projectModelPreferences.shotVideoModelID)
                 if runtime.currentPhase == "brief",
@@ -484,20 +359,13 @@ final class PipelineAgentHarness {
                 }
                 return Reconciliation(isReady: true, agentPrompt: runtime.instructions, failure: nil)
             }
-            guard let packName = try resolvedPack(
+            _ = try resolvedPack(
                 dataRoot: dataRoot,
                 declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract
-            ) else {
-                return Reconciliation(
-                    isReady: true,
-                    agentPrompt: try genericStylePrompt(dataRoot: dataRoot),
-                    failure: nil
-                )
-            }
-            context = try loadContext(dataRoot: dataRoot, packName: packName, expectedBinding: editor.declaredPluginBinding,
-                                      videoModel: editor.projectModelPreferences.shotVideoModelID)
+            )
+            context = try loadContext(dataRoot: dataRoot, workflow: workflow)
         } catch {
             return Reconciliation(
                 isReady: false,
@@ -598,16 +466,9 @@ final class PipelineAgentHarness {
         ) else {
             let prompt: String?
             do {
-                if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
-                    expectedPack: editor.declaredPluginBinding, expectedProductionContract: editor.declaredProductionContract),
-                   workflow.isProductionV2 {
-                    prompt = try runtimeContext(dataRoot: dataRoot, declaredPack: editor.declaredPluginName,
-                        declaredBinding: editor.declaredPluginBinding,
-                        declaredProductionContract: editor.declaredProductionContract,
-                        videoModel: editor.projectModelPreferences.shotVideoModelID).instructions
-                } else {
-                    prompt = try context.agentPrompt()
-                }
+                prompt = try runtimeContext(dataRoot: dataRoot, declaredBinding: editor.declaredPluginBinding,
+                    declaredProductionContract: editor.declaredProductionContract,
+                    videoModel: editor.projectModelPreferences.shotVideoModelID).instructions
             } catch {
                 return Reconciliation(
                     isReady: false,
@@ -710,7 +571,6 @@ final class PipelineAgentHarness {
 
     func runtimeContext(
         dataRoot: URL,
-        declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
         declaredProductionContract: HostProductionContractBinding?,
         videoModel: String? = nil,
@@ -718,49 +578,23 @@ final class PipelineAgentHarness {
         resolver: MediaResolver? = nil,
         preparedProduction: PipelineProductionRuntimeContext.Prepared? = nil
     ) throws -> RuntimeContext {
-        if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
-            expectedProductionContract: declaredProductionContract), workflow.isProductionV2 {
-            let contract = try PhaseContractRuntime.contract(workflow: workflow)
-            let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: contract.order)
-            let instructions: String?
-            if let preparedProduction {
-                try preparedProduction.requireCurrent(dataRoot: dataRoot, workflow: workflow, phase: snapshot.nextPhase)
-                instructions = preparedProduction.instructions
-            } else {
-                instructions = try snapshot.nextPhase.map {
-                    try PipelineProductionRuntimeContext.instructions(dataRoot: dataRoot, workflow: workflow,
-                        phase: $0, videoModel: videoModel, timeline: timeline, resolver: resolver)
-                }
+        guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
+            expectedProductionContract: declaredProductionContract) else {
+            return RuntimeContext(packID: nil, currentPhase: nil, instructions: nil)
+        }
+        let contract = try PhaseContractRuntime.contract(workflow: workflow)
+        let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: contract.order)
+        let instructions: String?
+        if let preparedProduction {
+            try preparedProduction.requireCurrent(dataRoot: dataRoot, workflow: workflow, phase: snapshot.nextPhase)
+            instructions = preparedProduction.instructions
+        } else {
+            instructions = try snapshot.nextPhase.map {
+                try PipelineProductionRuntimeContext.instructions(dataRoot: dataRoot, workflow: workflow,
+                    phase: $0, videoModel: videoModel, timeline: timeline, resolver: resolver)
             }
-            return RuntimeContext(packID: workflow.packID, currentPhase: snapshot.nextPhase, instructions: instructions)
         }
-        guard let packName = try resolvedPack(
-            dataRoot: dataRoot,
-            declaredPack: declaredPack,
-            declaredBinding: declaredBinding,
-            declaredProductionContract: declaredProductionContract,
-            requireMutationBinding: true
-        ) else {
-            return RuntimeContext(
-                packID: nil,
-                currentPhase: nil,
-                instructions: try genericStylePrompt(dataRoot: dataRoot)
-            )
-        }
-        let context = try loadContext(dataRoot: dataRoot, packName: packName, videoModel: videoModel)
-        return RuntimeContext(
-            packID: packName,
-            currentPhase: context.phase,
-            instructions: try context.runtimeInstructions()
-        )
-    }
-
-    private func genericStylePrompt(dataRoot: URL) throws -> String? {
-        let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
-        let phase = coreGatePhases.first { !gates.get($0).approved } ?? "finish"
-        let parts = [try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase),
-                     try TakeRepairPlan.runtimeInstructions(phase: phase, dataRoot: dataRoot)].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+        return RuntimeContext(packID: workflow.packID, currentPhase: snapshot.nextPhase, instructions: instructions)
     }
 
     /// `callerHoldsMutation`: the calling tool's own reservation, which ends with its call, is not other running work.
@@ -774,7 +608,6 @@ final class PipelineAgentHarness {
         }) else { return }
         let prepared = try PipelinePhaseAccess.prepare(
             dataRoot: dataRoot,
-            declaredPack: editor.declaredPluginName,
             declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract
         )
@@ -911,28 +744,14 @@ final class PipelineAgentHarness {
                 )
             }
         case "storyboard":
-            if contract.manifest.contractID == HostWorkflowKey.musicvideoV2Contract
-                || contract.manifest.contractID == "core.production.v2" {
-                let path = StoryboardV2.currentPath
-                if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) {
-                    _ = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
-                    _ = try YAMLArtifactStore(dataRoot: dataRoot).load(StoryboardV2.self, at: path)
-                    throw ToolError("A Storyboard already exists. Show its current native workspace and request its approval once this workflow's Storyboard requirements are met. Revise it only from an explicit user instruction.")
-                }
-                try Self.guardStoryboardDecision(dialog, hasStoryboard: false,
-                    creationPath: try effectiveStoryboardCreationPath(dataRoot: dataRoot), inputReceived: storyboardInputReceived)
-                return
+            let path = StoryboardV2.currentPath
+            if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) {
+                _ = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
+                _ = try YAMLArtifactStore(dataRoot: dataRoot).load(StoryboardV2.self, at: path)
+                throw ToolError("A Storyboard already exists. Show its current native workspace and request its approval once this workflow's Storyboard requirements are met. Revise it only from an explicit user instruction.")
             }
-            let hasStoryboard = try StoryboardStore.load(
-                dataRoot: dataRoot,
-                version: .current
-            ) != nil
-            try Self.guardStoryboardDecision(
-                dialog,
-                hasStoryboard: hasStoryboard,
-                creationPath: try effectiveStoryboardCreationPath(dataRoot: dataRoot),
-                inputReceived: storyboardInputReceived
-            )
+            try Self.guardStoryboardDecision(dialog, creationPath: try effectiveStoryboardCreationPath(dataRoot: dataRoot),
+                inputReceived: storyboardInputReceived)
         default:
             if dialog.workflowDecision != nil {
                 throw ToolError(
@@ -979,7 +798,6 @@ final class PipelineAgentHarness {
               let dataRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return }
         let prepared = try PipelinePhaseAccess.prepare(
             dataRoot: dataRoot,
-            declaredPack: editor.declaredPluginName,
             declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract
         )
@@ -994,7 +812,6 @@ final class PipelineAgentHarness {
     func guardStoryVariants(editor: EditorViewModel, dataRoot: URL) throws {
         let prepared = try PipelinePhaseAccess.prepare(
             dataRoot: dataRoot,
-            declaredPack: editor.declaredPluginName,
             declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract
         )
@@ -1149,17 +966,9 @@ final class PipelineAgentHarness {
 
     static func guardStoryboardDecision(
         _ dialog: AgentDialog,
-        hasStoryboard: Bool,
         creationPath: StoryboardCreationPath?,
         inputReceived: Bool
     ) throws {
-        if hasStoryboard {
-            throw ToolError(
-                "A storyboard already exists. Show storyboard/current.yaml and call approve_gate. "
-                    + "Revise it only from an explicit user instruction; do not present a resume, "
-                    + "scope, granularity, sheet-count, or recovery dialog."
-            )
-        }
         guard let creationPath else {
             guard dialog.workflowDecision == .storyboardMode else {
                 throw ToolError(
@@ -1222,64 +1031,21 @@ final class PipelineAgentHarness {
         }.value
     }
 
-    private func intakeGateRequirement(phase: String, dataRoot: URL, binding: ProjectPackBinding?,
-                                       registry: EngineRegistry) throws -> EngineRegistry.GateRequirement? {
-        if let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot,
-            expectedPack: binding, expectedProductionContract: nil), workflow.isProductionV2 {
-            return try PhaseContractRuntime.gateRequirement(workflow: workflow, phase: phase, registry: registry)
-        }
-        return try PhaseContractRuntime.gateRequirement(activePack: binding?.id, phase: phase, registry: registry)
-    }
-
-    private func loadContext(dataRoot: URL, packName: String, expectedBinding: ProjectPackBinding? = nil,
-                             videoModel: String? = nil) throws -> Context {
-        guard let pack = PackCatalog.pack(named: packName) else {
-            throw ToolError(
-                "The \(packName) workflow is not loaded. Reopen the project before continuing."
-            )
-        }
-        let prepared: PipelinePhaseAccess.Prepared
+    private func loadContext(dataRoot: URL, workflow: HostWorkflowKey) throws -> Context {
+        let contract: ResolvedPhaseContract
         do {
-            if let expectedBinding,
-               let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: expectedBinding,
-                    expectedProductionContract: nil), workflow.isProductionV2 {
-                prepared = try PipelinePhaseAccess.prepare(workflow: workflow)
-            } else {
-                prepared = try PipelinePhaseAccess.prepare(packName: packName)
-            }
+            contract = try PhaseContractRuntime.contract(workflow: workflow)
         } catch {
             throw ToolError(error.localizedDescription)
         }
-        guard let manifest = prepared.manifest else {
-            throw ToolError(
-                "The \(packName) workflow has no readable hard-step manifest."
-            )
-        }
-        guard let contract = prepared.contract else {
-            throw ToolError(
-                "The \(packName) workflow has no resolved phase contract."
-            )
-        }
-        let snapshot: ProjectStateBuilder.ProjectState
         do {
-            snapshot = try ProjectStateBuilder.buildSnapshot(
-                dataRoot: dataRoot,
-                order: prepared.order
-            )
+            let snapshot = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: contract.order)
+            return Context(contract: contract, manifest: contract.hardSteps, phase: snapshot.nextPhase)
         } catch {
             throw ToolError(
                 "The pipeline state is unreadable. Repair or restore the project before continuing: \(error)"
             )
         }
-        return Context(
-            dataRoot: dataRoot,
-            packName: packName,
-            videoModel: videoModel,
-            pack: pack,
-            contract: contract,
-            manifest: manifest,
-            snapshot: snapshot
-        )
     }
 
     private func loadGates(dataRoot: URL) throws -> Gates {
@@ -1299,21 +1065,14 @@ final class PipelineAgentHarness {
         dataRoot: URL,
         declaredPack: String?,
         declaredBinding: ProjectPackBinding?,
-        declaredProductionContract: HostProductionContractBinding?,
-        requireMutationBinding: Bool = true
+        declaredProductionContract: HostProductionContractBinding?
     ) throws -> String? {
         do {
-            if requireMutationBinding {
-                return try ProjectPackGate.requireLiveMutation(
-                    projectURL: FrameInventory.projectHome(of: dataRoot),
-                    declaredPack: declaredPack,
-                    declaredBinding: declaredBinding,
-                    declaredProductionContract: declaredProductionContract
-                )
-            }
-            return try ProjectPluginSettings.resolvedPlugin(
+            return try ProjectPackGate.requireLiveMutation(
                 projectURL: FrameInventory.projectHome(of: dataRoot),
-                declaredPack: declaredPack
+                declaredPack: declaredPack,
+                declaredBinding: declaredBinding,
+                declaredProductionContract: declaredProductionContract
             )
         } catch {
             throw ToolError(error.localizedDescription, kind: .reopenProject)
