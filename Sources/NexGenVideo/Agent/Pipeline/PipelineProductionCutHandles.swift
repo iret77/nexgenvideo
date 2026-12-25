@@ -46,25 +46,24 @@ enum PipelineProductionCutHandles {
             let given = input.nativeDurationTicks
                 ?? input.execution.generationRequirement?.duration?.preferredSeconds.flatMap { Int64(exactly: ($0 * Double(timebase.ticksPerSecond)).rounded()) }
             guard let order = CutHandles.order(net: net, lengths: lengths) else {
-                if given == nil {
-                    refused.append("Shot \(id) lasts \(seconds(net)) s and the selected model cannot order a video that long. Choose another model for it.")
-                }
+                refused.append("Shot \(id) lasts \(seconds(net)) s and the selected model cannot order a video that long. Choose another model for it.")
                 return input
+            }
+            if input.execution.timedActionBeats.contains(where: { $0.timeSeconds > net }) {
+                refused.append("Shot \(id) has an action beat after its visible end at \(seconds(net)) s. Beats count from the start of the visible shot.")
             }
             let native = Int64(order.seconds) * timebase.ticksPerSecond
             let sourceIn = Int64((order.pre * Double(timebase.ticksPerSecond)).rounded())
             let covered = planned.durationTicks + Int64((min(CutHandles.handleSeconds, order.post) * Double(timebase.ticksPerSecond)).rounded(.down))
             if let given {
-                let offered = lengths.contains { Int64($0) * timebase.ticksPerSecond == given }
-                if !offered || input.sourceInTicks < sourceIn || input.sourceInTicks > given || given - input.sourceInTicks < covered {
+                let offered = lengths.first { Int64($0) * timebase.ticksPerSecond == given }
+                guard let offered, input.sourceInTicks >= sourceIn, input.sourceInTicks <= given, given - input.sourceInTicks >= covered else {
                     refused.append("Shot \(id) needs a length the selected model offers, with the extra footage the Brief asks for: order \(order.seconds) s "
                         + "(nativeDurationTicks \(native)) and start the visible part at \(seconds(order.pre)) s (sourceInTicks \(sourceIn)). "
                         + "Without nativeDurationTicks and generation_requirement.duration the host sets both.")
+                    return input
                 }
-                return input
-            }
-            if input.execution.timedActionBeats.contains(where: { $0.timeSeconds > net }) {
-                refused.append("Shot \(id) has an action beat after its visible end at \(seconds(net)) s. Beats count from the start of the visible shot.")
+                return input.ordering(nativeDurationTicks: given, sourceInTicks: input.sourceInTicks, seconds: Double(offered))
             }
             ordered.append(.init(shotID: id, seconds: order.seconds, pre: order.pre, post: order.post))
             return input.ordering(nativeDurationTicks: native, sourceInTicks: sourceIn, seconds: Double(order.seconds))
