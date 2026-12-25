@@ -8,7 +8,7 @@ import NexGenEngine
 @Suite("Generation spend guard")
 struct BudgetStopTests {
 
-    private func project(stop: Double?, log: GenerationLog = GenerationLog()) throws -> URL {
+    private func project(budget: Double = 50, log: GenerationLog = GenerationLog()) throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("budget-\(UUID().uuidString)", isDirectory: true)
         let dataRoot = root.appendingPathComponent("pipeline", isDirectory: true)
@@ -23,7 +23,7 @@ struct BudgetStopTests {
             targetPlatform: "web",
             aspectRatio: .landscape16x9,
             projectMode: "beat",
-            budgetStopEur: stop,
+            budgetEur: budget,
             conceptType: .abstract,
             visualMedium: .liveActionRealistic,
             figures: .none,
@@ -144,9 +144,9 @@ struct BudgetStopTests {
         )
     }
 
-    @Test("a stored budget stop never blocks a known price above it")
-    func storedStopNeverBlocksKnownPrice() async throws {
-        let package = try project(stop: 5)
+    @Test("the project budget never blocks a known price above it")
+    func budgetNeverBlocksKnownPrice() async throws {
+        let package = try project(budget: 5)
         defer { cleanup(package) }
         let editor = editor(for: package)
         var providerThunkExecuted = false
@@ -158,7 +158,7 @@ struct BudgetStopTests {
         )
 
         guard case .success = result else {
-            Issue.record("expected dispatch despite the stored stop, got \(result)")
+            Issue.record("expected dispatch above the budget, got \(result)")
             return
         }
         #expect(providerThunkExecuted)
@@ -166,34 +166,9 @@ struct BudgetStopTests {
         #expect(editor.generationLog.spendEvents.first?.money?.eurAmount == 6)
     }
 
-    @Test("a stored budget stop never blocks a request whose price is unknown")
-    func unknownPriceRunsUnderStoredStop() async throws {
-        let package = try project(stop: 100)
-        defer { cleanup(package) }
-        let editor = editor(for: package)
-        var providerThunkExecuted = false
-
-        let result = await GenerationController.submit(
-            providerThunkProbe { providerThunkExecuted = true },
-            editor: editor,
-            quoteLoader: { _, _ in
-                throw GenerationBudgetError.blocked("No verified price.")
-            }
-        )
-
-        guard case .success = result else {
-            Issue.record("expected dispatch under a stop without a known price, got \(result)")
-            return
-        }
-        #expect(providerThunkExecuted)
-        #expect(editor.generationLog.spendEvents.first?.kind == .reserved)
-        #expect(editor.generationLog.spendEvents.first?.money == nil)
-        #expect(editor.generationLog.spendEvents.first?.note?.contains("No verified price") == true)
-    }
-
-    @Test("spend above a stored stop never blocks known or unknown prices")
-    func spendAboveStoredStopNeverBlocks() async throws {
-        let package = try project(stop: 6)
+    @Test("spend above the budget never blocks known or unknown prices")
+    func spendAboveBudgetNeverBlocks() async throws {
+        let package = try project(budget: 6)
         defer { cleanup(package) }
         let editor = editor(for: package)
         let target = GenerationService.dispatchTarget(modelId: "fal-ai/veo3")
@@ -250,7 +225,7 @@ struct BudgetStopTests {
             transport: .mcp,
             endpoint: "openart/tool"
         )]
-        let package = try project(stop: 100, log: log)
+        let package = try project(log: log)
         defer { cleanup(package) }
         let editor = editor(for: package)
         var providerThunkExecuted = false
@@ -271,7 +246,7 @@ struct BudgetStopTests {
 
     @Test("upscale pricing receives the exact duration and target resolution")
     func upscalePricingReceivesTarget() async throws {
-        let package = try project(stop: nil)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         var pricedInput: GenerationPricingInput?
@@ -303,9 +278,9 @@ struct BudgetStopTests {
         #expect(pricedInput?.resolution == "8K")
     }
 
-    @Test("no explicit stop allows an unpriced request and records the uncertainty")
-    func noStopAllowsUnknownPrice() async throws {
-        let package = try project(stop: nil)
+    @Test("an unpriced request dispatches and records the uncertainty")
+    func unknownPriceDispatches() async throws {
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         var providerThunkExecuted = false
@@ -330,13 +305,13 @@ struct BudgetStopTests {
 
     @Test("an unreadable brief does not take part in spend authorization")
     func unreadableBriefDoesNotAffectSpend() async throws {
-        let package = try project(stop: 100)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         let workingRoot = try #require(editor.workingRoot)
         let dataRoot = try #require(DataRootResolver.dataRoot(of: workingRoot))
         let briefURL = PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
-        let corrupt = Data("budget_stop_eur: [broken".utf8)
+        let corrupt = Data("budget_eur: [broken".utf8)
         try corrupt.write(to: briefURL, options: .atomic)
         var providerThunkExecuted = false
 
@@ -356,7 +331,7 @@ struct BudgetStopTests {
 
     @Test("a reservation is persisted before the provider path can start")
     func reservationPersistsBeforeDispatch() async throws {
-        let package = try project(stop: 100)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         var providerThunkExecuted = false
@@ -383,7 +358,7 @@ struct BudgetStopTests {
 
     @Test("concurrent requests each record their own reservation")
     func concurrentReservationsAreAllRecorded() async throws {
-        let package = try project(stop: 10)
+        let package = try project(budget: 10)
         defer { cleanup(package) }
         let editor = editor(for: package)
         let target = GenerationService.dispatchTarget(modelId: "fal-ai/veo3")
@@ -433,7 +408,7 @@ struct BudgetStopTests {
 
     @Test("reviewed upscale reruns use the same pre-dispatch ledger guard")
     func rerunStopsOnCorruptLedgerBeforeDispatch() async throws {
-        let package = try project(stop: nil)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         let source = try await rerunSource(editor: editor, video: false)
@@ -487,7 +462,7 @@ struct BudgetStopTests {
 
     @Test("a trimmed upscale rerun prices and reviews the recorded source range before dispatch")
     func trimmedUpscaleRerunUsesRecordedRange() async throws {
-        let package = try project(stop: nil)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         let source = try await rerunSource(editor: editor, video: true)
@@ -560,7 +535,7 @@ struct BudgetStopTests {
 
     @Test("an upscale without a recorded source range never substitutes the project source")
     func unrecordedTrimmedUpscaleRerunIsRefused() async throws {
-        let package = try project(stop: nil)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         let source = try await rerunSource(editor: editor, video: true)
@@ -594,9 +569,9 @@ struct BudgetStopTests {
         #expect(editor.generationLog.spendEvents.isEmpty)
     }
 
-    @Test("an unpriced provider workflow is never blocked by a stored stop")
-    func providerWorkflowRunsUnderStoredStop() throws {
-        let package = try project(stop: 1)
+    @Test("an unpriced provider workflow is authorized and recorded")
+    func unpricedProviderWorkflowIsRecorded() throws {
+        let package = try project(budget: 1)
         defer { cleanup(package) }
         let editor = editor(for: package)
 
@@ -617,7 +592,7 @@ struct BudgetStopTests {
 
     @Test("corrupt spend data blocks and remains untouched")
     func corruptLedgerStops() async throws {
-        let package = try project(stop: 100)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         let workingRoot = try #require(editor.workingRoot)
@@ -650,7 +625,7 @@ struct BudgetStopTests {
             costCredits: 100,
             createdAt: Date()
         ))
-        let package = try project(stop: 100, log: log)
+        let package = try project(log: log)
         defer { cleanup(package) }
         let editor = editor(for: package)
         var providerThunkExecuted = false
@@ -1000,7 +975,7 @@ struct BudgetStopTests {
         plain.stampVersion()
         #expect(plain.version == 2)
 
-        let package = try project(stop: nil)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         let authorization = try await GenerationBudgetGuard.authorize(
@@ -1084,7 +1059,7 @@ struct BudgetStopTests {
 
     @Test("an unknown provider outcome stays open as unconfirmed; a terminal failure settles with its reported cost")
     func unknownProviderOutcomeStaysInFlight() async throws {
-        let package = try project(stop: nil)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         func submitted(_ request: String) async throws -> GenerationAuthorization {
@@ -1143,7 +1118,7 @@ struct BudgetStopTests {
 
     @Test("a resumed run books a confirmed end once and leaves an unconfirmed one in flight")
     func resumedRunFailuresShareTheTypedEndHandling() async throws {
-        let package = try project(stop: nil)
+        let package = try project()
         defer { cleanup(package) }
         let editor = editor(for: package)
         func submitted(_ request: String) async throws -> GenerationAuthorization {
@@ -1220,26 +1195,6 @@ struct BudgetStopTests {
                 log: log,
                 generatedAssets: []
             )
-        }
-    }
-
-    @Test("a non-positive stop is rejected by the brief schema")
-    func nonPositiveStopIsInvalid() throws {
-        #expect(throws: Brief.ValidationError.budgetStopNotPositive(0)) {
-            let brief = try Brief(
-                project: "demo",
-                generated: "2026-01-01",
-                mission: .demo,
-                targetPlatform: "web",
-                aspectRatio: .landscape16x9,
-                projectMode: "beat",
-                budgetStopEur: 0,
-                conceptType: .abstract,
-                visualMedium: .liveActionRealistic,
-                figures: .none,
-                lyricsIntegration: .ignored
-            )
-            try brief.validate()
         }
     }
 }

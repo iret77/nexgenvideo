@@ -17,14 +17,15 @@ struct CoreProductionKnowledgeTests {
         return (home, root)
     }
 
-    private func brief(model: ModelPreference = .veo3, tone: [ToneTag] = [], concept: ConceptType = .narrative) throws -> Brief {
+    private func brief(tone: [ToneTag] = [], concept: ConceptType = .narrative) throws -> Brief {
         try Brief(project: "core-knowledge", generated: "fixture", mission: .demo, targetPlatform: "YouTube",
-            aspectRatio: .landscape16x9, projectMode: "section", modelPreference: model, conceptType: concept,
+            aspectRatio: .landscape16x9, projectMode: "section", conceptType: concept,
             visualMedium: .liveActionRealistic, tone: tone, figures: .none, lyricsIntegration: .ignored)
     }
 
-    private func context(_ root: URL, _ phase: String) throws -> String {
-        try PipelineProductionRuntimeContext.instructions(dataRoot: root, workflow: HostWorkflowKey.core(.current), phase: phase)
+    private func context(_ root: URL, _ phase: String, videoModel: String? = nil) throws -> String {
+        try PipelineProductionRuntimeContext.instructions(dataRoot: root, workflow: HostWorkflowKey.core(.current), phase: phase,
+            videoModel: videoModel)
     }
 
     @Test func theDescriptorCoversEveryCorePhaseAndValidatesInBothCatalogs() throws {
@@ -63,14 +64,15 @@ struct CoreProductionKnowledgeTests {
         }
     }
 
-    @Test func theBriefDecidesTheConditionalReads() throws {
-        let named = try project(pinned: true, brief: brief(model: .veo3, tone: [.melancholic]))
+    @Test func theProjectModelAndTheBriefDecideTheConditionalReads() throws {
+        let named = try project(pinned: true, brief: brief(tone: [.melancholic]))
         defer { try? FileManager.default.removeItem(at: named.home) }
-        let briefContext = try context(named.root, "brief")
+        let briefContext = try context(named.root, "brief", videoModel: "fal-ai/veo3")
         #expect(briefContext.contains("(W7, sha256 "))
         #expect(!briefContext.contains("(renderability-6790d7e0229e, sha256 "))
         #expect(briefContext.contains("- While no video model is named: renderability-6790d7e0229e"))
         #expect(!briefContext.contains("(genre-baselines-c1ea9b0b61cc, sha256 "))
+        #expect(try context(named.root, "brief").contains("(renderability-6790d7e0229e, sha256 "))
 
         let documentary = try project(pinned: true, brief: brief(concept: .documentary))
         defer { try? FileManager.default.removeItem(at: documentary.home) }

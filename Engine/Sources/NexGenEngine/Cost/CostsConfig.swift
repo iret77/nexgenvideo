@@ -62,30 +62,6 @@ public struct ModelPricing: Codable, Sendable, Equatable {
     }
 }
 
-/// Cost-guard thresholds (v0.11.5). Port of `render/costs.py::CostGuard`.
-public struct CostGuard: Codable, Sendable, Equatable {
-    public var confirmThresholdEur: Double
-    public var projectWideBudget: Bool
-
-    public init(confirmThresholdEur: Double = 10.0, projectWideBudget: Bool = true) {
-        self.confirmThresholdEur = confirmThresholdEur
-        self.projectWideBudget = projectWideBudget
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case confirmThresholdEur = "confirm_threshold_eur"
-        case projectWideBudget = "project_wide_budget"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        confirmThresholdEur =
-            try container.decodeIfPresent(Double.self, forKey: .confirmThresholdEur) ?? 10.0
-        projectWideBudget =
-            try container.decodeIfPresent(Bool.self, forKey: .projectWideBudget) ?? true
-    }
-}
-
 /// The full cost configuration. Port of `render/costs.py::CostsConfig`.
 public struct CostsConfig: Sendable, Equatable {
     public var pricing: [String: ModelPricing]
@@ -95,12 +71,10 @@ public struct CostsConfig: Sendable, Equatable {
     public var overlapPostS: Double
     public var pollingIntervalS: Int
     public var pollingTimeoutS: Int
-    public var costGuard: CostGuard
 
     public init(
         pricing: [String: ModelPricing], modelMap: [String: String], defaults: [String: String],
-        overlapPreS: Double, overlapPostS: Double, pollingIntervalS: Int, pollingTimeoutS: Int,
-        costGuard: CostGuard = CostGuard()
+        overlapPreS: Double, overlapPostS: Double, pollingIntervalS: Int, pollingTimeoutS: Int
     ) {
         self.pricing = pricing
         self.modelMap = modelMap
@@ -109,7 +83,6 @@ public struct CostsConfig: Sendable, Equatable {
         self.overlapPostS = overlapPostS
         self.pollingIntervalS = pollingIntervalS
         self.pollingTimeoutS = pollingTimeoutS
-        self.costGuard = costGuard
     }
 
     public enum ConfigError: Swift.Error, Sendable, Equatable {

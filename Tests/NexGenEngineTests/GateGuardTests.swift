@@ -2917,7 +2917,6 @@ struct GateGuardTests {
             RenderManifest(project: "demo", phase: "frames"),
             frames: framesManifest
         )
-        try MusicvideoPhasePreparation.frames(dataRoot: root)
         let frames = try loadFramesManifest(dataRoot: root)
         #expect(frames.shots.isEmpty)
         try MusicvideoGateChecks.requireRealFrames(dataRoot: root)
@@ -2926,7 +2925,6 @@ struct GateGuardTests {
             RenderManifest(project: "demo", phase: "final"),
             proof: RenderProofManifest(project: "demo", phase: "final")
         )
-        try MusicvideoPhasePreparation.render(dataRoot: root)
         let render = try loadRenderManifest(dataRoot: root, phase: "final")
         let proof = try loadRenderProofManifest(
             dataRoot: root,

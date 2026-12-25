@@ -59,8 +59,8 @@ func seedanceRenderDuration(_ shot: Shot, costs: CostsConfig, mode: Mode, forceH
         return shot.durationS
     }
     // Handled → price EXACTLY what gets ordered. `next_render_shot` hands the agent the ceil'd whole
-    // second, so pricing the unrounded gross would under-estimate — and the budget stop (#198) is
-    // pre-flight, so an under-estimate lets spend through that the user's limit should have blocked.
+    // second, so pricing the unrounded gross would under-estimate the spend the user
+    // sees before ordering.
     return Double(CutHandles.orderableGrossDuration(for: shot, forceAll: forceHandles))
 }
 
@@ -137,7 +137,7 @@ public func estimate(
         let eur: Double
         let note: String
 
-        if shotlist.mode == .beat || shotlist.mode == .phrase {
+        if shotlist.mode == .beat {
             if rawDuration > pricing.maxDurationS {
                 billableS = pricing.maxDurationS
                 truncated = true

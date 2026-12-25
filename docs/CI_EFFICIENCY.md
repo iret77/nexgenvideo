@@ -33,7 +33,7 @@ unapproved host-owned review proposal. A changed runtime identity must be refuse
 
 The retained host-session schemas and actual HTTP/SDK `tools/list` responses must agree
 without losing numeric bounds. Both inventories include the production writers and asset
-preparation, while `write_render_review` stays hidden. The independent evidence validator
+preparation. The independent evidence validator
 checks the observed gate order, submitted tool identities and arguments, returned results,
 and the exact Shot List bytes bound into the review manifest.
 

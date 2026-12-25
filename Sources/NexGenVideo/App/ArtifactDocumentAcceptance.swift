@@ -86,8 +86,7 @@ enum ArtifactDocumentAcceptance {
                 try await driver.reveal(disclosure, in: window)
                 try await driver.click(disclosure, in: window)
             }
-            let expectedRows = ["Video model": "Seedance 2.5", "Frame images": "Nano Banana 3",
-                "Reference images": "Nano Banana 3", "Composite images": "Nano Banana 3"]
+            let expectedRows = ["Frame images": "Nano Banana 3", "Reference images": "Nano Banana 3"]
             try await driver.wait("Brief display values, unchanged mission and mode") {
                 driver.text("brief.field.Mission", in: window) == "Single release"
                     && driver.text("brief.menu.Mode", in: window) == "Standard"
