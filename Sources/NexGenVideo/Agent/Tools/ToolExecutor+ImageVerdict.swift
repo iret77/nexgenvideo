@@ -1,7 +1,7 @@
 import Foundation
 import NexGenEngine
 
-/// What a generated image is judged against now.
+/// What a generated image is judged against.
 struct ImageVerdictBasis {
     struct Moment {
         let shotID: String
@@ -10,7 +10,7 @@ struct ImageVerdictBasis {
     }
     let request: StoryImageRequestV1
     let origin: ImageVerdictV1.Origin?
-    /// Set for a Storyboard sketch.
+    /// Set for a Storyboard sketch: the moment as it was when the sketch was compiled. Assigning it requires the current one.
     let moment: Moment?
 
     /// Agent requests are stored; an image the user generated is judged against the user's own prompt.
@@ -27,7 +27,7 @@ struct ImageVerdictBasis {
         }
         var moment: Moment?
         if let compilation = asset.generationInput?.storyboardCompileReceipt {
-            let selection = try PipelineStoryboardSketchGeneration.selection(path: compilation, editor: editor)
+            let selection = try PipelineStoryboardSketchGeneration.recordedSelection(path: compilation, dataRoot: dataRoot)
             moment = Moment(shotID: selection.shotID, momentID: selection.momentID, intentSHA256: selection.intentSHA256)
         }
         let stored = try origin?.request(dataRoot: dataRoot)

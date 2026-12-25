@@ -351,11 +351,11 @@ enum ProductionFramesOwnerAcceptance {
         try await driver.fill("frames.audit.reason." + prefix, value: "Accept the visible red-circle fixture deviation for this isolated UI acceptance; it is not a claim of production image quality.", in: driver.window)
         try await driver.click("frames.audit.accept." + prefix, in: driver.window)
         try await driver.wait("exact frame deviations accepted", seconds: 30) {
-            guard let audit = try? loadFrameAudit(dataRoot: root, shotId: receipt.shotID, role: receipt.role) else { return false }
+            guard let audit = try? loadFrameAudit(dataRoot: root, shotId: receipt.shotID, role: receipt.role, sha256: receipt.generation.output.sha256) else { return false }
             return (try? FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: root)) != nil && !busy(context.editor)
         }
-        let audit = try await Task.detached { try loadFrameAudit(dataRoot: root, shotId: receipt.shotID, role: receipt.role) }.value
-        guard let audit, audit.renderSha256 == receipt.generation.output.sha256, audit.overall == .minor else { throw failed("The audit was not bound to the inspected selected image.") }
+        let audit = try await Task.detached { try loadFrameAudit(dataRoot: root, shotId: receipt.shotID, role: receipt.role, sha256: receipt.generation.output.sha256) }.value
+        guard let audit, audit.overall == .minor else { throw failed("The audit was not bound to the inspected selected image.") }
         try driver.record("native frame deviations accepted", fields: ["shotID": receipt.shotID, "role": receipt.role,
             "imageSHA256": audit.renderSha256, "overall": audit.overall.rawValue, "checks": audit.checks.keys.sorted(),
             "observationReceipt": observation, "qualityClaim": false])
@@ -512,13 +512,14 @@ enum ProductionFramesOwnerAcceptance {
         }
         for snapshot in snapshots {
             try copy(PipelineProductionFrameCandidates.indexPath(shotID: snapshot.shotID, role: snapshot.role), snapshot.role + "-index.json")
-            guard let audit = try loadFrameAudit(dataRoot: root, shotId: snapshot.shotID, role: snapshot.role) else { throw failed("The selected frame has no actual saved audit.") }
+            guard let image = snapshot.items.first(where: { $0.id == snapshot.index.active })?.candidate.usage.outputSHA256,
+                  let audit = try loadFrameAudit(dataRoot: root, shotId: snapshot.shotID, role: snapshot.role, sha256: image) else { throw failed("The selected frame has no actual saved audit.") }
             let bytes = try PlanningWriterIO.json(audit)
             let auditName = snapshot.role + "-audit.json"
             try bytes.write(to: destination.appendingPathComponent(auditName), options: .atomic)
             exported["frame-evidence/" + auditName] = FileDigest.sha256(of: bytes)
-            try copy("frames/\(snapshot.shotID)-\(snapshot.role).audit.yaml", snapshot.role + "-audit.yaml")
-            try copy("frames/\(snapshot.shotID)-\(snapshot.role).acceptance.json", snapshot.role + "-acceptance.json")
+            try copy(FrameAuditFile.audit.path(shotId: snapshot.shotID, role: snapshot.role, sha256: image), snapshot.role + "-audit.yaml")
+            try copy(FrameAuditFile.acceptance.path(shotId: snapshot.shotID, role: snapshot.role, sha256: image), snapshot.role + "-acceptance.json")
             for item in snapshot.items {
                 let reference = try PipelineProductionFrameCandidates.reference(item.candidate)
                 try copy(reference.path, item.id + ".json")

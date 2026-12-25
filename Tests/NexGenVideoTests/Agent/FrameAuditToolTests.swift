@@ -29,8 +29,9 @@ struct FrameAuditToolTests {
             #expect(result.isError)
             #expect(ToolHarness.textOf(result).contains(refusal.reason), "\(ToolHarness.textOf(result))")
         }
+        let path = FrameInventory.relativePath(of: image.url, to: fixture.home)
         let args: [String: Any] = ["shot_id": shotID, "auditor": "fixture observer", "overall": "clean", "checks": [String: Any](),
-            "path": FrameInventory.relativePath(of: image.url, to: fixture.home)]
+            "path": path]
         #expect(ToolHarness.textOf(await fixture.call("save_frame_audit", args)).contains("observation_receipt"))
         let other = try fixture.addImage(width: 480, name: "other.png")
         let seen = try await fixture.object("inspect_media", ["mediaRef": other.id])
@@ -40,11 +41,13 @@ struct FrameAuditToolTests {
         let unknown = try await fixture.audit(shotID: "invented", image: image)
         #expect(unknown.isError)
         #expect(ToolHarness.textOf(unknown).contains("no audited image at the requested boundary"))
-        #expect(try await fixture.object("get_frame_audit", ["shot_id": shotID])["exists"] as? Bool == false)
+        #expect(try await fixture.object("get_frame_audit", ["shot_id": shotID, "path": path])["exists"] as? Bool == false)
 
         let saved = try await fixture.audit(shotID: shotID, image: image) { $0["character_count"]?["expected"] = "999" }
         #expect(!saved.isError, "\(ToolHarness.textOf(saved))")
-        let stored = try await fixture.object("get_frame_audit", ["shot_id": shotID])
+        let unaudited = FrameInventory.relativePath(of: other.url, to: fixture.home)
+        #expect(try await fixture.object("get_frame_audit", ["shot_id": shotID, "path": unaudited])["exists"] as? Bool == false)
+        let stored = try await fixture.object("get_frame_audit", ["shot_id": shotID, "path": path])
         #expect(stored["verdict"] as? String == "APPROVE")
         let digest = try FileDigest.sha256(of: image.url)
         #expect(stored["render_sha256"] as? String == digest)
@@ -68,7 +71,10 @@ struct FrameAuditToolTests {
                 $0["framing"]?["status"] = "blocking"
             }
             #expect(!result.isError, "\(ToolHarness.textOf(result))")
-            return try await fixture.object("get_frame_audit", ["shot_id": shotID])
+            return try await saved(image)
+        }
+        func saved(_ image: MediaAsset) async throws -> [String: Any] {
+            try await fixture.object("get_frame_audit", ["shot_id": shotID, "path": FrameInventory.relativePath(of: image.url, to: fixture.home)])
         }
         let image = try render("first", width: 320, minute: 1)
         for _ in 1...2 {
@@ -77,13 +83,15 @@ struct FrameAuditToolTests {
             #expect(first["auto_rerender_attempt"] as? Int == 0)
         }
         _ = try render("second", width: 480, minute: 2)
-        let third = try await audit(render("third", width: 640, minute: 3))
+        let newest = try render("third", width: 640, minute: 3)
+        let third = try await audit(newest)
         #expect(third["auto_rerender_attempt"] as? Int == 2)
         #expect(third["verdict"] as? String == "USER_DECIDES")
+        #expect(try await saved(image)["auto_rerender_attempt"] as? Int == 0)
 
         let plan = fixture.root.appendingPathComponent(ProductionPlanProjectionV1.versionPath(projection.header.revision))
         try Data("unreadable plan".utf8).write(to: plan)
-        let kept = try await fixture.object("get_frame_audit", ["shot_id": shotID])
+        let kept = try await saved(newest)
         #expect(kept["exists"] as? Bool == true)
         #expect(kept["auto_rerender_attempt"] as? Int == 2)
         #expect(kept["current_expected_available"] as? Bool == false)

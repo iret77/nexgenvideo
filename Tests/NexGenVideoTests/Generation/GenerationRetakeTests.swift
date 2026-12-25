@@ -149,7 +149,8 @@ struct GenerationRetakeTests {
                         project.run("never-sent", minute: 3, input: input(), started: false, finished: false),
                         project.run("third", minute: 4, input: input())]
         func asks(_ count: Int, plan: String = "plan-1", requests: Int = 1) -> Bool {
-            GenerationRetake.needUserDecision(Array(repeating: (target: frame, plan: plan), count: requests), history: project.history(Array(runs.prefix(count))))
+            let request = (target: frame, plan: Optional(plan), checked: Optional(project.sha(count == 4 ? "third" : "first")))
+            return GenerationRetake.needUserDecision(Array(repeating: request, count: requests), history: project.history(Array(runs.prefix(count))))
         }
         #expect(!asks(0))
         #expect(asks(1))
@@ -159,10 +160,27 @@ struct GenerationRetakeTests {
         #expect(asks(1, requests: 3))
         #expect(!asks(3))
         #expect(asks(3, requests: 2))
+        try project.audit("third")
         #expect(asks(4))
         #expect(!asks(4, plan: "plan-2"))
         try project.audit("first", .clean)
         #expect(asks(1))
+    }
+
+    @Test func theUserDecidesAboutEveryRepeatOfASketch() throws {
+        let project = try Project()
+        defer { project.remove() }
+        var sketch = input()
+        sketch.promptShotId = "none"
+        sketch.storyboardCompileReceipt = try PipelineStoryboardSketchGeneration.CompileSelection.store(shotID: "s001", momentID: "m1", intentSHA256: "intent", dataRoot: project.root)
+        let moment = GenerationRetakeTarget.moment(shotID: "s001", momentID: "m1")
+        let run = try project.run("sketch", minute: 1, input: sketch)
+        func asks(_ target: GenerationRetakeTarget, _ runs: [GenerationRunHistory.Run]) -> Bool {
+            GenerationRetake.needUserDecision([(target: target, plan: "plan-1", checked: project.sha("sketch"))], history: project.history(runs))
+        }
+        #expect(!asks(moment, []))
+        #expect(asks(moment, [run]))
+        #expect(!asks(.moment(shotID: "s001", momentID: "m2"), [run]))
     }
 
     @Test func theCheckDoesNotStartANewPromptRevision() throws {
@@ -267,6 +285,23 @@ struct GenerationRetakeTests {
         #expect(editor.pendingPanelSeed == nil && editor.mediaAssets.count == 2 && editor.generationLog.spendEvents.isEmpty)
         // While the agent works, a second click is refused with a reason instead of being dropped.
         #expect(throws: ToolError.self) { try editor.startProductionRerun(asset: assets[1]) }
+    }
+}
+
+extension PipelineStoryboardSketchGeneration.CompileSelection {
+    /// Stores the compilation a sketch of this moment was generated from; returns its path.
+    static func store(shotID: String, momentID: String, intentSHA256: String, dataRoot: URL) throws -> String {
+        let reference = CanonicalArtifactReferenceV1(id: momentID, role: "test", path: "script/v1.v1.json", sha256: String(repeating: "b", count: 64))
+        let selection = Self(schema: "storyboard-sketch-compilation/v1", projectKey: "demo",
+            workflow: HostWorkflowKey(packID: nil, packVersion: nil, projectSchema: "core/1", manifestSchema: "test",
+                contractID: "core.production.v2", engineContract: 12),
+            shotID: shotID, momentID: momentID, intentSHA256: intentSHA256, framingSHA256: "", script: reference, compiled: reference)
+        let bytes = try PlanningWriterIO.json(selection)
+        let path = "storyboard/sketch-compilations/" + FileDigest.sha256(of: bytes) + ".v1.json"
+        let url = dataRoot.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bytes.write(to: url)
+        return path
     }
 }
 
