@@ -325,6 +325,9 @@ def _cover(native, directory, cover, states):
 
 def validate_section(case, section, rows, output, scale):
     """(valid, screenshots) of one section run of a migrated owner flow."""
+    if case == "planning":
+        from planning_section_evidence import validate
+        return validate(section, rows, output, scale)
     if case not in SECTIONS or section not in SECTIONS[case] or scale not in checks.SCALES:
         return False, []
     variant = VARIANTS[case]

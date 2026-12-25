@@ -36,6 +36,9 @@ enum ArtifactDocumentAcceptance {
             try await driver.wait("minimum Production document viewport") {
                 window.contentView?.bounds.size == AppTheme.Window.projectMin && editor.isSidebarPresented && editor.isInspectorPresented
             }
+            // The resized window lays out its phase list asynchronously; click only a control presented in the settled layout.
+            try await driver.waitForPresentation(of: window, control: "pipeline.overview.select.treatment",
+                                                 requiredViewport: AppTheme.Window.projectMin)
             try await driver.click("pipeline.overview.select.treatment", in: window, enabled: false)
             let expectedPremise = "Two contrasting compositions in light and shadow."
             let expectedSections = [ProductionPlanningAcceptanceFixture.actions[0], ProductionPlanningAcceptanceFixture.actions[1],

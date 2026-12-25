@@ -36,7 +36,9 @@ class InternalTestSelectionTests(unittest.TestCase):
     peer = 'Sources/NexGenVideo/App/NativeAXPeer.swift'
     document = 'Sources/NexGenVideo/App/ArtifactDocumentAcceptance.swift'
     peer_tests = 'Tests/NexGenVideoTests/UI/SidebarTests.swift'
-    planning = ['planning-100', 'planning-125', 'planning-150']
+    # Planning runs as its sections; each carries the reason of its case and scale.
+    planning = sorted(f'planning.{section}-{scale}' for section in ('legacylocation', 'documents', 'script', 'storyboard', 'board')
+                      for scale in ('100', '125', '150'))
 
     def app(self, **fields):
         return {self.story: dict(dict(symbols=['body'], reason='Header trait', suites=['SidebarTests'],

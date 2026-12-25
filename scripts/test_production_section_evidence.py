@@ -25,9 +25,11 @@ def take():
 
 class SectionSpecTests(unittest.TestCase):
     def test_every_section_of_a_case_has_its_controls_states_and_approvals(self):
-        for case, names in SECTIONS.items():
-            spec = sections.SPECS[VARIANTS[case]]
-            for name in names:
+        # Planning is judged by its own evidence module and its own registration test.
+        self.assertEqual(set(SECTIONS) - set(VARIANTS), {"planning"})
+        for case, variant in VARIANTS.items():
+            spec = sections.SPECS[variant]
+            for name in SECTIONS[case]:
                 with self.subTest(case=case, section=name):
                     self.assertIn(name, spec)
         approved = [phase for name in SECTIONS["filmreview"] for phase in sections.SPECS["mixed"][name][2]]
