@@ -6,6 +6,8 @@ Read the approved analysis, its stage diagnostics, actual measured sections and 
 
 Also establish the project mode, the full song or the native-selected excerpt and the lyric relationship. Modes are Beat, Section or Multicam; Phrase remains unavailable. Multicam plans retain the full original song; a selected output excerpt does not shorten their source plans.
 
+Shots that run on a song phrase get no editing handles.
+
 Offer chord/stem use only when the approved analysis actually produced those data; an absent optional stage is not a new failure. Never claim chord or lyric timing was computed from a nonempty-looking label. Surface real failed/degraded stages accurately.
 
 write_brief binds the original track and the current native full-song/excerpt selection. Preserve its exact audio end. Do not supply a replacement full-song range when an excerpt was chosen.

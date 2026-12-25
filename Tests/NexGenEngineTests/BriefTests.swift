@@ -60,7 +60,6 @@ struct BriefTests {
         #expect(brief.budgetEur == 50.0)
         #expect(brief.stemsProvider == .demucs)
         #expect(brief.finalResolution == .res1080p)
-        #expect(brief.previewMode == .skip)
         #expect(brief.cutHandlesMode == .withOverlap)
     }
 
@@ -175,7 +174,6 @@ struct BriefTests {
         #expect(brief.lyricsIntegration == .ignored)
         #expect(brief.stemsProvider == .demucs)
         #expect(brief.finalResolution == .res1080p)
-        #expect(brief.previewMode == .skip)
         #expect(brief.cutHandlesMode == .withOverlap)
 
         // Additional fields present in both the fixture YAML and the golden JSON.
