@@ -4,19 +4,22 @@ import Foundation
 enum PatternFitPresentation {
     typealias Model = PatternRecommendationsModel
 
-    /// The strongest reason for or against a pattern: the axis that weighs most for its verdict.
+    /// The strongest reason for or against a pattern, measured like the pack's index: an axis counts with its weight times its score.
     static func strongestReason(_ result: Model.Recommendation, ranked: Bool) -> String {
-        if result.excluded { return result.exclusionReasons.first.map(capitalized) ?? result.why }
+        if result.excluded { return result.exclusionReasons.first.map(capitalized) ?? String(localized: "Excluded from this comparison.") }
         if ranked, result.fitBand == "provisional", let warning = result.warnings.last { return warning }
         let axes = result.dimensions.flatMap(\.axes)
-        let order = result.fitBand == "weak" ? ["conflict", "ideal", "compatible"] : ["ideal", "compatible", "conflict"]
-        for resolution in order {
-            let candidates = axes.filter { $0.resolution == resolution }
-            guard let weight = candidates.map(\.globalWeight).max(),
-                  let axis = candidates.first(where: { $0.globalWeight == weight }), let text = sentence(axis) else { continue }
-            return text
+        func strongest(_ resolutions: Set<String>, by share: (Double) -> Double) -> String? {
+            func impact(_ axis: Model.Axis) -> Double { axis.score.map { axis.globalWeight * share($0) } ?? 0 }
+            let scored = axes.filter { $0.score != nil && resolutions.contains($0.resolution) }
+            return scored.max { impact($0) < impact($1) }.flatMap(sentence)
         }
-        return result.why
+        let gain: (Double) -> Double = { $0 }, loss: (Double) -> Double = { 1 - $0 }
+        let match = strongest(["ideal", "compatible"], by: gain)
+        // A conflict also costs a penalty and caps the index, so it comes before any other loss.
+        let against = strongest(["conflict"], by: loss) ?? strongest(["stretch", "unlisted"], by: loss)
+        let reason = result.fitBand == "weak" ? against ?? match : match ?? strongest(["stretch"], by: gain) ?? against
+        return reason ?? String(localized: "Too little is known to compare this pattern.")
     }
 
     /// A strength or warning of the pack as a sentence; text that names none of the result's axes stays as it is.
@@ -31,6 +34,8 @@ enum PatternFitPresentation {
         return switch axis.resolution {
         case "ideal": String(localized: "Fits the \(subject).")
         case "compatible": String(localized: "Can work with the \(subject).")
+        case "stretch": String(localized: "A stretch for the \(subject).")
+        case "unlisted": String(localized: "Says nothing about the \(subject).")
         case "conflict": String(localized: "Works against the \(subject).")
         default: nil
         }

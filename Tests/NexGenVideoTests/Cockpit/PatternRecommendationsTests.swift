@@ -132,30 +132,44 @@ struct PatternRecommendationsTests {
         }
     }
 
-    private func recommendation(band: String, excluded: Bool = false, exclusions: [String] = []) throws -> PatternRecommendationsModel.Recommendation {
-        func axis(_ name: String, _ weight: Double, _ resolution: String, _ explanation: String) -> [String: Any] {
-            ["axis": name, "score": 1, "global_weight": weight, "resolution": resolution, "explanation": explanation]
-        }
+    private func axis(_ name: String, _ weight: Double, _ resolution: String, _ score: Double, _ explanation: String) -> [String: Any] {
+        ["axis": name, "score": score, "global_weight": weight, "resolution": resolution, "explanation": explanation]
+    }
+
+    private func recommendation(band: String, excluded: Bool = false, exclusions: [String] = [],
+                                axes: [[String: Any]]? = nil) throws -> PatternRecommendationsModel.Recommendation {
+        let axes = axes ?? [
+            axis("lyrics_integration", 0.1, "ideal", 1, "metaphorical → ideal"),
+            axis("concept_type", 0.2, "compatible", 0.75, "narrative → compatible"),
+            axis("energy_level", 0.3, "stretch", 0.4, "0.6 → stretch"),
+            axis("budget_tier", 0.05, "conflict", 0, "micro → avoid"), axis("perceived_bpm", 0.1, "conflict", 0, "92 → avoid")]
         let object: [String: Any] = ["pattern_id": "fixture", "pattern_name": "Fixture", "fit_band": band, "confidence": 0.8,
             "input_coverage": 0.8, "excluded": excluded, "exclusion_reasons": exclusions,
-            "dimensions": [["dimension": "creative", "axes": [
-                axis("energy_level", 0.05, "ideal", "0.6 → ideal"), axis("affect", 0.2, "ideal", "dominant dark → ideal, weighted 1"),
-                axis("concept_type", 0.4, "compatible", "narrative → compatible"),
-                axis("budget_tier", 0.1, "conflict", "micro → avoid"), axis("perceived_bpm", 0.3, "conflict", "92 → avoid")]]],
-            "strengths": ["energy_level: 0.6 → ideal", "affect: dominant dark → ideal, weighted 1"],
-            "conflicts": ["budget_tier: micro → avoid", "perceived_bpm: 92 → avoid"], "adaptations": [[String: Any]](), "why": "Summary"]
+            "dimensions": [["dimension": "creative", "axes": axes]], "strengths": ["lyrics_integration: metaphorical → ideal"],
+            "conflicts": ["budget_tier: micro → avoid", "perceived_bpm: 92 → avoid"], "adaptations": [[String: Any]](),
+            "why": "Compatibility Index 40 (provisional)"]
         let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(PatternRecommendationsModel.Recommendation.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
     @Test func theOneLineNamesTheReasonThatWeighsMostForTheVerdict() throws {
-        #expect(try PatternFitPresentation.strongestReason(recommendation(band: "strong"), ranked: true) == "Fits the mood (dark).")
+        let matches = "Can work with the concept type (narrative)."
+        #expect(try PatternFitPresentation.strongestReason(recommendation(band: "strong"), ranked: true) == matches)
         #expect(try PatternFitPresentation.strongestReason(recommendation(band: "weak"), ranked: true) == "Works against the tempo.")
         let provisional = try recommendation(band: "provisional")
         #expect(PatternFitPresentation.strongestReason(provisional, ranked: true) == "Not ranked: inputs or confidence are incomplete.")
-        #expect(PatternFitPresentation.strongestReason(provisional, ranked: false) == "Fits the mood (dark).")
+        #expect(PatternFitPresentation.strongestReason(provisional, ranked: false) == matches)
         let excluded = try recommendation(band: "excluded", excluded: true, exclusions: ["user excluded this pattern"])
         #expect(PatternFitPresentation.strongestReason(excluded, ranked: true) == "User excluded this pattern")
+    }
+
+    @Test func theOneLineNeverFallsBackToTheIndex() throws {
+        let stretched = try recommendation(band: "provisional", axes: [axis("figures", 0.1, "stretch", 0.4, "none → stretch")])
+        #expect(PatternFitPresentation.strongestReason(stretched, ranked: false) == "A stretch for the figures (none).")
+        let unlisted = try recommendation(band: "weak", axes: [axis("polish", 0.1, "unlisted", 0.4, "raw → unlisted")])
+        #expect(PatternFitPresentation.strongestReason(unlisted, ranked: true) == "Says nothing about the polish (raw).")
+        #expect(try PatternFitPresentation.strongestReason(recommendation(band: "provisional", axes: []), ranked: false)
+            == "Too little is known to compare this pattern.")
     }
 
     @Test func aWarningThatNamesNoKnownAxisKeepsItsText() throws {

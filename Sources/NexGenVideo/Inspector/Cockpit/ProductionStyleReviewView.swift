@@ -111,6 +111,7 @@ struct ProductionStyleReviewView: View {
     /// Every value in full with its reason; a row shows only what fits its line.
     @ViewBuilder
     private func reasons(_ snapshot: Snapshot) -> some View {
+        Text(snapshot.director)
         ForEach(snapshot.rows, id: \.title) { row in
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                 Text(row.title).foregroundStyle(AppTheme.Text.tertiaryColor)
