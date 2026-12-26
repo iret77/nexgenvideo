@@ -26,10 +26,16 @@ struct ReviewFindingRow<Picture: View, Action: View, Details: View>: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             HStack(spacing: AppTheme.Spacing.md) {
                 picture()
-                // A narrow pane keeps the sentence readable by moving the controls below it.
+                // A narrow pane keeps the sentence readable by moving the controls below it, where they wrap.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AppTheme.Spacing.md) { sentence; controls }
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) { sentence; controls }
+                    HStack(spacing: AppTheme.Spacing.md) {
+                        sentence
+                        HStack(spacing: AppTheme.Spacing.md) { controls }.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                        sentence
+                        WrapLayout(spacing: AppTheme.Spacing.sm) { controls }
+                    }
                 }
             }
             if expanded {
@@ -83,14 +89,12 @@ struct ReviewFindingRow<Picture: View, Action: View, Details: View>: View {
         .contentShape(Rectangle())
     }
 
-    private var controls: some View {
-        HStack(spacing: AppTheme.Spacing.md) {
-            DisclosureSection(probe: detailsProbe, isExpanded: $expanded, accessibilityTitle: Text("Details of \(line)")) { EmptyView() } label: {
-                Text("Details")
-            }
-            action()
+    @ViewBuilder private var controls: some View {
+        DisclosureSection(probe: detailsProbe, isExpanded: $expanded, accessibilityTitle: Text("Details of \(line)")) { EmptyView() } label: {
+            Text("Details")
         }
         .fixedSize()
+        action()
     }
 }
 
