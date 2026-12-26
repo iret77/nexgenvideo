@@ -31,6 +31,14 @@ enum PatternRecommendationsAcceptance {
             if driver.text("production.pattern.open", in: window) == "collapsed" {
                 try await driver.click("production.pattern.open", in: window, enabled: false)
             }
+            // The refresh state and the compared library sit in the comparison options.
+            try await driver.wait("compared patterns shown") {
+                driver.text("production.pattern.response", in: window) != nil && driver.text("production.pattern.options", in: window) != nil
+            }
+            if driver.text("production.pattern.options", in: window) == "collapsed" {
+                try await driver.click("production.pattern.options", in: window, enabled: false)
+                try await driver.wait("comparison options expanded") { driver.text("production.pattern.options", in: window) == "expanded" }
+            }
             func displayedSnapshot() async throws -> PatternRecommendationsStore.Snapshot {
                 try await driver.wait("actual pattern response binding") {
                     driver.state("production.pattern.refresh", in: window) == true
@@ -125,6 +133,8 @@ enum PatternRecommendationsAcceptance {
                     "chooseEnabled": driver.state("production.pattern.choose." + result.id, in: window) as Any? ?? NSNull()])
             }
             _ = try await retain("before", snapshot: before)
+            // The index, its confidence, the signature and the exclusion sit in the pattern's details.
+            try await driver.click("production.pattern.details." + result.id, in: window, enabled: false)
             try await driver.wait("actual pattern comparison") {
                 driver.text("production.pattern.index." + result.id, in: window) == String(Int(score.rounded()))
                     && driver.text("production.pattern.library", in: window) != nil
@@ -135,7 +145,6 @@ enum PatternRecommendationsAcceptance {
                 "library": driver.text("production.pattern.library", in: window) ?? "missing",
                 "responseBinding": try responseBinding(before)])
             try driver.capture("comparison", target: window)
-            try await driver.click("production.pattern.details." + result.id, in: window, enabled: false)
             guard let field = before.details[result.id]?.evidence.first else { throw GateBlocked("The actual pattern has no sourced signature to inspect.") }
             try await driver.reveal("production.pattern.evidence.\(result.id).\(field.id)", in: window)
             try driver.visible(["production.pattern.evidence.\(result.id).\(field.id)"], in: window)
