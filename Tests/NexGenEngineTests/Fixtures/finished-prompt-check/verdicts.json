@@ -510,7 +510,7 @@
       "id": "hand-painted-view",
       "medium": "image",
       "prompt": "A small hand-painted fox from behind, even light.",
-      "code": null
+      "code": "AMBIGUOUS_DEPICTION"
     },
     {
       "id": "german-shared-words",
@@ -607,8 +607,7 @@
       "id": "painted-starling",
       "medium": "image",
       "prompt": "A painted starling from behind, soft light.",
-      "code": "AMBIGUOUS_DEPICTION",
-      "reading": true
+      "code": "AMBIGUOUS_DEPICTION"
     },
     {
       "id": "second-poster-stated",
@@ -750,6 +749,171 @@
       "medium": "image",
       "prompt": "A poster hangs on the brick wall. The large painting shows a fox at the sea.",
       "code": "UNSTATED_PICTURE"
+    },
+    {
+      "id": "order-paint-her",
+      "medium": "image",
+      "prompt": "Paint her from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "order-paint-video",
+      "medium": "video",
+      "prompt": "Paint the fox walking across the stage from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "order-comma",
+      "medium": "image",
+      "prompt": "Paint the fox, small and red, from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "order-long",
+      "medium": "image",
+      "prompt": "Paint the small red fox with the long tail and the green coat from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "order-shadow",
+      "medium": "image",
+      "prompt": "Draw the fox in shadow from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "order-we-paint",
+      "medium": "image",
+      "prompt": "We paint the fox from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "order-second-sentence",
+      "medium": "image",
+      "prompt": "A red fox stands on the stage. Sketch it from behind, small in the frame.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "painted-from-the-back",
+      "medium": "image",
+      "prompt": "The fox is painted from the back.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "painted-style-between",
+      "medium": "image",
+      "prompt": "The fox painted in classic cartoon style, from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "painted-gaze",
+      "medium": "image",
+      "prompt": "The fox painted looking at the stage from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "painted-back-to-camera",
+      "medium": "image",
+      "prompt": "The fox painted with its back to the camera.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "painted-profile",
+      "medium": "image",
+      "prompt": "The fox painted in profile.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "depicted-behind",
+      "medium": "image",
+      "prompt": "The fox depicted from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "rendered-behind",
+      "medium": "video",
+      "prompt": "The fox rendered from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "painting-the-fox",
+      "medium": "image",
+      "prompt": "A visitor painting the fox from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "painted-running-in",
+      "medium": "image",
+      "prompt": "A painted fox running in from behind.",
+      "code": "AMBIGUOUS_DEPICTION",
+      "reading": true
+    },
+    {
+      "id": "paint-dripping",
+      "medium": "image",
+      "prompt": "Fresh paint dripping from above.",
+      "code": "AMBIGUOUS_DEPICTION",
+      "reading": true
+    },
+    {
+      "id": "painted-behind-curtain",
+      "medium": "image",
+      "prompt": "A painted clown from behind the curtain.",
+      "code": "AMBIGUOUS_DEPICTION",
+      "reading": true
+    },
+    {
+      "id": "show-behind",
+      "medium": "image",
+      "prompt": "Show the fox from behind.",
+      "code": null
+    },
+    {
+      "id": "we-see-behind",
+      "medium": "video",
+      "prompt": "We see the fox from behind.",
+      "code": null
+    },
+    {
+      "id": "we-see-hand-painted",
+      "medium": "image",
+      "prompt": "We see the hand-painted fox from behind.",
+      "code": null
+    },
+    {
+      "id": "show-style-after",
+      "medium": "image",
+      "prompt": "The fox shown from behind. Hand-drawn cartoon style.",
+      "code": null
+    },
+    {
+      "id": "style-line-before",
+      "medium": "image",
+      "prompt": "Hand-painted cartoon style\nThe fox seen from behind on the stage.",
+      "code": null
+    },
+    {
+      "id": "wall-lit-behind",
+      "medium": "image",
+      "prompt": "A painted wall lit from behind, dust in the air.",
+      "code": null
+    },
+    {
+      "id": "draws-sword",
+      "medium": "video",
+      "prompt": "The knight draws a sword from her back.",
+      "code": null
+    },
+    {
+      "id": "rear-view-mirror-painted",
+      "medium": "image",
+      "prompt": "A van with a painted rear view mirror cover, noon light.",
+      "code": null
+    },
+    {
+      "id": "sketch-of",
+      "medium": "image",
+      "prompt": "She holds a sketch of the fox from behind.",
+      "code": null
     }
   ]
 }

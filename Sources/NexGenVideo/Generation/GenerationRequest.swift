@@ -451,7 +451,12 @@ enum GenerationController {
         let musicPreflight: Preflight?
         do {
             prepared = try PreparedSubmission(request.submission, compiledPrompt: compiled)
-            if request.origin == .agentTool { try requireFinishedPrompt(request, prepared: prepared, compiled: compiled, binding: binding) }
+            if request.origin == .agentTool {
+                try requireFinishedPrompt(request, prepared: prepared, compiled: compiled, binding: binding)
+            } else {
+                try FinishedPromptGate.requireShownView(compiled, own: request.intent, modality: request.composerModality,
+                                                        modelID: request.modelId)
+            }
             if case .music(let music) = prepared {
                 guard editor.timeline == musicTimeline, editor.openWorkingCopyGeneration == musicGeneration,
                       editor.validSelectedTimelineRange == musicRange, editor.selectedClipIds == musicClips else {

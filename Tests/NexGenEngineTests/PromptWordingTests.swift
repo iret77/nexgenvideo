@@ -22,7 +22,7 @@ struct PromptWordingTests {
         let url = try #require(Bundle.module.url(forResource: "verdicts", withExtension: "json",
                                                  subdirectory: "Fixtures/finished-prompt-check"))
         let cases = try JSONDecoder().decode(Verdicts.self, from: Data(contentsOf: url)).cases
-        #expect(cases.count == 122)
+        #expect(cases.count == 149)
         for value in cases {
             let checks = value.medium == "image" ? PromptLinter.WordingCheck.allCases : PromptLinter.WordingCheck.always
             let found = PromptLinter.lintWording(value.prompt, checks: checks)
@@ -36,5 +36,16 @@ struct PromptWordingTests {
             == [.init(check: .paintedView, passage: "painted in rear view", subject: "from behind")])
         #expect(PromptLinter.lintWording("Dusk light. A poster hangs on the brick wall.")
             == [.init(check: .pictureContent, passage: "A poster hangs on the brick wall.", subject: "poster")])
+        #expect(PromptLinter.lintWording("The fox sketched from its left side.")
+            == [.init(check: .paintedView, passage: "sketched from its left", subject: "from the left")])
+    }
+
+    @Test func aGermanOrderToPaintAViewIsFoundToo() {
+        for (text, passage, view) in [("Male den Fuchs von hinten.", "Male den Fuchs von hinten", "from behind"),
+                                      ("Der Fuchs, von oben gezeichnet.", "von oben gezeichnet", "from above")] {
+            #expect(PromptLinter.lintWording(text, checks: [.paintedView])
+                == [.init(check: .paintedView, passage: passage, subject: view)])
+        }
+        #expect(PromptLinter.lintWording("Wir sehen den Fuchs von hinten.", checks: [.paintedView]).isEmpty)
     }
 }

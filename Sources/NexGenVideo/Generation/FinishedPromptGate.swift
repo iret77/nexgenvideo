@@ -69,7 +69,7 @@ enum FinishedPromptGate {
         for finding in PromptLinter.lintWording(prompt, checks: checks) {
             let ownFinding = ownFindings.first { $0.check == finding.check }
             let result = refusal(finding, origin: ownFinding == nil ? source : nil)
-            // "painted from behind" never reaches a model, whoever wrote it.
+            // "Paint her from behind" never reaches a model, whoever wrote it.
             if finding.isCertain, ownFinding?.isCertain == true || finding.check == .paintedView {
                 review.refusals.append(result)
             } else {
@@ -88,10 +88,42 @@ enum FinishedPromptGate {
         }
     }
 
+    /// A prompt the user sends: only a painted view is refused, because it always spends money on the wrong picture.
+    static func requireShownView(_ prompt: String, own: String, modality: PromptComposer.Modality, modelID: String) throws {
+        guard modality.usesVisualStyle, !MarbleModelRegistry.isMarbleModel(modelID),
+              let finding = PromptLinter.lintWording(prompt, checks: [.paintedView]).first(where: \.isCertain) else { return }
+        var message = String(localized: "“\(finding.passage)” makes the model paint a picture into the scene. Write “seen \(finding.subject)” instead.")
+        if !PromptLinter.lintWording(own, checks: [.paintedView]).contains(where: \.isCertain) {
+            message += " " + String(localized: "The words come from the project's Bible or look.")
+        }
+        throw GenerationRequestError.gate(message)
+    }
+
+    /// Texts an agent writes that later texts and prompts are written from: a painted view in one of them returns
+    /// as a picture in the scene.
+    static func requireShownViews(in value: Any, label: String) throws {
+        try requirePlanningText(texts(in: value, label: label), checks: [.paintedView])
+    }
+
+    /// Spoken lines and quotes from the user's own source stay as they are; a prompt has its own check.
+    private static let skippedKeys: Set<String> = ["dialogue", "sourceAnchors", "prompt"]
+
+    private static func texts(in value: Any, label: String) -> [PlanningText] {
+        switch value {
+        case let text as String: [PlanningText(label: label, text: text)]
+        case let items as [Any]: items.enumerated().flatMap { texts(in: $0.element, label: "\(label) \($0.offset + 1)") }
+        case let fields as [String: Any]:
+            fields.filter { !skippedKeys.contains($0.key) }.sorted { $0.key < $1.key }
+                .flatMap { texts(in: $0.value, label: "\(label), \($0.key)") }
+        default: []
+        }
+    }
+
     /// Texts an agent writes into the plan that the host later compiles into prompts.
-    static func requirePlanningText(_ fields: [PlanningText]) throws {
+    static func requirePlanningText(_ fields: [PlanningText],
+                                    checks: [PromptLinter.WordingCheck] = PromptLinter.WordingCheck.always) throws {
         let problems = fields.flatMap { field in
-            PromptLinter.lintWording(field.text ?? "", checks: PromptLinter.WordingCheck.always)
+            PromptLinter.lintWording(field.text ?? "", checks: checks)
                 .filter(\.isCertain).map { "\(field.label): \(refusal($0, origin: nil).line)" }
         }
         guard problems.isEmpty else {
@@ -109,8 +141,9 @@ enum FinishedPromptGate {
         case .paintedView:
             readings = [String(localized: "The camera sees the subject \(finding.subject)."),
                         String(localized: "A picture shows the subject \(finding.subject).")]
-            fix = "Write the view as camera and orientation (“seen from behind, the camera behind the fox, its face not visible”) "
-                + "and the style in its own sentence; for a picture in the scene write what it shows."
+            fix = "Write what the camera sees: “seen \(finding.subject)”, “shown \(finding.subject)” or “we see … \(finding.subject)”. "
+                + "Never paint, draw, sketch, depict or render with a view. Put the style in its own sentence; "
+                + "for a picture in the scene write what it shows."
         case .sharedView:
             readings = [String(localized: "The camera sees the figure \(finding.subject)."),
                         String(localized: "The camera sees the picture \(finding.subject).")]

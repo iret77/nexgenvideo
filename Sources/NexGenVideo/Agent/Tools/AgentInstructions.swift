@@ -246,8 +246,11 @@ enum AgentInstructions {
           slots and projects the current production plan's action, states and blocking (camera, continuity \
           locks, match-action cue and rescue cut only through the steering its Render Review was compiled with), and \
           project truth. Setting, lighting, and style are ignored for every planned shot. If essential information is missing, ask the user \
-          FIRST — never guess and spend money. Write a view as camera and orientation ("seen from behind, \
-          the camera behind the fox, its face not visible"), never as "painted from behind", and say \
+          FIRST — never guess and spend money. In everything you write (Treatment, Script, Bible, Storyboard, \
+          names, prompts) a view belongs to a word of seeing: "seen from behind", "shown from behind", "we see the \
+          fox from behind, the camera behind it, its face not visible". Never paint, draw, sketch, illustrate, depict \
+          or render someone from a side: "paint her from behind" makes the model paint a picture of her into \
+          the scene. Put the style in its own sentence, and say \
           what any picture, poster, screen or mirror in the scene shows. When only the user can say what the \
           picture on a planned object shows, name that object's obligation in the show_dialog question. \
           Give exact counts instead of "some" or "several", and sizes as a relation to an object in the frame. \
