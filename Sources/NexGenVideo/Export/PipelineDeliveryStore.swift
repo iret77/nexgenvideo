@@ -673,6 +673,20 @@ enum PipelineDeliveryStore {
         return recovered
     }
 
+    /// What the record of one export says, finished or still running, without checking its files; nil before the export is queued.
+    static func recordedAttempt(id: String, dataRoot: URL) throws -> DeliveryAttemptV1? {
+        try safeID(id)
+        let paths = ["\(attemptsDirectory)/\(id).v1.json", "\(jobsDirectory)/\(id)/current.v1.json"]
+        guard let path = paths.first(where: {
+            FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path)
+        }) else { return nil }
+        let value = try JSONDecoder().decode(DeliveryAttemptV1.self,
+            from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)))
+        try DeliveryValidatorV1.validate(attempt: value)
+        guard value.id == id else { throw ToolError("Delivery attempt history is malformed.") }
+        return value
+    }
+
     static func loadAttempt(
         id: String,
         dataRoot: URL,

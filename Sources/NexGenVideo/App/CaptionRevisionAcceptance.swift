@@ -291,6 +291,7 @@ enum CaptionRevisionAcceptance {
         guard receipt.probeQC?.passed == true, editor.declaredProductionContract == nil, editor.declaredPluginBinding == nil else {
             throw GateBlocked("The actual generic speech-cut export failed QC or enrolled a production contract.")
         }
+        try await ExportOwnerAcceptanceSupport.openDetails(job.id, in: window, driver: driver)
         try await driver.reveal("export.qc", in: window)
         try await driver.wait("native speech-cut QC visible") { driver.text("export.qc", in: window) == "passed" }
         try driver.capture("caption-export-QC", target: window)

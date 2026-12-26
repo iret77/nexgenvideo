@@ -119,7 +119,7 @@ enum AgentActivityColumnAcceptance {
             .init(id: "agent.live.stage", size: AppTheme.Typography.ui, maxLines: 1, mayTruncate: true),
             .init(id: "agent.live.detail", size: AppTheme.Typography.ui, maxLines: 2),
             .init(id: "agent.decision.title", size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold),
-            .init(id: "agent.decision.detail", size: AppTheme.Typography.ui),
+            .init(id: "agent.decision.detail", size: AppTheme.Typography.ui, maxLines: 2),
             .init(id: "agent.result.title", size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold),
             .init(id: "agent.result.eyebrow", size: AppTheme.Typography.metadata, maxLines: 1),
         ]

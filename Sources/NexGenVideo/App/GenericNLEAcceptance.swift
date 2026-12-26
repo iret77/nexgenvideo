@@ -149,6 +149,7 @@ enum GenericNLEAcceptance {
             let unenrolled = DataRootResolver.dataRoot(of: home) == nil && editor.declaredPluginBinding == nil
                 && editor.declaredProductionContract == nil
             guard exportAndPoster, unenrolled else { throw GateBlocked("Plain output lacks its own film/poster proof or enrolled production unexpectedly.") }
+            try await ExportOwnerAcceptanceSupport.openDetails(job.id, in: window, driver: driver)
             try await driver.reveal("export.qc", in: window)
             try await driver.wait("visible output quality result") { driver.text("export.qc", in: window) == "passed" }
             let visibleQCText = driver.text("export.qc", in: window)

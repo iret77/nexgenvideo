@@ -2415,7 +2415,9 @@ final class AgentService {
         await approveSpend(option, recordSelection: recordSelection)
         guard runningSpendStatus?.id == approvalID else { return }
         editor.phaseSpendApproval.recordRun(label: label,
-            detail: "\(option.modelName) via \(option.providerLabel)", editor: editor)
+            detail: "\(option.modelName) via \(option.providerLabel)",
+            images: option.generationPackage?.imageCount, costEUR: option.generationPackage?.payload.estimate?.eurAmount,
+            editor: editor)
     }
 
     func refreshSpendApproval() {

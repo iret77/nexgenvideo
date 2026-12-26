@@ -113,39 +113,32 @@ private struct InlineActionRowLayout: SwiftUI.Layout {
     }
 }
 
-/// The phase approval's term and its runs; unbounded, so it lives inside the status scroll.
+/// The runs under the phase approval, summed up in one line; unbounded when open, so it lives inside the status scroll.
 struct PhaseSpendApprovalRunsView: View {
     let editor: EditorViewModel
 
     var body: some View {
         if let approval = editor.phaseSpendApproval.current {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                Text("Paid-run approval for \(PhaseDisplay.label(approval.phase)) ends when the phase is approved or rewound, when you withdraw it, or when NexGenVideo quits.")
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.tertiaryColor)
-                    .fixedSize(horizontal: false, vertical: true)
+            Group {
                 if approval.runs.isEmpty {
-                    Text("No runs yet")
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.tertiaryColor)
+                    Text("No runs yet").foregroundStyle(AppTheme.Text.tertiaryColor)
                 } else {
-                    DisclosureSection(approval.runs.count == 1
-                        ? String(localized: "1 run")
-                        : String(localized: "\(approval.runs.count) runs")) {
+                    DisclosureSection(PhaseSpendApproval.summary(approval.runs), probe: "phase-approval.runs.open") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                             ForEach(approval.runs) { run in
-                                Text("\(run.label) · \(run.detail)")
-                                    .interfaceFont(size: AppTheme.Typography.ui)
+                                let line = "\(run.label) · \(run.detail)"
+                                Text(line.replacingOccurrences(of: "\n", with: " "))
                                     .foregroundStyle(AppTheme.Text.secondaryColor)
-                                    .lineLimit(2)
-                                    .help(run.at.formatted(date: .abbreviated, time: .shortened))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .help("\(line)\n\(run.at.formatted(date: .abbreviated, time: .shortened))")
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .interfaceFont(size: AppTheme.Typography.ui)
                 }
             }
+            .interfaceFont(size: AppTheme.Typography.ui)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, AppTheme.Spacing.mdLg)
             .padding(.bottom, AppTheme.Spacing.sm)

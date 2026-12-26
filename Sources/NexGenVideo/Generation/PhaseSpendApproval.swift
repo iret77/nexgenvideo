@@ -9,6 +9,10 @@ struct PhaseSpendApproval: Equatable, Sendable {
         let id: String
         let label: String
         let detail: String
+        /// How many images the run makes; nil when it is not known.
+        let images: Int?
+        /// The price the run was approved with; nil when it is not known.
+        let costEUR: Double?
         let at: Date
     }
 
@@ -23,6 +27,25 @@ struct PhaseSpendApproval: Equatable, Sendable {
     var runs: [Run]
     /// Tells this grant apart from a later grant for the same phase.
     let id = UUID()
+}
+
+extension PhaseSpendApproval {
+    /// "3 runs · 14 images · €0.56". A total that is not known for every run is left out.
+    @MainActor static func summary(_ runs: [Run]) -> String {
+        var parts = [runs.count == 1 ? String(localized: "1 run") : String(localized: "\(runs.count) runs")]
+        let images = runs.compactMap(\.images)
+        if images.count == runs.count {
+            let total = images.reduce(0, +)
+            if total > 0 { parts.append(total == 1 ? String(localized: "1 image") : String(localized: "\(total) images")) }
+        }
+        let costs = runs.compactMap(\.costEUR)
+        if !costs.isEmpty, costs.count == runs.count { parts.append(GenerationPackageReviewView.euro(costs.reduce(0, +))) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+extension GenerationPackageV1 {
+    var imageCount: Int { payload.modality == "image" ? payload.outputCount : 0 }
 }
 
 /// The exact grant an automatic start relied on no longer covers its phase.
@@ -117,9 +140,9 @@ final class PhaseSpendApprovalController {
         }
     }
 
-    func recordRun(label: String, detail: String, editor: EditorViewModel, at date: Date = Date()) {
+    func recordRun(label: String, detail: String, images: Int?, costEUR: Double?, editor: EditorViewModel, at date: Date = Date()) {
         guard var approval = load(editor: editor) else { return }
-        approval.runs.append(.init(id: UUID().uuidString, label: label, detail: detail, at: date))
+        approval.runs.append(.init(id: UUID().uuidString, label: label, detail: detail, images: images, costEUR: costEUR, at: date))
         storage.save(approval, projectKey: approval.projectKey)
         current = approval
     }

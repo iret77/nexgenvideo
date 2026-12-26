@@ -375,6 +375,8 @@ final class GenerationBatchCoordinator {
         editor.phaseSpendApproval.recordRun(
             label: count == 1 ? String(localized: "Batch of 1 request") : String(localized: "Batch of \(count) requests"),
             detail: manifest.payload.items.map(\.purpose).joined(separator: ", "),
+            images: manifest.payload.items.reduce(0) { $0 + $1.package.imageCount },
+            costEUR: manifest.totalEUR,
             editor: editor
         )
     }

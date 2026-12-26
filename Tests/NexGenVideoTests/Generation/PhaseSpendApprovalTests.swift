@@ -150,13 +150,23 @@ struct PhaseSpendApprovalTests {
         try writeGates(fixture.dataRoot, briefApprovedAt: "2026-10-16T08:00:00Z")
         let approvals = fixture.editor.phaseSpendApproval
         _ = try #require(approvals.grant(phase: "frames", editor: fixture.editor))
-        approvals.recordRun(label: "Generate image", detail: "Model One via fal.ai", editor: fixture.editor)
-        approvals.recordRun(label: "Batch of 3 requests", detail: "Views", editor: fixture.editor)
+        approvals.recordRun(label: "Generate image", detail: "Model One via fal.ai", images: 1, costEUR: 0.04, editor: fixture.editor)
+        approvals.recordRun(label: "Batch of 3 requests", detail: "Views", images: 3, costEUR: nil, editor: fixture.editor)
         #expect(approvals.current?.runs.map(\.label) == ["Generate image", "Batch of 3 requests"])
 
         approvals.withdraw(editor: fixture.editor)
         #expect(approvals.current == nil)
         #expect(approvals.active(phase: "frames", editor: fixture.editor) == nil)
+    }
+
+    @Test func summaryNamesOnlyTotalsKnownForEveryRun() {
+        func run(_ images: Int?, _ cost: Double?) -> PhaseSpendApproval.Run {
+            .init(id: UUID().uuidString, label: "Generate image", detail: "Model", images: images, costEUR: cost, at: Date())
+        }
+        #expect(PhaseSpendApproval.summary([run(1, 0.04), run(12, 0.5), run(1, 0.02)]) == "3 runs · 14 images · €0.56")
+        #expect(PhaseSpendApproval.summary([run(1, 0.04), run(3, nil)]) == "2 runs · 4 images")
+        #expect(PhaseSpendApproval.summary([run(nil, 0.04), run(3, 0.1)]) == "2 runs · €0.14")
+        #expect(PhaseSpendApproval.summary([run(0, nil)]) == "1 run")
     }
 
     // Relaunch persistence needs a host-side store the locked PROJECT_STORAGE.md does not allow yet;

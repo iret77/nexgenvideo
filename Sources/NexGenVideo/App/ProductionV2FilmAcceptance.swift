@@ -467,6 +467,7 @@ enum ProductionV2FilmAcceptance {
             throw failed(job.failure ?? "The chosen export did not complete.")
         }
         try await driver.click("export.history." + job.id, in: window)
+        try await ExportOwnerAcceptanceSupport.openDetails(job.id, in: window, driver: driver)
         // Loading the delivery evidence re-hashes the delivered movie.
         try await driver.wait("real export QC and poster visible", seconds: ceiling(30, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
             driver.text("export.qc", in: window) == "passed"

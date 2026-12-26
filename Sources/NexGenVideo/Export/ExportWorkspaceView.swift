@@ -6,9 +6,10 @@ struct ExportWorkspaceView: View {
     @Environment(EditorViewModel.self) private var editor
     @State private var queue = ExportQueue.shared
     @State private var selectedID: String?
+    /// The export whose details are open; opening them selects it, because the evidence belongs to the selected export.
+    @State private var detailsID: String?
     @State private var attempt: DeliveryAttemptV1?
     @State private var artwork: ExportArtworkSnapshot?
-    @State private var posterImage: NSImage?
     @State private var currentTimelineSHA256: String?
     @State private var evidenceError: String?
     @State private var actionError: String?
@@ -26,8 +27,7 @@ struct ExportWorkspaceView: View {
         VStack(spacing: AppTheme.Spacing.none) {
             HStack {
                 Text("Exports").interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                Spacer(minLength: AppTheme.Spacing.sm)
-                Text("\(jobs.count)").foregroundStyle(AppTheme.Text.secondaryColor)
+                Spacer(minLength: AppTheme.Spacing.none)
             }
             .padding(.horizontal, AppTheme.Spacing.md)
             .panelHeaderBar()
@@ -39,10 +39,7 @@ struct ExportWorkspaceView: View {
                         Text("Choose output settings, then export the current film.")
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                     } else {
-                        ForEach(jobs) { job in
-                            jobRow(job)
-                            if selected?.id == job.id { jobEvidence(job) }
-                        }
+                        ForEach(jobs) { jobCard($0) }
                     }
                     if let actionError { Text(actionError).foregroundStyle(AppTheme.Status.errorColor) }
                 }
@@ -65,74 +62,52 @@ struct ExportWorkspaceView: View {
     }
 
     private var filmSummary: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            Text("Current film").fontWeight(AppTheme.FontWeight.semibold)
-            Text("\(editor.timeline.width) × \(editor.timeline.height) · \(editor.timeline.fps) fps · \(formatTimecode(frame: editor.timeline.totalFrames, fps: editor.timeline.fps))")
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-            if let attempt, let currentTimelineSHA256 {
-                Text(attempt.finishedTimelineSHA256 == currentTimelineSHA256 ? "Selected export matches the current timeline." : "The timeline has changed since this export.")
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                    .reviewAcceptanceProbe("export.film-binding", text: attempt.finishedTimelineSHA256)
-            }
-        }
+        let film = "\(editor.timeline.width) × \(editor.timeline.height) · \(editor.timeline.fps) fps · \(formatTimecode(frame: editor.timeline.totalFrames, fps: editor.timeline.fps))"
+        return Text("Current film · \(film)")
+            .foregroundStyle(AppTheme.Text.secondaryColor)
+            .monospacedDigit()
+            .lineLimit(1)
+            .help(film)
     }
 
-    private func jobRow(_ job: ExportJob) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            Button {
-                selectedID = job.id
-                actionError = nil
-            } label: {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                    Text(job.title).fontWeight(AppTheme.FontWeight.medium)
-                        .foregroundStyle(AppTheme.Text.primaryColor)
-                    Text(job.detail).foregroundStyle(AppTheme.Text.secondaryColor)
-                    Text(job.createdAt, style: .date).foregroundStyle(AppTheme.Text.secondaryColor)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected?.id == job.id ? .isSelected : [])
-            .reviewAcceptanceProbe("export.history.\(job.id)", text: job.status.rawValue)
-            if !job.status.isTerminal {
-                ProgressView(value: job.progress)
-                    .reviewAcceptanceProbe("export.history.\(job.id).progress", text: String(job.progress))
-                Text("\(Int(job.progress * 100))%").monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
-            }
-            WrapLayout(spacing: AppTheme.Spacing.sm) {
-                Button("Cancel") { queue.cancel(jobID: job.id) }
-                    .disabled(!job.canCancel)
-                    .reviewAcceptanceProbe("export.job.\(job.id).cancel", state: job.canCancel)
-                Button("Retry") {
-                    do { selectedID = try queue.retry(jobID: job.id).id; actionError = nil }
-                    catch { actionError = error.localizedDescription }
-                }
-                .disabled(!queue.canRetry(jobID: job.id))
-                .reviewAcceptanceProbe("export.job.\(job.id).retry", state: queue.canRetry(jobID: job.id))
-                Button("Reveal", systemImage: "folder") {
-                    if let url = job.destinationURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                }
-                .disabled(!job.canReveal)
-                .reviewAcceptanceProbe("export.job.\(job.id).reveal", state: job.canReveal)
-            }
-            .buttonStyle(.capsule(.secondary, size: .small))
+    private func jobCard(_ job: ExportJob) -> some View {
+        let isSelected = selected?.id == job.id, isOpen = detailsID == job.id && isSelected
+        return ExportJobCard(job: job, selected: isSelected, checkFailure: isSelected ? evidenceError : nil,
+            canRetry: queue.canRetry(jobID: job.id),
+            showsDetails: Binding(get: { detailsID == job.id && selected?.id == job.id }, set: { open in
+                detailsID = open ? job.id : nil
+                if open { selectedID = job.id }
+            }),
+            select: { selectedID = job.id; actionError = nil },
+            perform: { perform($0, job: job) },
+            details: isOpen ? jobEvidence(job) : nil)
+    }
+
+    private func perform(_ action: ExportJobPresentation.Action, job: ExportJob) {
+        switch action {
+        case .cancel: queue.cancel(jobID: job.id)
+        case .retry:
+            do { selectedID = try queue.retry(jobID: job.id).id; actionError = nil }
+            catch { actionError = error.localizedDescription }
+        case .reveal:
+            if let url = job.destinationURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         }
-        .padding(AppTheme.Spacing.sm)
-        .background(selected?.id == job.id ? AppTheme.Background.prominentColor : AppTheme.Background.raisedColor,
-                    in: RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
     }
 
     @ViewBuilder private func jobEvidence(_ job: ExportJob) -> some View {
-        AppDivider()
-        Text("Output details").fontWeight(AppTheme.FontWeight.semibold)
+        Text("\(job.detail) · \(job.createdAt.formatted(date: .long, time: .shortened))").foregroundStyle(AppTheme.Text.secondaryColor)
         if let url = job.destinationURL { Text(url.path).textSelection(.enabled).foregroundStyle(AppTheme.Text.secondaryColor) }
+        if let attempt, let currentTimelineSHA256 {
+            Text(attempt.finishedTimelineSHA256 == currentTimelineSHA256 ? "Matches the current timeline." : "The timeline has changed since this export.")
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .reviewAcceptanceProbe("export.film-binding", text: attempt.finishedTimelineSHA256)
+        }
         if let failure = job.failure {
-            Text(failure).foregroundStyle(AppTheme.Status.errorColor)
+            Text(failure).foregroundStyle(job.status == .cancelled ? AppTheme.Text.secondaryColor : AppTheme.Status.errorColor)
                 .reviewAcceptanceProbe("export.job.failure", text: failure)
         }
         ForEach(Array(job.warnings.enumerated()), id: \.offset) { index, warning in
-            Text(warning).foregroundStyle(AppTheme.Status.warningColor)
+            Text(warning).foregroundStyle(AppTheme.Text.secondaryColor)
                 .reviewAcceptanceProbe("export.job.warning.\(index)", text: warning)
         }
         if loadingEvidence { ProgressView("Checking output…") }
@@ -165,11 +140,6 @@ struct ExportWorkspaceView: View {
                 Text("Poster image · \(artwork.width) × \(artwork.height)").fontWeight(AppTheme.FontWeight.medium)
                     .reviewAcceptanceProbe("export.artwork.verified", text: artwork.pngSHA256)
                 Text(artwork.selection.displayName).foregroundStyle(AppTheme.Text.secondaryColor)
-                if let posterImage {
-                    Image(nsImage: posterImage).resizable().aspectRatio(contentMode: .fit)
-                        .frame(maxHeight: AppTheme.ComponentSize.toolImagePreviewMaxHeight)
-                        .accessibilityLabel("Exported poster image")
-                }
                 if let output = job.destinationURL {
                     Button("Reveal poster", systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([ExportArtwork.outputURL(for: output)])
@@ -188,9 +158,6 @@ struct ExportWorkspaceView: View {
         } else if let report = job.fcpxmlReport {
             Text("Validated Apple DTD · FCPXML \(report.version.rawValue)")
             Text("\(report.mediaBindings.count) bound media assets · \(ByteCountFormatter.string(fromByteCount: report.outputByteCount, countStyle: .file))")
-            ForEach(Array(report.warnings.enumerated()), id: \.offset) { _, warning in
-                Text(warning.message).foregroundStyle(AppTheme.Status.warningColor)
-            }
         } else if let bytes = job.outputByteCount {
             Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
         }
@@ -200,7 +167,7 @@ struct ExportWorkspaceView: View {
         let identity = evidenceKey
         let jobID = selected?.kind == .video && selected?.status.isTerminal == true ? selected?.id : nil
         let root = editor.workingRoot.flatMap { try? ExportDataRoot.resolve(in: $0) }
-        attempt = nil; artwork = nil; posterImage = nil; evidenceError = nil; loadingEvidence = jobID != nil
+        attempt = nil; artwork = nil; evidenceError = nil; loadingEvidence = jobID != nil
         completedVerificationKey = nil
         do {
             let evidence = try await Task.detached(priority: .utility) {
@@ -208,17 +175,14 @@ struct ExportWorkspaceView: View {
                     try root.map { try PipelineDeliveryStore.loadAttempt(id: id, dataRoot: $0) }
                 }
                 let artwork: ExportArtworkSnapshot?
-                let png: Data?
                 if let value, value.status == .succeeded, let root {
                     artwork = try ExportArtwork.load(spec: value.spec, dataRoot: root, timelineSHA256: value.finishedTimelineSHA256)
-                    png = try artwork.map { try Data(contentsOf: ProjectLocalFile.resolve($0.pngPath, dataRoot: root)) }
-                } else { artwork = nil; png = nil }
-                return (value, artwork, png)
+                } else { artwork = nil }
+                return (value, artwork)
             }.value
             guard !Task.isCancelled, identity == evidenceKey else { return }
             attempt = evidence.0
             artwork = evidence.1
-            posterImage = evidence.2.flatMap { NSImage(data: $0) }
         } catch {
             guard !Task.isCancelled, identity == evidenceKey else { return }
             evidenceError = error.localizedDescription

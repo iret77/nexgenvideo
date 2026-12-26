@@ -146,9 +146,9 @@ enum ExportRecoveryOwnerAcceptance {
               queue.activeJob(ownerKey: state.ownerKey) == nil else { throw Support.failed("Restart lost completion history or automatically resumed an interrupted export.") }
         try await driver.click("export.history." + interrupted.id, in: window)
         let ids = ["cancel", "retry", "reveal"].map { "export.job.\(interrupted.id)." + $0 }
-        for id in ids {
-            try await driver.reveal(id, in: window)
-            guard driver.state(id, in: window) == false else { throw Support.failed("An interrupted-history action falsely appears executable.") }
+        try await Support.openDetails(interrupted.id, in: window, driver: driver)
+        guard ids.allSatisfy({ driver.state($0, in: window) == nil }) else {
+            throw Support.failed("An interrupted-history action falsely appears executable.")
         }
         try await driver.reveal("export.job.failure", in: window)
         guard driver.text("export.job.failure", in: window) == "Export interrupted before completion." else { throw Support.failed("The unfinished output is not honestly explained.") }

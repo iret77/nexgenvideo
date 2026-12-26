@@ -880,6 +880,7 @@ final class ExportQueue {
                     kind: .video,
                     destinationURL: destination,
                     title: destination?.lastPathComponent ?? "Interrupted export",
+                    createdAt: (try? Date(attempt.createdAt, strategy: .iso8601)) ?? Date(),
                     durationFrames: boundTimeline?.totalFrames,
                     fps: attempt.spec.fpsNumerator,
                     width: boundTimeline?.width ?? attempt.spec.width,
