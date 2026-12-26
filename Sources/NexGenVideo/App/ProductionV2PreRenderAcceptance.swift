@@ -135,6 +135,11 @@ enum ProductionV2PreRenderAcceptance {
         let snapshot = try await PipelineRenderReviewWriter.capture(editor: context.editor)
         guard driver.text("render-review.workspace", in: window) == snapshot.fingerprint,
               snapshot.shots.map(\.shotID) == projection.shots.map(\.id) else { throw GateBlocked("The visible input review does not match the current plan.") }
+        // Each capture of the inputs, by the view and just now by this driver, is an operation on the project: when it ends, the phase
+        // is checked again and the result re-lays out the dock and the text above the shots.
+        try await driver.waitForPresentation(of: window, control: "render-review.workspace") {
+            ProductionV2PlanningAcceptance.reviewSettled(context.editor, in: window)
+        }
         for shot in snapshot.shots {
             guard driver.state("render-review.inspected." + shot.shotID, in: window) == false else { throw GateBlocked("A shot was already inspected before native input.") }
             // Everything bound to the shot counts, also what was prepared from its original footage.
