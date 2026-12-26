@@ -22,7 +22,8 @@ struct SanityPanelModelTests {
         ])
         #expect(data.rules.map(\.messages) == [["fourth"], ["first", "second"], ["third"]])
         #expect(data.rules.map(\.shotID) == [nil, "c", nil])
-        #expect(data.summary == "1 error · 1 warning · 1 note")
-        #expect(data.worstLevel == .error)
+        #expect(data.rules.map(\.shotNumber) == [nil, 3, nil])
+        // Only an error is a problem.
+        #expect(data.summary == "1 problem, 2 notes")
     }
 }
