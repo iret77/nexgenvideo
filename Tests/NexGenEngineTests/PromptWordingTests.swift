@@ -22,7 +22,7 @@ struct PromptWordingTests {
         let url = try #require(Bundle.module.url(forResource: "verdicts", withExtension: "json",
                                                  subdirectory: "Fixtures/finished-prompt-check"))
         let cases = try JSONDecoder().decode(Verdicts.self, from: Data(contentsOf: url)).cases
-        #expect(cases.count == 197)
+        #expect(cases.count == 225)
         for value in cases {
             let checks = value.medium == "image" ? PromptLinter.WordingCheck.allCases : PromptLinter.WordingCheck.always
             let found = PromptLinter.lintWording(value.prompt, checks: checks)
@@ -38,6 +38,16 @@ struct PromptWordingTests {
             == [.init(check: .pictureContent, passage: "A poster hangs on the brick wall.", subject: "poster")])
         #expect(PromptLinter.lintWording("The fox sketched from its left side.")
             == [.init(check: .paintedView, passage: "sketched from its left", subject: "from the left")])
+        #expect(PromptLinter.lintWording("From behind, draw Mia at the window.")
+            == [.init(check: .paintedView, passage: "From behind, draw Mia", subject: "from behind")])
+        #expect(PromptLinter.lintWording("Draw a side view of the car.")
+            == [.init(check: .paintedView, passage: "Draw a side view", subject: "in side view")])
+    }
+
+    /// "Paint" is right when something painted is meant to be seen, so without a view it is a question, never a refusal.
+    @Test func anOrderToPaintWithoutAViewIsAQuestion() {
+        #expect(PromptLinter.lintWording("Night street. Paint the wall blue, soft light.")
+            == [.init(check: .paintedView, passage: "Paint the wall blue, soft light", isCertain: false)])
     }
 
     @Test func aGermanOrderToPaintAViewIsFoundToo() {
@@ -46,10 +56,12 @@ struct PromptWordingTests {
             #expect(PromptLinter.lintWording(text, checks: [.paintedView])
                 == [.init(check: .paintedView, passage: passage, subject: view)])
         }
-        for text in ["Mal sie von hinten.", "Bitte mal sie schräg von hinten.", "Zeichne sie im Profil.", "Rendere sie von hinten."] {
+        for text in ["Mal sie von hinten.", "Bitte mal sie schräg von hinten.", "Zeichne sie im Profil.", "Rendere sie von hinten.",
+                     "Render sie von hinten.", "Male sie von links.", "Zeichne sie von rechts."] {
             #expect(PromptLinter.lintWording(text, checks: [.paintedView]).map(\.isCertain) == [true], "\(text)")
         }
-        for text in ["Wir sehen den Fuchs von hinten.", "Zeig sie mal von hinten.", "Zeig mal die Frau von hinten.",
+        for text in ["Wir sehen den Fuchs von hinten.", "Zeig sie mal von hinten.", "Zeig sie bitte mal von hinten.",
+                     "Kannst du sie bitte mal von hinten zeigen?", "Male den Raum mit Licht von links.", "Zeig mal die Frau von hinten.",
                      "Male die Szene so, dass man sie von hinten sieht."] {
             #expect(PromptLinter.lintWording(text, checks: [.paintedView]).isEmpty, "\(text)")
         }

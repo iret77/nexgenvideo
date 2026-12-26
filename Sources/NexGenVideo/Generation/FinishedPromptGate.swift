@@ -148,6 +148,11 @@ enum FinishedPromptGate {
         let readings: [String]
         var fix: String
         switch finding.check {
+        case .paintedView where finding.subject.isEmpty:
+            readings = [String(localized: "The camera sees it."),
+                        String(localized: "Something painted, or someone painting, is visible in the scene.")]
+            fix = "If nothing painted belongs in the scene, write what the camera sees: “Show …”. "
+                + "If it does, say who paints, or where the picture is and what it shows."
         case .paintedView:
             readings = [String(localized: "The camera sees the subject \(finding.subject)."),
                         String(localized: "A picture shows the subject \(finding.subject).")]

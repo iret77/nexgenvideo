@@ -126,6 +126,11 @@ struct FinishedPromptGateTests {
         ("Painter's easel: the fox painted from behind", false),
         ("Paint the fox from behind", false),
         ("Male den Fuchs von hinten", false),
+        ("Make it dark and draw the fox in a wide shot from behind", false),
+        ("The fox is painted in red, white and blue, from behind", false),
+        ("Der Fuchs, von hinten gemalt", false),
+        ("Paint the fence behind the fox green", true),
+        ("The fox paints a harbour on a canvas", true),
         ("Show the fox from behind", true),
         ("Der Fuchs steht vor der Staffelei und malt ein Bild.", true),
         ("A poster hangs on the brick wall, street light.", true),
@@ -208,11 +213,19 @@ struct FinishedPromptGateTests {
 
     @Test func whatTheWordsDoNotSettleIsAReadingTaskAndNoRefusal() {
         for prompt in ["The king beside the easel from behind.", "Die Katze sitzt am Fenster.",
-                       "A poster hangs on the wall. A second poster shows a red moon."] {
+                       "A poster hangs on the wall. A second poster shows a red moon.", "Paint the fence behind the fox green."] {
             let review = FinishedPromptGate.review(prompt, modality: .image, modelID: Self.model, source: .agent(text: nil))
             #expect(review.refusals.isEmpty, "\(review.summary)")
             #expect(review.readingTasks.contains { $0.hasPrefix("The words alone do not settle this") }, "\(prompt)")
         }
+    }
+
+    /// Whether something painted belongs in the scene is the agent's to read, not a word rule's.
+    @Test func anOrderToPaintAsksWhetherSomethingPaintedIsMeant() throws {
+        let review = FinishedPromptGate.review("Paint the harbour at dawn.", modality: .video, modelID: "fixture", source: .agent(text: nil))
+        let task = try #require(review.readingTasks.first)
+        #expect(review.refusals.isEmpty && review.readingTasks.count == 1)
+        #expect(task.contains("“Paint the harbour at dawn”") && task.contains("Something painted") && task.contains("“Show …”"), "\(task)")
     }
 
     @Test func aPromptForA3DWorldIsNotChecked() throws {
