@@ -510,7 +510,8 @@
    "id": "hand-painted-view",
    "medium": "image",
    "prompt": "A small hand-painted fox from behind, even light.",
-   "code": "AMBIGUOUS_DEPICTION"
+   "code": "AMBIGUOUS_DEPICTION",
+   "reading": true
   },
   {
    "id": "german-shared-words",
@@ -607,7 +608,8 @@
    "id": "painted-starling",
    "medium": "image",
    "prompt": "A painted starling from behind, soft light.",
-   "code": "AMBIGUOUS_DEPICTION"
+   "code": "AMBIGUOUS_DEPICTION",
+   "reading": true
   },
   {
    "id": "second-poster-stated",
@@ -838,7 +840,8 @@
    "id": "painting-the-fox",
    "medium": "image",
    "prompt": "A visitor painting the fox from behind.",
-   "code": "AMBIGUOUS_DEPICTION"
+   "code": "AMBIGUOUS_DEPICTION",
+   "reading": true
   },
   {
    "id": "painted-running-in",
@@ -1378,9 +1381,9 @@
    "code": null
   },
   {
-   "id": "pass-the-coach-says-paint-the-wall-and-points-at-the-shed",
+   "id": "pass-the-coach-says-come-here-paint-the-wall",
    "medium": "video",
-   "prompt": "The coach says “Paint the wall.” and points at the shed.",
+   "prompt": "The coach says “Come here. Paint the wall.” and points at the shed.",
    "code": null
   }
  ]
