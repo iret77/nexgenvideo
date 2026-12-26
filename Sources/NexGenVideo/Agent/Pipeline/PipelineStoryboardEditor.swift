@@ -234,6 +234,8 @@ enum PipelineStoryboardEditor {
         case .setFraming(let id, let framing):
             let position = try index(id), source = shots[position]
             if framing != source.framing {
+                for (new, old) in [(framing.composition, source.framing.composition), (framing.cameraView, source.framing.cameraView)]
+                where new != old { try FinishedPromptGate.requireShownView(edited: new) }
                 shots[position] = copy(source, framing: framing, moments: source.moments.map { withoutImage($0) })
             }
         case .setShotSteps(let id, let primary, let additional):
@@ -251,6 +253,9 @@ enum PipelineStoryboardEditor {
                 throw EditError(message: "Edit an existing story step and its matching Script adaptation.")
             }
             if state.steps[position] != replacement || state.bindings[causalPosition] != binding {
+                if state.steps[position].action != replacement.action {
+                    try FinishedPromptGate.requireShownView(edited: replacement.action)
+                }
                 state.steps[position] = replacement
                 state.bindings[causalPosition] = binding
                 shots = shots.map { shot in
