@@ -1,3 +1,4 @@
+import NexGenEngine
 import SwiftUI
 
 struct TimelineStyleReviewView: View {
@@ -34,14 +35,13 @@ struct TimelineStyleReviewView: View {
     @State private var snapshot: TimelineStyleReview.Snapshot?
     @State private var choices: [String: ReviewChoice] = [:]
     @State private var observations: [String: String] = [:]
+    @State private var detailed: Set<String> = []
     @State private var busy = false
     @State private var message: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             Text("Timeline style review").fontWeight(AppTheme.FontWeight.semibold)
-            Text("Review the actual cut in the Timeline player. Image, motion, editing and sound criteria remain unreviewed until you record an observation or explicitly accept a deviation.")
-                .foregroundStyle(AppTheme.Text.secondaryColor)
             Button("Review current timeline") {
                 busy = true
                 Task {
@@ -70,17 +70,10 @@ struct TimelineStyleReviewView: View {
             .reviewAcceptanceProbe("style.begin", state: !busy)
             .disabled(busy)
             if let snapshot, snapshot.home == editor.workingRoot {
-                Text("A failed check is off-recipe. You decide: keep it as a deliberate deviation (logged with your reason) or replace the media.")
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
                 ForEach(snapshot.style.criteria, id: \.auditKey) { criterion in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                        Text(criterion.expected).fontWeight(AppTheme.FontWeight.semibold)
-                        Text("Evidence: \(criterion.scope.rawValue) · \(criterion.evidenceKind.rawValue)")
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                        if snapshot.assemblyOnlyKeys.contains(criterion.auditKey) {
-                            Text("Assembly check: reviewed on the cut, never a reason to re-render a take.")
-                                .foregroundStyle(AppTheme.Text.secondaryColor)
-                        }
+                        check(criterion)
+                        if detailed.contains(criterion.auditKey) { notes(criterion, snapshot: snapshot) }
                         LabeledContent("Finding") {
                             Picker("Finding", selection: Binding<String>(
                                 get: { choices[criterion.auditKey]?.rawValue ?? "unreviewed" },
@@ -133,12 +126,46 @@ struct TimelineStyleReviewView: View {
                 .reviewAcceptanceProbe("style.record", state: !busy && !incomplete)
                 .disabled(busy || incomplete)
             }
+            DisclosureSection("About this review") {
+                Text("Review the actual cut in the Timeline player. Image, motion, editing and sound criteria remain unreviewed until you record an observation or explicitly accept a deviation.")
+                Text("A failed check is off-recipe. You decide: keep it as a deliberate deviation (logged with your reason) or replace the media.")
+            }
+            .foregroundStyle(AppTheme.Text.secondaryColor)
             if let message {
                 Text(message).foregroundStyle(AppTheme.Text.secondaryColor)
                     .reviewAcceptanceProbe("style.message", text: message)
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
-        .onChange(of: editor.workingRoot) { _, _ in snapshot = nil; choices = [:]; observations = [:]; message = nil }
+        .onChange(of: editor.workingRoot) { _, _ in snapshot = nil; choices = [:]; observations = [:]; detailed = []; message = nil }
+    }
+
+    /// One check on one line; the full text and what it is reviewed on are its notes.
+    private func check(_ criterion: ResolvedProductionStyleCriterionV1) -> some View {
+        let key = criterion.auditKey
+        return HStack(spacing: AppTheme.Spacing.sm) {
+            Text(criterion.source.dimension.title).foregroundStyle(AppTheme.Text.tertiaryColor).fixedSize()
+            Text(criterion.expected.replacingOccurrences(of: "\n", with: " "))
+                .truncationMode(.tail).help(criterion.expected)
+            Spacer(minLength: AppTheme.Spacing.none)
+            DisclosureSection(isExpanded: Binding(get: { detailed.contains(key) }, set: { shown in
+                if shown { detailed.insert(key) } else { detailed.remove(key) }
+            }), accessibilityTitle: Text("Details of \(criterion.expected)")) { EmptyView() } label: {
+                Text("Details")
+            }
+            .fixedSize()
+        }
+        .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private func notes(_ criterion: ResolvedProductionStyleCriterionV1, snapshot: TimelineStyleReview.Snapshot) -> some View {
+        Text(criterion.expected)
+        Text("Evidence: \(criterion.scope.rawValue) · \(criterion.evidenceKind.rawValue)")
+            .foregroundStyle(AppTheme.Text.secondaryColor)
+        if snapshot.assemblyOnlyKeys.contains(criterion.auditKey) {
+            Text("Assembly check: reviewed on the cut, never a reason to re-render a take.")
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+        }
     }
 }

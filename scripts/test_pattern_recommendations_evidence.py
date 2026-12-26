@@ -90,10 +90,11 @@ def pattern_fixture(directory):
         return value
     retained("before", None, 0, False)
     pointer("production.pattern.open")
+    pointer("production.pattern.options")
+    pointer("production.pattern.details." + pattern_id)
     observed("pattern visible provider values", {"patternID": pattern_id, "index": "42", "confidenceCoverage": "0.3|0.4",
                                                "library": f"{len(scored)}/{len(scored + unscored + invalid)}",
                                                "responseBinding": binding(provider_bytes, [])})
-    pointer("production.pattern.details." + pattern_id)
     observed("pattern visible signature basis", {"field": "asl", "basis": "inferred"})
     pointer("production.pattern.exclude." + pattern_id)
     excluded_provider = json.loads(json.dumps(provider))

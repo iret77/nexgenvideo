@@ -64,6 +64,7 @@ enum PatternRecommendationsModel {
     struct Axis: Decodable, Sendable, Equatable {
         let axis: String
         let score: Double?
+        let globalWeight: Double
         let inputConfidence: Double?
         let evidenceConfidence: Double?
         let resolution: String

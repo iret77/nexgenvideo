@@ -6,7 +6,6 @@ struct ProductionStyleReviewView: View {
     @State private var snapshot: Snapshot?
     @State private var failed = false
     @State private var expanded = false
-    var standalone = false
 
     private struct RefreshID: Hashable {
         let project: URL?
@@ -19,6 +18,18 @@ struct ProductionStyleReviewView: View {
         let director: String
         let signature: String?
         let approved: Bool
+
+        struct Row {
+            let title: String
+            let value: String
+            var reason: String?
+        }
+
+        var rows: [Row] {
+            var rows = style.dimensions.map { Row(title: $0.dimension.title, value: $0.value, reason: $0.reason) }
+            if let signature { rows.insert(Row(title: String(localized: "Signature"), value: signature), at: 0) }
+            return rows
+        }
 
         static func read(home: URL) throws -> Self? {
             guard let root = DataRootResolver.dataRoot(of: home),
@@ -37,24 +48,13 @@ struct ProductionStyleReviewView: View {
         // SwiftUI runs no task on an empty Group, and only that task loads the snapshot.
         VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
             if let snapshot, snapshot.home == editor.workingRoot {
-                Group {
-                    if standalone {
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                            heading(snapshot)
-                            details(snapshot)
-                        }
-                    } else {
-                        DisclosureSection(probe: "style.disclosure", isExpanded: $expanded) { details(snapshot) } label: {
-                            heading(snapshot)
-                        }
-                    }
+                DisclosureSection(probe: "style.disclosure", isExpanded: $expanded) { details(snapshot) } label: {
+                    heading(snapshot)
                 }
+                .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.primaryColor)
                 .padding(AppTheme.Spacing.md)
                 AppDivider()
-            } else if standalone && !failed {
-                CockpitStateView.empty(icon: "paintpalette", title: "No production design yet",
-                    message: "Production design appears here when the phase has been prepared.")
             } else if failed {
                 Text("The production style needs to be updated before review.")
                     .interfaceFont(size: AppTheme.Typography.ui)
@@ -80,61 +80,63 @@ struct ProductionStyleReviewView: View {
 
     private func heading(_ snapshot: Snapshot) -> some View {
         HStack {
-            Text("Production style")
+            Text("Production style").fontWeight(AppTheme.FontWeight.semibold)
             Spacer(minLength: AppTheme.Spacing.sm)
             Text(snapshot.approved ? "Approved" : "Proposed")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
         }
-        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
     }
 
-    @ViewBuilder
     private func details(_ snapshot: Snapshot) -> some View {
-        if standalone {
-            ScrollView { detailContent(snapshot) }
-        } else {
-            detailContent(snapshot)
-        }
-    }
-
-    private func detailContent(_ snapshot: Snapshot) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            Text(snapshot.director)
-                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-            if let signature = snapshot.signature {
-                Text(signature).interfaceFont(size: AppTheme.Typography.ui)
-            }
-            ForEach(snapshot.style.dimensions, id: \.dimension) { dimension in
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                    Text(label(dimension.dimension))
-                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                    Text(dimension.value).interfaceFont(size: AppTheme.Typography.ui)
-                    if let reason = dimension.reason {
-                        Text(reason).interfaceFont(size: AppTheme.Typography.ui)
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
+            Text(snapshot.director).fontWeight(AppTheme.FontWeight.semibold)
+                .lineLimit(1).truncationMode(.tail).help(snapshot.director)
+            Grid(alignment: .leading, horizontalSpacing: AppTheme.Spacing.mdLg, verticalSpacing: AppTheme.Spacing.sm) {
+                ForEach(snapshot.rows, id: \.title) { row in
+                    GridRow {
+                        Text(row.title).foregroundStyle(AppTheme.Text.tertiaryColor).fixedSize()
+                        Text(row.value.replacingOccurrences(of: "\n", with: " "))
+                            .lineLimit(1).truncationMode(.tail).help(row.value)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
-            if editor.declaredPluginName == "musicvideo" {
-                Text("The approved original song determines the music and timing.")
-                    .interfaceFont(size: AppTheme.Typography.ui)
-            }
+            DisclosureSection("Why this style") { reasons(snapshot) }
             if snapshot.approved { TimelineStyleReviewView() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, AppTheme.Spacing.sm)
     }
 
-    private func label(_ dimension: ProductionStyleDimensionV1) -> String {
-        switch dimension {
-        case .character: "Overall feel"
-        case .composition: "Composition"
-        case .camera: "Camera"
-        case .editing: "Editing"
-        case .lighting: "Lighting"
-        case .color: "Color"
-        case .timing: "Timing"
-        case .sound: "Sound direction"
+    /// Every value in full with its reason; a row shows only what fits its line.
+    @ViewBuilder
+    private func reasons(_ snapshot: Snapshot) -> some View {
+        ForEach(snapshot.rows, id: \.title) { row in
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                Text(row.title).foregroundStyle(AppTheme.Text.tertiaryColor)
+                Text(row.value)
+                if let reason = row.reason {
+                    Text(reason).foregroundStyle(AppTheme.Text.secondaryColor)
+                }
+            }
+        }
+        if editor.declaredPluginName == "musicvideo" {
+            Text("The approved original song determines the music and timing.")
+        }
+    }
+}
+
+extension ProductionStyleDimensionV1 {
+    var title: String {
+        switch self {
+        case .character: String(localized: "Overall feel")
+        case .composition: String(localized: "Composition")
+        case .camera: String(localized: "Camera")
+        case .editing: String(localized: "Editing")
+        case .lighting: String(localized: "Lighting")
+        case .color: String(localized: "Color")
+        case .timing: String(localized: "Timing")
+        case .sound: String(localized: "Sound direction")
         }
     }
 }

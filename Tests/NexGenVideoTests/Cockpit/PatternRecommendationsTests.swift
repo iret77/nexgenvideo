@@ -132,6 +132,38 @@ struct PatternRecommendationsTests {
         }
     }
 
+    private func recommendation(band: String, excluded: Bool = false, exclusions: [String] = []) throws -> PatternRecommendationsModel.Recommendation {
+        func axis(_ name: String, _ weight: Double, _ resolution: String, _ explanation: String) -> [String: Any] {
+            ["axis": name, "score": 1, "global_weight": weight, "resolution": resolution, "explanation": explanation]
+        }
+        let object: [String: Any] = ["pattern_id": "fixture", "pattern_name": "Fixture", "fit_band": band, "confidence": 0.8,
+            "input_coverage": 0.8, "excluded": excluded, "exclusion_reasons": exclusions,
+            "dimensions": [["dimension": "creative", "axes": [
+                axis("energy_level", 0.05, "ideal", "0.6 → ideal"), axis("affect", 0.2, "ideal", "dominant dark → ideal, weighted 1"),
+                axis("concept_type", 0.4, "compatible", "narrative → compatible"),
+                axis("budget_tier", 0.1, "conflict", "micro → avoid"), axis("perceived_bpm", 0.3, "conflict", "92 → avoid")]]],
+            "strengths": ["energy_level: 0.6 → ideal", "affect: dominant dark → ideal, weighted 1"],
+            "conflicts": ["budget_tier: micro → avoid", "perceived_bpm: 92 → avoid"], "adaptations": [[String: Any]](), "why": "Summary"]
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(PatternRecommendationsModel.Recommendation.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    @Test func theOneLineNamesTheReasonThatWeighsMostForTheVerdict() throws {
+        #expect(try PatternFitPresentation.strongestReason(recommendation(band: "strong"), ranked: true) == "Fits the mood (dark).")
+        #expect(try PatternFitPresentation.strongestReason(recommendation(band: "weak"), ranked: true) == "Works against the tempo.")
+        let provisional = try recommendation(band: "provisional")
+        #expect(PatternFitPresentation.strongestReason(provisional, ranked: true) == "Not ranked: inputs or confidence are incomplete.")
+        #expect(PatternFitPresentation.strongestReason(provisional, ranked: false) == "Fits the mood (dark).")
+        let excluded = try recommendation(band: "excluded", excluded: true, exclusions: ["user excluded this pattern"])
+        #expect(PatternFitPresentation.strongestReason(excluded, ranked: true) == "User excluded this pattern")
+    }
+
+    @Test func aWarningThatNamesNoKnownAxisKeepsItsText() throws {
+        let result = try recommendation(band: "weak")
+        #expect(result.warnings.map { PatternFitPresentation.readable($0, in: result) } == ["Works against the budget (micro).", "Works against the tempo."])
+        #expect(PatternFitPresentation.readable("budget_tier: high → avoid", in: result) == "Budget_tier: high → avoid")
+    }
+
     @Test func provisionalOrExcludedCannotBePresentedAsWinningSlots() throws {
         var object = try #require(try JSONSerialization.jsonObject(with: response()) as? [String: Any])
         var set = try #require(object["recommendations"] as? [String: Any])
