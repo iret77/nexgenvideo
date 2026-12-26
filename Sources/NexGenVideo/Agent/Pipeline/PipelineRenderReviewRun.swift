@@ -216,7 +216,8 @@ final class PipelineRenderReviewRun {
             activeRunID = journal.runID; registry = editor.agentService.reviewChildRegistry
             state = .running; errorMessage = nil
             if grant != nil {
-                editor.phaseSpendApproval.recordRun(label: "Review render inputs", detail: proposal.costDescription, editor: editor)
+                editor.phaseSpendApproval.recordRun(label: "Review render inputs", detail: proposal.costDescription,
+                    images: 0, costEUR: nil, editor: editor)
             }
             task = Task { [self, editor] in
                 await execute(prepared: prepared, binding: binding, authorization: authorization, authorizationReference: auth,

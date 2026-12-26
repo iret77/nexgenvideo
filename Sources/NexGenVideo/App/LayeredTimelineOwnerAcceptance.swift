@@ -184,6 +184,7 @@ enum LayeredTimelineOwnerAcceptance {
             let dataRoot = try ExportDataRoot.resolve(in: home), jobID = job.id
             let receipt = try await Task.detached { try PipelineDeliveryStore.loadAttempt(id: jobID, dataRoot: dataRoot) }.value
             guard receipt.probeQC?.passed == true, receipt.finishedTimelineSHA256 == hash else { throw failed("The actual output lacks current QC and film identity.") }
+            try await ExportOwnerAcceptanceSupport.openDetails(job.id, in: window, driver: driver)
             try await driver.reveal("export.qc", in: window)
             try await driver.wait("actual layered QC passed") { driver.text("export.qc", in: window) == "passed" }
             try driver.capture("export-verified", target: window)

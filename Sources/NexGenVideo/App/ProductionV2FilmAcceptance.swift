@@ -483,6 +483,7 @@ enum ProductionV2FilmAcceptance {
             throw failed(job.failure ?? "The chosen export did not complete.")
         }
         try await driver.click("export.history." + job.id, in: window)
+        try await ExportOwnerAcceptanceSupport.openDetails(job.id, in: window, driver: driver)
         // Loading the delivery evidence re-hashes the delivered movie.
         try await driver.wait("real export QC and poster visible", seconds: ceiling(30, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
             driver.text("export.qc", in: window) == "passed"
@@ -537,6 +538,7 @@ enum ProductionV2FilmAcceptance {
         }
         try driver.record("native delivery byte changes rejected", fields: rejection)
         try await driver.reveal("export.artwork.verified", in: window)
+        try await ExportOwnerAcceptanceSupport.showPoster(id, sha256: artwork.pngSHA256, in: window, driver: driver)
         try driver.capture("export-verified-movie-and-poster", target: window)
         let decoded = try await ProductionV2MovieAcceptance.verify(output: destination, proof: proof,
             review: review, dataRoot: root, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot(), mirroredClipID: finishing?.clipID)

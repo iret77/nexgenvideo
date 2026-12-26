@@ -149,6 +149,7 @@ enum GenericNLEAcceptance {
             let unenrolled = DataRootResolver.dataRoot(of: home) == nil && editor.declaredPluginBinding == nil
                 && editor.declaredProductionContract == nil
             guard exportAndPoster, unenrolled else { throw GateBlocked("Plain output lacks its own film/poster proof or enrolled production unexpectedly.") }
+            try await ExportOwnerAcceptanceSupport.openDetails(job.id, in: window, driver: driver)
             try await driver.reveal("export.qc", in: window)
             try await driver.wait("visible output quality result") { driver.text("export.qc", in: window) == "passed" }
             let visibleQCText = driver.text("export.qc", in: window)
@@ -156,6 +157,7 @@ enum GenericNLEAcceptance {
             try await driver.reveal("export.artwork.verified", in: window)
             try await driver.wait("visible poster proof") { driver.text("export.artwork.verified", in: window) == poster.pngSHA256 }
             let visiblePosterProof = driver.text("export.artwork.verified", in: window)
+            try await ExportOwnerAcceptanceSupport.showPoster(job.id, sha256: poster.pngSHA256, in: window, driver: driver)
             try driver.capture("verified-poster", target: window)
             let decoded = try await decode(movie)
             let decodedGrade = decoded.frames == 240 && abs(decoded.duration - 8) < 0.0001
