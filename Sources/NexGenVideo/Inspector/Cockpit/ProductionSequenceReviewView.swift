@@ -28,6 +28,7 @@ struct ProductionSequenceReviewView: View {
     private var end: Int { get { draft.end } nonmutating set { draft.end = newValue } }
     private var observation: String { get { draft.observation } nonmutating set { draft.observation = newValue } }
     private var findings: [SequenceReviewFindingV1] { get { draft.findings } nonmutating set { draft.findings = newValue } }
+    private var addingFinding: Bool { get { draft.addingFinding } nonmutating set { draft.addingFinding = newValue } }
     private var musicObservations: [String: CoverageDraft] { get { draft.musicObservations } nonmutating set { draft.musicObservations = newValue } }
 
     struct CoverageDraft {
@@ -62,6 +63,8 @@ struct ProductionSequenceReviewView: View {
         var end = 0
         var observation = ""
         var findings: [SequenceReviewFindingV1] = []
+        /// The form for a new finding is open.
+        var addingFinding = false
         var musicObservations: [String: CoverageDraft] = [:]
         var home: URL?
         var workingCopyKey: String?
@@ -92,6 +95,7 @@ struct ProductionSequenceReviewView: View {
             end = 0
             observation = ""
             findings = []
+            addingFinding = false
             musicObservations = [:]
         }
     }
@@ -108,7 +112,7 @@ struct ProductionSequenceReviewView: View {
     }
 
     var body: some View {
-        DisclosureSection("Film review", probe: "sequence.disclosure", isExpanded: Binding(get: { expanded }, set: { expanded = $0 })) {
+        DisclosureSection(probe: "sequence.disclosure", isExpanded: Binding(get: { expanded }, set: { expanded = $0 })) {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                 Text("Review the actual edited film, including its picture, transitions and sound. Changes to the cut, sources or output range require another review.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -139,30 +143,20 @@ struct ProductionSequenceReviewView: View {
                         .disabled(busy || stale)
                         .reviewAcceptanceProbe("sequence.whole", state: whole)
                     musicCoverageEditor(snapshot)
-                    findingEditor(snapshot)
-                    ForEach(findings, id: \.id) { finding in
-                        HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-                            Text("\(label(finding.category)) · frames \(finding.startFrame)–\(finding.endFrame): \(finding.evidence)")
-                                .textSelection(.enabled)
-                            Spacer(minLength: AppTheme.Spacing.sm)
-                            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                                Button("Open in timeline", systemImage: "arrow.right") { openFinding(finding, snapshot: snapshot) }
-                                    .buttonStyle(InlineActionButtonStyle()).disabled(!available || stale)
-                                    .reviewAcceptanceProbe("sequence.finding.open." + finding.id, state: available && !stale)
-                                if finding.severity == .blocking {
-                                    TextField("Explain how this finding was resolved", text: Binding(get: { resolutions[finding.id] ?? "" },
-                                        set: { resolutions[finding.id] = $0 }), axis: .vertical)
-                                        .reviewAcceptanceProbe("sequence.finding.resolution." + finding.id, text: resolutions[finding.id] ?? "")
-                                }
-                                Button("Remove") { findings.removeAll { $0.id == finding.id }; resolutions[finding.id] = nil }
-                                    .buttonStyle(InlineActionButtonStyle()).disabled(busy || persistedBlocking.contains(finding.id))
-                            }
+                    if !findings.isEmpty { findingRows(snapshot) }
+                    if addingFinding { findingEditor(snapshot) }
+                    HStack(spacing: AppTheme.Spacing.sm) {
+                        if !addingFinding {
+                            Button("Add finding…") { addingFinding = true }
+                                .buttonStyle(.capsule(.secondary, size: .regular)).disabled(busy || stale)
+                                .reviewAcceptanceProbe("sequence.finding.new", state: !busy && !stale)
                         }
+                        Spacer(minLength: AppTheme.Spacing.sm)
+                        Button("Record film review") { save(snapshot) }
+                            .buttonStyle(.capsule(.prominent, size: .regular))
+                            .disabled(!available || stale || !whole || (!snapshot.cutFrames.isEmpty && !adjacent) || !coverageComplete(snapshot))
+                            .reviewAcceptanceProbe("sequence.record", state: available && !stale && whole && (snapshot.cutFrames.isEmpty || adjacent) && coverageComplete(snapshot))
                     }
-                    Button("Record film review") { save(snapshot) }
-                        .buttonStyle(InlineActionButtonStyle(variant: .approval))
-                        .disabled(!available || stale || !whole || (!snapshot.cutFrames.isEmpty && !adjacent) || !coverageComplete(snapshot))
-                        .reviewAcceptanceProbe("sequence.record", state: available && !stale && whole && (snapshot.cutFrames.isEmpty || adjacent) && coverageComplete(snapshot))
                 }
                 Button(snapshot == nil ? "Build review film" : "Rebuild review film") { build() }
                     .buttonStyle(InlineActionButtonStyle()).disabled(!available)
@@ -174,12 +168,75 @@ struct ProductionSequenceReviewView: View {
                 }
             }
             .padding(.vertical, AppTheme.Spacing.sm)
+        } label: {
+            HStack(spacing: AppTheme.Spacing.sm) {
+                Text("Film review")
+                Spacer(minLength: AppTheme.Spacing.sm)
+                if !findings.isEmpty {
+                    Text(findings.count == 1 ? String(localized: "1 finding") : String(localized: "\(findings.count) findings"))
+                        .foregroundStyle(AppTheme.Text.mutedColor)
+                }
+            }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .task(id: draft.id) { await prepareDraft() }
         .onChange(of: editor.timelineRenderRevision) { _, _ in if snapshot != nil { stale = true } }
         .onDisappear { player?.pause() }
         .onChange(of: severity) { _, value in if value == .blocking && action == .accept { action = .localRepair } }
+    }
+
+    @ViewBuilder
+    private func findingRows(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
+        let edl = snapshot.input.edl, fps = edl.timebase.framesPerSecond
+        let outputStart = (try? ProductionPlanAssemblyV1.frameIndex(for: edl.outputStartTicks, timebase: edl.timebase)).map { Int($0) } ?? 0
+        let root = DataRootResolver.dataRoot(of: snapshot.home)
+        let resolutions = self.resolutions, persisted = persistedBlocking
+        let canOpen = available && !stale, canRemove = !busy
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            ForEach(findings, id: \.id) { finding in
+                let shots = SequenceFindingPresentation.shotNumbers(finding, shotIDs: snapshot.shotIDs, clips: edl.clips, outputStart: outputStart)
+                let weight = SequenceFindingPresentation.weight(finding, resolution: resolutions[finding.id])
+                if finding.id != findings.first?.id { AppDivider() }
+                ReviewFindingRow(line: finding.evidence,
+                    place: SequenceFindingPresentation.place(finding, shotNumbers: shots, framesPerSecond: fps),
+                    weight: weight, meaning: meaning(finding, weight: weight), needsDetails: weight == .blocking,
+                    detailsProbe: "sequence.finding.details." + finding.id) {
+                    ReviewFindingPicture(content: still(finding, snapshot: snapshot, dataRoot: root),
+                        probe: "sequence.finding.picture." + finding.id)
+                } action: {
+                    Button("Open in timeline") { openFinding(finding, snapshot: snapshot) }
+                        .buttonStyle(.capsule(.secondary, size: .regular)).disabled(!canOpen)
+                        .reviewAcceptanceProbe("sequence.finding.open." + finding.id, state: canOpen)
+                } details: {
+                    Text("\(label(finding.category)) · \(label(finding.severity))")
+                    Text("Recommended action: \(label(finding.recommendedAction))")
+                    Text(SequenceFindingPresentation.range(finding, framesPerSecond: fps)).monospacedDigit()
+                    if shots.count > 1 { Text(shots.map { String(localized: "Shot \($0)") }.joined(separator: ", ")) }
+                    if finding.severity == .blocking {
+                        TextField("Explain how this finding was resolved", text: Binding(get: { self.resolutions[finding.id] ?? "" },
+                            set: { self.resolutions[finding.id] = $0 }), axis: .vertical)
+                            .reviewAcceptanceProbe("sequence.finding.resolution." + finding.id, text: resolutions[finding.id] ?? "")
+                    }
+                    Button("Remove") { findings.removeAll { $0.id == finding.id }; self.resolutions[finding.id] = nil }
+                        .buttonStyle(InlineActionButtonStyle()).disabled(!canRemove || persisted.contains(finding.id))
+                }
+            }
+        }
+    }
+
+    private func still(_ finding: SequenceReviewFindingV1, snapshot: PipelineProductionSequenceReviewStore.Snapshot,
+                       dataRoot: URL?) -> ProductionPictureContent {
+        guard let dataRoot else { return .unavailable }
+        return .picture(SequenceFindingPresentation.still(finding, reel: snapshot.reel, timebase: snapshot.input.edl.timebase,
+            dataRoot: dataRoot))
+    }
+
+    private func meaning(_ finding: SequenceReviewFindingV1, weight: RenderReviewPresentation.Row.Weight) -> String {
+        switch weight {
+        case .blocking: String(localized: "Blocks delivery until it is resolved")
+        case .accepted: String(localized: "Resolved")
+        case .note: label(finding.severity)
+        }
     }
 
     private var playbackButtons: some View {
@@ -302,20 +359,14 @@ struct ProductionSequenceReviewView: View {
             }
             LabeledContent("Severity") {
                 Picker("Severity", selection: Binding(get: { severity }, set: { severity = $0 })) {
-                    Text("Info").tag(SequenceReviewSeverityV1.info)
-                    Text("Warning").tag(SequenceReviewSeverityV1.warning)
-                    Text("Blocking").tag(SequenceReviewSeverityV1.blocking)
+                    ForEach([SequenceReviewSeverityV1.info, .warning, .blocking], id: \.self) { Text(label($0)).tag($0) }
                 }
                 .labelsHidden()
                 .reviewAcceptanceProbe("sequence.severity", text: severity.rawValue)
             }
             LabeledContent("Recommended action") {
                 Picker("Recommended action", selection: Binding(get: { action }, set: { action = $0 })) {
-                    Text("Accept").tag(SequenceReviewActionV1.accept)
-                    Text("Local repair").tag(SequenceReviewActionV1.localRepair)
-                    Text("Reroll").tag(SequenceReviewActionV1.reroll)
-                    Text("Rescue range").tag(SequenceReviewActionV1.rescue)
-                    Text("Rewind planning").tag(SequenceReviewActionV1.rewind)
+                    ForEach([SequenceReviewActionV1.accept, .localRepair, .reroll, .rescue, .rewind], id: \.self) { Text(label($0)).tag($0) }
                 }
                 .labelsHidden()
                 .reviewAcceptanceProbe("sequence.action", text: action.rawValue)
@@ -333,18 +384,27 @@ struct ProductionSequenceReviewView: View {
                 .reviewAcceptanceProbe("sequence.end", text: String(end))
             LabeledTextField(title: "Observation", prompt: "Describe what you observed",
                 text: Binding(get: { observation }, set: { observation = $0 }), probe: "sequence.evidence")
-            Button("Add finding") {
-                findings.append(.init(id: UUID().uuidString.lowercased(), scope: scope, category: category,
-                    severity: severity, shotIDs: snapshot.shotIDs.filter { selectedShots.contains($0) }, startFrame: start,
-                    endFrame: end, evidence: observation.trimmingCharacters(in: .whitespacesAndNewlines), recommendedAction: action,
-                    provenance: .init(kind: .nativeUser, reviewerID: "native-sequence-review")))
-                observation = ""; selectedShots = []
+            HStack(spacing: AppTheme.Spacing.sm) {
+                Button("Add finding") {
+                    findings.append(.init(id: UUID().uuidString.lowercased(), scope: scope, category: category,
+                        severity: severity, shotIDs: snapshot.shotIDs.filter { selectedShots.contains($0) }, startFrame: start,
+                        endFrame: end, evidence: observation.trimmingCharacters(in: .whitespacesAndNewlines), recommendedAction: action,
+                        provenance: .init(kind: .nativeUser, reviewerID: "native-sequence-review")))
+                    closeFindingEditor()
+                }
+                .buttonStyle(InlineActionButtonStyle())
+                .disabled(!validFinding(snapshot) || busy || stale)
+                .reviewAcceptanceProbe("sequence.add", state: validFinding(snapshot) && !busy && !stale)
+                Button("Cancel") { closeFindingEditor() }
+                    .buttonStyle(InlineActionButtonStyle())
+                    .reviewAcceptanceProbe("sequence.finding.cancel")
             }
-            .buttonStyle(InlineActionButtonStyle())
-            .disabled(!validFinding(snapshot) || busy || stale)
-            .reviewAcceptanceProbe("sequence.add", state: validFinding(snapshot) && !busy && !stale)
         }
         .disabled(busy || stale)
+    }
+
+    private func closeFindingEditor() {
+        observation = ""; selectedShots = []; addingFinding = false
     }
 
     private func validFinding(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> Bool {
@@ -390,7 +450,7 @@ struct ProductionSequenceReviewView: View {
                 persistedBlocking = Set((recorded?.1.findings ?? []).filter { $0.severity == .blocking }.map(\.id))
                 resolutions = Dictionary(uniqueKeysWithValues: (recorded?.1.findingResolutions ?? []).map { ($0.findingID, $0.reason) })
                 cut = value.cutFrames.first ?? 0
-                start = 0; end = value.durationFrames; observation = ""; selectedShots = []
+                start = 0; end = value.durationFrames; closeFindingEditor()
                 musicObservations = Dictionary(uniqueKeysWithValues: value.input.musicRequirements.map {
                     var draft = previousInput == value.input ? previousCoverage[$0.id] ?? CoverageDraft(endFrame: value.durationFrames)
                         : CoverageDraft(endFrame: value.durationFrames)
@@ -442,7 +502,9 @@ struct ProductionSequenceReviewView: View {
         }
     }
 
-    private var hasBlockingFindings: Bool { findings.contains { $0.severity == .blocking && (resolutions[$0.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) } }
+    private var hasBlockingFindings: Bool {
+        findings.contains { SequenceFindingPresentation.weight($0, resolution: resolutions[$0.id]) == .blocking }
+    }
 
     private func prepareDraft() async {
         if draft.home != editor.workingRoot || draft.workingCopyKey != editor.openWorkingCopyKey
@@ -464,6 +526,24 @@ struct ProductionSequenceReviewView: View {
         draft.workingCopyKey = editor.openWorkingCopyKey
         draft.generation = editor.openWorkingCopyGeneration
         draft.revision = editor.timelineRenderRevision
+    }
+
+    private func label(_ severity: SequenceReviewSeverityV1) -> String {
+        switch severity {
+        case .info: String(localized: "Info")
+        case .warning: String(localized: "Warning")
+        case .blocking: String(localized: "Blocking")
+        }
+    }
+
+    private func label(_ action: SequenceReviewActionV1) -> String {
+        switch action {
+        case .accept: String(localized: "Accept")
+        case .localRepair: String(localized: "Local repair")
+        case .reroll: String(localized: "Reroll")
+        case .rescue: String(localized: "Rescue range")
+        case .rewind: String(localized: "Rewind planning")
+        }
     }
 
     private func label(_ category: SequenceReviewCategoryV1) -> String {

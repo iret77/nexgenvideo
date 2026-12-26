@@ -131,7 +131,8 @@ struct TakeReviewView: View {
                         .disabled(!canRecord)
                     } else {
                         ForEach(findings, id: \.pass) { finding in
-                            Text("\(finding.pass.label): \(verdictLabel(finding.verdict)) — \(finding.observation)")
+                            if finding.pass != findings.first?.pass { AppDivider() }
+                            findingRow(finding, snapshot: snapshot)
                         }
                         Button("Save take review") {
                             busy = true
@@ -238,6 +239,21 @@ struct TakeReviewView: View {
         } catch { if selectedID == id, editor.workingRoot == home { message = error.localizedDescription } }
     }
 
+    private func findingRow(_ finding: TakeReview.Finding, snapshot: TakeReview.Snapshot) -> some View {
+        let verdict = verdictLabel(finding.verdict)
+        return ReviewFindingRow(line: finding.observation,
+            place: PackSurfaceFormat.mmss(finding.startSeconds) + " · " + finding.pass.label,
+            weight: finding.verdict == .rejected ? .blocking : finding.verdict == .conforms ? .accepted : .note,
+            meaning: verdict, detailsProbe: "take.finding.details." + finding.pass.rawValue) {
+            ReviewFindingPicture(content: .picture(snapshot.still(finding)), probe: "take.finding.picture." + finding.pass.rawValue)
+        } action: {
+            EmptyView()
+        } details: {
+            Text("\(finding.pass.label) · \(verdict)")
+            Text(PackSurfaceFormat.position(finding.startSeconds) + "–" + PackSurfaceFormat.position(finding.endSeconds)).monospacedDigit()
+        }
+    }
+
     private func verdictLabel(_ value: TakeReview.Verdict) -> String {
         switch value {
         case .conforms: String(localized: "Meets the approved plan")
@@ -245,5 +261,15 @@ struct TakeReviewView: View {
         case .acceptedDeviation: String(localized: "Accepted deviation")
         case .notApplicable: String(localized: "Not applicable")
         }
+    }
+}
+
+extension TakeReview.Snapshot {
+    /// The still of the take where a finding begins.
+    func still(_ finding: TakeReview.Finding) -> ProductionPicture {
+        let ticks = Int64(durationTimescale)
+        let start = min(Int64((finding.startSeconds * Double(ticks)).rounded()), durationValue - 1)
+        return .init(root: home, path: take.output.path, sha256: take.output.sha256,
+            range: .init(timebase: .init(ticksPerSecond: ticks, fpsNumerator: ticks), startTicks: start, durationTicks: 1))
     }
 }
