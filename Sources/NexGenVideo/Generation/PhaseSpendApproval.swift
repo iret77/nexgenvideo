@@ -32,7 +32,7 @@ struct PhaseSpendApproval: Equatable, Sendable {
 }
 
 extension PhaseSpendApproval {
-    /// "3 runs · 14 images · €0.56". A total that is not known for every run is left out.
+    /// "3 runs · 14 images · estimated €0.56". The amount adds up the approved prices, not what providers billed; a total that is not known for every run is left out.
     @MainActor static func summary(_ runs: [Run], batches: [GenerationBatchStore.Snapshot] = []) -> String {
         let runs = runs.map { $0.counting(batches) }
         var parts = [runs.count == 1 ? String(localized: "1 run") : String(localized: "\(runs.count) runs")]
@@ -42,7 +42,7 @@ extension PhaseSpendApproval {
             if total > 0 { parts.append(total == 1 ? String(localized: "1 image") : String(localized: "\(total) images")) }
         }
         let costs = runs.compactMap(\.costEUR)
-        if !costs.isEmpty, costs.count == runs.count { parts.append(GenerationPackageReviewView.euro(costs.reduce(0, +))) }
+        if !costs.isEmpty, costs.count == runs.count { parts.append(String(localized: "estimated \(GenerationPackageReviewView.euro(costs.reduce(0, +)))")) }
         return parts.joined(separator: " · ")
     }
 }

@@ -167,9 +167,9 @@ struct PhaseSpendApprovalTests {
         func run(_ images: Int?, _ cost: Double?) -> PhaseSpendApproval.Run {
             .init(id: UUID().uuidString, label: "Generate image", detail: "Model", images: images, costEUR: cost, at: Date())
         }
-        #expect(PhaseSpendApproval.summary([run(1, 0.04), run(12, 0.5), run(1, 0.02)]) == "3 runs · 14 images · €0.56")
+        #expect(PhaseSpendApproval.summary([run(1, 0.04), run(12, 0.5), run(1, 0.02)]) == "3 runs · 14 images · estimated €0.56")
         #expect(PhaseSpendApproval.summary([run(1, 0.04), run(3, nil)]) == "2 runs · 4 images")
-        #expect(PhaseSpendApproval.summary([run(nil, 0.04), run(3, 0.1)]) == "2 runs · €0.14")
+        #expect(PhaseSpendApproval.summary([run(nil, 0.04), run(3, 0.1)]) == "2 runs · estimated €0.14")
         #expect(PhaseSpendApproval.summary([run(0, nil)]) == "1 run")
     }
 
