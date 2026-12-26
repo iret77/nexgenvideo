@@ -7,6 +7,7 @@ struct ShotPlanningView: View {
     @Environment(EditorViewModel.self) private var editor
     @State private var draft: ShotPlanningDraftV1?
     @State private var storyboard: StoryboardBundleSnapshot?
+    @State private var pictures: [String: ProductionShotPicture] = [:]
     @State private var failure: String?
     @State private var loadedHome: URL?
     @State private var loading = false
@@ -56,15 +57,14 @@ struct ShotPlanningView: View {
                         .buttonStyle(InlineActionButtonStyle()).disabled(!canRecoverBlockouts)
                         .reviewAcceptanceProbe("shot-planning.blockout.recover", state: canRecoverBlockouts)
                 }
-                if let draft, let storyboard {
-                    Text("Choose how each planned shot will be made. References are prepared in the References workspace; the Shot List binds the final models and inputs.")
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                if let draft, let storyboard, let home = loadedHome {
                     if let notice = editing.notice {
                         Text(notice).foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                     ForEach(Array(draft.shots.enumerated()), id: \.element.shotID) { index, shot in
-                        ShotPlanningRow(shot: shot, draft: draft, storyboard: storyboard, number: index + 1, editable: editable)
-                            .id("\(loadedHome?.path ?? "")/\(shot.shotID)")
+                        ShotPlanningRow(shot: shot, draft: draft, storyboard: storyboard, picture: pictures[shot.shotID] ?? .missing,
+                                        home: home, number: index + 1, editable: editable)
+                            .id("\(home.path)/\(shot.shotID)")
                     }
                 } else if blockoutRecovery == nil, let work = editor.phaseWork(for: "shot_planning") {
                     PhaseWorkingView(work: work)
@@ -90,7 +90,7 @@ struct ShotPlanningView: View {
     private func load() async {
         let request = UUID(); generation = request
         let home = editor.workingRoot
-        if loadedHome != home { draft = nil; storyboard = nil; loadedHome = home }
+        if loadedHome != home { draft = nil; storyboard = nil; pictures = [:]; loadedHome = home }
         if draft == nil { failure = nil; blockoutRecovery = nil }
         loading = true
         defer { if generation == request { loading = false } }
@@ -105,10 +105,11 @@ struct ShotPlanningView: View {
             }
             let value = try await Task.detached(priority: .userInitiated) {
                 let board = try PlanningWriterIO.storyboard(dataRoot: root)
-                return (try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: board), board)
+                return (try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: board), board,
+                        ProductionPlanPresentation.storyboardPictures(board, dataRoot: root))
             }.value
             guard generation == request, !Task.isCancelled, editor.workingRoot == home else { return }
-            draft = value.0; storyboard = value.1; failure = nil; blockoutRecovery = nil
+            draft = value.0; storyboard = value.1; pictures = value.2; failure = nil; blockoutRecovery = nil
         } catch {
             guard generation == request, !Task.isCancelled, editor.workingRoot == home else { return }
             failure = error.localizedDescription
@@ -143,9 +144,12 @@ private struct ShotPlanningRow: View {
     let shot: ShotPlanningDraftV1.ShotIntent
     let draft: ShotPlanningDraftV1
     let storyboard: StoryboardBundleSnapshot
+    let picture: ProductionShotPicture
+    let home: URL
     let number: Int
     let editable: Bool
     @Environment(EditorViewModel.self) private var editor
+    @Environment(\.interfaceScale) private var scale
     @State private var baseline: ShotPlanningDraftV1
     @State private var sourceMode: SourceMode
     @State private var movement: CameraMovement
@@ -163,10 +167,12 @@ private struct ShotPlanningRow: View {
     @State private var editingSpatialState = false
     @State private var renderingSpatialState = false
     @State private var editingBlockout = false
+    @State private var referencesOpen = false
 
     init(shot: ShotPlanningDraftV1.ShotIntent, draft: ShotPlanningDraftV1, storyboard: StoryboardBundleSnapshot,
-         number: Int, editable: Bool) {
-        self.shot = shot; self.draft = draft; self.storyboard = storyboard; self.number = number; self.editable = editable
+         picture: ProductionShotPicture, home: URL, number: Int, editable: Bool) {
+        self.shot = shot; self.draft = draft; self.storyboard = storyboard; self.picture = picture; self.home = home
+        self.number = number; self.editable = editable
         _baseline = State(initialValue: draft); _sourceMode = State(initialValue: shot.sourceMode)
         _movement = State(initialValue: shot.camera.movement); _movementDetail = State(initialValue: shot.camera.movementDetail ?? "")
         _blocking = State(initialValue: shot.camera.blocking.joined(separator: "\n"))
@@ -251,166 +257,43 @@ private struct ShotPlanningRow: View {
             && blocking.split(separator: "\n").map(String.init) == baseShot.camera.blocking
     }
 
+    private var timing: StoryboardTimingV1.PlannedShot? { storyboard.timing.shots.first { $0.id == shot.shotID } }
+
+    private var actions: [String] {
+        guard let timing else { return [] }
+        return storyboard.storyboard.steps.filter { timing.stepIDs.contains($0.id) }.map(\.action)
+    }
+
+    /// A chosen source video needs its file and range next, so choosing footage opens the section that holds them.
+    private var chosenSourceMode: Binding<SourceMode> {
+        Binding { sourceMode } set: { value in
+            sourceMode = value
+            if value != .generated { referencesOpen = true }
+        }
+    }
+
+    private var hasChanges: Bool { candidate != baseShot }
+    private var opensPlanning: Bool { !importing && !applying && !stale && !hasChanges }
+    private var opensSpatialState: Bool { opensPlanning && (canEdit || baseShot.camera.spatialState != nil) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            HStack {
-                Text("Shot \(number)").fontWeight(AppTheme.FontWeight.semibold)
-                Spacer(minLength: AppTheme.Spacing.sm)
-                if let timing = storyboard.timing.shots.first(where: { $0.id == shot.shotID }) {
-                    Text(PackSurfaceFormat.position(storyboard.timing.timebase.seconds(for: timing.durationTicks)))
-                        .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
+        HStack(alignment: .top, spacing: AppTheme.Spacing.mdLg) {
+            ProductionShotPictureFace(shotID: shot.shotID, number: number, picture: picture, home: home,
+                backLabel: "Shot Planning", probe: "shot-planning.picture.\(shot.shotID)") { FilmTilePicture(picture: $0) }
+                .frame(width: AppTheme.MediaPanel.thumbnailLarge * scale)
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+                summary
+                DisclosureSection("Camera and continuity", probe: "shot-planning.camera.disclosure.\(shot.shotID)") { camera }
+                if sourceMode != .generated || !candidate.obligations.isEmpty {
+                    DisclosureSection("References needed", probe: "shot-planning.references.disclosure.\(shot.shotID)",
+                                      isExpanded: $referencesOpen) { references }
                 }
+                if let failure { Text(failure).foregroundStyle(AppTheme.Status.errorColor) }
+                if importing { ProgressView("Attaching source video…") }
+                if applying { ProgressView("Checking source and applying changes…") }
+                if hasChanges { applyButton }
             }
-            if let timing = storyboard.timing.shots.first(where: { $0.id == shot.shotID }) {
-                ForEach(storyboard.storyboard.steps.filter { timing.stepIDs.contains($0.id) }, id: \.id) { step in
-                    Text(step.action).textSelection(.enabled)
-                }
-            }
-            if let conflict {
-                Text(conflict.message).foregroundStyle(AppTheme.Status.warningColor)
-                Button("Reload shot") { reload() }.buttonStyle(InlineActionButtonStyle())
-                    .reviewAcceptanceProbe("shot-planning.reload.\(shot.shotID)")
-            }
-            LabeledContent("Image source") {
-                Picker("Image source", selection: $sourceMode) {
-                    Text("AI generation").tag(SourceMode.generated).disabled(requiresAdditionalSourceFootage)
-                    Text("Imported footage").tag(SourceMode.imported)
-                    Text("AI-enhanced footage").tag(SourceMode.aiEnhanced)
-                }.labelsHidden()
-                    .reviewAcceptanceProbe("shot-planning.source-mode.\(shot.shotID)", state: canEdit, text: sourceMode.rawValue)
-            }.disabled(!canEdit)
-            if requiresAdditionalSourceFootage {
-                Text("Use Revise requirements to change the additional source-footage requirements before choosing AI generation.")
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                Button("Revise requirements…") {
-                    _ = editor.agentService.stageTask(AgentTask(title: "Revise Shot \(number) requirements", systemImage: "pencil",
-                        prompt: "Revise only the source-footage requirements for Shot Planning shot ID \(baseShot.shotID). Preserve the other requirements and shot decisions. Use the canonical Shot Planning writer and respect phase gates.",
-                        requiresDirection: true,
-                        originContext: "Shot Planning revision \(baseline.header.revision), shot ID \(baseShot.shotID). Later selections do not replace this target."))
-                }
-                .buttonStyle(InlineActionButtonStyle()).disabled(!canEdit)
-            }
-            if sourceMode != .generated {
-                Text(candidate.source.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? "Source video required")
-                    .foregroundStyle(candidate.source == nil ? AppTheme.Status.warningColor : AppTheme.Text.secondaryColor)
-                Button(candidate.source == nil ? "Choose source video…" : "Replace source video…") {
-                    importHome = editor.workingRoot; choosingSource = true
-                }
-                    .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("shot-planning.choose-source.\(shot.shotID)")
-                    .disabled(!canEdit)
-                if let source = candidate.source {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: AppTheme.Spacing.md) { sourceRangeFields }
-                        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) { sourceRangeFields }
-                    }.disabled(!canEdit)
-                    if let rangeFailure { Text(rangeFailure).foregroundStyle(AppTheme.Status.warningColor) }
-                    if let range = candidate.sourceInputRange,
-                       let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
-                        ProductionInputPreview(reference: source, dataRoot: root, title: "Selected source range",
-                            sourceRange: .init(timebase: range.timebase, startTicks: range.startTicks, durationTicks: range.durationTicks))
-                    }
-                    Text(sourceMode == .imported
-                        ? "Choose the exact part to use in this shot. Its duration must match the planned shot."
-                        : "Choose the exact part to send to the model. The generated result has its own final trim.")
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                }
-                if sourceMode == .aiEnhanced {
-                    Text("This source will be processed by the selected generation model. Costs require separate approval.")
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                }
-            }
-            DisclosureSection("Camera and continuity", probe: "shot-planning.camera.disclosure.\(shot.shotID)") {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    Text("Shot scale: \(FramingDisplay.value(shot.camera.framing.scale)) · Camera view: \(FramingDisplay.value(shot.camera.framing.cameraView))")
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                    Text(shot.camera.framing.composition)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                    Picker("Camera movement", selection: $movement) {
-                        ForEach(CameraMovement.allCases, id: \.self) { value in
-                            Text(value.rawValue.replacingOccurrences(of: "_", with: " ").capitalized).tag(value)
-                        }
-                    }
-                    .reviewAcceptanceProbe("shot-planning.movement.\(shot.shotID)", text: movement.rawValue)
-                    LabeledTextField(title: "Movement detail", prompt: movement == .other ? "Describe the camera movement" : "Optional",
-                        text: $movementDetail, probe: "shot-planning.movement-detail.\(shot.shotID)")
-                    LabeledLineListEditor(title: "Blocking", prompt: "One action per line", text: $blocking,
-                        probe: "shot-planning.blocking.\(shot.shotID)")
-                    if sourceMode == .generated {
-                        LabeledContent("Connection") {
-                            Picker("Connection", selection: $chain) {
-                                Text("Independent shot").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.none)
-                                Text("Continue from the previous final frame").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.frameContinuation)
-                                Text("Extend the previous video").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.nativeExtension)
-                            }.labelsHidden().reviewAcceptanceProbe("shot-planning.connection.\(shot.shotID)", text: chain.rawValue)
-                        }
-                        if chain != .none {
-                            LabeledContent("Previous shot") {
-                                Picker("Previous shot", selection: $predecessor) {
-                                    Text("Choose a shot").tag("")
-                                    ForEach(Array(baseline.shots.enumerated()).filter { $0.element.shotID != shot.shotID && $0.element.sourceMode == .generated }, id: \.element.shotID) { index, other in
-                                        Text("Shot \(index + 1)").tag(other.shotID)
-                                    }
-                                }.labelsHidden().reviewAcceptanceProbe("shot-planning.predecessor.\(shot.shotID)", text: predecessor)
-                            }
-                        }
-                    }
-                }.padding(.top, AppTheme.Spacing.sm).disabled(!canEdit)
-            }
-            if baseShot.camera.spatialState != nil && !preservesSpatialIntent {
-                Text("Changing camera movement or blocking clears the confirmed spatial state. Plan and confirm its keyframes again after applying.")
-                    .foregroundStyle(AppTheme.Status.warningColor)
-            }
-            Button(canEdit ? "Plan spatial state…" : "Inspect spatial state…") { editingSpatialState = true }
-                .buttonStyle(InlineActionButtonStyle())
-                .disabled(importing || applying || stale || candidate != baseShot || (!canEdit && baseShot.camera.spatialState == nil))
-                .reviewAcceptanceProbe("shot-planning.spatial.open.\(shot.shotID)", state: !importing && !applying && !stale && candidate == baseShot && (canEdit || baseShot.camera.spatialState != nil))
-                .help(candidate == baseShot ? "Inspect the actual camera and object poses across this shot." : "Apply or discard the shot changes before opening spatial planning.")
-            if baseShot.camera.spatialState != nil {
-                Button(baseShot.camera.spatialDerivation == nil ? "Render spatial shot…" : "Inspect Clay video…") { renderingSpatialState = true }
-                    .buttonStyle(InlineActionButtonStyle()).disabled(importing || applying || stale || candidate != baseShot)
-                    .reviewAcceptanceProbe("shot-planning.clay.open.\(shot.shotID)", state: !importing && !applying && !stale && candidate == baseShot)
-            }
-            Button("Plan/elevation and blockout…") { editingBlockout = true }
-                .buttonStyle(InlineActionButtonStyle()).disabled(importing || applying || stale || candidate != baseShot)
-                .reviewAcceptanceProbe("shot-planning.blockout.open.\(shot.shotID)", state: !importing && !applying && !stale && candidate == baseShot)
-                .sheet(isPresented: $editingBlockout) {
-                    if let home = editor.workingRoot {
-                        ShotBlockoutView(expected: baseline, shotID: shot.shotID, home: home, onSaved: { baseline = $0 }).environment(editor)
-                    }
-                }
-            if !candidate.obligations.isEmpty {
-                DisclosureSection("Required references (\(candidate.obligations.count))",
-                                  probe: "shot-planning.references.disclosure.\(shot.shotID)") {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                        ForEach(candidate.obligations, id: \.id) { obligation in
-                            Text(obligation.subject).fontWeight(AppTheme.FontWeight.medium)
-                            Text(obligation.requirement).foregroundStyle(AppTheme.Text.secondaryColor)
-                            if let reason = obligation.allowedSkipReason { Text("Optional: \(reason)").foregroundStyle(AppTheme.Text.secondaryColor) }
-                        }
-                    }.padding(.top, AppTheme.Spacing.sm)
-                }
-            }
-            if let failure { Text(failure).foregroundStyle(AppTheme.Status.errorColor) }
-            if importing { ProgressView("Attaching source video…") }
-            if applying { ProgressView("Checking source and applying changes…") }
-            Button("Apply shot changes") {
-                let value = candidate, expected = baseline, home = editor.workingRoot
-                applying = true; failure = nil
-                Task {
-                    defer { applying = false }
-                    do {
-                        let written = try await PipelineShotPlanningEditor.replace(value, in: expected, editor: editor)
-                        guard editor.workingRoot == home else { return }
-                        baseline = written
-                    } catch {
-                        guard editor.workingRoot == home else { return }
-                        failure = error.localizedDescription
-                    }
-                }
-            }
-            .buttonStyle(.capsule(.prominent, size: .regular))
-            .disabled(!canApply)
-            .reviewAcceptanceProbe("shot-planning.apply.\(shot.shotID)", state: canApply)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(AppTheme.Spacing.lg)
         .background(AppTheme.Background.raisedColor, in: RoundedRectangle(cornerRadius: AppTheme.Radius.md))
@@ -423,6 +306,11 @@ private struct ShotPlanningRow: View {
         }
         .onChange(of: baseShot.sourceInputRange) { _, value in
             sourceStart = Self.startText(value); sourceEnd = Self.endText(value)
+        }
+        .sheet(isPresented: $editingBlockout) {
+            if let home = editor.workingRoot {
+                ShotBlockoutView(expected: baseline, shotID: shot.shotID, home: home, onSaved: { baseline = $0 }).environment(editor)
+            }
         }
         .sheet(isPresented: $editingSpatialState) {
             if let home = editor.workingRoot {
@@ -452,6 +340,166 @@ private struct ShotPlanningRow: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var summary: some View {
+        HStack(spacing: AppTheme.Spacing.sm) {
+            Text("Shot \(number)").fontWeight(AppTheme.FontWeight.semibold).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: AppTheme.Spacing.sm)
+            if let timing {
+                Text(ProductionPlanPresentation.duration(storyboard.timing.timebase.seconds(for: timing.durationTicks)))
+                    .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
+            }
+        }
+        .lineLimit(1)
+        if !actions.isEmpty {
+            Text(actions.joined(separator: " ").replacingOccurrences(of: "\n", with: " "))
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+                .lineLimit(1).truncationMode(.tail)
+                .help(actions.joined(separator: "\n"))
+        }
+        if let conflict {
+            Text(conflict.message).foregroundStyle(AppTheme.Text.secondaryColor)
+            Button("Reload shot") { reload() }.buttonStyle(InlineActionButtonStyle())
+                .reviewAcceptanceProbe("shot-planning.reload.\(shot.shotID)")
+        }
+        LabeledContent("Image source") {
+            Picker("Image source", selection: chosenSourceMode) {
+                Text("AI generation").tag(SourceMode.generated).disabled(requiresAdditionalSourceFootage)
+                Text("Imported footage").tag(SourceMode.imported)
+                Text("AI-enhanced footage").tag(SourceMode.aiEnhanced)
+            }.labelsHidden()
+                .reviewAcceptanceProbe("shot-planning.source-mode.\(shot.shotID)", state: canEdit, text: sourceMode.rawValue)
+        }
+        .disabled(!canEdit)
+        .help("References are prepared in the References workspace; the Shot List binds the final models and inputs.")
+    }
+
+    @ViewBuilder private var camera: some View {
+        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+            Text(action).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+            Text("Shot scale: \(FramingDisplay.value(shot.camera.framing.scale)) · Camera view: \(FramingDisplay.value(shot.camera.framing.cameraView))")
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+            Text(shot.camera.framing.composition)
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+            Picker("Camera movement", selection: $movement) {
+                ForEach(CameraMovement.allCases, id: \.self) { value in
+                    Text(value.rawValue.replacingOccurrences(of: "_", with: " ").capitalized).tag(value)
+                }
+            }
+            .reviewAcceptanceProbe("shot-planning.movement.\(shot.shotID)", text: movement.rawValue)
+            LabeledTextField(title: "Movement detail", prompt: movement == .other ? "Describe the camera movement" : "Optional",
+                text: $movementDetail, probe: "shot-planning.movement-detail.\(shot.shotID)")
+            LabeledLineListEditor(title: "Blocking", prompt: "One action per line", text: $blocking,
+                probe: "shot-planning.blocking.\(shot.shotID)")
+            if sourceMode == .generated {
+                LabeledContent("Connection") {
+                    Picker("Connection", selection: $chain) {
+                        Text("Independent shot").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.none)
+                        Text("Continue from the previous final frame").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.frameContinuation)
+                        Text("Extend the previous video").tag(ShotPlanningDraftV1.ShotIntent.ChainKind.nativeExtension)
+                    }.labelsHidden().reviewAcceptanceProbe("shot-planning.connection.\(shot.shotID)", text: chain.rawValue)
+                }
+                if chain != .none {
+                    LabeledContent("Previous shot") {
+                        Picker("Previous shot", selection: $predecessor) {
+                            Text("Choose a shot").tag("")
+                            ForEach(Array(baseline.shots.enumerated()).filter { $0.element.shotID != shot.shotID && $0.element.sourceMode == .generated }, id: \.element.shotID) { index, other in
+                                Text("Shot \(index + 1)").tag(other.shotID)
+                            }
+                        }.labelsHidden().reviewAcceptanceProbe("shot-planning.predecessor.\(shot.shotID)", text: predecessor)
+                    }
+                }
+            }
+        }.padding(.top, AppTheme.Spacing.sm).disabled(!canEdit)
+        if baseShot.camera.spatialState != nil && !preservesSpatialIntent {
+            Text("Changing camera movement or blocking clears the confirmed spatial state. Plan and confirm its keyframes again after applying.")
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+        }
+        Button(canEdit ? "Plan spatial state…" : "Inspect spatial state…") { editingSpatialState = true }
+            .buttonStyle(InlineActionButtonStyle())
+            .disabled(!opensSpatialState)
+            .reviewAcceptanceProbe("shot-planning.spatial.open.\(shot.shotID)", state: opensSpatialState)
+            .help(hasChanges ? "Apply or discard the shot changes before opening spatial planning." : "Inspect the actual camera and object poses across this shot.")
+        if baseShot.camera.spatialState != nil {
+            Button(baseShot.camera.spatialDerivation == nil ? "Render spatial shot…" : "Inspect Clay video…") { renderingSpatialState = true }
+                .buttonStyle(InlineActionButtonStyle()).disabled(!opensPlanning)
+                .reviewAcceptanceProbe("shot-planning.clay.open.\(shot.shotID)", state: opensPlanning)
+        }
+        Button("Plan/elevation and blockout…") { editingBlockout = true }
+            .buttonStyle(InlineActionButtonStyle()).disabled(!opensPlanning)
+            .reviewAcceptanceProbe("shot-planning.blockout.open.\(shot.shotID)", state: opensPlanning)
+    }
+
+    @ViewBuilder private var references: some View {
+        if requiresAdditionalSourceFootage {
+            Text("Use Revise requirements to change the additional source-footage requirements before choosing AI generation.")
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+            Button("Revise requirements…") {
+                _ = editor.agentService.stageTask(AgentTask(title: "Revise Shot \(number) requirements", systemImage: "pencil",
+                    prompt: "Revise only the source-footage requirements for Shot Planning shot ID \(baseShot.shotID). Preserve the other requirements and shot decisions. Use the canonical Shot Planning writer and respect phase gates.",
+                    requiresDirection: true,
+                    originContext: "Shot Planning revision \(baseline.header.revision), shot ID \(baseShot.shotID). Later selections do not replace this target."))
+            }
+            .buttonStyle(InlineActionButtonStyle()).disabled(!canEdit)
+        }
+        if sourceMode != .generated {
+            Text(candidate.source.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? "Source video required")
+                .foregroundStyle(AppTheme.Text.secondaryColor)
+            Button(candidate.source == nil ? "Choose source video…" : "Replace source video…") {
+                importHome = editor.workingRoot; choosingSource = true
+            }
+                .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("shot-planning.choose-source.\(shot.shotID)")
+                .disabled(!canEdit)
+            if let source = candidate.source {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: AppTheme.Spacing.md) { sourceRangeFields }
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) { sourceRangeFields }
+                }.disabled(!canEdit)
+                if let rangeFailure { Text(rangeFailure).foregroundStyle(AppTheme.Text.secondaryColor) }
+                if let range = candidate.sourceInputRange,
+                   let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+                    ProductionInputPreview(reference: source, dataRoot: root, title: "Selected source range",
+                        sourceRange: .init(timebase: range.timebase, startTicks: range.startTicks, durationTicks: range.durationTicks))
+                }
+                Text(sourceMode == .imported
+                    ? "Choose the exact part to use in this shot. Its duration must match the planned shot."
+                    : "Choose the exact part to send to the model. The generated result has its own final trim.")
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
+            if sourceMode == .aiEnhanced {
+                Text("This source will be processed by the selected generation model. Costs require separate approval.")
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
+        }
+        ForEach(candidate.obligations, id: \.id) { obligation in
+            Text(obligation.subject).fontWeight(AppTheme.FontWeight.medium)
+            Text(obligation.requirement).foregroundStyle(AppTheme.Text.secondaryColor)
+            if let reason = obligation.allowedSkipReason { Text("Optional: \(reason)").foregroundStyle(AppTheme.Text.secondaryColor) }
+        }
+    }
+
+    private var applyButton: some View {
+        Button("Apply shot changes") {
+            let value = candidate, expected = baseline, home = editor.workingRoot
+            applying = true; failure = nil
+            Task {
+                defer { applying = false }
+                do {
+                    let written = try await PipelineShotPlanningEditor.replace(value, in: expected, editor: editor)
+                    guard editor.workingRoot == home else { return }
+                    baseline = written
+                } catch {
+                    guard editor.workingRoot == home else { return }
+                    failure = error.localizedDescription
+                }
+            }
+        }
+        .buttonStyle(.capsule(.prominent, size: .regular))
+        .disabled(!canApply)
+        .reviewAcceptanceProbe("shot-planning.apply.\(shot.shotID)", state: canApply)
     }
 
     private func reload() {

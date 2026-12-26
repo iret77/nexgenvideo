@@ -32,6 +32,7 @@ enum ProductionRetainedSpatialAcceptance {
                         return try ProjectLocalFile.requireHash(clip.sha256, at: clip.path, dataRoot: root)
                     }.value
                 } else { source = nil }
+                try await driver.openShotPlanningSection(.camera, control: "shot-planning.blockout.open.", shotID: shotID, in: window)
                 try await driver.click("shot-planning.blockout.open." + shotID, in: window)
                 let sheet = try await driver.sheet("shot.blockout.sheet")
                 try await driver.wait("native blockout ready") { driver.state("shot.blockout.plan", in: sheet) == true }
@@ -103,6 +104,7 @@ enum ProductionRetainedSpatialAcceptance {
                       selected.camera.spatialState == shot.camera.spatialState,
                       !imported || (selected.camera.spatialDerivation == nil && result.0.original != nil) else { throw failed("The native blockout has incorrect source or state semantics.") }
                 try await driver.requireUnconflictedShotPlanningRow(shotID, in: window)
+                try await driver.openShotPlanningSection(.camera, control: "shot-planning.blockout.open.", shotID: shotID, in: window)
                 try await driver.click("shot-planning.blockout.open." + shotID, in: window)
                 let exportSheet = try await driver.sheet("shot.blockout.sheet")
                 try await driver.wait("actual blockout export available") { driver.text("shot.blockout.current", in: exportSheet) == result.0.output.sha256 }

@@ -271,6 +271,16 @@ final class ProductionVisualSourcesDriver {
         }
     }
 
+    enum ShotPlanningSection: String { case camera, references }
+
+    /// Opens the section of a Shot Planning row that holds `control`; choosing footage may already have opened it.
+    func openShotPlanningSection(_ section: ShotPlanningSection, control: String, shotID: String, in target: NSWindow) async throws {
+        let id = "shot-planning.\(section.rawValue).disclosure." + shotID
+        try await wait("Shot Planning section " + id) { self.text(id, in: target) != nil }
+        guard text(id, in: target) == "collapsed" else { return }
+        try await ProductionNativeDisclosureAcceptance.toggle(id, content: control + shotID, expanded: true, driver: self, in: target)
+    }
+
     func sheet(_ id: String, parent: NSWindow? = nil, waitForControl: Bool = false) async throws -> NSWindow {
         let parent = parent ?? window
         try await wait("open sheet " + id) {

@@ -4,7 +4,11 @@ import SwiftUI
 
 struct MusicvideoProductionReviewView: View {
     let snapshot: ProductionPlanPresentation.Snapshot
+    let pictures: [String: ProductionShotPicture]
+    let home: URL
     let dataRoot: URL
+    /// The probe ids of the open disclosures.
+    @State private var opened: Set<String> = []
     @State private var details: Details?
     @State private var failure: String?
     @State private var generation = UUID()
@@ -24,8 +28,13 @@ struct MusicvideoProductionReviewView: View {
         let sections: [String: Analysis.Section]
         func name(_ id: String) -> String { names[id] ?? Self.readable(id) }
         func section(_ id: String) -> String {
-            guard let section = sections[id] else { return Self.readable(id) }
-            return "\(section.label ?? "Section \(section.index + 1)") · \(MusicvideoProductionReviewView.range(section.start, section.end))"
+            [sectionName(id), sectionRange(id)].compactMap { $0 }.joined(separator: " · ")
+        }
+        func sectionName(_ id: String) -> String {
+            sections[id].map { $0.label ?? "Section \($0.index + 1)" } ?? Self.readable(id)
+        }
+        func sectionRange(_ id: String) -> String? {
+            sections[id].map { MusicvideoProductionReviewView.sectionRange($0.start, $0.end) }
         }
         static func readable(_ value: String) -> String {
             value.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
@@ -39,33 +48,33 @@ struct MusicvideoProductionReviewView: View {
                 Text(failure).foregroundStyle(AppTheme.Status.errorColor)
                 Button("Reload music plan") { Task { await load() } }.buttonStyle(InlineActionButtonStyle())
             } else if let details {
-                DisclosureSection("Song and final mix", probe: "production.musicvideo.mix.open") { mix(details) }
-                DisclosureSection("Visual development · \(details.value.visualArc.sections.count) sections",
-                                  probe: "production.musicvideo.arc.open") { arc(details) }
-                DisclosureSection("Performance · \(details.value.performanceSegments.count) audio segments",
-                                  probe: "production.musicvideo.performance.open") {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                concept(details)
+                ForEach(details.value.visualArc.sections, id: \.sectionID) { card($0, details) }
+                WrapLayout(spacing: AppTheme.Spacing.lg) {
+                    toggle("Song and final mix", Self.mixID)
+                    toggle("Performance", Self.performanceID)
+                    toggle("Performance coverage", Self.coverageID)
+                }
+                if opened.contains(Self.mixID) { panel { mix(details) } }
+                if opened.contains(Self.performanceID) {
+                    panel {
                         if details.value.performanceSegments.isEmpty {
                             Text("No generated performance audio segments are planned.").foregroundStyle(AppTheme.Text.secondaryColor)
                         }
                         ForEach(details.value.performanceSegments, id: \.draft.id) { segment in performance(segment, details) }
-                    }.padding(.top, AppTheme.Spacing.sm)
+                    }
                 }
-                DisclosureSection("Performance coverage · \(details.value.coverage.count) groups",
-                                  probe: "production.musicvideo.coverage.open") {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                if opened.contains(Self.coverageID) {
+                    panel {
                         if details.value.coverage.isEmpty {
                             Text("No dance, concert, instrument or staged vocal coverage is planned.").foregroundStyle(AppTheme.Text.secondaryColor)
                         }
                         ForEach(details.value.coverage, id: \.id) { item in coverage(item, details) }
-                    }.padding(.top, AppTheme.Spacing.sm)
+                    }
                 }
             } else { ProgressView("Reading music plan…") }
         }
-        .padding(AppTheme.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.Background.raisedColor)
-        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
         .reviewAcceptanceProbe("production.musicvideo.review", state: details != nil && failure == nil)
         .task(id: LoadKey(root: dataRoot, projection: snapshot.projection)) { await load() }
         .onDisappear { generation = UUID() }
@@ -74,35 +83,105 @@ struct MusicvideoProductionReviewView: View {
     private func mix(_ details: Details) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             let mix = details.value.finalMix
-            field("Original song", "\(mix.originalSongOccurrences) occurrence · starts at \(seconds(mix.originalSongTimelineStartSeconds))")
+            field("Original song", "\(mix.originalSongOccurrences) occurrence · starts at \(PackSurfaceFormat.position(mix.originalSongTimelineStartSeconds))")
             field("Generated song audio", mix.providerSongAudioMuted ? "Muted in the final mix" : "Included in the final mix")
             field("Additional audio layers", mix.approvedAdditionalLayerIDs.isEmpty ? "None" : mix.approvedAdditionalLayerIDs.map(details.name).joined(separator: ", "))
             if let note = mix.creditAndUsageNote { field("Credits and usage", note) }
             ProductionInputPreview(reference: details.value.track, dataRoot: dataRoot, title: "Original song", wholeSong: true)
-        }.padding(.top, AppTheme.Spacing.sm)
+        }
     }
 
-    private func arc(_ details: Details) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            field("Concept", details.value.visualArc.concept, probe: "production.musicvideo.concept")
-            ForEach(details.value.visualArc.motifs, id: \.id) { motif in
-                field("Motif · \(details.name(motif.id))", motif.description)
-                if !motif.setupIDs.isEmpty { field("Setups", motif.setupIDs.map(details.name).joined(separator: ", ")) }
+    private static let moreID = "production.musicvideo.arc.open"
+    private static let mixID = "production.musicvideo.mix.open"
+    private static let performanceID = "production.musicvideo.performance.open"
+    private static let coverageID = "production.musicvideo.coverage.open"
+
+    /// The disclosure control alone; its content follows in the full width below the row.
+    private func toggle(_ title: LocalizedStringKey, _ id: String, spoken: Text? = nil) -> some View {
+        DisclosureSection(probe: id, isExpanded: Binding { opened.contains(id) } set: { expanded in
+            if expanded { _ = opened.insert(id) } else { _ = opened.remove(id) }
+        }, accessibilityTitle: spoken) { EmptyView() } label: { Text(title) }
+            .fixedSize()
+    }
+
+    private func panel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) { content() }
+            .padding(AppTheme.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppTheme.Background.raisedColor, in: RoundedRectangle(cornerRadius: AppTheme.Radius.md))
+    }
+
+    private func concept(_ details: Details) -> some View {
+        let arc = details.value.visualArc, expanded = opened.contains(Self.moreID)
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            HStack(alignment: .lastTextBaseline, spacing: AppTheme.Spacing.md) {
+                Text(arc.concept)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .lineLimit(expanded ? nil : 2).truncationMode(.tail)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(arc.concept)
+                    .reviewAcceptanceProbe("production.musicvideo.concept", state: true, text: arc.concept)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                toggle("More", Self.moreID, spoken: Text("More about the concept"))
             }
-            ForEach(details.value.visualArc.sections, id: \.sectionID) { section in
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                    Text(details.section(section.sectionID)).fontWeight(AppTheme.FontWeight.semibold)
-                    field("Shots", shotNames(section.shotIDs))
-                    field("Musical function", section.musicalFunction)
-                    field("Visual function", section.visualFunction)
-                    field("Lyrics", section.lyricsRelation == .unused ? "Not used visually" : section.lyricsRelation.rawValue.capitalized)
-                    if !section.motifIDs.isEmpty { field("Motifs", section.motifIDs.map(details.name).joined(separator: ", ")) }
-                    parameters("Preserved", section.constants, details)
-                    parameters("Changed", section.variations, details)
-                    field("Development", section.changeExplanation)
+            if expanded {
+                if arc.motifs.isEmpty { Text("No recurring motifs are planned.").foregroundStyle(AppTheme.Text.secondaryColor) }
+                ForEach(arc.motifs, id: \.id) { motif in
+                    field("Motif · \(details.name(motif.id))", motif.description)
+                    if !motif.setupIDs.isEmpty { field("Setups", motif.setupIDs.map(details.name).joined(separator: ", ")) }
                 }
             }
-        }.padding(.top, AppTheme.Spacing.sm)
+        }
+    }
+
+    private func card(_ section: MusicArcSectionV1, _ details: Details) -> some View {
+        let name = details.sectionName(section.sectionID)
+        let detailsID = "production.musicvideo.section." + section.sectionID + ".open"
+        let images = section.shotIDs.compactMap { id in
+            snapshot.number(id).flatMap { pictures[id]?.viewerImage(shotID: id, number: $0, home: home) }
+        }
+        return panel {
+            HStack(spacing: AppTheme.Spacing.sm) {
+                Text(name).fontWeight(AppTheme.FontWeight.semibold).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: AppTheme.Spacing.sm)
+                if let range = details.sectionRange(section.sectionID) {
+                    Text(range).monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
+                }
+            }
+            .lineLimit(1)
+            WrapLayout(spacing: AppTheme.Spacing.md) {
+                ForEach(section.shotIDs, id: \.self) { shot($0, in: section.sectionID, images: images) }
+            }
+            HStack(spacing: AppTheme.Spacing.sm) {
+                Text(section.visualFunction.replacingOccurrences(of: "\n", with: " "))
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .lineLimit(1).truncationMode(.tail)
+                    .help(section.visualFunction)
+                Spacer(minLength: AppTheme.Spacing.none)
+                toggle("Details", detailsID, spoken: Text("Details of \(name)"))
+            }
+            if opened.contains(detailsID) {
+                field("Visual function", section.visualFunction)
+                field("Musical function", section.musicalFunction)
+                field("Lyrics", section.lyricsRelation == .unused ? "Not used visually" : section.lyricsRelation.rawValue.capitalized)
+                if !section.motifIDs.isEmpty { field("Motifs", section.motifIDs.map(details.name).joined(separator: ", ")) }
+                parameters("Preserved", section.constants, details)
+                parameters("Changed", section.variations, details)
+                field("Development", section.changeExplanation)
+            }
+        }
+    }
+
+    @ViewBuilder private func shot(_ id: String, in sectionID: String, images: [ProductionImage]) -> some View {
+        if let number = snapshot.number(id) {
+            ProductionShotPictureFace(shotID: id, number: number, picture: pictures[id] ?? .missing, home: home,
+                backLabel: "Shot List", probe: "production.musicvideo.shot." + sectionID + "." + id, images: images) {
+                RenderReviewTileFace(title: "Shot \(number)", picture: $0)
+            }
+        } else {
+            RenderReviewTileFace(title: "Unavailable shot", picture: .unavailable)
+        }
     }
 
     private func performance(_ segment: MaterializedMusicPerformanceSegmentV1, _ details: Details) -> some View {
@@ -112,12 +191,12 @@ struct MusicvideoProductionReviewView: View {
             let end = Double(draft.sourceEndSample) / Double(draft.sampleRate)
             Text("\(shotNames(draft.shotIDs)) · \(purpose(draft.purpose))").fontWeight(AppTheme.FontWeight.semibold)
                 .reviewAcceptanceProbe("production.musicvideo.purpose." + draft.id, text: "\(shotNames(draft.shotIDs)) · \(purpose(draft.purpose))")
-            field("Song range", Self.range(start, end))
-            field("Timeline start", seconds(draft.timelineStartSeconds))
+            field("Song range", Self.excerpt(start, end))
+            field("Timeline start", PackSurfaceFormat.position(draft.timelineStartSeconds))
             if !draft.performerIDs.isEmpty { field("Performers", draft.performerIDs.map(details.name).joined(separator: ", "), probe: "production.musicvideo.performers." + draft.id) }
             if !draft.audibleVoiceIDs.isEmpty { field("Audible voices", draft.audibleVoiceIDs.joined(separator: ", "), probe: "production.musicvideo.voices." + draft.id) }
             ForEach(Array(draft.mouthOwnership.enumerated()), id: \.offset) { offset, mouth in
-                field("Mouth and voice", "\(details.name(mouth.performerID)) → \(mouth.voiceID) · \(Self.range(mouth.timelineStartSeconds, mouth.timelineEndSeconds))", probe: "production.musicvideo.mouth." + draft.id + "." + String(offset))
+                field("Mouth and voice", "\(details.name(mouth.performerID)) → \(mouth.voiceID) · \(Self.excerpt(mouth.timelineStartSeconds, mouth.timelineEndSeconds))", probe: "production.musicvideo.mouth." + draft.id + "." + String(offset))
             }
             field("Phrase boundary", draft.phraseBoundaryEvidence)
             if draft.lyricsAlignmentPath != nil { Text("Uses the approved lyrics alignment").foregroundStyle(AppTheme.Text.secondaryColor) }
@@ -134,7 +213,7 @@ struct MusicvideoProductionReviewView: View {
             ForEach(item.evidence, id: \.roleID) { evidence in
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                     field(Details.readable(evidence.roleID).capitalized,
-                        "\(shotNames(evidence.shotIDs)) · at least \(seconds(evidence.minimumContinuousSeconds)) continuously", probe: "production.musicvideo.coverage." + item.id + "." + evidence.roleID)
+                        "\(shotNames(evidence.shotIDs)) · at least \(ProductionPlanPresentation.duration(evidence.minimumContinuousSeconds)) continuously", probe: "production.musicvideo.coverage." + item.id + "." + evidence.roleID)
                     if !evidence.performerIDs.isEmpty { field("Performers", evidence.performerIDs.map(details.name).joined(separator: ", ")) }
                     if !evidence.setupIDs.isEmpty { field("Setups", evidence.setupIDs.map(details.name).joined(separator: ", ")) }
                     if item.kind == .dance {
@@ -178,8 +257,15 @@ struct MusicvideoProductionReviewView: View {
         switch value { case .timingOnly: "Timing reference"; case .performedSong: "Performed song"; case .dialogueDiegetic: "Dialogue / scene audio" }
     }
 
-    private func seconds(_ value: Double) -> String { String(format: "%.3f s", value) }
-    nonisolated private static func range(_ start: Double, _ end: Double) -> String { String(format: "%.3f–%.3f s", start, end) }
+    /// A song section in whole seconds, such as "0:12–0:34".
+    nonisolated static func sectionRange(_ start: Double, _ end: Double) -> String {
+        "\(PackSurfaceFormat.mmss(start))–\(PackSurfaceFormat.mmss(end))"
+    }
+
+    /// A chosen excerpt; it keeps hundredths where it starts or ends between whole seconds.
+    nonisolated static func excerpt(_ start: Double, _ end: Double) -> String {
+        "\(PackSurfaceFormat.position(start))–\(PackSurfaceFormat.position(end))"
+    }
 
     private func load() async {
         let token = UUID(); generation = token; details = nil; failure = nil

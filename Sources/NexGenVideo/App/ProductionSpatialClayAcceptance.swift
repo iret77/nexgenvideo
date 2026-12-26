@@ -38,6 +38,7 @@ enum ProductionSpatialClayAcceptance {
                 do {
                     let loadingGate = try BpyNativeHashGate(file: sceneURL)
                     defer { loadingGate.release() }
+                    try await driver.openShotPlanningSection(.camera, control: "shot-planning.clay.open.", shotID: shotID, in: window)
                     try await driver.click("shot-planning.clay.open." + shotID, in: window)
                     let loading = try await driver.sheet("shot-planning.clay.sheet")
                     try await driver.wait("Clay loading hash started", seconds: 30) { loadingGate.sample != nil }
@@ -53,6 +54,7 @@ enum ProductionSpatialClayAcceptance {
                 }
                 let afterLoading = try await derivation(shotID: shotID, root: root)
                 guard afterLoading?.proof == prior?.proof, afterLoading?.video == prior?.video else { throw failed("Closing Clay preparation changed its output.") }
+                try await driver.openShotPlanningSection(.camera, control: "shot-planning.clay.open.", shotID: shotID, in: window)
                 try await driver.click("shot-planning.clay.open." + shotID, in: window)
                 let sheet = try await driver.sheet("shot-planning.clay.sheet")
                 try await driver.wait("confirmed actual state ready to render") { driver.state("shot-planning.clay.render", in: sheet) == true }

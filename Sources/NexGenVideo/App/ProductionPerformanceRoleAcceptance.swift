@@ -298,16 +298,21 @@ enum ProductionPerformanceRoleAcceptance {
         let mouth = "production.musicvideo.mouth." + segmentID + ".0"
         let owner = segment.mouthOwnership[0]
         let expectedMouth = "Reference performer → " + voiceID
-            + " · " + String(format: "%.3f–%.3f s", owner.timelineStartSeconds, owner.timelineEndSeconds)
+            + " · " + clock(owner.timelineStartSeconds) + "–" + clock(owner.timelineEndSeconds)
         try await ProductionNativeReadingAcceptance.read(mouth, expected: expectedMouth, driver: driver)
         let coverage = "production.musicvideo.coverage." + coverageID + "." + roleID
         try await ProductionNativeDisclosureAcceptance.toggle("production.musicvideo.coverage.open", content: coverage, expanded: true, driver: driver, in: window)
-        let expectedCoverage = "Shot 1, Shot 2 · at least 1.000 s continuously"
+        let expectedCoverage = "Shot 1, Shot 2 · at least 1 s continuously"
         try await ProductionNativeReadingAcceptance.read(coverage, expected: expectedCoverage, driver: driver)
         try driver.capture("role-and-coverage-visible", target: window)
         try driver.record("native technical role bindings inspected", fields: ["segmentID": segmentID,
             "performerIDs": segment.performerIDs, "audibleVoiceIDs": segment.audibleVoiceIDs,
             "mouthText": expectedMouth, "coverageText": expectedCoverage, "performedSongClaim": false])
+    }
+
+    /// Minutes and seconds of the bounded eight-second source, with hundredths between whole seconds.
+    private static func clock(_ seconds: Double) -> String {
+        abs(seconds - seconds.rounded()) < 0.005 ? String(format: "0:%02.0f", seconds) : String(format: "0:%05.2f", seconds)
     }
 
     private static func source(output: URL) async throws -> PerformanceVoiceEvidence {

@@ -168,27 +168,44 @@ extension ProductionPlanPresentation {
     static func pictures(_ snapshot: Snapshot, framesApproved: Bool, dataRoot: URL) -> [String: ProductionShotPicture] {
         ProductionPictureLoader.withCachedDigests {
             let projection = snapshot.projection
-            // Later sketch assignments replace the Storyboard's own sketches; without them no sketch counts as current.
-            let sketched = Result { try PipelineStoryboardSketchAssignments.apply(to: snapshot.storyboard, dataRoot: dataRoot) }
+            let shown = sketches(snapshot.storyboard, dataRoot: dataRoot)
             return Dictionary(uniqueKeysWithValues: projection.shots.map { shot -> (String, ProductionShotPicture) in
                 let frame = framesApproved
                     ? PipelineFrameContinuity.approvedFrame(shotID: shot.id, role: "start", projection: projection, dataRoot: dataRoot) : nil
-                var sketch: ProductionPicture?, problem: String?
-                switch sketched {
-                case .success(let board):
-                    let moment = board.timing.shots.first { $0.id == shot.id }?.moments.first
-                    problem = moment.flatMap { board.sketchProblems[$0.id] }
-                    sketch = moment?.asset.map { ProductionPicture(root: dataRoot, path: $0.image.path, sha256: $0.image.sha256) }
-                case .failure(let error):
-                    let planned = snapshot.storyboard.timing.shots.first { $0.id == shot.id }?.moments.isEmpty == false
-                    problem = planned ? error.localizedDescription : nil
-                }
                 return (shot.id, ProductionShotPicture.resolve(
                     frame: frame.map { ProductionPicture(root: dataRoot, path: $0.path, sha256: $0.sha256) },
-                    sketch: sketch, sketchProblem: problem,
+                    sketch: shown[shot.id]?.picture, sketchProblem: shown[shot.id]?.problem,
                     footage: footage(shot, projection: projection, dataRoot: dataRoot)))
             })
         }
+    }
+
+    /// What the Storyboard shows for each shot, before a Shot List exists.
+    static func storyboardPictures(_ storyboard: StoryboardBundleSnapshot, dataRoot: URL) -> [String: ProductionShotPicture] {
+        ProductionPictureLoader.withCachedDigests {
+            sketches(storyboard, dataRoot: dataRoot).mapValues {
+                ProductionShotPicture.resolve(frame: nil, sketch: $0.picture, sketchProblem: $0.problem, footage: nil)
+            }
+        }
+    }
+
+    /// The sketch of each shot's first moment, or why it cannot be shown.
+    private static func sketches(_ storyboard: StoryboardBundleSnapshot, dataRoot: URL)
+        -> [String: (picture: ProductionPicture?, problem: String?)] {
+        // Later sketch assignments replace the Storyboard's own sketches; without them no sketch counts as current.
+        let sketched = Result { try PipelineStoryboardSketchAssignments.apply(to: storyboard, dataRoot: dataRoot) }
+        var result: [String: (picture: ProductionPicture?, problem: String?)] = [:]
+        for shot in storyboard.timing.shots {
+            switch sketched {
+            case .success(let board):
+                let moment = board.timing.shots.first { $0.id == shot.id }?.moments.first
+                result[shot.id] = (picture: moment?.asset.map { ProductionPicture(root: dataRoot, path: $0.image.path, sha256: $0.image.sha256) },
+                                   problem: moment.flatMap { board.sketchProblems[$0.id] })
+            case .failure(let error):
+                result[shot.id] = (picture: nil, problem: shot.moments.isEmpty ? nil : error.localizedDescription)
+            }
+        }
+        return result
     }
 
     /// The footage of an imported or AI-enhanced shot with the range the plan selected from it.

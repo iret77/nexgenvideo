@@ -98,7 +98,7 @@ enum ProductionBlockoutRecoveryAcceptance {
             try AppNativeMenuAcceptance.accessibilityClick("Remove all assignments", in: alert, driver: driver)
             try await driver.wait("native removal published") {
                 driver.state("shot-planning.blockout.recover", in: window) == nil
-                    && WorkspaceUIAcceptance.probeFrame(identifier: "shot-planning.blockout.open." + shotID, in: window) != nil
+                    && WorkspaceUIAcceptance.probeFrame(identifier: "shot-planning.source-mode." + shotID, in: window) != nil
             }
             let removed = try await canonical(root)
             let desired = try PipelineShotPlanningEditor.removingBlockouts(shotIDs: snapshot.shotIDs, from: prior.draft)
@@ -188,6 +188,7 @@ enum ProductionBlockoutRecoveryAcceptance {
 
     private static func open(_ shotID: String, driver: ProductionVisualSourcesDriver) async throws {
         try await driver.requireUnconflictedShotPlanningRow(shotID, in: driver.window)
+        try await driver.openShotPlanningSection(.camera, control: "shot-planning.blockout.open.", shotID: shotID, in: driver.window)
         try await driver.click("shot-planning.blockout.open." + shotID, in: driver.window)
     }
 

@@ -129,6 +129,30 @@ struct ProductionShotListTests {
             #expect(picture.sha256 == planned.sha256)
             _ = try await ProductionPictureLoader.load(picture, maxPixels: ProductionPictureLoader.tilePixels)
         }
+        // Shot Planning shows the same sketches before a Shot List exists.
+        let planning = ProductionPlanPresentation.storyboardPictures(snapshot.storyboard, dataRoot: context.dataRoot)
+        #expect(planning == pictures)
+    }
+
+    @Test func onlyAFrameOrSketchOpensInTheImageViewer() throws {
+        let home = URL(fileURLWithPath: "/fixture"), root = home.appendingPathComponent("data")
+        let still = ProductionPicture(root: root, path: "sketch.png", sha256: "s")
+        let image = try #require(ProductionShotPicture.sketch(still).viewerImage(shotID: "shot", number: 3, home: home))
+        #expect(image.title == "Shot 3 · Sketch")
+        #expect(image.path == "sketch.png" && image.sha256 == "s" && image.root == root && image.home == home)
+        #expect(ProductionShotPicture.footage(.init(root: root, path: "clip.mov", sha256: "c")).viewerImage(shotID: "shot", number: 3, home: home) == nil)
+        #expect(ProductionShotPicture.missing.viewerImage(shotID: "shot", number: 3, home: home) == nil)
+    }
+
+    @Test func aShotPictureSaysWhyItCannotBeShown() {
+        #expect(ProductionShotPicture.missing.description(number: 2, shown: .missing) == "Shot 2, No picture yet")
+        #expect(ProductionShotPicture.unavailable("Replace this sketch.").description(number: 2, shown: .unavailable)
+            == "Shot 2, Picture cannot be shown, Replace this sketch.")
+    }
+
+    @Test func theMusicPlanReadsInMinutesAndSeconds() {
+        #expect(MusicvideoProductionReviewView.sectionRange(12.196, 63.902) == "0:12–1:04")
+        #expect(MusicvideoProductionReviewView.excerpt(0.5, 62) == "0:00.50–1:02")
     }
 
     // MARK: - Decoded pictures

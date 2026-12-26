@@ -21,6 +21,7 @@ enum ProductionSpatialPoseAcceptance {
             do {
                 try await ProductionV2PlanningAcceptance.selectPhase("shot_planning", context: context, driver: driver)
                 let before = try await draft(root)
+                try await driver.openShotPlanningSection(.camera, control: prefix + "open.", shotID: shotID, in: window)
                 try await driver.click(prefix + "open." + shotID, in: window)
                 var sheet = try await driver.sheet(prefix + "sheet")
                 try driver.visible([prefix + "cancel", prefix + "confirm"], in: sheet)
@@ -28,6 +29,7 @@ enum ProductionSpatialPoseAcceptance {
                 try await driver.wait("native pose cancellation") { window.attachedSheet == nil && window.isKeyWindow }
                 let afterCancel = try await draft(root)
                 guard afterCancel == before else { throw failed("Canceling spatial state changed the canonical draft.") }
+                try await driver.openShotPlanningSection(.camera, control: prefix + "open.", shotID: shotID, in: window)
                 try await driver.click(prefix + "open." + shotID, in: window)
                 sheet = try await driver.sheet(prefix + "sheet")
                 if before.shots.first(where: { $0.shotID == shotID })?.camera.spatialState == nil {
@@ -82,6 +84,7 @@ enum ProductionSpatialPoseAcceptance {
                       let last = saved.0.frames.last?.objects.first(where: { $0.objectID == cube.id }),
                       abs(last.matrixWorld[3] - x) < 0.000001,
                       saved.0.frames.first?.objects != saved.0.frames.last?.objects else { throw failed("Native keyframes did not persist the full motion and sparse authoring frames.") }
+                try await driver.openShotPlanningSection(.camera, control: prefix + "open.", shotID: shotID, in: window)
                 try await driver.click(prefix + "open." + shotID, in: window)
                 sheet = try await driver.sheet(prefix + "sheet")
                 // Reopening re-verifies the saved scene and pose files, which takes as long as the check above.

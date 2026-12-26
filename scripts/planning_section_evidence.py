@@ -66,7 +66,7 @@ def board(row, output, scale):
              and not (approval[0] < activity[0] + activity[2] and activity[0] < approval[0] + approval[2]
                       and approval[1] < activity[1] + activity[3] and activity[1] < approval[1] + approval[3])
              and row.get('phaseBeforeApproval') == 'storyboard' and row.get('phaseAfterApproval') == 'shot_planning'
-             and row.get('approvedPhases') == APPROVED_BEFORE_SHOT_PLANNING and row.get('applyShownBefore') is False
+             and row.get('approvedPhases') == APPROVED_BEFORE_SHOT_PLANNING and row.get('editingShownBefore') is False
              and row.get('scriptRevision') == 2
              and row.get('screenshots') == images and images_present(output, images))
     return valid, images

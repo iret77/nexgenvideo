@@ -101,8 +101,8 @@ struct ProductionPlanView: View {
             problems: Set(snapshot.inventory.shots.filter { !$0.problems.isEmpty }.map(\.shotID)), pictures: pictures, source: filter)
         return ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
-                if editor.declaredPluginName == "musicvideo", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
-                    MusicvideoProductionReviewView(snapshot: snapshot, dataRoot: root)
+                if editor.declaredPluginName == "musicvideo", let home = loadedHome, let root = DataRootResolver.dataRoot(of: home) {
+                    MusicvideoProductionReviewView(snapshot: snapshot, pictures: pictures, home: home, dataRoot: root)
                 }
                 ForEach(ProductionPlanPresentation.groups(tiles, song: song)) { group in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
