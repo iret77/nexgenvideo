@@ -1108,7 +1108,7 @@ struct AgentPanelView: View {
             let groups = AnthropicModelSelection.pickerGroups(service.pickerModels)
             let isEnabled = !groups.current.isEmpty
             modelMenu(title: modelPickerTitle, isEnabled: isEnabled, help: isEnabled
-                ? "Model for this conversation · Anthropic API key"
+                ? "Agent model · Anthropic API key"
                 : "No model list available yet · Anthropic API key") {
                 ForEach(groups.current) { model in
                     modelMenuItem(model)
@@ -1124,7 +1124,7 @@ struct AgentPanelView: View {
             }
         } else if service.backend == .claudeCode && service.claudeStatus?.isAuthenticated == true {
             modelMenu(title: service.claudeCodeModel.displayName, isEnabled: true,
-                      help: "Model for this conversation · Claude subscription") {
+                      help: "Agent model · Claude subscription") {
                 ForEach(ClaudeCodeModel.allCases, id: \.self) { model in
                     modelMenuItem(model.displayName, isSelected: model == service.claudeCodeModel) {
                         service.selectClaudeCodeModel(model)

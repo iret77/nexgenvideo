@@ -62,7 +62,8 @@ private final class ReviewChildFixtureRuntime: AgentReviewChildRuntimeDriving {
 @MainActor
 @Suite("Isolated review child registry")
 struct AgentReviewChildRegistryTests {
-    private func request(modelID: String? = "fixture-model", cliModel: String? = nil) throws -> AgentReviewChildRequest {
+    private func request(backend: AgentBackend = .anthropicAPI, modelID: String? = "fixture-model",
+                         cliModel: String? = nil) throws -> AgentReviewChildRequest {
         let home = URL(fileURLWithPath: "/tmp/isolated-review-fixture.ngv")
         let tools = [AgentReviewChildRequest.readTool, AgentReviewChildRequest.writeTool].map {
             AgentRuntimeToolSchema(name: $0, description: "Isolated fixture tool",
@@ -74,7 +75,7 @@ struct AgentReviewChildRegistryTests {
             trustedDeclaration: .init(packName: nil, binding: nil, productionContract: .current),
             workflow: try .core(.current), mutationLeaseID: UUID())
         return .init(runID: UUID(), authID: UUID(), manifestID: "fixture-manifest", pageID: "fixture-page",
-            kind: .page, phase: "render_review", binding: binding, backend: .anthropicAPI, modelID: modelID,
+            kind: .page, phase: "render_review", binding: binding, backend: backend, modelID: modelID,
             hostContext: .init(interfaceLanguage: .current, baseInstructions: "Fixture only", pack: nil,
                 phaseInstructions: "Fixture review", toolSchemas: tools, authority: [.toolExecution, .toolSchemas]),
             bootstrap: "Read and record the supplied fixture context.",
@@ -277,7 +278,9 @@ struct AgentReviewChildRegistryTests {
             return args.firstIndex(of: "--model").map { args[$0 + 1] }
         }
         for (settled, expected) in [(nil, "opus"), ("claude-fixture", "claude-fixture")] as [(String?, String)] {
-            #expect(model(try request(modelID: settled, cliModel: "opus")) == expected)
+            let request = try request(backend: .claudeCode, modelID: settled, cliModel: "opus")
+            try request.validate()
+            #expect(model(request) == expected)
         }
     }
 }
