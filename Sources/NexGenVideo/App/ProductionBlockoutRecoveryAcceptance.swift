@@ -100,6 +100,10 @@ enum ProductionBlockoutRecoveryAcceptance {
                 driver.state("shot-planning.blockout.recover", in: window) == nil
                     && WorkspaceUIAcceptance.probeFrame(identifier: "shot-planning.source-mode." + shotID, in: window) != nil
             }
+            try await driver.openShotPlanningSection(.camera, control: "shot-planning.blockout.open.", shotID: shotID, in: window)
+            try await driver.wait("blockout control back after removal") {
+                WorkspaceUIAcceptance.probeFrame(identifier: "shot-planning.blockout.open." + shotID, in: window) != nil
+            }
             let removed = try await canonical(root)
             let desired = try PipelineShotPlanningEditor.removingBlockouts(shotIDs: snapshot.shotIDs, from: prior.draft)
             guard removed.draft.shots == desired, removed.draft.header.revision == prior.draft.header.revision + 1,

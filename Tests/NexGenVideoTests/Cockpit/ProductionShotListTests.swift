@@ -153,6 +153,8 @@ struct ProductionShotListTests {
     @Test func theMusicPlanReadsInMinutesAndSeconds() {
         #expect(MusicvideoProductionReviewView.sectionRange(12.196, 63.902) == "0:12–1:04")
         #expect(MusicvideoProductionReviewView.excerpt(0.5, 62) == "0:00.50–1:02")
+        #expect(ProductionPlanPresentation.exactDuration(1.04) == "1.04 s")
+        #expect(ProductionPlanPresentation.exactDuration(4) == "4 s")
     }
 
     // MARK: - Decoded pictures

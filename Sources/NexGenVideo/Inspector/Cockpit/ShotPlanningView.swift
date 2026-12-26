@@ -347,7 +347,7 @@ private struct ShotPlanningRow: View {
             Text("Shot \(number)").fontWeight(AppTheme.FontWeight.semibold).accessibilityAddTraits(.isHeader)
             Spacer(minLength: AppTheme.Spacing.sm)
             if let timing {
-                Text(ProductionPlanPresentation.duration(storyboard.timing.timebase.seconds(for: timing.durationTicks)))
+                Text(ProductionPlanPresentation.exactDuration(storyboard.timing.timebase.seconds(for: timing.durationTicks)))
                     .monospacedDigit().foregroundStyle(AppTheme.Text.secondaryColor)
             }
         }

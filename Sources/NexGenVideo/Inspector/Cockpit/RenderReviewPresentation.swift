@@ -82,9 +82,7 @@ enum RenderReviewPresentation {
         var detail: String? {
             guard let range else { return nil }
             let start = range.timebase.seconds(for: range.startTicks), length = range.timebase.seconds(for: range.durationTicks)
-            // A range is inspected exactly: hundredths show as soon as it does not last whole seconds.
-            let duration = length.isFinite ? (length * 100).rounded() / 100 : 0
-            return "\(PackSurfaceFormat.position(start)) · \(duration.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))) s"
+            return "\(PackSurfaceFormat.position(start)) · \(ProductionPlanPresentation.exactDuration(length))"
         }
     }
 

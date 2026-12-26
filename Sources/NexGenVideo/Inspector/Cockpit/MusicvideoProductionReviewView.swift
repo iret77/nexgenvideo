@@ -213,7 +213,7 @@ struct MusicvideoProductionReviewView: View {
             ForEach(item.evidence, id: \.roleID) { evidence in
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                     field(Details.readable(evidence.roleID).capitalized,
-                        "\(shotNames(evidence.shotIDs)) · at least \(ProductionPlanPresentation.duration(evidence.minimumContinuousSeconds)) continuously", probe: "production.musicvideo.coverage." + item.id + "." + evidence.roleID)
+                        "\(shotNames(evidence.shotIDs)) · at least \(ProductionPlanPresentation.exactDuration(evidence.minimumContinuousSeconds)) continuously", probe: "production.musicvideo.coverage." + item.id + "." + evidence.roleID)
                     if !evidence.performerIDs.isEmpty { field("Performers", evidence.performerIDs.map(details.name).joined(separator: ", ")) }
                     if !evidence.setupIDs.isEmpty { field("Setups", evidence.setupIDs.map(details.name).joined(separator: ", ")) }
                     if item.kind == .dance {

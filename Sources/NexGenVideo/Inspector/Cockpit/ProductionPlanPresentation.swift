@@ -131,6 +131,12 @@ extension ProductionPlanPresentation {
 
     static func duration(_ seconds: Double) -> String { FilmTileView.duration(seconds) ?? "0 s" }
 
+    /// A length something has to match or reach: hundredths show as soon as it does not last whole seconds.
+    static func exactDuration(_ seconds: Double) -> String {
+        let value = seconds.isFinite ? (seconds * 100).rounded() / 100 : 0
+        return "\(value.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))) s"
+    }
+
     /// Every shot in film order; a filter leaves shots out but never renumbers the others.
     static func tiles(_ projection: ProductionPlanProjectionV1, board: StoryboardTimingV1, problems: Set<String>,
                       pictures: [String: ProductionShotPicture], source: ExecutionSourceModeV1? = nil) -> [ProductionShotTile] {
