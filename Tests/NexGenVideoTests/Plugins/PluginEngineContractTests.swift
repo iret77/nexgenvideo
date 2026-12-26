@@ -113,6 +113,34 @@ struct PluginEngineContractTests {
                 == .requiresAppVersion("9.9.9"))
     }
 
+    /// The first published packs declare no project schema and later ones a "legacy" source. They are outdated, not damaged.
+    @Test func publishedPacksOfOtherContractsAreOutdatedNotDamaged() {
+        func published(contract: Int?, schema: String?, migratesFrom: [String]?, minApp: String) -> PluginBundleInfo {
+            var plist: [String: Any] = [
+                PluginBundleInfo.Key.id: "musicvideo",
+                PluginBundleInfo.Key.version: "0.0.4",
+                PluginBundleInfo.Key.minAppVersion: minApp,
+                PluginBundleInfo.Key.principalClass: "MusicvideoPackEntry",
+            ]
+            plist[PluginBundleInfo.Key.engineContract] = contract
+            plist[PluginBundleInfo.Key.projectSchema] = schema
+            plist[PluginBundleInfo.Key.migratesFrom] = migratesFrom
+            return PluginBundleInfo(plist: plist)
+        }
+        for contract in [nil, 2] {
+            #expect(PluginGate.evaluate(
+                info: published(contract: contract, schema: nil, migratesFrom: nil, minApp: "0.1.0"), appVersion: "0.8.0")
+                == .requiresEngineContract(pack: contract ?? 0, app: EngineContract.current))
+        }
+        let sources = ["musicvideo/legacy", "musicvideo/1.0.0", "musicvideo/2.0.0"]
+        #expect(PluginGate.evaluate(
+            info: published(contract: 13, schema: "musicvideo/3.0.0", migratesFrom: sources, minApp: "0.8.0"), appVersion: "0.8.0")
+            == .requiresEngineContract(pack: 13, app: EngineContract.current))
+        #expect(PluginGate.evaluate(
+            info: published(contract: 9, schema: "musicvideo/2.0.0", migratesFrom: Array(sources.prefix(2)), minApp: "1.5.0"),
+            appVersion: "0.8.0") == .requiresAppVersion("1.5.0"))
+    }
+
     @Test func reasonIsUserFacingAndActionable() {
         let reason = PluginIncompatibility.requiresEngineContract(pack: 0, app: 2).reason
         #expect(!reason.isEmpty)
