@@ -352,7 +352,8 @@ final class ModelCapabilityResearchController {
         },
         probe: @escaping Probe = { try ClaudeCapabilityResearchProbe.run(executableURL: $0) },
         research: @escaping Research = {
-            try await ClaudeModelCapabilityResearchTransport().research($0, proof: $1)
+            try await ClaudeModelCapabilityResearchTransport().research(
+                $0, proof: $1, model: AnthropicModelCatalogStore().claudeCodeModel.rawValue)
         },
         catalog: ModelCatalog = .shared
     ) {

@@ -620,6 +620,33 @@ struct AgentServiceRuntimeContractTests {
         }
     }
 
+    @Test("the Claude subscription runs on Opus, and a changed choice restarts the same chat with the new model")
+    func claudeCodeModelReachesTheRuntime() async throws {
+        let adapter = FakeRuntimeAdapter(backend: .claudeCode)
+        let service = AgentService(
+            backend: .claudeCode,
+            refreshBackendStatusOnInit: false,
+            runtimeAdapterFactory: { _ in adapter },
+            runtimeReadinessOverride: { nil },
+            runtimeHostContextOverride: { .hostOwned(tools: []) },
+            modelCatalogDefaults: AnthropicModelFixtures.isolatedDefaults()
+        )
+        service.loadSessions(from: nil)
+        for (index, model) in [ClaudeCodeModel.opus, .opus, .sonnet].enumerated() {
+            if model != service.claudeCodeModel { service.selectClaudeCodeModel(model) }
+            #expect(service.send(text: "Continue", mentions: []))
+            await waitUntil { adapter.sendRequests.count == index + 1 }
+            let turn = try #require(adapter.sendRequests.last)
+            adapter.emit(.providerSessionStarted("provider-session"), for: turn)
+            adapter.emit(.terminal(.completed(.endTurn)), for: turn)
+            adapter.finish(turn)
+            await waitUntil { !service.isStreaming }
+        }
+        #expect(adapter.startRequests.map(\.providerModel) == ["opus"])
+        #expect(adapter.resumeRequests.map(\.providerModel) == ["sonnet"])
+        #expect(adapter.resumeRequests.first?.providerSessionID == "provider-session")
+    }
+
     @Test("a chat entering tool search freezes the tools it already called, across turns and reloads")
     func toolSearchPinnedToolsAreFrozenPerChat() async throws {
         for legacy in [true, false] {

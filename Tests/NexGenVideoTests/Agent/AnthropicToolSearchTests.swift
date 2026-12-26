@@ -96,13 +96,23 @@ struct AnthropicToolSearchTests {
         #expect(blocks.filter(isDeferred).compactMap { $0["name"] as? String } == ["write_treatment"])
     }
 
+    @Test("tool search is documented for Claude 4.5 and later", arguments: [
+        ("claude-opus-5-6", true), ("claude-sonnet-5-6", true), ("claude-fable-5-2", true), ("claude-haiku-5-5", true),
+        ("claude-opus-5", true), ("claude-sonnet-4-5-20250929", true), ("claude-haiku-4-5-20251001", false),
+        ("claude-opus-4-1-20250805", false), ("claude-opus-4-20250514", false), ("claude-3-5-sonnet-20241022", false),
+        ("custom-model", false),
+    ])
+    func documentedModels(id: String, expected: Bool) {
+        #expect(AnthropicToolSearch.isDocumented(modelID: id) == expected)
+    }
+
     @Test("an undocumented or unlisted model sends every tool loaded, as before")
     func unsupportedModelFallsBack() throws {
         let tools = hostTools
         let undocumented = AnthropicModelFixtures.info(AnthropicModelFixtures.entry(
-            id: "claude-opus-9", name: "Claude Opus 9", created: "2027-01-01T00:00:00Z", line: "opus"
+            id: "claude-opus-4-1-20250805", name: "Claude Opus 4.1", created: "2025-08-05T00:00:00Z", line: "opus"
         ))
-        for model in [undocumented, AnthropicModelInfo.unlisted("claude-sonnet-9")] {
+        for model in [undocumented, AnthropicModelInfo.unlisted("custom-model")] {
             #expect(!model.supportsToolSearch)
             let blocks = try toolBlocks(AnthropicRequestBody.build(
                 model: model, system: "Edit.", tools: tools, messages: [userTurn]

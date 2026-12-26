@@ -1107,7 +1107,9 @@ struct AgentPanelView: View {
         if service.backend == .anthropicAPI && service.hasApiKey {
             let groups = AnthropicModelSelection.pickerGroups(service.pickerModels)
             let isEnabled = !groups.current.isEmpty
-            Menu {
+            modelMenu(title: modelPickerTitle, isEnabled: isEnabled, help: isEnabled
+                ? "Model for this conversation · Anthropic API key"
+                : "No model list available yet · Anthropic API key") {
                 ForEach(groups.current) { model in
                     modelMenuItem(model)
                 }
@@ -1119,36 +1121,50 @@ struct AgentPanelView: View {
                         }
                     }
                 }
-            } label: {
-                HStack(spacing: AppTheme.Spacing.xs) {
-                    Text(modelPickerTitle)
-                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
-                        .foregroundStyle(isEnabled ? AppTheme.Text.secondaryColor : AppTheme.Text.disabledControlColor)
-                    Image(systemName: "chevron.down")
-                        .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(isEnabled ? AppTheme.Text.tertiaryColor : AppTheme.Text.disabledControlColor)
-                }
-                .opacity(isEnabled ? AppTheme.Opacity.opaque : AppTheme.Opacity.disabledControl)
             }
-            .menuStyle(.borderlessButton)
-            .tint(isEnabled ? AppTheme.Text.secondaryColor : AppTheme.Text.disabledControlColor)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(!isEnabled)
-            .help(isEnabled
-                ? "Model for this conversation · Anthropic API key"
-                : "No model list available yet · Anthropic API key")
+        } else if service.backend == .claudeCode && service.claudeStatus?.isAuthenticated == true {
+            modelMenu(title: service.claudeCodeModel.displayName, isEnabled: true,
+                      help: "Model for this conversation · Claude subscription") {
+                ForEach(ClaudeCodeModel.allCases, id: \.self) { model in
+                    modelMenuItem(model.displayName, isSelected: model == service.claudeCodeModel) {
+                        service.selectClaudeCodeModel(model)
+                    }
+                }
+            }
         }
     }
 
+    private func modelMenu<Items: View>(title: String, isEnabled: Bool, help: String,
+                                        @ViewBuilder items: () -> Items) -> some View {
+        Menu(content: items) {
+            HStack(spacing: AppTheme.Spacing.xs) {
+                Text(title)
+                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
+                    .foregroundStyle(isEnabled ? AppTheme.Text.secondaryColor : AppTheme.Text.disabledControlColor)
+                Image(systemName: "chevron.down")
+                    .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
+                    .foregroundStyle(isEnabled ? AppTheme.Text.tertiaryColor : AppTheme.Text.disabledControlColor)
+            }
+            .opacity(isEnabled ? AppTheme.Opacity.opaque : AppTheme.Opacity.disabledControl)
+        }
+        .menuStyle(.borderlessButton)
+        .tint(isEnabled ? AppTheme.Text.secondaryColor : AppTheme.Text.disabledControlColor)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!isEnabled)
+        .help(help)
+    }
+
     private func modelMenuItem(_ model: AnthropicModelInfo) -> some View {
-        Button {
-            service.selectModel(model)
-        } label: {
-            if model.id == service.effectiveModel?.id {
-                Label(model.displayName, systemImage: "checkmark")
+        modelMenuItem(model.displayName, isSelected: model.id == service.effectiveModel?.id) { service.selectModel(model) }
+    }
+
+    private func modelMenuItem(_ name: String, isSelected: Bool, select: @escaping () -> Void) -> some View {
+        Button(action: select) {
+            if isSelected {
+                Label(name, systemImage: "checkmark")
             } else {
-                Text(model.displayName)
+                Text(name)
             }
         }
     }

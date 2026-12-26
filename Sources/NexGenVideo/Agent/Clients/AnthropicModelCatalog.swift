@@ -168,7 +168,7 @@ enum AnthropicModelsAPI {
 }
 
 enum AnthropicModelSelection {
-    static let defaultFamily = "sonnet"
+    static let defaultFamily = ClaudeCodeModel.preferred.rawValue
 
     struct PickerGroups: Equatable {
         let current: [AnthropicModelInfo]
@@ -246,6 +246,7 @@ struct AnthropicModelCatalogStore {
     static let modelKey = "agentModel"
     static let familyKey = "agentModelFamily"
     static let catalogKey = "anthropicModelCatalog"
+    static let claudeCodeModelKey = "agentClaudeCodeModel"
 
     let defaults: UserDefaults
 
@@ -267,6 +268,12 @@ struct AnthropicModelCatalogStore {
             if let newValue { defaults.set(newValue, forKey: Self.familyKey) }
             else { defaults.removeObject(forKey: Self.familyKey) }
         }
+    }
+
+    /// Only the user's own choice is stored; without one the preferred model applies.
+    var claudeCodeModel: ClaudeCodeModel {
+        get { defaults.string(forKey: Self.claudeCodeModelKey).flatMap(ClaudeCodeModel.init(rawValue:)) ?? .preferred }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.claudeCodeModelKey) }
     }
 
     func cachedModels() -> [AnthropicModelInfo] {
