@@ -377,6 +377,7 @@ final class GenerationBatchCoordinator {
             detail: manifest.payload.items.map(\.purpose).joined(separator: ", "),
             images: manifest.payload.items.reduce(0) { $0 + $1.package.imageCount },
             costEUR: manifest.totalEUR,
+            batchID: manifest.id,
             editor: editor
         )
     }

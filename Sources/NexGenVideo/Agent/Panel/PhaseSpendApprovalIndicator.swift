@@ -123,7 +123,8 @@ struct PhaseSpendApprovalRunsView: View {
                 if approval.runs.isEmpty {
                     Text("No runs yet").foregroundStyle(AppTheme.Text.tertiaryColor)
                 } else {
-                    DisclosureSection(PhaseSpendApproval.summary(approval.runs), probe: "phase-approval.runs.open") {
+                    DisclosureSection(PhaseSpendApproval.summary(approval.runs, batches: editor.generationBatchCoordinator.snapshots),
+                        probe: "phase-approval.runs.open") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                             ForEach(approval.runs) { run in
                                 let line = "\(run.label) · \(run.detail)"

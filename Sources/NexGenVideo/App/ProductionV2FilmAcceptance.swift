@@ -522,6 +522,7 @@ enum ProductionV2FilmAcceptance {
         }
         try driver.record("native delivery byte changes rejected", fields: rejection)
         try await driver.reveal("export.artwork.verified", in: window)
+        try await ExportOwnerAcceptanceSupport.showPoster(id, sha256: artwork.pngSHA256, in: window, driver: driver)
         try driver.capture("export-verified-movie-and-poster", target: window)
         let decoded = try await ProductionV2MovieAcceptance.verify(output: destination, proof: proof,
             review: review, dataRoot: root, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot(), mirroredClipID: finishing?.clipID)

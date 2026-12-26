@@ -2414,7 +2414,7 @@ final class AgentService {
         let label = pendingSpendApproval?.actionLabel ?? option.modelName
         await approveSpend(option, recordSelection: recordSelection)
         guard runningSpendStatus?.id == approvalID else { return }
-        editor.phaseSpendApproval.recordRun(label: label,
+        editor.phaseSpendApproval.recordRun(id: approvalID, label: label,
             detail: "\(option.modelName) via \(option.providerLabel)",
             images: option.generationPackage?.imageCount, costEUR: option.generationPackage?.payload.estimate?.eurAmount,
             editor: editor)
@@ -2621,6 +2621,7 @@ final class AgentService {
         result: ToolResult
     ) {
         guard runningSpendStatus?.id == approvalID else { return }
+        if result.isError, let editor { editor.phaseSpendApproval.recordFailedRun(id: approvalID, editor: editor) }
         runningSpendStatus = nil
         runningSpendTask = nil
         runningSpendCancel = nil

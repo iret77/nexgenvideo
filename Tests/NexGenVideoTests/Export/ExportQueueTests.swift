@@ -34,6 +34,14 @@ struct ExportQueueTests {
             outputSHA256: job.outputSHA256)
         #expect(card.picture == .picture(.init(root: fixture.dataRoot, path: artwork.pngPath, sha256: artwork.pngSHA256)))
         #expect(card.width == attempt.probeQC?.width && card.height == attempt.probeQC?.height)
+        let posterFile = fixture.dataRoot.appendingPathComponent(artwork.pngPath)
+        let posterBytes = try Data(contentsOf: posterFile)
+        try Data("damaged".utf8).write(to: posterFile)
+        let withoutPoster = try ExportCardSource.read(jobID: job.id, dataRoot: fixture.dataRoot, output: job.destinationURL,
+            outputSHA256: job.outputSHA256)
+        guard case .picture(let firstFrame) = withoutPoster.picture else { throw GateBlocked("A damaged poster hides the film's first frame.") }
+        #expect(firstFrame.sha256 == job.outputSHA256)
+        try posterBytes.write(to: posterFile)
         let finished = try PipelineDeliveryStore.requireCurrentFinished(dataRoot: fixture.dataRoot,
             timeline: fixture.timeline, resolver: fixture.editor.mediaResolver)
         #expect(finished.plan.projectID == id)

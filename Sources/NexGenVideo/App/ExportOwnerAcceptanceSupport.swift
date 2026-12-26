@@ -86,6 +86,15 @@ enum ExportOwnerAcceptanceSupport {
         try await driver.wait("export details are open") { driver.text(details, in: window) == "expanded" }
     }
 
+    /// The card shows this very poster as a decoded picture, not a placeholder.
+    static func showPoster(_ jobID: String, sha256: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let poster = "export.poster." + jobID
+        try await driver.reveal(poster, in: window)
+        try await driver.wait("export poster is on screen") {
+            driver.state(poster, in: window) == true && driver.text(poster, in: window)?.hasPrefix(sha256 + "|") == true
+        }
+    }
+
     static func complete(_ job: ExportJob, context: Context) async throws {
         try await context.driver.wait("actual export completes: " + job.title, seconds: 120) { job.status.isTerminal }
         guard job.status == .completed, let url = job.destinationURL,

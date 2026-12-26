@@ -153,6 +153,10 @@ struct PhaseSpendApprovalTests {
         approvals.recordRun(label: "Generate image", detail: "Model One via fal.ai", images: 1, costEUR: 0.04, editor: fixture.editor)
         approvals.recordRun(label: "Batch of 3 requests", detail: "Views", images: 3, costEUR: nil, editor: fixture.editor)
         #expect(approvals.current?.runs.map(\.label) == ["Generate image", "Batch of 3 requests"])
+        let first = try #require(approvals.current?.runs.first?.id)
+        approvals.recordFailedRun(id: first, editor: fixture.editor)
+        #expect(approvals.current?.runs.map(\.images) == [0, 3])
+        #expect(approvals.current?.runs.first?.costEUR == nil)
 
         approvals.withdraw(editor: fixture.editor)
         #expect(approvals.current == nil)

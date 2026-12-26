@@ -61,18 +61,23 @@ struct ExportCardSource: Equatable, Sendable {
     var width: Int?
     var height: Int?
 
-    /// The export's own poster, otherwise the first frame of its finished file.
+    /// The export's own poster; without a usable one, the first frame of its finished file.
     static func read(jobID: String, dataRoot: URL, output: URL?, outputSHA256: String?) throws -> Self {
         guard let attempt = try PipelineDeliveryStore.recordedAttempt(id: jobID, dataRoot: dataRoot) else { return .init() }
         var source = Self(width: attempt.probeQC?.width ?? attempt.spec.width, height: attempt.probeQC?.height ?? attempt.spec.height)
+        let artwork: ExportArtworkSnapshot?
         do {
-            if let artwork = try ExportArtwork.load(spec: attempt.spec, dataRoot: dataRoot, timelineSHA256: attempt.finishedTimelineSHA256) {
-                source.picture = .picture(.init(root: dataRoot, path: artwork.pngPath, sha256: artwork.pngSHA256))
-            } else if let output, let outputSHA256 {
-                source.picture = .picture(.init(root: output.deletingLastPathComponent().resolvingSymlinksInPath(),
-                    path: output.lastPathComponent, sha256: outputSHA256))
-            }
-        } catch { source.picture = .unavailable }
+            artwork = try ExportArtwork.load(spec: attempt.spec, dataRoot: dataRoot, timelineSHA256: attempt.finishedTimelineSHA256)
+        } catch {
+            artwork = nil
+            source.picture = .unavailable
+        }
+        if let artwork {
+            source.picture = .picture(.init(root: dataRoot, path: artwork.pngPath, sha256: artwork.pngSHA256))
+        } else if let output, let outputSHA256 {
+            source.picture = .picture(.init(root: output.deletingLastPathComponent().resolvingSymlinksInPath(),
+                path: output.lastPathComponent, sha256: outputSHA256))
+        }
         return source
     }
 }

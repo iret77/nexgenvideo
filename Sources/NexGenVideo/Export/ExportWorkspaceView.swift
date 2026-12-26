@@ -12,6 +12,8 @@ struct ExportWorkspaceView: View {
     @State private var artwork: ExportArtworkSnapshot?
     @State private var currentTimelineSHA256: String?
     @State private var evidenceError: String?
+    /// What the last check of each finished export found wrong, by export.
+    @State private var checkFailures: [String: String] = [:]
     @State private var actionError: String?
     @State private var loadingEvidence = false
     @State private var verificationRevision = 0
@@ -72,7 +74,7 @@ struct ExportWorkspaceView: View {
 
     private func jobCard(_ job: ExportJob) -> some View {
         let isSelected = selected?.id == job.id, isOpen = detailsID == job.id && isSelected
-        return ExportJobCard(job: job, selected: isSelected, checkFailure: isSelected ? evidenceError : nil,
+        return ExportJobCard(job: job, selected: isSelected, checkFailure: checkFailures[job.id],
             canRetry: queue.canRetry(jobID: job.id),
             showsDetails: Binding(get: { detailsID == job.id && selected?.id == job.id }, set: { open in
                 detailsID = open ? job.id : nil
@@ -148,13 +150,14 @@ struct ExportWorkspaceView: View {
                     .reviewAcceptanceProbe("export.artwork.reveal")
                 }
             }
-            DisclosureSection("Source and file checksums") {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                    Text("Film: \(attempt.finishedTimelineSHA256)")
-                    Text("Output: \(attempt.outputSHA256 ?? "—")")
-                    if let artwork { Text("Poster: \(artwork.pngSHA256)") }
-                }.textSelection(.enabled)
+            Text("Source and file checksums").fontWeight(AppTheme.FontWeight.medium)
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                Text("Film: \(attempt.finishedTimelineSHA256)")
+                Text("Output: \(attempt.outputSHA256 ?? "—")")
+                if let artwork { Text("Poster: \(artwork.pngSHA256)") }
             }
+            .foregroundStyle(AppTheme.Text.secondaryColor)
+            .textSelection(.enabled)
         } else if let report = job.fcpxmlReport {
             Text("Validated Apple DTD · FCPXML \(report.version.rawValue)")
             Text("\(report.mediaBindings.count) bound media assets · \(ByteCountFormatter.string(fromByteCount: report.outputByteCount, countStyle: .file))")
@@ -183,9 +186,11 @@ struct ExportWorkspaceView: View {
             guard !Task.isCancelled, identity == evidenceKey else { return }
             attempt = evidence.0
             artwork = evidence.1
+            if let jobID { checkFailures[jobID] = nil }
         } catch {
             guard !Task.isCancelled, identity == evidenceKey else { return }
             evidenceError = error.localizedDescription
+            if let jobID { checkFailures[jobID] = error.localizedDescription }
         }
         completedVerificationKey = identity
         loadingEvidence = false
