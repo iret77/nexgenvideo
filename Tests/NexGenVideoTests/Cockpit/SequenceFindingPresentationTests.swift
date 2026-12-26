@@ -16,7 +16,7 @@ struct SequenceFindingPresentationTests {
     }
 
     private func clip(_ shot: String?, start: Int, frames: Int) -> ProductionSequenceEDLV2.Clip {
-        .init(trackID: "track", clipID: "clip-\(start)", shotID: shot, mediaID: nil, source: nil, startFrame: start,
+        .init(trackID: "track", clipID: (shot ?? "none") + "-\(start)", shotID: shot, mediaID: nil, source: nil, startFrame: start,
             durationFrames: frames, sourceStartFrame: 0, speed: 1)
     }
 
@@ -36,14 +36,18 @@ struct SequenceFindingPresentationTests {
 
     @Test func shotComesFromTheFindingOrFromThePictureAtItsFirstFrame() {
         // The review film starts at timeline frame 100, so its frame 48 is timeline frame 148.
-        let clips = [clip(nil, start: 0, frames: 400), clip("a", start: 100, frames: 48), clip("b", start: 148, frames: 50)]
-        func numbers(_ value: SequenceReviewFindingV1) -> [Int] {
-            SequenceFindingPresentation.shotNumbers(value, shotIDs: ["a", "b", "c"], clips: clips, outputStart: 100)
+        let clips = [clip("c", start: 0, frames: 400), clip(nil, start: 1, frames: 400), clip("a", start: 100, frames: 48),
+                     clip("b", start: 148, frames: 50)]
+        func numbers(_ value: SequenceReviewFindingV1, hidden: Set<String> = ["c-0"]) -> [Int] {
+            SequenceFindingPresentation.shotNumbers(value, shotIDs: ["a", "b", "c"], clips: clips,
+                visibleClipIDs: Set(clips.map(\.clipID)).subtracting(hidden), outputStart: 100)
         }
         #expect(numbers(finding()) == [2])
         #expect(numbers(finding(start: 47)) == [1])
         #expect(numbers(finding(shots: ["c", "a"])) == [1, 3])
         #expect(numbers(finding(start: 200, end: 210)).isEmpty)
+        // Two visible shots leave open which one the finding means.
+        #expect(numbers(finding(), hidden: []).isEmpty)
     }
 
     @Test func placeIsTimeAndShotWhileDetailsKeepTheFrames() {

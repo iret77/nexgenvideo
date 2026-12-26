@@ -191,10 +191,14 @@ struct ProductionSequenceReviewView: View {
         let outputStart = (try? ProductionPlanAssemblyV1.frameIndex(for: edl.outputStartTicks, timebase: edl.timebase)).map { Int($0) } ?? 0
         let root = DataRootResolver.dataRoot(of: snapshot.home)
         let resolutions = self.resolutions, persisted = persistedBlocking
-        let canOpen = available && !stale, canRemove = !busy
+        let canOpen = available && !stale, idle = !busy
+        // A changed cut no longer tells which clips the review film shows.
+        let visibleClipIDs: Set<String> = stale ? [] : Set(editor.timeline.tracks.filter { !$0.hidden }.flatMap(\.clips)
+            .filter { $0.opacity > 0 || $0.opacityTrack != nil }.map(\.id))
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             ForEach(findings, id: \.id) { finding in
-                let shots = SequenceFindingPresentation.shotNumbers(finding, shotIDs: snapshot.shotIDs, clips: edl.clips, outputStart: outputStart)
+                let shots = SequenceFindingPresentation.shotNumbers(finding, shotIDs: snapshot.shotIDs,
+                    clips: edl.clips, visibleClipIDs: visibleClipIDs, outputStart: outputStart)
                 let weight = SequenceFindingPresentation.weight(finding, resolution: resolutions[finding.id])
                 if finding.id != findings.first?.id { AppDivider() }
                 ReviewFindingRow(line: finding.evidence,
@@ -215,10 +219,11 @@ struct ProductionSequenceReviewView: View {
                     if finding.severity == .blocking {
                         TextField("Explain how this finding was resolved", text: Binding(get: { self.resolutions[finding.id] ?? "" },
                             set: { self.resolutions[finding.id] = $0 }), axis: .vertical)
+                            .disabled(!idle)
                             .reviewAcceptanceProbe("sequence.finding.resolution." + finding.id, text: resolutions[finding.id] ?? "")
                     }
                     Button("Remove") { findings.removeAll { $0.id == finding.id }; self.resolutions[finding.id] = nil }
-                        .buttonStyle(InlineActionButtonStyle()).disabled(!canRemove || persisted.contains(finding.id))
+                        .buttonStyle(InlineActionButtonStyle()).disabled(!idle || persisted.contains(finding.id))
                 }
             }
         }
@@ -371,7 +376,8 @@ struct ProductionSequenceReviewView: View {
                 .labelsHidden()
                 .reviewAcceptanceProbe("sequence.action", text: action.rawValue)
             }
-            DisclosureSection("Affected planned shots (optional for editorial additions)") {
+            Text("Affected planned shots (optional for editorial additions)")
+            WrapLayout(spacing: AppTheme.Spacing.md) {
                 ForEach(Array(snapshot.shotIDs.enumerated()), id: \.element) { index, id in
                     Toggle("Shot \(index + 1)", isOn: Binding(get: { selectedShots.contains(id) }, set: { active in
                         if active { selectedShots.insert(id) } else { selectedShots.remove(id) }

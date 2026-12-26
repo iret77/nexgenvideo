@@ -27,9 +27,10 @@ struct SanityData: Decodable, Sendable, Equatable {
     /// The count of rules, e.g. "1 problem, 2 notes": only an error is a problem. Empty when clean.
     var summary: String {
         let problems = rules.filter { $0.code.level == .error }.count, notes = rules.count - problems
-        return [problems == 0 ? nil : problems == 1 ? String(localized: "1 problem") : String(localized: "\(problems) problems"),
-                notes == 0 ? nil : notes == 1 ? String(localized: "1 note") : String(localized: "\(notes) notes")]
-            .compactMap { $0 }.joined(separator: ", ")
+        var parts: [String] = []
+        if problems > 0 { parts.append(problems == 1 ? String(localized: "1 problem") : String(localized: "\(problems) problems")) }
+        if notes > 0 { parts.append(notes == 1 ? String(localized: "1 note") : String(localized: "\(notes) notes")) }
+        return parts.joined(separator: ", ")
     }
 
     /// The picture the Shot List shows for every shot.

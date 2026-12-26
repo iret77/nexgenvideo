@@ -18,14 +18,17 @@ enum SequenceFindingPresentation {
             range: .init(timebase: timebase, startTicks: Int64(finding.startFrame) * frameTicks, durationTicks: 1))
     }
 
-    /// The shots the finding names, in film order; without any, the shot on screen at its first frame.
+    /// The shots the finding names, in film order; without any, the only shot visible at its first frame.
     static func shotNumbers(_ finding: SequenceReviewFindingV1, shotIDs: [String], clips: [ProductionSequenceEDLV2.Clip],
-                            outputStart: Int) -> [Int] {
+                            visibleClipIDs: Set<String>, outputStart: Int) -> [Int] {
         let named = shotIDs.indices.filter { finding.shotIDs.contains(shotIDs[$0]) }.map { $0 + 1 }
         guard named.isEmpty else { return named }
         let frame = outputStart + finding.startFrame
-        let shown = clips.first { $0.shotID != nil && $0.startFrame <= frame && frame < $0.startFrame + $0.durationFrames }?.shotID
-        return shown.flatMap { shotIDs.firstIndex(of: $0) }.map { [$0 + 1] } ?? []
+        let shown = Set(clips.filter {
+            visibleClipIDs.contains($0.clipID) && $0.startFrame <= frame && frame < $0.startFrame + $0.durationFrames
+        }.compactMap(\.shotID))
+        guard shown.count == 1, let index = shotIDs.firstIndex(where: shown.contains) else { return [] }
+        return [index + 1]
     }
 
     static func place(_ finding: SequenceReviewFindingV1, shotNumbers: [Int], framesPerSecond: Double) -> String {
