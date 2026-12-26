@@ -78,7 +78,7 @@ enum GenerationBatchBusyOwnerAcceptance {
                 guard paused == approved, pausedBytes == approvedBytes, editor.generationLog.spendEvents == spendBefore,
                       MusicvideoGenerationHTTP.requests.isEmpty else { throw GateBlocked("A busy host changed the approved execution or submitted provider work.") }
                 let control = "generation-batch.continue." + batchID
-                // Continue exists only in the lazy "Generation batches" history of the AI activity panel.
+                // Continue exists only in the "Generation batches" history of the AI activity panel.
                 try await driver.wait("paused batch listed in the generation history") {
                     historySnapshots(editor).contains { $0.batch.id == batchID }
                 }

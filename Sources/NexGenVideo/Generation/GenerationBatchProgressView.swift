@@ -59,7 +59,8 @@ struct GenerationBatchProgressView: View {
         let opened = openRows
         return DisclosureSection(isExpanded: $expanded) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                // Not lazy: an open row holds a lazy grid, and SwiftUI never settles the two lazy layouts in a very low, scrolled list.
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                     ForEach(snapshots.reversed(), id: \.batch.id) { snapshot in
                         let id = snapshot.batch.id
                         DisclosureSection(probe: "generation-batch.row." + id, isExpanded: Binding(
