@@ -304,6 +304,7 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
             onResumeFailed: callbacks.resumeFailed,
             systemInstructions: request.hostContext.systemInstructions,
             cliVersion: request.providerVersion,
+            model: request.providerModel,
             onRuntimeEvents: callbacks.events,
             onRuntimeFailure: callbacks.failure,
             onUpdate: { _, isStreaming in callbacks.streamingChanged(isStreaming) }

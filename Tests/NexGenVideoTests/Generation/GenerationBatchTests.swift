@@ -2572,6 +2572,15 @@ struct GenerationBatchTests {
         #expect(coordinator.pending == nil)
         #expect(editor.phaseSpendApproval.current?.runs.count == 1)
         #expect(try GenerationBatchStore.all(home: home).map(\.batch.id) == [replacement.id])
+
+        let runs = try #require(editor.phaseSpendApproval.current?.runs)
+        let images = replacement.payload.items.reduce(0) { $0 + $1.package.imageCount }
+        #expect(images > 0)
+        #expect(runs.map { $0.counting(coordinator.snapshots) }.map(\.images) == [images])
+        #expect(runs.map { $0.counting(coordinator.snapshots) }.map(\.costEUR) == [replacement.totalEUR])
+        coordinator.cancelRemaining(batchID: replacement.id, editor: editor)
+        #expect(runs.map { $0.counting(coordinator.snapshots) }.map(\.images) == [0])
+        #expect(runs.map { $0.counting(coordinator.snapshots) }.map(\.costEUR) == [0])
     }
 
     @Test func cancellationAfterFinalInputChecksCannotPublishThePackage() async throws {

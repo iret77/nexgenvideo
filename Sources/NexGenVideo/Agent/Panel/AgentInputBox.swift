@@ -209,8 +209,9 @@ struct AgentInputBox<LeadingTools: View>: View {
                 .frame(height: AppTheme.BorderWidth.hairline)
             HStack(spacing: AppTheme.Spacing.md) {
                 attachButton
-                leadingTools
-                Spacer(minLength: AppTheme.Spacing.none)
+                // In a narrow chat the tools take a second line instead of breaking their labels.
+                WrapLayout(spacing: AppTheme.Spacing.sm) { leadingTools }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 GlassEffectContainer(spacing: AppTheme.Spacing.xs) {
                     sendStopButton
                 }

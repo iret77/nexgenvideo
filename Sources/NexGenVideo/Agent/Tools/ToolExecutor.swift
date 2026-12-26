@@ -981,6 +981,7 @@ final class ToolExecutor {
         hostTurnReference: AgentHostTurnReference?,
         ledgerTransaction: PipelineLedgerWriter.ToolTransaction? = nil
     ) async throws -> ToolResult {
+        try Self.requireShownViews(tool, args)
         switch tool {
         case .getProductionKnowledge: return try getProductionKnowledge(args)
         case .getTimeline:   return try await getTimeline(editor, args)
@@ -1128,6 +1129,29 @@ final class ToolExecutor {
                 hostTurnReference: hostTurnReference
             )
         case .runProviderTool:      return try await runProviderTool(editor, args, origin: origin)
+        }
+    }
+
+    /// Storyboard, Shot Planning, Shot List and the prompts check their own texts. This covers what is written before
+    /// them and what the agent says about a picture.
+    static func requireShownViews(_ tool: ToolName, _ args: [String: Any]) throws {
+        switch tool {
+        case .writeBrief: try FinishedPromptGate.requireShownViews(in: args, label: "Brief")
+        case .recordStoryVariants: try FinishedPromptGate.requireShownViews(in: args, label: "Story variant")
+        case .writeTreatment:
+            // A treatment the user supplied stays word for word.
+            let origin = args.string("origin").flatMap(TreatmentOrigin.init(rawValue:))
+            guard origin != .userSupplied, origin != .userRevision else { return }
+            try FinishedPromptGate.requireShownViews(in: args, label: "Treatment")
+        case .writeScript: try FinishedPromptGate.requireShownViews(in: args, label: "Script")
+        case .writeProductionDesign: try FinishedPromptGate.requireShownViews(in: args, label: "Production Design")
+        case .writeBible: try FinishedPromptGate.requireShownViews(in: args, label: "Bible")
+        case .setLedgerAttribute: try FinishedPromptGate.requireShownViews(in: args, label: "Attribute")
+        case .renameMedia, .proposeMediaOrganization: try FinishedPromptGate.requireShownViews(in: args, label: "Media")
+        // What a request says about its picture; the prompt itself is judged by FinishedPromptGate.review.
+        case .generateImage, .generateVideo, .prepareGenerationBatch:
+            try FinishedPromptGate.requireShownViews(in: args, label: "Request")
+        default: return
         }
     }
 

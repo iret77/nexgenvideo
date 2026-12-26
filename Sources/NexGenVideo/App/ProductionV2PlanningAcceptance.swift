@@ -32,6 +32,7 @@ enum ProductionV2PlanningAcceptance {
         for (index, shot) in draft.shots.enumerated() where index != 0 || !generatedFirstShot {
             try await driver.picker("shot-planning.source-mode." + shot.shotID, title: "Imported footage",
                 expected: SourceMode.imported.rawValue, in: window)
+            try await driver.openShotPlanningSection(.references, control: "shot-planning.choose-source.", shotID: shot.shotID, in: window)
             let before = try await readDraft(context)
             try await driver.chooseFile(nil, in: window, trigger: "shot-planning.choose-source." + shot.shotID)
             guard try await readDraft(context) == before else { throw failed("Cancelling source selection changed Shot Planning.") }
@@ -532,7 +533,8 @@ enum ProductionV2PlanningAcceptance {
         try await driver.click("shot-planning.apply." + id, in: driver.window)
         try await driver.wait("shot changes committed", seconds: 30) {
             context.editor.engineStateRevision > revision && !busy(context.editor)
-                && driver.state("shot-planning.apply." + id, in: driver.window) == false
+                && driver.state("shot-planning.source-mode." + id, in: driver.window) != nil
+                && driver.state("shot-planning.apply." + id, in: driver.window) == nil
         }
     }
 

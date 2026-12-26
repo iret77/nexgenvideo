@@ -24,16 +24,28 @@ struct SanityData: Decodable, Sendable, Equatable {
         }
     }
 
-    /// A terse count-by-level summary of the rules, e.g. "2 errors · 3 warnings". Empty when clean.
+    /// The count of rules, e.g. "1 problem, 2 notes": only an error is a problem. Empty when clean.
     var summary: String {
-        [(Level.error, "error"), (.warn, "warning"), (.info, "note")].compactMap { level, name in
-            let count = rules.filter { $0.code.level == level }.count
-            return count == 0 ? nil : "\(count) \(name)\(count == 1 ? "" : "s")"
-        }.joined(separator: " · ")
+        let problems = rules.filter { $0.code.level == .error }.count, notes = rules.count - problems
+        var parts: [String] = []
+        if problems > 0 { parts.append(problems == 1 ? String(localized: "1 problem") : String(localized: "\(problems) problems")) }
+        if notes > 0 { parts.append(notes == 1 ? String(localized: "1 note") : String(localized: "\(notes) notes")) }
+        return parts.joined(separator: ", ")
     }
 
-    /// The most severe level reported; nil when nothing at all was flagged.
-    var worstLevel: Level? { rules.first?.code.level }
+    /// The picture the Shot List shows for every shot.
+    func pictures(home: URL, framesApproved: Bool) async -> [String: ProductionShotPicture] {
+        await Task.detached(priority: .userInitiated) { [shotIDs] () -> [String: ProductionShotPicture] in
+            do {
+                guard let root = DataRootResolver.dataRoot(of: home),
+                      let snapshot = try ProductionPlanPresentation.load(dataRoot: root) else { return [:] }
+                return ProductionPlanPresentation.pictures(snapshot, framesApproved: framesApproved, dataRoot: root)
+            } catch {
+                let problem = ProductionShotPicture.unavailable(error.localizedDescription)
+                return Dictionary(shotIDs.map { ($0, problem) }, uniquingKeysWith: { first, _ in first })
+            }
+        }.value
+    }
 }
 
 struct SanityFinding: Decodable, Sendable, Equatable {
@@ -56,6 +68,8 @@ struct SanityRule: Identifiable, Equatable {
     let line: String
     /// The first shot the rule concerns; opening the row inspects it.
     let shotID: String?
+    /// That shot's place in the plan.
+    let shotNumber: Int?
     let messages: [String]
 
     var id: SanityFindingCodeV1 { code }
@@ -64,7 +78,9 @@ struct SanityRule: Identifiable, Equatable {
         let concerned = Set(findings.flatMap { [$0.shotId].compactMap { $0 } + $0.relatedShotIds })
         self.code = code
         line = code.line(shotNumbers: shotIDs.indices.filter { concerned.contains(shotIDs[$0]) }.map { $0 + 1 })
-        shotID = findings.lazy.compactMap(\.shotId).first
+        let first = findings.lazy.compactMap(\.shotId).first
+        shotID = first
+        shotNumber = first.flatMap { shotIDs.firstIndex(of: $0) }.map { $0 + 1 }
         messages = findings.map(\.message)
     }
 }

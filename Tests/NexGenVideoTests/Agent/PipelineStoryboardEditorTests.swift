@@ -56,6 +56,24 @@ struct PipelineStoryboardEditorTests {
         #expect(intent.state.timing.shots[0].moments[1].asset != nil)
     }
 
+    @Test func aPaintedViewIsRefusedInEveryEditedText() throws {
+        let bad = "The door is painted from behind.", good = "Show the door from behind."
+        for (text, passes) in [(bad, false), (good, true)] {
+            let step = StoryboardV2.StoryStep(id: "step-a", sceneID: "scene", eventIDs: ["event-a"], function: .story, action: text)
+            let commands: [PipelineStoryboardEditor.Command] = [
+                .setFraming(shotID: firstID, framing: .init(scale: "close", composition: text, cameraView: "eye level")),
+                .setFraming(shotID: firstID, framing: .init(scale: "close", composition: "centred", cameraView: text)),
+                .setMomentIntent(shotID: firstID, momentID: "moment-first", intent: text),
+                .replaceStep(step, binding: .init(stepID: "step-a", beatIDs: ["beat-a"], reason: "Direct adaptation")),
+            ]
+            for command in commands {
+                if passes { _ = try PipelineStoryboardEditor.preview(command, state: fixture()) } else {
+                    #expect(throws: GateBlocked.self) { try PipelineStoryboardEditor.preview(command, state: fixture()) }
+                }
+            }
+        }
+    }
+
     @Test func replacingPrimaryActionRetiresItsShotIdentity() throws {
         let step = StoryboardV2.StoryStep(id: "step-a", sceneID: "scene", eventIDs: ["event-a"], function: .story, action: "Leaves")
         let plan = try PipelineStoryboardEditor.preview(.replaceStep(step, binding: .init(stepID: "step-a", beatIDs: ["beat-a"], reason: "Direct adaptation")), state: fixture())

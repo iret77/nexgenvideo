@@ -234,6 +234,8 @@ enum PipelineStoryboardEditor {
         case .setFraming(let id, let framing):
             let position = try index(id), source = shots[position]
             if framing != source.framing {
+                for (new, old) in [(framing.composition, source.framing.composition), (framing.cameraView, source.framing.cameraView)]
+                where new != old { try FinishedPromptGate.requireShownView(edited: new) }
                 shots[position] = copy(source, framing: framing, moments: source.moments.map { withoutImage($0) })
             }
         case .setShotSteps(let id, let primary, let additional):
@@ -251,6 +253,9 @@ enum PipelineStoryboardEditor {
                 throw EditError(message: "Edit an existing story step and its matching Script adaptation.")
             }
             if state.steps[position] != replacement || state.bindings[causalPosition] != binding {
+                if state.steps[position].action != replacement.action {
+                    try FinishedPromptGate.requireShownView(edited: replacement.action)
+                }
                 state.steps[position] = replacement
                 state.bindings[causalPosition] = binding
                 shots = shots.map { shot in
@@ -265,6 +270,7 @@ enum PipelineStoryboardEditor {
             }
         case .insertMoment(let id, let offset, let intent):
             let position = try index(id), shot = shots[position]
+            try FinishedPromptGate.requireShownView(edited: intent)
             let moment = StoryboardTimingV1.Moment(id: momentID(), offsetTicks: offset, intent: intent)
             shots[position] = copy(shot, moments: (shot.moments + [moment]).sorted { $0.offsetTicks < $1.offsetTicks })
         case .deleteMoment(let id, let momentID):
@@ -295,13 +301,15 @@ enum PipelineStoryboardEditor {
             shots[position] = copy(shot, moments: moments.sorted { $0.offsetTicks < $1.offsetTicks })
         case .setMomentIntent(let id, let momentID, let intent):
             let position = try index(id), shot = shots[position]
-            guard shot.moments.contains(where: { $0.id == momentID }) else { throw changed() }
+            guard let moment = shot.moments.first(where: { $0.id == momentID }) else { throw changed() }
+            if moment.intent != intent { try FinishedPromptGate.requireShownView(edited: intent) }
             shots[position] = copy(shot, moments: shot.moments.map {
                 $0.id == momentID && $0.intent != intent ? .init(id: $0.id, offsetTicks: $0.offsetTicks, intent: intent) : $0
             })
         case .setMoment(let id, let momentID, let offset, let intent):
             let position = try index(id), shot = shots[position]
             guard let moment = shot.moments.first(where: { $0.id == momentID }) else { throw changed() }
+            if moment.intent != intent { try FinishedPromptGate.requireShownView(edited: intent) }
             let moments = shot.moments.map { $0.id == momentID
                 ? StoryboardTimingV1.Moment(id: moment.id, offsetTicks: offset, intent: intent,
                     asset: moment.intent == intent ? moment.asset : nil) : $0 }

@@ -61,6 +61,20 @@ struct ClaudeCodeLaunchTests {
         }
     }
 
+    @Test func aResumedChatStartsWithTheChosenModel() {
+        let args = ClaudeCodeLaunch.arguments(ClaudeCodeLaunchConfig(workingDirectory: URL(fileURLWithPath: "/tmp/proj"),
+            model: ClaudeCodeModel.preferred.rawValue, resumeSessionId: "11111111-2222-3333-4444-555555555555"))
+        #expect(valueAfter("--model", args) == "opus")
+        #expect(valueAfter("--resume", args) == "11111111-2222-3333-4444-555555555555")
+    }
+
+    @Test func anUnknownVersionIsNeitherOldNorNew() {
+        let minimum = ClaudeCodeLaunch.currentOpusMinimumVersion
+        #expect(ClaudeCodeLaunch.isVersion("2.1.353", atLeast: minimum) == false)
+        #expect(ClaudeCodeLaunch.isVersion("2.1.354", atLeast: minimum) == true)
+        for version in [nil, "", "beta"] { #expect(ClaudeCodeLaunch.isVersion(version, atLeast: minimum) == nil) }
+    }
+
     @Test func coreFlagsArePresent() {
         let cfg = ClaudeCodeLaunchConfig(workingDirectory: URL(fileURLWithPath: "/tmp/proj"))
         let args = ClaudeCodeLaunch.arguments(cfg)

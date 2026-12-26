@@ -78,11 +78,29 @@ enum ExportOwnerAcceptanceSupport {
         return job
     }
 
+    /// Path, evidence and messages of an export are behind its Details.
+    static func openDetails(_ jobID: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let details = "export.details." + jobID
+        try await driver.wait("export details are offered") { driver.text(details, in: window) != nil }
+        if driver.text(details, in: window) == "collapsed" { try await driver.click(details, in: window) }
+        try await driver.wait("export details are open") { driver.text(details, in: window) == "expanded" }
+    }
+
+    /// The card shows this very poster as a decoded picture, not a placeholder.
+    static func showPoster(_ jobID: String, sha256: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let poster = "export.poster." + jobID
+        try await driver.reveal(poster, in: window)
+        try await driver.wait("export poster is on screen") {
+            driver.state(poster, in: window) == true && driver.text(poster, in: window)?.hasPrefix(sha256 + "|") == true
+        }
+    }
+
     static func complete(_ job: ExportJob, context: Context) async throws {
         try await context.driver.wait("actual export completes: " + job.title, seconds: 120) { job.status.isTerminal }
         guard job.status == .completed, let url = job.destinationURL,
               FileManager.default.fileExists(atPath: url.path) else { throw failed(job.failure ?? "Export did not complete.") }
         try await context.driver.click("export.history." + job.id, in: context.window)
+        try await openDetails(job.id, in: context.window, driver: context.driver)
         if job.kind == .video {
             try await context.driver.wait("actual file QC for this job") {
                 context.driver.text("export.qc.job", in: context.window) == job.id

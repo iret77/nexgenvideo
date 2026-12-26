@@ -9,6 +9,12 @@ struct PhaseSpendApproval: Equatable, Sendable {
         let id: String
         let label: String
         let detail: String
+        /// How many images the run makes; nil when it is not known.
+        var images: Int?
+        /// The price the run was approved with; nil when it is not known.
+        var costEUR: Double?
+        /// The generation batch this run started, whose journal tells what became of its requests.
+        var batchID: String?
         let at: Date
     }
 
@@ -23,6 +29,48 @@ struct PhaseSpendApproval: Equatable, Sendable {
     var runs: [Run]
     /// Tells this grant apart from a later grant for the same phase.
     let id = UUID()
+}
+
+extension PhaseSpendApproval {
+    /// "3 runs · 14 images · estimated €0.56". The amount adds up the approved prices, not what providers billed; a total that is not known for every run is left out.
+    @MainActor static func summary(_ runs: [Run], batches: [GenerationBatchStore.Snapshot] = []) -> String {
+        let runs = runs.map { $0.counting(batches) }
+        var parts = [runs.count == 1 ? String(localized: "1 run") : String(localized: "\(runs.count) runs")]
+        let images = runs.compactMap(\.images)
+        if images.count == runs.count {
+            let total = images.reduce(0, +)
+            if total > 0 { parts.append(total == 1 ? String(localized: "1 image") : String(localized: "\(total) images")) }
+        }
+        let costs = runs.compactMap(\.costEUR)
+        if !costs.isEmpty, costs.count == runs.count { parts.append(String(localized: "estimated \(GenerationPackageReviewView.euro(costs.reduce(0, +)))")) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+extension PhaseSpendApproval.Run {
+    /// A batch run without the requests that were never sent. One that stopped after it was sent makes no image, and its cost is not known.
+    func counting(_ batches: [GenerationBatchStore.Snapshot]) -> Self {
+        guard let batchID, let snapshot = batches.first(where: { $0.batch.id == batchID }) else { return self }
+        var images = 0, cost: Double? = 0
+        for (item, execution) in zip(snapshot.batch.payload.items, snapshot.journal.executions) {
+            switch execution.state {
+            case .canceled: continue
+            case .failed, .blocked:
+                if execution.transactionID != nil { cost = nil }
+            case .queued, .submitting, .running, .complete:
+                images += item.package.imageCount
+                if let total = cost, let amount = item.package.payload.estimate?.eurAmount { cost = total + amount } else { cost = nil }
+            }
+        }
+        var counted = self
+        counted.images = images
+        counted.costEUR = cost
+        return counted
+    }
+}
+
+extension GenerationPackageV1 {
+    var imageCount: Int { payload.modality == "image" ? payload.outputCount : 0 }
 }
 
 /// The exact grant an automatic start relied on no longer covers its phase.
@@ -117,9 +165,19 @@ final class PhaseSpendApprovalController {
         }
     }
 
-    func recordRun(label: String, detail: String, editor: EditorViewModel, at date: Date = Date()) {
+    func recordRun(id: String = UUID().uuidString, label: String, detail: String, images: Int?, costEUR: Double?,
+                   batchID: String? = nil, editor: EditorViewModel, at date: Date = Date()) {
         guard var approval = load(editor: editor) else { return }
-        approval.runs.append(.init(id: UUID().uuidString, label: label, detail: detail, at: date))
+        approval.runs.append(.init(id: id, label: label, detail: detail, images: images, costEUR: costEUR, batchID: batchID, at: date))
+        storage.save(approval, projectKey: approval.projectKey)
+        current = approval
+    }
+
+    /// A run that ended without a result made no image, and what it cost is not known.
+    func recordFailedRun(id: String, editor: EditorViewModel) {
+        guard var approval = load(editor: editor), let index = approval.runs.firstIndex(where: { $0.id == id }) else { return }
+        approval.runs[index].images = 0
+        approval.runs[index].costEUR = nil
         storage.save(approval, projectKey: approval.projectKey)
         current = approval
     }

@@ -4,6 +4,17 @@ import Foundation
 // deterministic so it is fully unit-tested. The user prompt is delivered over stdin as stream-json,
 // so it is NOT part of the argv. Flags verified against `claude` v2.1.191.
 
+/// Claude Code's model aliases: each follows the newest release the account may use. Fable is left out because a
+/// headless session bills usage credits for it without asking.
+enum ClaudeCodeModel: String, CaseIterable, Sendable {
+    case opus, sonnet, haiku
+
+    /// Opus understands the space of a scene best: left and right, and what a camera turn does to it.
+    static let preferred = ClaudeCodeModel.opus
+
+    var displayName: String { "Claude " + rawValue.capitalized }
+}
+
 struct ClaudeCodeLaunchConfig: Sendable, Equatable {
     var workingDirectory: URL
     /// External Claude-Code plugin dirs (the dev "extra plugin folder"). First-party format packs are
@@ -71,11 +82,18 @@ struct ClaudeCodeLaunchConfig: Sendable, Equatable {
 enum ClaudeCodeLaunch {
     /// `--system-prompt-snapshot` first shipped in Claude Code 2.1.267; older versions reject the flag.
     static let systemPromptSnapshotMinimumVersion = [2, 1, 267]
+    /// From here on the `opus` alias is Claude Opus 5.6; older versions start an earlier Opus.
+    static let currentOpusMinimumVersion = [2, 1, 354]
 
     static func supportsSystemPromptSnapshot(version: String?) -> Bool {
-        guard let parts = version?.split(separator: ".").map({ Int($0) }), !parts.isEmpty else { return false }
+        isVersion(version, atLeast: systemPromptSnapshotMinimumVersion) == true
+    }
+
+    /// Nil when the version is unknown.
+    static func isVersion(_ version: String?, atLeast minimum: [Int]) -> Bool? {
+        guard let parts = version?.split(separator: ".").map({ Int($0) }), !parts.isEmpty else { return nil }
         let numbers = parts.compactMap { $0 }
-        return numbers.count == parts.count && !numbers.lexicographicallyPrecedes(systemPromptSnapshotMinimumVersion)
+        return numbers.count == parts.count ? !numbers.lexicographicallyPrecedes(minimum) : nil
     }
 
     /// Inline MCP config (passed via --mcp-config). Always registers the local `nexgen` HTTP server;

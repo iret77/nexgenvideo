@@ -1998,7 +1998,7 @@ struct WorkflowToolsTests {
         let rule = try #require(report.rules.first { $0.code == .shotPacingImplausible })
         #expect(rule.line == "Shots 1 and 2: the action does not fit the length.")
         #expect(rule.messages.count == 2 && rule.shotID == plan.shots.first?.id)
-        #expect(report.summary.contains("warning"))
+        #expect(report.summary.contains("note"))
         let saved = try ProductionPlanAuditV1.requireCurrent(projection: plan, dataRoot: context.dataRoot)
         #expect(saved.findings.map(\.code) == report.findings.map(\.code.rawValue))
     }

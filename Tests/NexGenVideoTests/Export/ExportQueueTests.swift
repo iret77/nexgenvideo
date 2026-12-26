@@ -28,6 +28,20 @@ struct ExportQueueTests {
         #expect(attempt.probeQC?.passed == true)
         #expect(FileManager.default.fileExists(atPath: output.path))
         #expect(FileManager.default.fileExists(atPath: ExportArtwork.outputURL(for: output).path))
+        let artwork = try #require(try ExportArtwork.load(spec: spec, dataRoot: fixture.dataRoot,
+            timelineSHA256: attempt.finishedTimelineSHA256))
+        let card = try ExportCardSource.read(jobID: job.id, dataRoot: fixture.dataRoot, output: job.destinationURL,
+            outputSHA256: job.outputSHA256)
+        #expect(card.picture == .picture(.init(root: fixture.dataRoot, path: artwork.pngPath, sha256: artwork.pngSHA256)))
+        #expect(card.width == attempt.probeQC?.width && card.height == attempt.probeQC?.height)
+        let posterFile = fixture.dataRoot.appendingPathComponent(artwork.pngPath)
+        let posterBytes = try Data(contentsOf: posterFile)
+        try Data("damaged".utf8).write(to: posterFile)
+        let withoutPoster = try ExportCardSource.read(jobID: job.id, dataRoot: fixture.dataRoot, output: job.destinationURL,
+            outputSHA256: job.outputSHA256)
+        guard case .picture(let firstFrame) = withoutPoster.picture else { throw GateBlocked("A damaged poster hides the film's first frame.") }
+        #expect(firstFrame.sha256 == job.outputSHA256)
+        try posterBytes.write(to: posterFile)
         let finished = try PipelineDeliveryStore.requireCurrentFinished(dataRoot: fixture.dataRoot,
             timeline: fixture.timeline, resolver: fixture.editor.mediaResolver)
         #expect(finished.plan.projectID == id)
@@ -62,6 +76,11 @@ struct ExportQueueTests {
             format: .h264, resolution: .r720p, outputURL: output, preserveExistingPoster: true)
         _ = await queue.waitForCompletion(jobID: confirmed.id)
         #expect(confirmed.status == .completed)
+        let card = try ExportCardSource.read(jobID: confirmed.id, dataRoot: fixture.dataRoot, output: confirmed.destinationURL,
+            outputSHA256: confirmed.outputSHA256)
+        guard case .picture(let picture) = card.picture else { throw GateBlocked("The finished film offers no first frame.") }
+        #expect(!picture.isImage)
+        #expect(try await ProductionPictureLoader.load(picture, maxPixels: ProductionPictureLoader.tilePixels).image.width > 0)
         #expect(FileManager.default.fileExists(atPath: output.path))
         #expect(try PipelineDeliveryStore.loadAttempt(id: confirmed.id, dataRoot: fixture.dataRoot).probeQC?.passed == true)
         #expect(try Data(contentsOf: poster) == previous)
@@ -767,6 +786,8 @@ struct ExportQueueTests {
             resolution: .r720p,
             outputURL: output
         )
+        let waiting = try ExportCardSource.read(jobID: job.id, dataRoot: fixture.dataRoot, output: nil, outputSHA256: nil)
+        #expect(waiting == ExportCardSource(width: fixture.spec.width, height: fixture.spec.height))
         var changed = fixture.timeline
         changed.tracks[0].clips[0].durationFrames = 60
         fixture.editor.timeline = changed
@@ -904,6 +925,7 @@ struct ExportQueueTests {
 
         let job = try #require(queue.jobs(ownerKey: ownerKey).first { $0.id == id })
         #expect(job.status == .interrupted)
+        #expect(job.createdAt == Date(timeIntervalSince1970: 1_790_208_000))
         #expect(!queue.canRetry(jobID: id))
         #expect(!FileManager.default.fileExists(atPath: partial.path))
         #expect(!FileManager.default.fileExists(atPath: snapshot.path))

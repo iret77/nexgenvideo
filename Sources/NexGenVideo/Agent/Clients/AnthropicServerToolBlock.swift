@@ -57,16 +57,16 @@ enum AnthropicToolSearch {
     static let toolType = "tool_search_tool_regex_20251119"
     static let toolName = "tool_search_tool_regex"
 
-    // No Models API flag exists; documented support only (Haiku 4.5 omitted: the docs disagree on it).
-    private static let documentedModels: Set<String> = [
-        "claude-fable-5-1", "claude-mythos-5-1", "claude-fable-5", "claude-mythos-5",
-        "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5",
-        "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6",
-        "claude-opus-4-5", "claude-opus-4-5-20251101", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929",
-    ]
-
+    /// The Models API has no flag for it; documented for Claude 4.5 and later. Haiku counts from 5 on, because the
+    /// docs disagree on Haiku 4.5.
     static func isDocumented(modelID: String) -> Bool {
-        documentedModels.contains(modelID)
+        let parts = modelID.split(separator: "-")
+        guard parts.count >= 3, parts[0] == "claude", parts[1].allSatisfy(\.isLetter), let major = Int(parts[2]) else {
+            return false
+        }
+        // A release date is no minor version: claude-opus-4-20250514.
+        let minor = parts.dropFirst(3).first.flatMap { Int($0) }.flatMap { $0 < 100 ? $0 : nil } ?? 0
+        return parts[1] == "haiku" ? major >= 5 : (major, minor) >= (4, 5)
     }
 
     /// Tools that stay loaded up front, or nil when every tool loads directly without search.

@@ -195,4 +195,11 @@ struct AgentActivityPanelStateTests {
         #expect(AgentLiveThumbnail.newest(images, running: nil).map(\.id) == ["image-i2", "image-i3", "image-i4", "image-i5"])
         #expect(AgentLiveThumbnail.newest([], running: "first").map(\.id) == ["loading-first"])
     }
+
+    @MainActor @Test func onlyADetailLongerThanTwoLinesOffersMore() {
+        let long = String(repeating: "Two looks are ready for the night scenes. ", count: 6)
+        #expect(AgentDecisionCard.isLong(long, width: 300, scale: 1))
+        #expect(!AgentDecisionCard.isLong(long, width: 3000, scale: 1))
+        #expect(!AgentDecisionCard.isLong("Phase approval", width: 300, scale: 1))
+    }
 }

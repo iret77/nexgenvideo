@@ -283,6 +283,7 @@ enum AppWorkspaceOwnerAcceptance {
             }
             return count
         }.value
+        try await ExportOwnerAcceptanceSupport.openDetails(job.id, in: window, driver: driver)
         try await driver.reveal("export.qc", in: window)
         try await driver.wait("visible portrait QC") { driver.text("export.qc", in: window) == "passed" }
         let qcPassed = receipt.probeQC?.passed == true && driver.text("export.qc", in: window) == "passed"

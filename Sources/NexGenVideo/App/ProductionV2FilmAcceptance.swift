@@ -174,11 +174,13 @@ enum ProductionV2FilmAcceptance {
         try await driver.wait("whole film explicitly confirmed") { driver.state("sequence.whole", in: window) == true }
         try driver.record("complete native film playback", fields: ["firstFrame": 0, "endFrame": frames,
             "observedSeconds": player.currentTime().seconds, "decodedSeconds": decodedDuration.seconds])
+        try await openFindingForm(driver: driver)
         try await driver.picker("sequence.severity", title: "Info", expected: SequenceReviewSeverityV1.info.rawValue, in: window)
         try await driver.picker("sequence.action", title: "Accept", expected: SequenceReviewActionV1.accept.rawValue, in: window)
         let wholeObservation = "The complete native V2 film played from its first to last frame; picture and the intended source sound were checked."
-        try await addFinding(start: 0, end: frames, observation: wholeObservation, driver: driver)
+        try await addFinding(start: 0, end: frames, observation: wholeObservation, draft: draft, driver: driver)
         let draftText = "Keep this unrecorded observation while inspecting the timeline."
+        try await openFindingForm(driver: driver)
         try await driver.fill("sequence.evidence", value: draftText, in: window)
         guard let content = window.contentView,
               let unsavedOpen = AppNativeMenuAcceptance.views(content).compactMap({ $0 as? AppRelaunchClickProbeView })
@@ -201,6 +203,8 @@ enum ProductionV2FilmAcceptance {
         try driver.record("unrecorded film review preserved", fields: ["samePlayer": true,
             "wholePlaybackRetained": true, "draftObservationRetained": true, "findingAction": unsavedOpen])
         for cut in cuts {
+            // The inspected range is read from the form.
+            try await openFindingForm(driver: driver)
             try await driver.picker("sequence.cut", title: ProductionSequenceReviewView.boundaryTitle(cut), expected: String(cut), in: window)
             try await driver.click("sequence.inspect-boundary", in: window)
             let start = max(0, cut - Int(fps.rounded(.up))), end = min(frames, cut + Int(fps.rounded(.up)))
@@ -215,7 +219,7 @@ enum ProductionV2FilmAcceptance {
             }
             try await driver.click("sequence.pause", in: window)
             try await addFinding(start: start, end: end,
-                observation: "The actual cut at frame \(cut) and both adjacent pictures were played and accepted.", driver: driver)
+                observation: "The actual cut at frame \(cut) and both adjacent pictures were played and accepted.", draft: draft, driver: driver)
             try driver.capture("review-boundary-\(cut)", target: window)
         }
         try await driver.click("sequence.adjacent", in: window, enabled: false)
@@ -414,12 +418,24 @@ enum ProductionV2FilmAcceptance {
         return review
     }
 
-    private static func addFinding(start: Int, end: Int, observation: String, driver: ProductionVisualSourcesDriver) async throws {
+    private static func openFindingForm(driver: ProductionVisualSourcesDriver) async throws {
+        guard driver.text("sequence.evidence", in: driver.window) == nil else { return }
+        try await driver.click("sequence.finding.new", in: driver.window)
+        try await driver.wait("film finding form opened") { driver.text("sequence.evidence", in: driver.window) != nil }
+    }
+
+    private static func addFinding(start: Int, end: Int, observation: String, draft: ProductionSequenceReviewView.Draft,
+                                   driver: ProductionVisualSourcesDriver) async throws {
+        try await openFindingForm(driver: driver)
         try await driver.fill("sequence.start", value: String(start), in: driver.window)
         try await driver.fill("sequence.end", value: String(end), in: driver.window)
         try await driver.fill("sequence.evidence", value: observation, in: driver.window)
         try await driver.click("sequence.add", in: driver.window)
-        try await driver.wait("typed film observation added") { driver.text("sequence.evidence", in: driver.window) == "" }
+        try await driver.wait("typed film observation added") {
+            driver.text("sequence.evidence", in: driver.window) == nil && draft.observation.isEmpty
+                && draft.findings.last?.evidence == observation
+                && draft.findings.last.map { driver.state("sequence.finding.open." + $0.id, in: driver.window) != nil } == true
+        }
     }
 
     private static func export(context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver,
@@ -467,6 +483,7 @@ enum ProductionV2FilmAcceptance {
             throw failed(job.failure ?? "The chosen export did not complete.")
         }
         try await driver.click("export.history." + job.id, in: window)
+        try await ExportOwnerAcceptanceSupport.openDetails(job.id, in: window, driver: driver)
         // Loading the delivery evidence re-hashes the delivered movie.
         try await driver.wait("real export QC and poster visible", seconds: ceiling(30, filmSeconds: filmSeconds, perFilmSecond: 0.5)) {
             driver.text("export.qc", in: window) == "passed"
@@ -521,6 +538,7 @@ enum ProductionV2FilmAcceptance {
         }
         try driver.record("native delivery byte changes rejected", fields: rejection)
         try await driver.reveal("export.artwork.verified", in: window)
+        try await ExportOwnerAcceptanceSupport.showPoster(id, sha256: artwork.pngSHA256, in: window, driver: driver)
         try driver.capture("export-verified-movie-and-poster", target: window)
         let decoded = try await ProductionV2MovieAcceptance.verify(output: destination, proof: proof,
             review: review, dataRoot: root, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot(), mirroredClipID: finishing?.clipID)

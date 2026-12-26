@@ -51,7 +51,7 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
             activityFrame={"x": 100, "y": 10, "width": 200, "height": 300},
             nativeApprovalAdvancedPhase=True, phaseBeforeApproval="storyboard", phaseAfterApproval="shot_planning",
             approvedPhases=["project_init", "brief", "production_design", "treatment", "script", "storyboard"],
-            applyShownBefore=False, scriptRevision=2, shotIDsPreserved=True,
+            editingShownBefore=False, scriptRevision=2, shotIDsPreserved=True,
             screenshots=[self.image(f"scale-150-planning-{name}.png") for name in ("approval-with-activity", "shot-planning")])
 
     def assert_defects(self, section, defects):
@@ -109,7 +109,7 @@ class PlanningSectionEvidenceTests(unittest.TestCase):
             "approval did not advance": change("phaseAfterApproval", "storyboard"),
             "approval history differs": change("approvedPhases", ["project_init", "brief", "script", "storyboard"]),
             "tool writers differ": change("actualToolWriters", False),
-            "Shot Planning controls shown before the draft": change("applyShownBefore", True),
+            "Shot Planning controls shown before the draft": change("editingShownBefore", True),
             "edited Script revision lost": change("scriptRevision", 1),
             "shot ids lost": change("shotIDsPreserved", False),
         })

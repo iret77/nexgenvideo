@@ -52,6 +52,7 @@ final class AgentService {
         self.availableModels = store.cachedModels()
         self.model = store.storedModelID
         self.modelFamily = store.storedFamily
+        self.claudeCodeModel = store.claudeCodeModel
         self.hostFollowUpReadinessOverride = hostFollowUpReadinessOverride
         self.embeddedHostFollowUpSender = embeddedHostFollowUpSender
         self.runtimeAdapterFactory = runtimeAdapterFactory
@@ -307,6 +308,14 @@ final class AgentService {
         modelFamily = info.family
         modelCatalogStore.storedModelID = info.id
         modelCatalogStore.storedFamily = info.family
+    }
+
+    /// The model of the Claude subscription, by alias.
+    private(set) var claudeCodeModel: ClaudeCodeModel
+
+    func selectClaudeCodeModel(_ model: ClaudeCodeModel) {
+        claudeCodeModel = model
+        modelCatalogStore.claudeCodeModel = model
     }
 
     private func selectClient() -> (any AgentClient)? {
@@ -2414,8 +2423,10 @@ final class AgentService {
         let label = pendingSpendApproval?.actionLabel ?? option.modelName
         await approveSpend(option, recordSelection: recordSelection)
         guard runningSpendStatus?.id == approvalID else { return }
-        editor.phaseSpendApproval.recordRun(label: label,
-            detail: "\(option.modelName) via \(option.providerLabel)", editor: editor)
+        editor.phaseSpendApproval.recordRun(id: approvalID, label: label,
+            detail: "\(option.modelName) via \(option.providerLabel)",
+            images: option.generationPackage?.imageCount, costEUR: option.generationPackage?.payload.estimate?.eurAmount,
+            editor: editor)
     }
 
     func refreshSpendApproval() {
@@ -2619,6 +2630,7 @@ final class AgentService {
         result: ToolResult
     ) {
         guard runningSpendStatus?.id == approvalID else { return }
+        if result.isError, let editor { editor.phaseSpendApproval.recordFailedRun(id: approvalID, editor: editor) }
         runningSpendStatus = nil
         runningSpendTask = nil
         runningSpendCancel = nil
@@ -4371,9 +4383,9 @@ final class AgentService {
         case .codexAppServer:
             providerConfiguration = CodexAppServerContract.cliVersion
         case .claudeCode:
-            providerConfiguration = externalMCPServers.keys.sorted().map {
+            providerConfiguration = ([claudeCodeModel.rawValue] + externalMCPServers.keys.sorted().map {
                 "\($0)=\(externalMCPServers[$0] ?? "")"
-            }.joined(separator: ",")
+            }).joined(separator: ",")
         }
         let signature = [
             backend.runtimeID.rawValue,
@@ -4448,7 +4460,10 @@ final class AgentService {
                 )
             }
         )
-        if backend == .claudeCode { request.providerVersion = claudeStatus?.version }
+        if backend == .claudeCode {
+            request.providerVersion = claudeStatus?.version
+            request.providerModel = claudeCodeModel.rawValue
+        }
         if providerSessionID != nil || messages.dropLast().isEmpty == false {
             try adapter.resume(request)
         } else {

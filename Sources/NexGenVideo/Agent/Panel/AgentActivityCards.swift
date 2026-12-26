@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ActivityCardChrome: ViewModifier {
@@ -275,6 +276,23 @@ struct AgentDecisionCard: View {
     /// The row is the panel's live status when nothing else runs.
     let isLiveStatus: Bool
     let onGoToDecision: () -> Void
+    @Environment(\.interfaceScale) private var interfaceScale
+    @State private var expanded = false
+    @State private var width: CGFloat?
+
+    private static let detailLines = 2
+
+    // Measured at the card's own width, which neither More nor the open text changes.
+    private var detailIsLong: Bool { width.map { Self.isLong(prompt.detail, width: $0, scale: interfaceScale) } ?? false }
+
+    static func isLong(_ detail: String, width: CGFloat, scale: CGFloat) -> Bool {
+        guard width > 0 else { return false }
+        let font = NSFont.systemFont(ofSize: AppTheme.Typography.ui * scale)
+        let height = (detail as NSString).boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height
+        let line = AppTheme.Typography.lineHeight(AppTheme.Typography.ui, scale: scale)
+        return Int((height / line).rounded()) > detailLines
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
@@ -284,13 +302,23 @@ struct AgentDecisionCard: View {
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .reviewAcceptanceProbe(isLiveStatus ? "agent.live.title" : "agent.decision.title", text: prompt.title)
-                Text(prompt.detail)
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .reviewAcceptanceProbe("agent.decision.detail", text: prompt.detail)
+                HStack(alignment: .bottom, spacing: AppTheme.Spacing.sm) {
+                    Text(prompt.detail)
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .lineLimit(expanded ? nil : Self.detailLines)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(prompt.detail)
+                        .reviewAcceptanceProbe("agent.decision.detail", text: prompt.detail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if detailIsLong {
+                        DisclosureSection(probe: "agent.decision.more", isExpanded: $expanded,
+                            accessibilityTitle: Text("More about this decision")) { EmptyView() } label: { Text("More") }
+                            .interfaceFont(size: AppTheme.Typography.ui)
+                            .fixedSize()
+                    }
+                }
             }
-            .accessibilityElement(children: .combine)
             Button(action: onGoToDecision) {
                 Label(String(localized: "Go to decision"), systemImage: "arrow.right")
             }
@@ -298,6 +326,8 @@ struct AgentDecisionCard: View {
             .reviewAcceptanceProbe("agent.go-to-decision")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: prompt) { _, _ in expanded = false }
         .reviewAcceptanceProbe("agent.card.decision")
         .accessibilityElement(children: .contain)
     }

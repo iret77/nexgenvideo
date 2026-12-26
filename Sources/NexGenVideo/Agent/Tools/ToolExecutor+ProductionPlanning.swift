@@ -33,6 +33,7 @@ extension ToolExecutor {
         guard claims.isEmpty else { throw ToolError("storyEvidence: write the shots first, then send storyEvidence without shots.") }
         let shots = try Self.decodePlanningArgument([ShotPlanningDraftV1.ShotIntent].self, value: args["shots"], field: "shots")
         try FinishedPromptGate.requirePlanningText(shots.flatMap(Self.planningTexts))
+        try FinishedPromptGate.requirePlanningText(shots.flatMap(Self.pictureTexts), checks: [.paintedView])
         let continuity = try args["continuity"].map { try Self.decodePlanningArgument([ContinuityRowV1].self, value: $0, field: "continuity") }
         let draft = try PipelineShotPlanningWriter.write(shots: shots, continuity: continuity, origin: planningOrigin(args), access: access)
         let story = try recordShotPlanningStory(access: access)
@@ -196,6 +197,14 @@ extension ToolExecutor {
     private static func planningTexts(_ shot: ShotPlanningDraftV1.ShotIntent) -> [FinishedPromptGate.PlanningText] {
         [.init(label: "\(shot.shotID), camera movement", text: shot.camera.movementDetail)]
             + shot.camera.blocking.map { .init(label: "\(shot.shotID), blocking", text: $0) }
+    }
+
+    /// What each planned picture is and must show, in the interface language.
+    private static func pictureTexts(_ shot: ShotPlanningDraftV1.ShotIntent) -> [FinishedPromptGate.PlanningText] {
+        shot.obligations.flatMap { item in
+            [.init(label: "\(shot.shotID), \(item.id), subject", text: item.subject),
+             .init(label: "\(shot.shotID), \(item.id), requirement", text: item.requirement)]
+        }
     }
 
     /// Action and camera movement repeat approved texts and must stay as they are, so they are not checked again.

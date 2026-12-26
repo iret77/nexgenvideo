@@ -1,11 +1,10 @@
 import NexGenEngine
 import SwiftUI
 
-// Read-only Sanity cockpit panel: a count-by-level badge and one row per rule with its shots; the full
+// Read-only Sanity cockpit panel: one row per rule with the picture of its first shot; the full
 // check texts sit behind Details. CockpitDataService.sanity maps "no shotlist" to a gentle placeholder.
 
 struct SanityPanelView: View {
-    @Environment(\.projectPalette) private var palette
     @Environment(EditorViewModel.self) private var editor
 
     private enum LoadState: Equatable {
@@ -17,6 +16,8 @@ struct SanityPanelView: View {
 
     @State private var state: LoadState = .idle
     @State private var loadToken = 0
+    /// The shots' pictures by shot; nil until they are looked up.
+    @State private var pictures: [String: ProductionShotPicture]?
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.none) {
@@ -48,16 +49,22 @@ struct SanityPanelView: View {
 
     @ViewBuilder
     private func loadedBody(_ data: SanityData) -> some View {
-        let rules = data.rules
+        let rules = data.rules, pictures = self.pictures
         if rules.isEmpty {
             CockpitStateView.empty(icon: "checkmark.seal", title: "All clear",
                                    message: "No consistency issues found.")
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-                    summaryBadge(data)
-                    ForEach(rules) { ruleRow($0) }
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                    Text(data.summary)
+                        .foregroundStyle(AppTheme.Text.mutedColor)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    ForEach(rules) { rule in
+                        if rule.id != rules.first?.id { AppDivider() }
+                        ruleRow(rule, pictures: pictures)
+                    }
                 }
+                .interfaceFont(size: AppTheme.Typography.ui)
                 .padding(.horizontal, AppTheme.Spacing.lg)
                 .padding(.vertical, AppTheme.Spacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -65,97 +72,49 @@ struct SanityPanelView: View {
         }
     }
 
-    private func summaryBadge(_ data: SanityData) -> some View {
-        let level = data.worstLevel ?? .info
-        let accent = level == .info ? AppTheme.Status.successColor : color(for: level)
-        return HStack(spacing: AppTheme.Spacing.sm) {
-            Image(systemName: icon(for: level))
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(accent)
-            Text(data.summary)
-                .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                .foregroundStyle(AppTheme.Text.primaryColor)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, AppTheme.Spacing.mdLg)
-        .padding(.vertical, AppTheme.Spacing.smMd)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sm)
-                .fill(accent.opacity(AppTheme.Opacity.faint))
-        )
-    }
-
-    private func ruleRow(_ rule: SanityRule) -> some View {
-        let isInspected = rule.shotID.map { editor.inspectedObject == .shot($0) } ?? false
-        return HStack(alignment: .top, spacing: AppTheme.Spacing.smMd) {
-            Image(systemName: icon(for: rule.code.level))
-                .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(color(for: rule.code.level))
-                .frame(width: AppTheme.IconSize.xs)
-                .padding(.top, AppTheme.Spacing.xxs)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-                    Text(rule.line)
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.primaryColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    if rule.shotID != nil {
-                        Image(systemName: "chevron.right")
-                            .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                            .foregroundStyle(AppTheme.Text.mutedColor)
-                    }
-                }
-                .contentShape(Rectangle())
-                .reviewAcceptanceProbe("sanity.finding." + rule.code.rawValue + "." + (rule.shotID ?? "project"),
-                                       text: rule.code.level.rawValue + ": " + rule.line)
-                .onTapGesture {
-                    // A finding points at a shot — clicking it inspects that shot (docs/UI_UX_CONCEPT.md §4).
-                    if let shot = rule.shotID {
-                        editor.inspectedObject = .shot(shot)
-                        editor.revealInspector()
-                    }
-                }
-                DisclosureSection("Details") {
-                    ForEach(Array(rule.messages.enumerated()), id: \.offset) { _, message in
-                        Text(message)
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .interfaceFont(size: AppTheme.Typography.metadata)
+    private func ruleRow(_ rule: SanityRule, pictures: [String: ProductionShotPicture]?) -> some View {
+        let key = rule.code.rawValue + "." + (rule.shotID ?? "project")
+        return ReviewFindingRow(line: rule.line,
+            place: rule.shotNumber.map { String(localized: "Shot \($0)") },
+            weight: rule.code.level == .error ? .blocking : .note, meaning: label(rule.code.level),
+            probe: "sanity.finding." + key, probeText: rule.code.level.rawValue + ": " + rule.line,
+            detailsProbe: "sanity.details." + key) {
+            if let shot = rule.shotID {
+                let picture: ProductionShotPicture? = pictures.map { $0[shot] ?? ProductionShotPicture.missing }
+                ReviewFindingPicture(content: picture?.content, image: picture.flatMap { image($0, rule: rule, shot: shot) },
+                    backLabel: "Sanity Check", selected: editor.inspectedObject == .shot(shot), probe: "sanity.picture." + key)
+            }
+        } action: {
+            EmptyView()
+        } details: {
+            Text(label(rule.code.level))
+            ForEach(Array(rule.messages.enumerated()), id: \.offset) { _, message in
+                Text(message)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } open: {
+            // A finding points at a shot — clicking it inspects that shot (docs/UI_UX_CONCEPT.md §4).
+            if let shot = rule.shotID {
+                editor.inspectedObject = .shot(shot)
+                editor.revealInspector()
             }
         }
-        .padding(AppTheme.Spacing.mdLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                .fill(AppTheme.Background.raisedColor)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                .strokeBorder(
-                    isInspected ? palette.accent.opacity(AppTheme.Opacity.medium) : AppTheme.Border.subtleColor,
-                    lineWidth: isInspected ? AppTheme.BorderWidth.medium : AppTheme.BorderWidth.hairline
-                )
-        )
     }
 
-    private func icon(for level: Level) -> String {
-        switch level {
-        case .error: return "exclamationmark.octagon.fill"
-        case .warn: return "exclamationmark.triangle.fill"
-        case .info: return "info.circle.fill"
-        }
+    /// A frame or sketch opens in the image viewer; footage has no still file to open.
+    private func image(_ picture: ProductionShotPicture, rule: SanityRule, shot: String) -> ProductionImage? {
+        guard let home = editor.workingRoot, case .picture(let source) = picture.content, source.isImage else { return nil }
+        let title = [rule.shotNumber.map { String(localized: "Shot \($0)") }, picture.name].compactMap { $0 }.joined(separator: " · ")
+        return .init(id: "sanity/" + shot, home: home, root: source.root, path: source.path, title: title, group: "sanity",
+            sha256: source.sha256, object: .shot(shot))
     }
 
-    private func color(for level: Level) -> Color {
+    private func label(_ level: Level) -> String {
         switch level {
-        case .error: return AppTheme.Status.errorColor
-        case .warn: return AppTheme.Accent.timecodeColor
-        case .info: return AppTheme.Text.mutedColor
+        case .error: String(localized: "Problem")
+        case .warn: String(localized: "Warning")
+        case .info: String(localized: "Note")
         }
     }
 
@@ -172,10 +131,16 @@ struct SanityPanelView: View {
         loadToken += 1
         let token = loadToken
         state = .loading
+        pictures = nil
         let result = await CockpitDataService.sanity(projectDir: dir)
         guard token == loadToken else { return }
         switch result {
-        case .success(let data): state = .loaded(data)
+        case .success(let data):
+            state = .loaded(data)
+            guard let data, data.rules.contains(where: { $0.shotID != nil }) else { return }
+            let framesApproved = editor.projectState?.phases.contains { $0.phase == "frames" && $0.approved && $0.approvalCurrent } == true
+            let found = await data.pictures(home: dir, framesApproved: framesApproved)
+            if token == loadToken { pictures = found }
         case .failure(let error): state = .failed(error)
         }
     }
