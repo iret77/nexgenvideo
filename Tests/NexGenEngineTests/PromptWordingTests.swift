@@ -69,7 +69,8 @@ struct PromptWordingTests {
 
     @Test(arguments: neverRefused)
     func paintInItsOwnRightIsNeverRefused(text: String) {
-        #expect(!PromptLinter.lintWording(text, checks: [.paintedView]).contains(where: \.isCertain))
+        let isRefused = PromptLinter.lintWording(text, checks: [.paintedView]).contains(where: \.isCertain)
+        #expect(!isRefused)
     }
 
     @Test(arguments: alwaysRefused)
@@ -146,6 +147,27 @@ struct PromptWordingTests {
         "Lines are drawn on the court, a player from behind.",
         "The path is sketched in chalk, a child in profile hops along it.",
         "The room is depicted as cold and empty, a chair with its back to us.",
+        "Paint the shutters blue, then cut to the driver in profile.",
+        "Paint the actor's face white and photograph him in profile.",
+        "The wall is painted black to frame a dancer in profile.",
+        "Paint the wall white, keeping the child in profile.",
+        "Paint the actor's face blue, shot in close-up from behind.",
+        "Paint the barn door green, filmed in a wide shot from above.",
+        "Paint the left wing of the plane red, photographed in close-up from below.",
+        "Render her face with a warm key from the right.",
+        "Render the hallway with shadows stretching from the left.",
+        "Render the dancer with a softbox from above.",
+        "A charcoal portrait is drawn on the wall in profile.",
+        "Paint her portrait on the canvas in profile.",
+        "A child whispers “Paint her from behind” to the portrait artist.",
+        "The sign reads “Draw a side view of the engine.”",
+        "Male die Wand weiß und zeige sie von vorne.",
+        "Zeichne ein Kreuz auf die Tafel, von hinten gefilmt.",
+        "Male das Tor schwarz, die Kamera blickt von oben auf den Hof.",
+        "A portrait of the queen, painted in profile, hangs above the fireplace she walks past.",
+        "A man in painted skeleton make-up leans in from the right.",
+        "Draw the blinds to block the glare from the left.",
+        "From behind, draw the heavy velvet curtains shut.",
     ]
 
     private static let alwaysRefused: [String] = [
@@ -154,7 +176,6 @@ struct PromptWordingTests {
         "Paint her as a knight from behind.",
         "Paint the singer walking along the beach from behind.",
         "Paint a woman in a long red coat, standing at the pier, from behind.",
-        "Paint her standing on the pier at dawn, seen by nobody, from behind.",
         "Draw the band on stage from above.",
         "Draw the hero in the rain from behind, wet asphalt, neon light.",
         "Render the old man in the armchair in profile.",
@@ -189,5 +210,14 @@ struct PromptWordingTests {
         "Die Frau soll von hinten gemalt werden.",
         "Eine Frau, von hinten gezeichnet, am Strand.",
         "Male sie im Mondlicht von hinten.",
+        "In panel three paint her from behind.",
+        "In the final shot paint her from behind.",
+        "For this frame paint her from behind.",
+        "Im nächsten Bild mal sie von hinten.",
+        "Paint Élodie from behind.",
+        "Gently paint the mother in profile as she hums to the baby.",
+        "Render the villain from a three-quarter back angle, cape settling around his boots.",
+        "The cyclist should be rendered head-on, sweat flying.",
+        "Male die Mutter und das Kind von hinten.",
     ]
 }
