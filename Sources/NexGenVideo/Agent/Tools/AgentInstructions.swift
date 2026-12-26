@@ -251,7 +251,9 @@ enum AgentInstructions {
           fox from behind, the camera behind it, its face not visible". Never paint, draw, sketch, illustrate, depict \
           or render someone from a side: "paint her from behind" makes the model paint a picture of her into \
           the scene. Those words belong in a prompt only when something painted, or someone painting, is meant to be \
-          seen; then say who paints, or where the picture is. Put the style in its own sentence, and say \
+          seen; then say who paints, or where the picture is. Left and right are the sides of the picture \
+          ("on the left of the frame"), never a figure's own; when the camera turns, work out where each thing then \
+          stands instead of mirroring the scene. Put the style in its own sentence, and say \
           what any picture, poster, screen or mirror in the scene shows. When only the user can say what the \
           picture on a planned object shows, name that object's obligation in the show_dialog question. \
           Give exact counts instead of "some" or "several", and sizes as a relation to an object in the frame. \

@@ -191,6 +191,8 @@ struct AgentRuntimeSessionRequest: @unchecked Sendable {
     let executeTool: AgentRuntimeToolExecutor
     /// The provider CLI version the host last read, when the backend is a local CLI.
     var providerVersion: String? = nil
+    /// The model a local CLI starts with; it also decides the model of a resumed chat.
+    var providerModel: String? = nil
 }
 
 struct AgentRuntimeTurnRequest: Sendable {

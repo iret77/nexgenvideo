@@ -48,6 +48,8 @@ struct AgentReviewChildRequest: Sendable {
     let hostContext: AgentRuntimeHostContext
     let bootstrap: String
     let bounds: AgentReviewChildBounds
+    /// What the Claude Code CLI starts with while no response has settled `modelID`.
+    var cliModel: String? = nil
 
     static let readTool = "get_render_review_page"
     static let writeTool = "write_render_review_page"

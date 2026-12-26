@@ -214,7 +214,7 @@ final class AgentReviewChildCLIRuntime: AgentReviewChildRuntimeDriving {
             "--allowedTools", "mcp__nexgen__get_render_review_page mcp__nexgen__write_render_review_page",
             "--max-turns", String(min(request.bounds.maximumTurns, request.bounds.maximumRequests)),
             "--system-prompt", request.hostContext.systemInstructions]
-        if let modelID = request.modelID { result += ["--model", modelID] }
+        if let model = request.modelID ?? request.cliModel { result += ["--model", model] }
         return result
     }
 

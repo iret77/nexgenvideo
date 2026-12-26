@@ -362,6 +362,10 @@ struct AgentPane: View {
         guard claudeStatus?.isAuthenticated == true else {
             return "Run claude auth login in Terminal, then check again."
         }
+        let opus = ClaudeCodeLaunch.currentOpusMinimumVersion
+        if ClaudeCodeLaunch.isVersion(claudeStatus?.version, atLeast: opus) == false {
+            return "Update Claude Code to \(opus.map(String.init).joined(separator: ".")) or later for Claude Opus 5.6."
+        }
         return "Ready to run the in-app agent through your Claude subscription."
     }
 

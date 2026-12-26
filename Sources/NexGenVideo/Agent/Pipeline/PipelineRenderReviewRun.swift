@@ -426,7 +426,8 @@ final class PipelineRenderReviewRun {
         let request = AgentReviewChildRequest(runID: journal.runID, authID: authorization.id,
             manifestID: prepared.manifest.id, pageID: pageID, kind: kind, phase: "render_review", binding: binding,
             backend: prepared.backend, modelID: journal.modelID ?? authorization.requestedModelID,
-            hostContext: prepared.hostContext, bootstrap: bootstrap, bounds: authorization.bounds)
+            hostContext: prepared.hostContext, bootstrap: bootstrap, bounds: authorization.bounds,
+            cliModel: prepared.backend == .claudeCode ? editor.agentService.claudeCodeModel.rawValue : nil)
         let receipts = ChildReceipt(journal: journal)
         defer { journal = receipts.journal }
         let directory = "render-review/runs/\(journal.runID.uuidString.lowercased())/\(authorization.id.uuidString.lowercased())/\(pageID)"

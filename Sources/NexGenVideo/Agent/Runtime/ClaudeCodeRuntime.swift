@@ -31,6 +31,7 @@ final class ClaudeCodeRuntime {
     private let onUpdate: @MainActor ([AgentMessage], _ isStreaming: Bool) -> Void
     private let systemInstructions: String
     private let cliVersion: String?
+    private let model: String?
     private let onRuntimeEvents: (@MainActor ([ClaudeStreamEvent]) -> Void)?
     private let onRuntimeFailure: (@MainActor (AgentRuntimeFailure) -> Void)?
 
@@ -60,6 +61,7 @@ final class ClaudeCodeRuntime {
         onAuthenticationRequired: (@MainActor () -> Void)? = nil,
         systemInstructions: String = AgentInstructions.serverInstructions,
         cliVersion: String? = nil,
+        model: String? = nil,
         onRuntimeEvents: (@MainActor ([ClaudeStreamEvent]) -> Void)? = nil,
         onRuntimeFailure: (@MainActor (AgentRuntimeFailure) -> Void)? = nil,
         onUpdate: @MainActor @escaping ([AgentMessage], Bool) -> Void
@@ -76,6 +78,7 @@ final class ClaudeCodeRuntime {
         self.onAuthenticationRequired = onAuthenticationRequired
         self.systemInstructions = systemInstructions
         self.cliVersion = cliVersion
+        self.model = model
         self.onRuntimeEvents = onRuntimeEvents
         self.onRuntimeFailure = onRuntimeFailure
         self.onUpdate = onUpdate
@@ -167,6 +170,7 @@ final class ClaudeCodeRuntime {
             pluginMcpServers: Self.loadPluginMcpServers(pluginDirectories)
                 .merging(Self.externalMcpServers()) { existing, _ in existing },
             mcpPort: mcpPort,
+            model: model,
             // #201: hand `claude -p` the FULL operating manual as a hard --append-system-prompt (it
             // already ends with the presentation contract), at parity with the API-key agent which gets
             // serverInstructions as its `system:` prompt. The MCP-advertised `instructions` field is a

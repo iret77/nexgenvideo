@@ -218,13 +218,18 @@ struct AnthropicModelCatalogTests {
         #expect(!legacy.supportsHighEffort)
     }
 
-    @Test("default selection is the newest Sonnet by release date, not by list order")
-    func newestSonnetDefault() {
-        let models = F.models([F.sonnet46, F.opus55, F.sonnet55, F.sonnet5, F.haiku55])
+    @Test("default selection is the newest Opus by release date, not by list order; without Opus the newest model")
+    func newestOpusDefault() {
+        let opus56 = F.entry(id: "claude-opus-5-6", name: "Claude Opus 5.6", created: "2026-12-01T00:00:00Z", line: "opus")
+        let models = F.models([F.sonnet46, F.opus55, opus56, F.sonnet55, F.sonnet5, F.haiku55])
         let selected = AnthropicModelSelection.resolve(storedID: nil, storedFamily: nil, models: models)
-        #expect(selected?.id == "claude-sonnet-5-5")
+        #expect(selected?.id == "claude-opus-5-6")
         #expect(AnthropicModelSelection.newest(in: models, family: "haiku")?.id == "claude-haiku-5-5")
-        #expect(AnthropicModelSelection.newest(in: models, family: "opus")?.id == "claude-opus-5-5")
+        #expect(AnthropicModelSelection.newest(in: models, family: "sonnet")?.id == "claude-sonnet-5-5")
+        #expect(AnthropicModelSelection.resolve(storedID: "claude-sonnet-5-5", storedFamily: "sonnet", models: models)?.id
+            == "claude-sonnet-5-5")
+        #expect(AnthropicModelSelection.resolve(storedID: nil, storedFamily: nil, models: F.models([F.haiku55, F.sonnet55]))?.id
+            == "claude-sonnet-5-5")
     }
 
     @Test("a stored id stays selected while offered and falls back to the newest of its family")
@@ -241,7 +246,7 @@ struct AnthropicModelCatalogTests {
         )?.id == "claude-sonnet-5-5")
         #expect(AnthropicModelSelection.resolve(
             storedID: "custom-model", storedFamily: nil, models: models
-        )?.id == "claude-sonnet-5-5")
+        )?.id == "claude-opus-5-5")
         let retired = F.models([F.entry(
             id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", created: "2026-02-17T00:00:00Z",
             line: "sonnet", lifecycle: "retired"
@@ -290,6 +295,10 @@ struct AnthropicModelCatalogTests {
         service.selectModel(models[0])
         #expect(defaults.string(forKey: "agentModel") == "claude-sonnet-5-5")
         #expect(defaults.string(forKey: "agentModelFamily") == "sonnet")
+        #expect(service.claudeCodeModel == .opus)
+        #expect(defaults.string(forKey: "agentClaudeCodeModel") == nil)
+        service.selectClaudeCodeModel(.sonnet)
+        #expect(AgentService(refreshBackendStatusOnInit: false, modelCatalogDefaults: defaults).claudeCodeModel == .sonnet)
     }
 
     @Test("offline discovery keeps the cached list; a later success replaces and persists it")
