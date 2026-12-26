@@ -3611,12 +3611,12 @@ extension WorkspaceUIAcceptance {
         let phaseAfterApproval = editor.projectState?.nextPhaseName ?? ""
         guard let firstShot = board.timing.shots.first?.id else { throw ToolError("The sketched Storyboard has no shot.") }
         // The approval itself may select Shot Planning; only the written draft can show its per-shot controls.
-        let applyShownBefore = findProbe(in: host, identifier: "shot-planning.apply.\(firstShot)") != nil
+        let editingShownBefore = findProbe(in: host, identifier: "shot-planning.source-mode.\(firstShot)") != nil
         let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: fixture)
         editor.showsAgentActivity = false
         editor.revealCockpit(.shotPlanning)
         try await section.require({ findProbe(in: host, identifier: "shot-planning.workspace") != nil
-            && findProbe(in: host, identifier: "shot-planning.apply.\(draft.shots[0].shotID)") != nil },
+            && findProbe(in: host, identifier: "shot-planning.source-mode.\(draft.shots[0].shotID)") != nil },
             "Shot Planning did not expose its native editing controls.")
         screenshots.append(try section.capture("shot-planning"))
         let gates = try YAMLArtifactStore(dataRoot: fixture.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
@@ -3637,7 +3637,7 @@ extension WorkspaceUIAcceptance {
             "approvalFrame": frameDescription(button), "activityFrame": frameDescription(activity),
             "nativeApprovalAdvancedPhase": nativeApprovalAdvancedPhase, "phaseBeforeApproval": phaseBeforeApproval,
             "phaseAfterApproval": phaseAfterApproval, "approvedPhases": approvedPhases,
-            "scriptRevision": storedScript.header.revision, "applyShownBefore": applyShownBefore,
+            "scriptRevision": storedScript.header.revision, "editingShownBefore": editingShownBefore,
             "shotIDsPreserved": board.timing.shots.map(\.id) == draft.shots.map(\.shotID), "screenshots": screenshots])
     }
 

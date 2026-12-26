@@ -83,8 +83,8 @@ def fixture(root, analysis_rate=22050):
     projection = dict(draftReference=input_rows[0]["reference"], storyboardReference=input_rows[1]["reference"], schema="shotlist/v5", header=dict(projectID="project", revision=1), timebase=dict(ticksPerSecond=600), timings=[dict(startTicks=0, durationTicks=2400), dict(startTicks=2400, durationTicks=2400)], executionPlan=dict(extension_references=[dict(id="musicvideo.production.v2", path="execution/planning/v1/musicvideo-production.v2.json", sha256=extension_sha)],
         shots=[dict(id=value, source_mode="imported") for value in ("shot1", "shot2")]))
     (root / "performance-role-projection.yaml").write_text(yaml.safe_dump(projection))
-    mouth = "Reference performer → installed.voice · 0.500–2.500 s"
-    coverage_text = "Shot 1, Shot 2 · at least 1.000 s continuously"
+    mouth = "Reference performer → installed.voice · 0:00.50–0:02.50"
+    coverage_text = "Shot 1, Shot 2 · at least 1 s continuously"
     inspected = dict(segmentID="native-spoken-owner", performerIDs=["owner_performer"], audibleVoiceIDs=[voice["identifier"]], performedSongClaim=False,
                      mouthText=mouth, coverageText=coverage_text)
     texts = {"production.musicvideo.performers.native-spoken-owner": "Reference performer",

@@ -20,6 +20,7 @@ enum ProductionSourceModesOwnerAcceptance {
             let target = original.shots[0].shotID
             try await driver.picker("shot-planning.source-mode." + target, title: "AI-enhanced footage",
                 expected: SourceMode.aiEnhanced.rawValue, in: driver.window)
+            try await driver.openShotPlanningSection(.references, control: "shot-planning.choose-source.", shotID: target, in: driver.window)
             let beforeCancel = try await readDraft(root)
             try await driver.chooseFile(nil, in: driver.window, trigger: "shot-planning.choose-source." + target)
             guard try await readDraft(root) == beforeCancel else { throw GateBlocked("Cancel changed the native AI source binding.") }

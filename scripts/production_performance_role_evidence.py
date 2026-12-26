@@ -32,6 +32,11 @@ def wav16(data, expected=22050):
     return [x[0] / 32768 for x in struct.iter_unpack("<h", samples)], samples
 
 
+def clock(seconds):
+    """Minutes and seconds of the bounded eight-second source, with hundredths between whole seconds."""
+    return f"0:{round(seconds):02d}" if abs(seconds - round(seconds)) < 0.005 else f"0:{seconds:05.2f}"
+
+
 def validate(directory):
     directory = Path(directory)
     def read(name):
@@ -160,8 +165,8 @@ def validate(directory):
                 and inspected[0]["audibleVoiceIDs"] == segment["audible_voice_ids"]
                 and inspected[0]["performedSongClaim"] is False, "actual native owner/voice inspection")
         readable_voice = voice["identifier"]
-        expected_mouth = f"Reference performer → {readable_voice} · 0.500–{voice['endSeconds']:.3f} s"
-        expected_coverage = "Shot 1, Shot 2 · at least 1.000 s continuously"
+        expected_mouth = f"Reference performer → {readable_voice} · {clock(.5)}–{clock(voice['endSeconds'])}"
+        expected_coverage = "Shot 1, Shot 2 · at least 1 s continuously"
         require(inspected[0]["mouthText"] == expected_mouth and inspected[0]["coverageText"] == expected_coverage, "exact visible role/interval text")
         expected_texts = {"production.musicvideo.performers.native-spoken-owner": "Reference performer",
                           "production.musicvideo.voices.native-spoken-owner": readable_voice,
