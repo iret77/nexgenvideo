@@ -536,6 +536,13 @@ enum ProductionV2PlanningAcceptance {
         }
     }
 
+    /// The review shows the current revision, no operation holds the project and the phase check that follows has finished.
+    static func reviewSettled(_ editor: EditorViewModel, in window: NSWindow) -> Bool {
+        let readiness = editor.phaseApprovalReadiness
+        return reviewSurfaceSettled(editor, in: window) && !busy(editor)
+            && !readiness.isRefreshing && readiness.revision == editor.engineStateRevision
+    }
+
     private static func reviewSurfaceSettled(_ editor: EditorViewModel, in window: NSWindow) -> Bool {
         let id = "render-review.loaded"
         guard WorkspaceUIAcceptance.probeFrame(identifier: id, in: window) != nil else { return true }
