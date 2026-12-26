@@ -451,7 +451,13 @@ enum GenerationController {
         let musicPreflight: Preflight?
         do {
             prepared = try PreparedSubmission(request.submission, compiledPrompt: compiled)
-            if request.origin == .agentTool { try requireFinishedPrompt(request, prepared: prepared, compiled: compiled, binding: binding) }
+            if request.origin == .agentTool {
+                try requireFinishedPrompt(request, prepared: prepared, compiled: compiled, binding: binding)
+            } else {
+                // Here already, so that the panel says it before it asks for the spend.
+                try FinishedPromptGate.requireShownView(compiled, own: request.intent, modality: request.composerModality,
+                                                        modelID: request.modelId)
+            }
             if case .music(let music) = prepared {
                 guard editor.timeline == musicTimeline, editor.openWorkingCopyGeneration == musicGeneration,
                       editor.validSelectedTimelineRange == musicRange, editor.selectedClipIds == musicClips else {
@@ -601,6 +607,9 @@ enum GenerationController {
             }
             try await referenceSnapshot?.requireUnchanged()
             try await StoryImageRequestCheck.requireCurrent(generation, editor: editor)
+            // Every paid picture and clip passes here, a resumed batch included.
+            try FinishedPromptGate.requireShownView(generation.compiledPrompt, own: request.intent,
+                                                    modality: request.composerModality, modelID: request.modelId)
             if case .video(let video, _) = prepared {
                 try referenceSnapshot?.requireIdentity(video.references)
                 var input = video.genInput

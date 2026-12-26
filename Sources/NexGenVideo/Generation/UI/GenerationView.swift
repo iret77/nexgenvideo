@@ -1427,7 +1427,8 @@ struct GenerationView: View {
         dropErrorTask?.cancel()
         dropError = message
         dropErrorTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
+            // Long enough to read it: a refused prompt says what to write instead.
+            try? await Task.sleep(for: .seconds(max(3, Double(message.count) / 12)))
             if !Task.isCancelled { dropError = nil }
         }
     }

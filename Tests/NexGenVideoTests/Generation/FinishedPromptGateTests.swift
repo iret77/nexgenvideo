@@ -122,10 +122,38 @@ struct FinishedPromptGateTests {
         #expect(try await reachesPricing(prompt, editor: editor) == passes, "\(prompt)")
     }
 
-    @Test func aPromptTheUserSendsFromThePanelIsNotChecked() async throws {
+    @Test(arguments: [
+        ("Painter's easel: the fox painted from behind", false),
+        ("Paint the fox from behind", false),
+        ("Male den Fuchs von hinten", false),
+        ("Make it dark and draw the fox in a wide shot from behind", false),
+        ("The fox is painted in red, white and blue, from behind", false),
+        ("Der Fuchs, von hinten gemalt", false),
+        ("Paint the fence behind the fox green", true),
+        ("The fox paints a harbour on a canvas", true),
+        ("Show the fox from behind", true),
+        ("Der Fuchs steht vor der Staffelei und malt ein Bild.", true),
+        ("A poster hangs on the brick wall, street light.", true),
+    ])
+    func aPromptTheUserSendsIsOnlyRefusedForAPaintedView(prompt: String, passes: Bool) async throws {
         let (root, editor) = try project()
         defer { cleanup(root) }
-        #expect(try await reachesPricing(Self.easel, origin: .panel, editor: editor))
+        #expect(try await reachesPricing(prompt, origin: .panel, editor: editor) == passes, "\(prompt)")
+    }
+
+    private func panelRefusal(_ prompt: String, own: String) -> String {
+        let error = #expect(throws: GenerationRequestError.self) {
+            try FinishedPromptGate.requireShownView(prompt, own: own, modality: .image, modelID: Self.model)
+        }
+        return error?.errorDescription ?? ""
+    }
+
+    @Test func theRefusalTellsTheUserWhatToWriteInstead() {
+        let typed = panelRefusal("Paint the fox from behind. Soft light.", own: "Paint the fox from behind.")
+        #expect(typed.contains("“Paint the fox from behind”") && typed.contains("“seen from behind”"), "\(typed)")
+        #expect(!typed.contains("Bible"), "\(typed)")
+        let saved = panelRefusal("A fox on a stage. The stage is painted from above.", own: "A fox on a stage.")
+        #expect(saved.contains("Bible"), "\(saved)")
     }
 
     @Test(arguments: [true, false])
@@ -133,6 +161,26 @@ struct FinishedPromptGateTests {
         let (root, editor) = try project(withPipeline: withPipeline)
         defer { cleanup(root) }
         #expect(try await !reachesPricing(Self.slabs, editor: editor))
+    }
+
+    /// A saved batch or a request reviewed earlier is sent without a new compile.
+    @Test func aPreparedRequestWithAPaintedViewIsRefusedWhenItIsSent() async throws {
+        let (root, editor) = try project()
+        defer { cleanup(root) }
+        for (prompt, passes) in [("Paint the fox from directly behind.", false), ("Show the fox from directly behind.", true)] {
+            let made = try await GenerationController.prepare(
+                try await request("Show the fox on a stage.", origin: .panel, editor: editor), editor: editor).get()
+            let saved = GenerationController.PreparedGeneration(request: made.request, submission: made.submission,
+                target: made.target, compiledPrompt: prompt, notes: made.notes, home: made.home, scope: made.scope,
+                binding: made.binding, compilerInputsSHA256: made.compilerInputsSHA256, destination: made.destination,
+                recipe: made.recipe, repairPlanID: made.repairPlanID, references: made.references, preflight: made.preflight)
+            let pricing = Pricing()
+            let result = await GenerationController.submitPrepared(saved, editor: editor, quoteLoader: pricing.quote)
+            guard case .failure(let error) = result else { Issue.record("Nothing may be submitted in this test."); return }
+            #expect((pricing.requests > 0) == passes, "\(prompt)")
+            #expect((error.errorDescription?.contains("“seen from behind”") == true) != passes, "\(prompt)")
+            #expect(editor.mediaAssets.isEmpty)
+        }
     }
 
     // MARK: - What counts as the agent's own text
@@ -165,11 +213,19 @@ struct FinishedPromptGateTests {
 
     @Test func whatTheWordsDoNotSettleIsAReadingTaskAndNoRefusal() {
         for prompt in ["The king beside the easel from behind.", "Die Katze sitzt am Fenster.",
-                       "A poster hangs on the wall. A second poster shows a red moon."] {
+                       "A poster hangs on the wall. A second poster shows a red moon.", "Paint the fence behind the fox green."] {
             let review = FinishedPromptGate.review(prompt, modality: .image, modelID: Self.model, source: .agent(text: nil))
             #expect(review.refusals.isEmpty, "\(review.summary)")
             #expect(review.readingTasks.contains { $0.hasPrefix("The words alone do not settle this") }, "\(prompt)")
         }
+    }
+
+    /// Whether something painted belongs in the scene is the agent's to read, not a word rule's.
+    @Test func anOrderToPaintAsksWhetherSomethingPaintedIsMeant() throws {
+        let review = FinishedPromptGate.review("Paint the harbour at dawn.", modality: .video, modelID: "fixture", source: .agent(text: nil))
+        let task = try #require(review.readingTasks.first)
+        #expect(review.refusals.isEmpty && review.readingTasks.count == 1)
+        #expect(task.contains("“Paint the harbour at dawn”") && task.contains("Something painted") && task.contains("“Show …”"), "\(task)")
     }
 
     @Test func aPromptForA3DWorldIsNotChecked() throws {
@@ -337,9 +393,51 @@ struct FinishedPromptGateTests {
             ShotPlanningDraftV1.ShotIntent(shotID: $0.id, sourceMode: .generated,
                 camera: .init(framing: $0.framing, movement: .static, blocking: ["The circle painted from behind"]), obligations: [])
         }
-        let result = await context.executor.execute(name: "write_shot_planning_draft",
-            args: ["origin": "agentProposal", "shots": try Fixture.object(shots)])
+        let easels = board.timing.shots.map {
+            ShotPlanningDraftV1.ShotIntent(shotID: $0.id, sourceMode: .generated, camera: .init(framing: $0.framing, movement: .static),
+                obligations: [.init(id: "easel", kind: .prop, subject: "Easel", requirement: "The fox painted from behind", required: true)])
+        }
+        for shots in [shots, easels] {
+            let result = await context.executor.execute(name: "write_shot_planning_draft",
+                args: ["origin": "agentProposal", "shots": try Fixture.object(shots)])
+            #expect(result.isError)
+            #expect(ToolHarness.textOf(result).contains("AMBIGUOUS_DEPICTION"), "\(ToolHarness.textOf(result))")
+        }
+    }
+
+    /// The texts before Storyboard are where a painted view starts, and what is said about a picture carries it on.
+    @Test func aPaintedViewIsRefusedInEveryTextLaterPromptsAreWrittenFrom() throws {
+        let bad = "The fox is painted from behind", good = "We see the fox from behind"
+        func arguments(_ text: String) -> [(ToolName, [String: Any])] {
+            [(.writeBrief, ["mission": text]),
+             (.recordStoryVariants, ["variants": [["id": "one", "key_images": [text]]]]),
+             (.writeTreatment, ["origin": "agent_proposal", "body_markdown": text]),
+             (.writeScript, ["scenes": [["events": [["action": text, "dialogue": bad]]]]]),
+             (.writeProductionDesign, ["color_script": [["section": "Verse", "description": text]]]),
+             (.writeBible, ["props": [["name": "Easel", "visual_prompt": text]]]),
+             (.setLedgerAttribute, ["value": text]),
+             (.renameMedia, ["entries": [["mediaRef": "one", "name": text]]]),
+             (.generateImage, ["prompt": bad, "expected": text, "retake": ["finding": bad]]),
+             (.prepareGenerationBatch, ["items": [["request": ["prompt": bad, "depicts": text]]]])]
+        }
+        for (tool, args) in arguments(bad) {
+            let error = #expect(throws: ToolError.self, "\(tool)") { try ToolExecutor.requireShownViews(tool, args) }
+            #expect(error?.message.contains("“seen from behind”") == true, "\(tool)")
+        }
+        for (tool, args) in arguments(good) { try ToolExecutor.requireShownViews(tool, args) }
+        // The user's own words stay as they are.
+        try ToolExecutor.requireShownViews(.writeTreatment, ["origin": "user_supplied", "body_markdown": bad])
+        try FinishedPromptGate.requireShownViews(in: ["beats": [["author": "director", "directorQuote": bad]]], label: "Storyboard")
+    }
+
+    @Test func theAgentCannotSaveATreatmentWithAPaintedView() async throws {
+        let context = try await Fixture.makeScript(stopBeforeTreatment: true)
+        defer { context.document.close() }
+        let treatment = try Fixture.treatmentArguments()
+        let body = try #require(treatment["body_markdown"] as? String) + "\n\nPaint the red square from above."
+        let result = await context.executor.execute(name: "write_treatment", args: treatment.merging(["body_markdown": body]) { $1 })
         #expect(result.isError)
         #expect(ToolHarness.textOf(result).contains("AMBIGUOUS_DEPICTION"), "\(ToolHarness.textOf(result))")
+        #expect(!FileManager.default.fileExists(atPath: context.dataRoot.appendingPathComponent(PipelineLayout.treatmentCurrentFile).path))
     }
 }
