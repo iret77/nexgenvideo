@@ -22,7 +22,7 @@ struct PromptWordingTests {
         let url = try #require(Bundle.module.url(forResource: "verdicts", withExtension: "json",
                                                  subdirectory: "Fixtures/finished-prompt-check"))
         let cases = try JSONDecoder().decode(Verdicts.self, from: Data(contentsOf: url)).cases
-        #expect(cases.count == 149)
+        #expect(cases.count == 197)
         for value in cases {
             let checks = value.medium == "image" ? PromptLinter.WordingCheck.allCases : PromptLinter.WordingCheck.always
             let found = PromptLinter.lintWording(value.prompt, checks: checks)
@@ -46,6 +46,12 @@ struct PromptWordingTests {
             #expect(PromptLinter.lintWording(text, checks: [.paintedView])
                 == [.init(check: .paintedView, passage: passage, subject: view)])
         }
-        #expect(PromptLinter.lintWording("Wir sehen den Fuchs von hinten.", checks: [.paintedView]).isEmpty)
+        for text in ["Mal sie von hinten.", "Bitte mal sie schräg von hinten.", "Zeichne sie im Profil.", "Rendere sie von hinten."] {
+            #expect(PromptLinter.lintWording(text, checks: [.paintedView]).map(\.isCertain) == [true], "\(text)")
+        }
+        for text in ["Wir sehen den Fuchs von hinten.", "Zeig sie mal von hinten.", "Zeig mal die Frau von hinten.",
+                     "Male die Szene so, dass man sie von hinten sieht."] {
+            #expect(PromptLinter.lintWording(text, checks: [.paintedView]).isEmpty, "\(text)")
+        }
     }
 }

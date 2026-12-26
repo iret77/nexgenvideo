@@ -265,6 +265,7 @@ enum PipelineStoryboardEditor {
             }
         case .insertMoment(let id, let offset, let intent):
             let position = try index(id), shot = shots[position]
+            try FinishedPromptGate.requireShownView(edited: intent)
             let moment = StoryboardTimingV1.Moment(id: momentID(), offsetTicks: offset, intent: intent)
             shots[position] = copy(shot, moments: (shot.moments + [moment]).sorted { $0.offsetTicks < $1.offsetTicks })
         case .deleteMoment(let id, let momentID):
@@ -295,13 +296,15 @@ enum PipelineStoryboardEditor {
             shots[position] = copy(shot, moments: moments.sorted { $0.offsetTicks < $1.offsetTicks })
         case .setMomentIntent(let id, let momentID, let intent):
             let position = try index(id), shot = shots[position]
-            guard shot.moments.contains(where: { $0.id == momentID }) else { throw changed() }
+            guard let moment = shot.moments.first(where: { $0.id == momentID }) else { throw changed() }
+            if moment.intent != intent { try FinishedPromptGate.requireShownView(edited: intent) }
             shots[position] = copy(shot, moments: shot.moments.map {
                 $0.id == momentID && $0.intent != intent ? .init(id: $0.id, offsetTicks: $0.offsetTicks, intent: intent) : $0
             })
         case .setMoment(let id, let momentID, let offset, let intent):
             let position = try index(id), shot = shots[position]
             guard let moment = shot.moments.first(where: { $0.id == momentID }) else { throw changed() }
+            if moment.intent != intent { try FinishedPromptGate.requireShownView(edited: intent) }
             let moments = shot.moments.map { $0.id == momentID
                 ? StoryboardTimingV1.Moment(id: moment.id, offsetTicks: offset, intent: intent,
                     asset: moment.intent == intent ? moment.asset : nil) : $0 }

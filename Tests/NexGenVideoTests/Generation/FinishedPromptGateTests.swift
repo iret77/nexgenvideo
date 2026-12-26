@@ -158,6 +158,26 @@ struct FinishedPromptGateTests {
         #expect(try await !reachesPricing(Self.slabs, editor: editor))
     }
 
+    /// A saved batch or a request reviewed earlier is sent without a new compile.
+    @Test func aPreparedRequestWithAPaintedViewIsRefusedWhenItIsSent() async throws {
+        let (root, editor) = try project()
+        defer { cleanup(root) }
+        for (prompt, passes) in [("Paint the fox from directly behind.", false), ("Show the fox from directly behind.", true)] {
+            let made = try await GenerationController.prepare(
+                try await request("Show the fox on a stage.", origin: .panel, editor: editor), editor: editor).get()
+            let saved = GenerationController.PreparedGeneration(request: made.request, submission: made.submission,
+                target: made.target, compiledPrompt: prompt, notes: made.notes, home: made.home, scope: made.scope,
+                binding: made.binding, compilerInputsSHA256: made.compilerInputsSHA256, destination: made.destination,
+                recipe: made.recipe, repairPlanID: made.repairPlanID, references: made.references, preflight: made.preflight)
+            let pricing = Pricing()
+            let result = await GenerationController.submitPrepared(saved, editor: editor, quoteLoader: pricing.quote)
+            guard case .failure(let error) = result else { Issue.record("Nothing may be submitted in this test."); return }
+            #expect((pricing.requests > 0) == passes, "\(prompt)")
+            #expect((error.errorDescription?.contains("“seen from behind”") == true) != passes, "\(prompt)")
+            #expect(editor.mediaAssets.isEmpty)
+        }
+    }
+
     // MARK: - What counts as the agent's own text
 
     @Test func approvedTextInAnotherLanguageIsAReadingTaskAndPaintedFromBehindIsAlwaysRefused() throws {
@@ -376,13 +396,15 @@ struct FinishedPromptGateTests {
     @Test func aPaintedViewIsRefusedInEveryTextLaterPromptsAreWrittenFrom() throws {
         let bad = "The fox is painted from behind", good = "We see the fox from behind"
         func arguments(_ text: String) -> [(ToolName, [String: Any])] {
-            [(.writeTreatment, ["origin": "agent_proposal", "body_markdown": text]),
+            [(.writeBrief, ["mission": text]),
+             (.recordStoryVariants, ["variants": [["id": "one", "key_images": [text]]]]),
+             (.writeTreatment, ["origin": "agent_proposal", "body_markdown": text]),
              (.writeScript, ["scenes": [["events": [["action": text, "dialogue": bad]]]]]),
              (.writeProductionDesign, ["color_script": [["section": "Verse", "description": text]]]),
              (.writeBible, ["props": [["name": "Easel", "visual_prompt": text]]]),
              (.setLedgerAttribute, ["value": text]),
              (.renameMedia, ["entries": [["mediaRef": "one", "name": text]]]),
-             (.generateImage, ["prompt": bad, "expected": text]),
+             (.generateImage, ["prompt": bad, "expected": text, "retake": ["finding": bad]]),
              (.prepareGenerationBatch, ["items": [["request": ["prompt": bad, "depicts": text]]]])]
         }
         for (tool, args) in arguments(bad) {
@@ -390,7 +412,9 @@ struct FinishedPromptGateTests {
             #expect(error?.message.contains("“seen from behind”") == true, "\(tool)")
         }
         for (tool, args) in arguments(good) { try ToolExecutor.requireShownViews(tool, args) }
+        // The user's own words stay as they are.
         try ToolExecutor.requireShownViews(.writeTreatment, ["origin": "user_supplied", "body_markdown": bad])
+        try FinishedPromptGate.requireShownViews(in: ["beats": [["author": "director", "directorQuote": bad]]], label: "Storyboard")
     }
 
     @Test func theAgentCannotSaveATreatmentWithAPaintedView() async throws {

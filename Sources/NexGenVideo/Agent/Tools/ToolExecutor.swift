@@ -1136,6 +1136,8 @@ final class ToolExecutor {
     /// them and what the agent says about a picture.
     static func requireShownViews(_ tool: ToolName, _ args: [String: Any]) throws {
         switch tool {
+        case .writeBrief: try FinishedPromptGate.requireShownViews(in: args, label: "Brief")
+        case .recordStoryVariants: try FinishedPromptGate.requireShownViews(in: args, label: "Story variant")
         case .writeTreatment:
             // A treatment the user supplied stays word for word.
             let origin = args.string("origin").flatMap(TreatmentOrigin.init(rawValue:))

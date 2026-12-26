@@ -914,6 +914,298 @@
       "medium": "image",
       "prompt": "She holds a sketch of the fox from behind.",
       "code": null
+    },
+    {
+      "id": "refuse-paint-her-from-directly-behind",
+      "medium": "video",
+      "prompt": "Paint her from directly behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-draw-her-from-slightly-above",
+      "medium": "video",
+      "prompt": "Draw her from slightly above.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-render-her-in-three-quarter-profile",
+      "medium": "video",
+      "prompt": "Render her in three-quarter profile.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-render-a-wide-shot-of-her-from-behind",
+      "medium": "video",
+      "prompt": "Render a wide shot of her from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-her-with-a-visible-scar-from-behind",
+      "medium": "video",
+      "prompt": "Paint her with a visible scar from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-draw-a-knight-carrying-a-sword-from-behind",
+      "medium": "video",
+      "prompt": "Draw a knight carrying a sword from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-draw-a-woman-standing-in-shallow-water-from-behind",
+      "medium": "video",
+      "prompt": "Draw a woman standing in shallow water from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-her-from-behind",
+      "medium": "video",
+      "prompt": "Paint her (from behind).",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-from-behind-paint-her-walking-home",
+      "medium": "video",
+      "prompt": "From behind, paint her walking home.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-repaint-the-woman-from-behind",
+      "medium": "video",
+      "prompt": "Repaint the woman from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-her-from-behind-one-more-time",
+      "medium": "video",
+      "prompt": "Paint her from behind one more time.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-her-as-seen-in-the-reference-from-behind",
+      "medium": "video",
+      "prompt": "Paint her as seen in the reference, from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-her-from-behind-2",
+      "medium": "video",
+      "prompt": "Paint her — from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-the-fox-in-moonlight-from-behind",
+      "medium": "video",
+      "prompt": "Paint the fox in moonlight from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-draw-him-in-full-profile",
+      "medium": "video",
+      "prompt": "Draw him in full profile.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-the-girl-in-the-red-coat-from-the-rear-left-side",
+      "medium": "video",
+      "prompt": "Paint the girl in the red coat from the rear left side.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-sketch-the-protagonist-from-behind",
+      "medium": "video",
+      "prompt": "Sketch the protagonist from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-the-woman-is-painted-from-behind",
+      "medium": "video",
+      "prompt": "The woman is painted from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-illustrate-the-singer-on-stage-back-view",
+      "medium": "video",
+      "prompt": "Illustrate the singer on stage, back view.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-portray-her-facing-away",
+      "medium": "video",
+      "prompt": "Portray her facing away.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-him-from-behind",
+      "medium": "video",
+      "prompt": "Paint him from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-it-from-behind",
+      "medium": "video",
+      "prompt": "Paint it from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-draw-the-singer-walking-from-behind",
+      "medium": "video",
+      "prompt": "Draw the singer walking from behind.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-render-the-dancer-turned-away-from-us",
+      "medium": "video",
+      "prompt": "Render the dancer turned away from us.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "refuse-paint-the-old-man-with-his-back-to-us",
+      "medium": "video",
+      "prompt": "Paint the old man with his back to us.",
+      "code": "AMBIGUOUS_DEPICTION"
+    },
+    {
+      "id": "open-the-woman-is-painted-in-red-white-and-blue-from-behind",
+      "medium": "video",
+      "prompt": "The woman is painted in red, white and blue, from behind.",
+      "code": "AMBIGUOUS_DEPICTION",
+      "reading": true
+    },
+    {
+      "id": "open-fresh-paint-is-dripping-from-above",
+      "medium": "video",
+      "prompt": "Fresh paint is dripping from above.",
+      "code": "AMBIGUOUS_DEPICTION",
+      "reading": true
+    },
+    {
+      "id": "open-draw-the-curtains-from-behind",
+      "medium": "video",
+      "prompt": "Draw the curtains from behind.",
+      "code": "AMBIGUOUS_DEPICTION",
+      "reading": true
+    },
+    {
+      "id": "open-paint-her-from-behind-the-counter",
+      "medium": "video",
+      "prompt": "Paint her from behind the counter.",
+      "code": "AMBIGUOUS_DEPICTION",
+      "reading": true
+    },
+    {
+      "id": "pass-render-the-room-with-sunlight-from-above",
+      "medium": "video",
+      "prompt": "Render the room with sunlight from above.",
+      "code": null
+    },
+    {
+      "id": "pass-paint-the-walls-with-light-coming-from-the-left",
+      "medium": "video",
+      "prompt": "Paint the walls with light coming from the left.",
+      "code": null
+    },
+    {
+      "id": "pass-paint-the-room-in-soft-light-from-above",
+      "medium": "video",
+      "prompt": "Paint the room in soft light from above.",
+      "code": null
+    },
+    {
+      "id": "pass-paint-the-room-with-light-falling-from-the-left-side",
+      "medium": "video",
+      "prompt": "Paint the room with light falling from the left side.",
+      "code": null
+    },
+    {
+      "id": "pass-we-see-her-from-behind",
+      "medium": "video",
+      "prompt": "We see her from behind.",
+      "code": null
+    },
+    {
+      "id": "pass-show-her-from-behind-painted-in-loose-watercolour",
+      "medium": "video",
+      "prompt": "Show her from behind. Painted in loose watercolour.",
+      "code": null
+    },
+    {
+      "id": "pass-the-woman-seen-from-directly-behind-hand-painted-cartoon-sty",
+      "medium": "video",
+      "prompt": "The woman seen from directly behind, hand-painted cartoon style.",
+      "code": null
+    },
+    {
+      "id": "pass-paint-style-we-see-the-fox-from-slightly-above",
+      "medium": "video",
+      "prompt": "Paint style. We see the fox from slightly above.",
+      "code": null
+    },
+    {
+      "id": "pass-a-freshly-painted-door-shot-from-below",
+      "medium": "video",
+      "prompt": "A freshly painted door, shot from below.",
+      "code": null
+    },
+    {
+      "id": "pass-the-painted-sign-in-full-view-of-the-crowd",
+      "medium": "video",
+      "prompt": "The painted sign in full view of the crowd.",
+      "code": null
+    },
+    {
+      "id": "pass-a-fox-seen-from-behind-painted-in-classic-cartoon-style",
+      "medium": "video",
+      "prompt": "A fox seen from behind, painted in classic cartoon style.",
+      "code": null
+    },
+    {
+      "id": "pass-the-painted-lady-seen-in-evening-light-from-behind-the-bar",
+      "medium": "video",
+      "prompt": "The painted lady, seen in evening light, from behind the bar.",
+      "code": null
+    },
+    {
+      "id": "pass-draw-her-so-that-we-see-her-from-behind",
+      "medium": "video",
+      "prompt": "Draw her so that we see her from behind.",
+      "code": null
+    },
+    {
+      "id": "pass-the-singer-shown-from-behind-drawn-in-ink",
+      "medium": "video",
+      "prompt": "The singer shown from behind, drawn in ink.",
+      "code": null
+    },
+    {
+      "id": "pass-everything-is-hand-drawn-the-camera-stands-behind-him",
+      "medium": "video",
+      "prompt": "Everything is hand-drawn. The camera stands behind him.",
+      "code": null
+    },
+    {
+      "id": "pass-she-draws-a-knife-from-behind-her-back",
+      "medium": "video",
+      "prompt": "She draws a knife from behind her back.",
+      "code": null
+    },
+    {
+      "id": "pass-a-sword-half-drawn-from-above-her-shoulder",
+      "medium": "video",
+      "prompt": "A sword, half drawn from above her shoulder.",
+      "code": null
+    },
+    {
+      "id": "pass-rendered-in-d-the-robot-viewed-in-profile",
+      "medium": "video",
+      "prompt": "Rendered in 3D. The robot viewed in profile.",
+      "code": null
+    },
+    {
+      "id": "pass-the-mural-is-painted-in-ochre-viewed-from-the-left",
+      "medium": "video",
+      "prompt": "The mural is painted in ochre. Viewed from the left.",
+      "code": null
     }
   ]
 }

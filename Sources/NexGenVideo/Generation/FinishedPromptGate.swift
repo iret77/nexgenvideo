@@ -91,12 +91,22 @@ enum FinishedPromptGate {
     /// A prompt the user sends: only a painted view is refused, because it always spends money on the wrong picture.
     static func requireShownView(_ prompt: String, own: String, modality: PromptComposer.Modality, modelID: String) throws {
         guard modality.usesVisualStyle, !MarbleModelRegistry.isMarbleModel(modelID),
-              let finding = PromptLinter.lintWording(prompt, checks: [.paintedView]).first(where: \.isCertain) else { return }
-        var message = String(localized: "“\(finding.passage)” makes the model paint a picture into the scene. Write “seen \(finding.subject)” instead.")
+              var message = paintedViewMessage(prompt) else { return }
         if !PromptLinter.lintWording(own, checks: [.paintedView]).contains(where: \.isCertain) {
             message += " " + String(localized: "The words come from the project's Bible or look.")
         }
         throw GenerationRequestError.gate(message)
+    }
+
+    /// A text the user edits by hand that a prompt is later compiled from.
+    static func requireShownView(edited text: String) throws {
+        if let message = paintedViewMessage(text) { throw GateBlocked(message) }
+    }
+
+    private static func paintedViewMessage(_ text: String) -> String? {
+        PromptLinter.lintWording(text, checks: [.paintedView]).first(where: \.isCertain).map {
+            String(localized: "“\($0.passage)” makes the model paint a picture into the scene. Write “seen \($0.subject)” instead.")
+        }
     }
 
     /// Texts an agent writes that later texts and prompts are written from: a painted view in one of them returns
@@ -105,8 +115,8 @@ enum FinishedPromptGate {
         try requirePlanningText(texts(in: value, label: label), checks: [.paintedView])
     }
 
-    /// Spoken lines and quotes from the user's own source stay as they are; a prompt has its own check.
-    private static let skippedKeys: Set<String> = ["dialogue", "sourceAnchors", "prompt"]
+    /// Spoken lines and the user's own words stay as they are; a prompt has its own check.
+    private static let skippedKeys: Set<String> = ["dialogue", "sourceAnchors", "directorQuote", "finding", "prompt"]
 
     private static func texts(in value: Any, label: String) -> [PlanningText] {
         switch value {

@@ -219,6 +219,11 @@ enum EditSubmitter {
         if let recompiled = try await recompiledPrompt(gen: gen, editor: editor) {
             gen.prompt = recompiled
         }
+        switch modelKind {
+        case .video?, .image?:
+            try FinishedPromptGate.requireShownView(gen.prompt, own: gen.intent ?? gen.prompt, modality: .image, modelID: modelId)
+        default: break
+        }
         let preUploaded = gen.imageURLs
 
         if case .video(let videoModel)? = modelKind {

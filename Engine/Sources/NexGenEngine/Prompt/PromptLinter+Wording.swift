@@ -72,28 +72,40 @@ extension PromptLinter {
 
     /// "Paint her from behind" makes a model add a painter's picture to the scene. A view belongs to a word of
     /// seeing or showing ("seen from behind"), never to one of these.
-    private static let depictCommand = "paint|draw|sketch|illustrate|depict|portray|render"
-    private static let depictForms = depictCommand + "|paints|draws|sketches|illustrates|depicts|portrays|renders|painted|drew|drawn"
-        + "|sketched|illustrated|depicted|portrayed|rendered"
+    private static let depictCommand = "paint|draw|sketch|illustrate|depict|portray|render|repaint|redraw"
+    private static let depictForms = depictCommand + "|paints|draws|sketches|illustrates|depicts|portrays|renders|repaints|redraws"
+        + "|painted|drew|drawn|sketched|illustrated|depicted|portrayed|rendered|repainted|redrew|redrawn"
     private static let sides = "front|side|back|rear|left|right"
     private static let depictWord = #"(?:(\#(depictForms))\b(?!\s+of\b)"#
         + #"|(?:painting|drawing|sketching|illustrating|depicting|portraying|rendering)(?=\s+(?:\#(determiner)|it|him|them)\b))"#
     /// One clause without a second such word; a line break ends it unless the sentence goes on in lower case.
-    private static let depictedClause = #"(?:(?!\b(?:\#(depictForms))\b)(?:[^.;:!?()—–\n]|\n(?=[ \t]*(?-i:[a-z])))){0,140}?"#
+    private static let depictedClause = #"(?:(?!\b(?:\#(depictForms))\b)(?:[^.;:!?\n]|\n(?=[ \t]*(?-i:[a-z])))){0,140}?"#
+    /// "from directly behind", "from slightly above".
+    private static let viewDegree = #"(?:(?:directly|slightly|straight|right|just|diagonally|obliquely|partly|partially|almost|nearly"#
+        + #"|somewhat|high|low|far|well|close|a\s+(?:little|bit))\s+){0,2}"#
+    private static let namedView = #"(?:\#(sides)|three-quarters?|3/4)"#
     private static let depictedView = [
-        #"from\s+(?:behind|above|below|overhead|afar|(?:the|its|his|her|their)\s+(?:\#(sides)))"#,
+        #"from\s+\#(viewDegree)(?:behind|above|below|beneath|underneath|overhead|afar)"#,
+        #"from\s+\#(viewDegree)(?:the|its|his|her|their)\s+(?:(?:far|near|upper|lower)\s+)?(?:\#(sides))"#,
         #"from\s+an?\s+(?:distance|(?:[\w-]+\s+)?angle)"#,
-        #"(?:in|as)\s+(?:an?\s+|the\s+)?(?:(?:\#(sides)|three-quarter)[ -]view|profile)"#,
+        #"(?:in|as)\s+(?:an?\s+|the\s+)?(?:\#(namedView)[ -]view|(?:(?:\#(namedView)|full|strict|pure|half)[ -])?profile)"#,
         #"(?:an?\s+|the\s+)?(?:rear|back)[ -]view\#(rearViewPart)"#,
         #"with\s+(?:its|his|her|their)\s+backs?\s+(?:turned\s+)?(?:to|towards?)(?:\s+(?:the\s+)?(?:camera|viewer|us))?"#,
         #"(?:facing|turned)\s+away"#,
     ].joined(separator: "|")
     private static let paintedViewRE = Rx.compile(
-        #"\b\#(depictWord)(\#(depictedClause))\s+(\#(depictedView))\b"#, caseInsensitive: true
+        #"\b\#(depictWord)(\#(depictedClause))([\s(,–—-]+)(\#(depictedView))\b"#, caseInsensitive: true
     )
-    private static let shownVerbs = "seen|viewed|shown|visible|watched|observed|photographed|filmed|shot|framed|captured"
-        + "|sees?|shows?|showing"
+    /// "From behind, paint her walking home."
+    private static let viewFirstRE = Rx.compile(
+        #"(?:^|[.;:!?\n]\s*)(\#(depictedView))\s*[,–—-]?\s*(?:\#(depictCommand))\s+(?:\#(determiner)|it|him|them)\b"#,
+        caseInsensitive: true
+    )
+    private static let shownVerbs = "seen|viewed|shown|watched|observed|photographed|filmed|framed|captured|sees?|shows?|showing"
     private static let shownRE = word(shownVerbs)
+    /// The view hangs on the seeing word right before it. "A wide shot of her" and "a visible scar" are no such words.
+    private static let shownHereRE = Rx.compile(#"\b(?:\#(shownVerbs)|visible|shot)(?:\s+(?:\w+ly|only|just|half))*\s*$"#, caseInsensitive: true)
+    private static let lastPartRE = Rx.compile(#"[^,()–—]*$"#)
     private static let shownEarlierRE = Rx.compile(#"\b(?:\#(shownVerbs))\b[^.;:!?\n]*$"#, caseInsensitive: true)
     /// "a painted fox", "hand-painted": the word describes the thing, the sentence has its own verb.
     private static let attributiveRE = Rx.compile(#"(?:\b(?:\#(determiner))\s+|-)$"#, caseInsensitive: true)
@@ -103,39 +115,60 @@ extension PromptLinter {
             + #"(?:\s+(?:in|out|down|up|through|over|coming|falling|streaming|pouring|directly|straight|softly)){0,2}\s*$"#,
         caseInsensitive: true
     )
+    /// "in moonlight from behind": here the view may still be the subject's.
+    private static let inLightRE = Rx.compile(
+        #"\b(?:in|by|under)\s+(?:(?:\#(determiner))\s+)?(?:[\w-]+\s+){0,2}(?:\#(light))\s*$"#, caseInsensitive: true)
     private static let litRE = Rx.compile(#"\b(?:lit|backlit|illuminated)\s*$"#, caseInsensitive: true)
     private static let movement = "(?:walk|com|enter|emerg|approach|runn|stepp|appear|ris|fall|dripp|pour|blow|mov|drift|slid|roll|fly"
         + "|lean|reach|push|cross|arriv|jump|rush|sneak|creep|charg|driv|rid|climb|float|swing|spill|stream|splash)ing"
         + "|walks|comes|enters|emerges|approaches|runs|steps|appears|rises|falls|drips|pours|blows|moves|drifts|slides|rolls|flies"
         + "|leans|reaches|pushes|crosses|arrives"
     private static let movementRE = word(movement)
-    private static let movementFirstRE = Rx.compile(#"^\s+(?:\#(movement))\b"#, caseInsensitive: true)
+    /// "Fresh paint is dripping from above" is the material.
+    private static let movementFirstRE = Rx.compile(
+        #"^\s+(?:(?:is|was|keeps|still|slowly|starts)\s+)*(?:\#(movement))\b"#, caseInsensitive: true)
     /// "from behind the curtain" names a place.
     private static let placeRE = Rx.compile(
-        #"^\s+(?:of|the|a|an|its|his|her|their|my|our|this|that|it|him|them|one)\b"#, caseInsensitive: true)
-    /// Things that are drawn without a pencil.
-    private static let pulledRE = word("curtains?|blinds?|drapes|swords?|blades?|knife|knives|daggers?|guns?|pistols?|weapons?"
-        + "|bows?|cards?|breath|water")
+        #"^\s+(?:of|the|a|an|its|his|her|their|my|our|this|that|it|him|them|one)\b(?!\s+(?:time|way|more|moment|shot|instant)\b)"#,
+        caseInsensitive: true)
+    /// Things that are drawn without a pencil, as the object or the subject of the sentence.
+    private static let pulled = "curtains?|blinds?|drapes|swords?|blades?|knife|knives|daggers?|guns?|pistols?|weapons?|bows?|cards?"
+        + "|breath|water"
+    private static let pulledObjectRE = Rx.compile(
+        #"^\s+(?:(?:\#(determiner))\s+)?(?:[\w'’-]+\s+)?(?:\#(pulled))(?:\s+\w+ly)?\s*$"#, caseInsensitive: true)
+    private static let pulledSubjectRE = Rx.compile(
+        #"\b(?:\#(pulled)),?\s+(?:(?:is|are|was|were|being|been|half|\w+ly)\s+)*$"#, caseInsensitive: true)
     private static let sentenceStartRE = Rx.compile(#"[^.;:!?\n]*$"#)
-    private static let germanView = #"von\s+(hinten|vorne?|oben|unten|der\s+Seite)"#
+    private static let germanDegree = #"(?:(?:schräg|direkt|genau|leicht|halb|knapp)\s+)?"#
+    private static let germanView = #"(?:\#(germanDegree)von\s+\#(germanDegree)(?:hinten|vorne?|oben|unten|der\s+Seite)"#
+        + #"|im\s+(?:halb|dreiviertel)?-?profil|in\s+(?:der\s+)?(?:rück|seiten|vorder|front)ansicht)"#
+    /// "Mal" is also a filler word, so it counts only where an order starts.
+    private static let germanOrder = #"(?:(?:(?:^|[.;:!?\n]\s*|\bbitte\s+)mal)"#
+        + #"|\b(?:mal(?:e|t|en|st)|zeichne[nt]?|skizzier(?:e|t|en)|illustrier(?:e|t|en)|render(?:e|n|t)))"#
     private static let germanPaintedViewRE = Rx.compile(
-        #"\b(?:mal(?:e|t|en|st)|zeichne[nt]?|skizzier(?:e|t|en)|illustrier(?:e|t|en))\s+(?:[\w'’-]+\s+){0,5}"# + germanView + #"\b"#
-            + #"|\b"# + germanView + #"\s+(?:[\w'’-]+\s+){0,2}(?:gemalt|gezeichnet|skizziert|illustriert)\w*"#,
+        #"\#(germanOrder)\s+(?:[\w'’-]+[\s(,]+){0,7}\#(germanView)\b(?!\s+(?:sieht|sehen|gesehen|zeigt|gezeigt|zu\s+sehen|sichtbar))"#
+            + #"|\b\#(germanView)\s+(?:[\w'’-]+\s+){0,2}(?:gemalt|gezeichnet|skizziert|illustriert|gerendert)\w*"#,
         caseInsensitive: true
     )
-    private static let germanViewNames = ["hinten": "from behind", "vorn": "from the front", "vorne": "from the front",
-                                          "oben": "from above", "unten": "from below"]
+    private static let germanViewNames: [(NSRegularExpression, String)] = [
+        (word(#"hinten|rückansicht"#), "from behind"), (word(#"vorne?|vorderansicht|frontansicht"#), "from the front"),
+        (word("oben"), "from above"), (word("unten"), "from below"),
+    ]
 
     private static func paintedViews(_ prompt: String) -> [WordingFinding] {
         let german = Rx.allMatches(prompt, germanPaintedViewRE).map { match in
-            let view = (Rx.group(match, 1, in: prompt) ?? Rx.group(match, 2, in: prompt) ?? "").lowercased()
-            return WordingFinding(check: .paintedView, passage: flat(Rx.group(match, 0, in: prompt) ?? ""),
-                                  subject: germanViewNames[view] ?? "from the side")
+            let passage = PythonText.strip(flat(Rx.group(match, 0, in: prompt) ?? ""))
+            return WordingFinding(check: .paintedView, passage: passage,
+                                  subject: germanViewNames.first { Rx.search(passage, $0.0) }?.1 ?? "from the side")
         }
-        return german + Rx.allMatches(prompt, paintedViewRE).compactMap { match in
+        let viewFirst = Rx.allMatches(prompt, viewFirstRE).map { match in
+            WordingFinding(check: .paintedView, passage: flat(Rx.group(match, 0, in: prompt) ?? ""),
+                           subject: viewName(Rx.group(match, 1, in: prompt)))
+        }
+        return german + viewFirst + Rx.allMatches(prompt, paintedViewRE).compactMap { match in
             isPaintedView(match, in: prompt).map {
                 WordingFinding(check: .paintedView, passage: flat(Rx.group(match, 0, in: prompt) ?? ""),
-                               subject: viewName(Rx.group(match, 3, in: prompt)), isCertain: $0)
+                               subject: viewName(Rx.group(match, 4, in: prompt)), isCertain: $0)
             }
         }
     }
@@ -147,18 +180,31 @@ extension PromptLinter {
         let after = ns.substring(from: match.range.location + match.range.length)
         let between = Rx.group(match, 2, in: prompt) ?? ""
         let verb = (Rx.group(match, 1, in: prompt) ?? "").lowercased()
-        if Rx.search(between, shownRE) { return nil }
-        if verb.hasPrefix("dr"), Rx.search((Rx.firstMatchGroup0(before, sentenceStartRE) ?? "") + " " + between, pulledRE) { return nil }
+        let lastPart = Rx.firstMatchGroup0(between, lastPartRE) ?? between
         let isAttributive = Rx.search(before, attributiveRE)
-        if isAttributive, Rx.search(before, shownEarlierRE) { return nil }
         // "Paint the fox from behind" is an order to paint. "Paint dripping from above" is the material.
-        if depictCommand.split(separator: "|").contains(Substring(verb)), !isAttributive, !Rx.search(between, movementFirstRE),
-           !Rx.search(between, litRE) { return true }
-        let clause = PythonText.strip(between)
-        if Rx.search(between, lightOrGazeRE) || clause.dropLast(clause.hasSuffix(",") ? 1 : 0).contains(",") { return nil }
+        let isOrder = depictCommand.split(separator: "|").contains(Substring(verb)) && !isAttributive
+            && !Rx.search(between, litRE) && !(verb == "paint" && Rx.search(between, movementFirstRE))
+        if Rx.search(between, shownHereRE) { return nil }
+        let isSetOff = Rx.group(match, 3, in: prompt)?.contains(",") == true
+        // "Paint her as seen in the reference, from behind": the view belongs to the order again.
+        if Rx.search(lastPart, shownRE), !(isOrder && isSetOff) { return nil }
+        if isAttributive, Rx.search(before, shownEarlierRE) { return nil }
+        let sentence = Rx.firstMatchGroup0(before, sentenceStartRE) ?? ""
+        if verb.hasPrefix("dr"), Rx.search(between, pulledObjectRE) || Rx.search(sentence, pulledSubjectRE) {
+            return verb == "draw" ? false : nil
+        }
+        if Rx.search(between, lightOrGazeRE) {
+            // Light falls from above or the side; a view "in moonlight from behind" is most likely the subject's.
+            let isRear = viewName(Rx.group(match, 4, in: prompt)) == "from behind"
+            return isRear && Rx.search(between, inLightRE) ? isOrder : nil
+        }
         let namesPlace = Rx.search(after, placeRE)
-        if clause.hasSuffix(","), namesPlace { return nil }
-        return !namesPlace && !((isAttributive || verb == "paint") && Rx.search(between, movementRE))
+        if isOrder { return !namesPlace }
+        let moves = (isAttributive || verb == "paint") && Rx.search(between, movementRE)
+        if lastPart != between { return namesPlace || moves ? nil : false }
+        if namesPlace, isSetOff { return nil }
+        return !namesPlace && !moves
     }
 
     private static let fromBehindRE = word("behind|rear|backs?|away")
