@@ -27,7 +27,7 @@ struct WrapLayoutGeometryTests {
         )
 
         #expect(result.origins == [
-            CGPoint(x: 0, y: 0),
+            CGPoint(x: 0, y: 1),
             CGPoint(x: 46, y: 0),
             CGPoint(x: 0, y: 18),
         ])
@@ -45,7 +45,7 @@ struct WrapLayoutGeometryTests {
         )
 
         #expect(result.origins == [
-            CGPoint(x: 0, y: 0),
+            CGPoint(x: 0, y: 1),
             CGPoint(x: 46, y: 0),
         ])
         #expect(result.size == CGSize(width: 96, height: 12))
@@ -107,7 +107,7 @@ struct WrapLayoutGeometryTests {
         )
 
         #expect(result.origins == [
-            CGPoint(x: 0, y: 0),
+            CGPoint(x: 0, y: 1),
             CGPoint(x: 40, y: 0),
         ])
         #expect(result.size == CGSize(width: 90, height: 12))
@@ -136,6 +136,18 @@ struct WrapLayoutGeometryTests {
         #expect(withHint.origins.last?.x == 240)
         #expect(alone.origins == [CGPoint(x: 240, y: 0)])
         #expect(alone.size.width == 300)
+    }
+
+    @Test("Items of a line share its centre, pictures their top edge")
+    func linesAlignTheirItems() {
+        let sizes = [CGSize(width: 60, height: 28), CGSize(width: 40, height: 18),
+                     CGSize(width: 60, height: 20), CGSize(width: 40, height: 28)]
+        let centred = WrapLayoutGeometry.arrange(sizes: sizes, maxWidth: 110, spacing: 6, trailingLastItem: true)
+        let top = WrapLayoutGeometry.arrange(sizes: sizes, maxWidth: 110, spacing: 6, topAligned: true)
+        #expect(centred.origins.map(\.y) == [0, 5, 38, 34])
+        #expect(centred.origins.map(\.x) == [0, 66, 0, 66])
+        #expect(top.origins.map(\.y) == [0, 0, 34, 34])
+        #expect(centred.size == top.size)
     }
 
     @Test func toolbarKeepsEveryGroupInsideNarrowAndWidePanes() {
