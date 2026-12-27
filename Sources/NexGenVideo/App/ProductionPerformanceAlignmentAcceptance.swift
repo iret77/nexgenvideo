@@ -199,7 +199,7 @@ enum ProductionPerformanceAlignmentAcceptance {
     /// The shots check their alignment again after every sheet and selection, and their buttons are locked meanwhile. A person
     /// waits until the button is usable; a click refused as disabled sent no input, so it is tried again until the limit.
     private static func press(_ id: String, in target: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
-        let deadline = ProcessInfo.processInfo.systemUptime + 30
+        let deadline = ProcessInfo.processInfo.systemUptime + 30 * NativeAcceptancePatience.factor
         while true {
             try await driver.wait("unlocked " + id, seconds: 30) { driver.state(id, in: target) == true }
             do { return try await driver.click(id, in: target) }

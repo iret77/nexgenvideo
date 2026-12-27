@@ -478,7 +478,7 @@ final class MusicvideoHostFlowAcceptance {
     }
 
     private func waitUntil(_ step: String = "native host control", _ ready: () throws -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15 * NativeAcceptancePatience.factor))
         while ContinuousClock.now < deadline {
             if try ready() { return }
             try await Task.sleep(for: .milliseconds(50))

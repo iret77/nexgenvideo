@@ -39,7 +39,7 @@ final class ProductionVisualSourcesDriver {
     func wait(_ label: String, seconds: Double = 10, _ ready: () -> Bool) async throws {
         stage = label
         try persist()
-        let start = ProcessInfo.processInfo.systemUptime, deadline = start + seconds
+        let start = ProcessInfo.processInfo.systemUptime, deadline = start + seconds * NativeAcceptancePatience.factor
         // Long waits are logged so case durations can be attributed per step.
         defer {
             let elapsed = ProcessInfo.processInfo.systemUptime - start
@@ -462,7 +462,7 @@ final class ProductionVisualSourcesDriver {
         var lastAnchor: (scroll: NSScrollView, forward: Bool, id: String)?
         // Each step must move the list towards the target, so a finite list ends the loop without a step budget;
         // the overall limit only guards against a hang.
-        let hangLimit = ProcessInfo.processInfo.systemUptime + 60
+        let hangLimit = ProcessInfo.processInfo.systemUptime + 60 * NativeAcceptancePatience.factor
         while true {
             if settledProbe(id, in: target) != nil { try await presented(); return }
             guard ProcessInfo.processInfo.systemUptime < hangLimit else { throw GateBlocked("Native scrolling did not reach " + id) }
@@ -1113,7 +1113,7 @@ final class ProductionVisualSourcesDriver {
         -> NativeAcceptancePointer.LocalButtonReadiness {
         stage = "settled local button " + title
         try persist()
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
         var local = NativeAcceptancePointer.LocalButtonReadiness(id: id, title: title,
                                                                   allowsGestureSurface: localTarget == .buttonOrGestureSurface)
         var publicEvidence: [String: Any] = [:]
@@ -1152,7 +1152,7 @@ final class ProductionVisualSourcesDriver {
         var match: (frames: [NSRect], evidence: [String: Any]) = ([], [:])
         stage = "actual enabled button " + title
         try persist()
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
         do {
             while ProcessInfo.processInfo.systemUptime < deadline {
                 try Task.checkCancellation()
@@ -1652,7 +1652,7 @@ final class ProductionVisualSourcesDriver {
             window.isKeyWindow && window.attachedSheet == nil && text("storyboard.v2.workspace", in: window) == fingerprint
                 && (probe(contentID, in: window) as? AppRelaunchClickProbeView)?.acceptanceText == fingerprint
         }
-        let deadline = ProcessInfo.processInfo.systemUptime + 60
+        let deadline = ProcessInfo.processInfo.systemUptime + 60 * NativeAcceptancePatience.factor
         var last: [String: Any] = ["shotID": shotID, "control": control, "expectedFingerprint": fingerprint]
         var windowSettle: [String: Any]?
         do {
@@ -2517,7 +2517,7 @@ final class NativePointerPoster: @unchecked Sendable {
     }
 
     private func awaitRelease() {
-        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        let deadline = ProcessInfo.processInfo.systemUptime + 2 * NativeAcceptancePatience.factor
         while CGEventSource.buttonState(.combinedSessionState, button: .left)
                 && ProcessInfo.processInfo.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.002) }
     }
@@ -2569,7 +2569,7 @@ final class NativePointerPoster: @unchecked Sendable {
     }
 
     private func finishSequence() {
-        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        let deadline = ProcessInfo.processInfo.systemUptime + 2 * NativeAcceptancePatience.factor
         while !observed() && !stopped() && ProcessInfo.processInfo.systemUptime < deadline {
             Thread.sleep(forTimeInterval: 0.002)
         }
@@ -2596,7 +2596,7 @@ final class NativePointerPoster: @unchecked Sendable {
 enum NativeAcceptancePointer {
     static let actionNotReady = GateBlocked("The expected workspace state changed before Down.")
     // Bounds every re-approach after a refused action readiness, including the waits between them.
-    static let reapproachLimitSeconds: TimeInterval = 60
+    static let reapproachLimitSeconds: TimeInterval = 60 * NativeAcceptancePatience.factor
     // A control that moves before Down on every approach is refused after this many approaches.
     static let movedApproachLimit = 3
 
@@ -2717,7 +2717,7 @@ enum NativeAcceptancePointer {
 
     @discardableResult
     static func move(to location: CGPoint, window: NSWindow, token: UUID, source: CGEventSource? = nil,
-                     tag: Int64 = Int64.random(in: 1...Int64.max), seconds: Double = 2,
+                     tag: Int64 = Int64.random(in: 1...Int64.max), seconds: Double = 2 * NativeAcceptancePatience.factor,
                      hover: HoverObservation? = nil,
                      validate: () throws -> Void = {}, record: ([String: Any]) throws -> Void) async throws -> Arrival {
         guard owner == token, CGPreflightPostEventAccess(), let root = window.contentView,
@@ -3803,7 +3803,7 @@ enum NativeAcceptancePointer {
             if let refusal = delivery.refusedDown {
                 // The monitor swallows the refused Down and its Up, so the app receives no button input. Once the Up was
                 // swallowed too, a control that only moved within this window, without hover, is approached again.
-                let upDeadline = ProcessInfo.processInfo.systemUptime + 0.5
+                let upDeadline = ProcessInfo.processInfo.systemUptime + 0.5 * NativeAcceptancePatience.factor
                 while !delivery.refusedUp && ProcessInfo.processInfo.systemUptime < upDeadline { await pause() }
                 let comparisons = refusal["comparisons"] as? [String: Bool]
                 // The same control, hit, editor, role, hosting and clip views, with only its geometry changed.
@@ -3816,7 +3816,7 @@ enum NativeAcceptancePointer {
             }
             // The OS releases the button before AppKit dispatches the Up to the local monitor.
             NativeAcceptanceStallGuard.step("pointer Up delivery")
-            let upDeadline = ProcessInfo.processInfo.systemUptime + 0.5
+            let upDeadline = ProcessInfo.processInfo.systemUptime + 0.5 * NativeAcceptancePatience.factor
             while !delivery.up && ProcessInfo.processInfo.systemUptime < upDeadline { await pause() }
             try record(evidence("delivered"))
         } catch {
@@ -3880,7 +3880,7 @@ struct NativeInputSettling {
     }
 
     static let stableSeconds: TimeInterval = 0.25
-    static let limitSeconds: TimeInterval = 10
+    static let limitSeconds: TimeInterval = 10 * NativeAcceptancePatience.factor
     static let revealLimit = 2
     static let leavingCover = "a closing window of this app covers the input point"
     static let changing = "window or target geometry changed"

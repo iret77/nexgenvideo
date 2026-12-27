@@ -52,7 +52,7 @@ enum MusicvideoNativeAcceptance {
 
     static func waitUntil(_ step: String = "native control or handoff", seconds: Double = 20, diagnostic: (() -> String)? = nil,
                           file: StaticString = #fileID, line: UInt = #line, _ ready: () throws -> Bool) async throws {
-        let start = ContinuousClock.now, deadline = start.advanced(by: .seconds(seconds))
+        let start = ContinuousClock.now, deadline = start.advanced(by: .seconds(seconds * NativeAcceptancePatience.factor))
         defer {
             let elapsed = start.duration(to: .now)
             if elapsed >= .seconds(2) { FileHandle.standardError.write(Data("[acceptance-wait] \(elapsed) \(step) \(file):\(line)\n".utf8)) }
