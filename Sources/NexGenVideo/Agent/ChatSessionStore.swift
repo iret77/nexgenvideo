@@ -101,11 +101,6 @@ struct ChatSession: Codable, Identifiable {
         case tokenUsage, toolSearchPinnedTools
     }
 
-    private struct SavedDecisionHeader: Decodable {
-        struct Dialog: Decodable { let workflowDecision: String? }
-        let dialog: Dialog
-    }
-
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try c.decode(UUID.self, forKey: .id)
@@ -115,9 +110,8 @@ struct ChatSession: Codable, Identifiable {
         self.isOpen = try c.decodeIfPresent(Bool.self, forKey: .isOpen) ?? true
         self.claudeSessionId = try c.decodeIfPresent(String.self, forKey: .claudeSessionId)
         self.draft = try c.decodeIfPresent(ChatSessionDraft.self, forKey: .draft)
-        let pending = try c.decodeIfPresent(SavedDecisionHeader.self, forKey: .decision)
-        let retired = pending?.dialog.workflowDecision.map { AgentDialog.WorkflowDecision(rawValue: $0) == nil } == true
-        self.decision = retired ? nil : try c.decodeIfPresent(ChatSessionDecision.self, forKey: .decision)
+        // Only the open question is lost when another version saved it in a form this one cannot read.
+        self.decision = try? c.decodeIfPresent(ChatSessionDecision.self, forKey: .decision)
         self.workTime = try c.decodeIfPresent(AgentWorkTime.self, forKey: .workTime)
         self.approvalEvidence = try c.decodeIfPresent([GateApprovalEvidence].self, forKey: .approvalEvidence)
         self.tokenUsage = try c.decodeIfPresent(AgentTokenUsage.self, forKey: .tokenUsage)

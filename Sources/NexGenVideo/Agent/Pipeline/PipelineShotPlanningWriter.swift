@@ -45,8 +45,10 @@ enum PipelineShotPlanningWriter {
         let elements = shown.map { StoryElement($0) } + surfaced.flatMap(\.obligations).compactMap { StoryElement($0, items: items) }
         let script = StoryScript(try PlanningWriterIO.script(dataRoot: root))
         var evidence = try StoryEvidenceStore.load(projectID: storyboard.storyboard.header.projectID, dataRoot: root)
+        let readable = (try? ProductionReferenceNames.bible(dataRoot: root)) ?? .init()
         try evidence.add(scriptNames, script: script)
-        try evidence.settle(contents, elements: elements)
+        try evidence.settle(contents, elements: elements, readable: readable)
+        if evidence.contents.contains(where: { $0.source == .idea }) { evidence.decideIdeas(try StoryUserTexts.load(dataRoot: root, chat: [])) }
         let shots = evidence.stating(surfaced, items: items)
         let inputs = try currentInputs(shots: shots, storyboard: storyboard, dataRoot: root) + [ledger.reference]
         let draft = ShotPlanningDraftV1(header: .init(projectID: storyboard.storyboard.header.projectID,
@@ -60,7 +62,7 @@ enum PipelineShotPlanningWriter {
         }
         let bytes = try PlanningWriterIO.json(draft)
         evidence.check(.shotPlanning, elements: elements, script: script, storyboard: Set(inStoryboard.map { StoryElement($0).key }),
-            sha256: FileDigest.sha256(of: bytes), readable: (try? ProductionReferenceNames.bible(dataRoot: root)) ?? .init())
+            sha256: FileDigest.sha256(of: bytes), readable: readable)
         let evidenceFile = try StoryEvidenceStore.file(evidence)
         let files = [(path: ShotPlanningDraftV1.versionPath(revision), bytes: bytes), (path: ShotPlanningDraftV1.currentPath, bytes: bytes),
             ledger.file, evidenceFile]

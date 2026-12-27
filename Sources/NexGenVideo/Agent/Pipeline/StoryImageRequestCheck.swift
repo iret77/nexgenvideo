@@ -113,13 +113,14 @@ struct StoryImageRequestCheck: Sendable {
            let demanded = Viewpoint.stated(in: StoryEvidenceV2.ownRequirement(obligation.requirement)), wanted != demanded {
             throw ToolError("Obligation \(obligationID) asks for another view: \"\(obligation.requirement)\"")
         }
-        let depicts = element.flatMap { context.evidence.content(for: $0) }?.text
-        if depicts == nil, let element, element.carriesContent || element.kind == .object && StoryPictureSurface.isCarried(by: input.expected) {
+        let content = element.flatMap { context.evidence.content(for: $0) }
+        try content?.requireAgreement(of: input.expected, label: "expected", subject: name)
+        if content == nil, let element, element.carriesContent || element.kind == .object && StoryPictureSurface.isCarried(by: input.expected) {
             throw ToolError("Nothing says what is on \"\(name)\". Say it once in depicts of compile_prompt, or that it is blank, then request the image.")
         }
         return .init(expected: input.expected, referenceShotID: shotID, obligationID: obligationID,
             obligationSHA256: try Self.digest(obligation), subject: obligation.subject, name: name, kind: kind.rawValue,
-            stateID: input.stateID ?? (obligation.kind == .stateVariant ? obligation.subject : nil), view: view, depicts: depicts)
+            stateID: input.stateID ?? (obligation.kind == .stateVariant ? obligation.subject : nil), view: view, depicts: content?.text)
     }
 
     static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {

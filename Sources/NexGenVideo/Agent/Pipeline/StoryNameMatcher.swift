@@ -131,7 +131,7 @@ enum StoryNameMatcher {
         return String(text[range.upperBound...])
     }
 
-    private static func isIdentifier(_ text: String) -> Bool {
+    static func isIdentifier(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return !trimmed.contains(where: \.isWhitespace) && trimmed.contains { "_-.".contains($0) || $0.isNumber }
     }
@@ -145,7 +145,7 @@ enum StoryNameMatcher {
             defer { current = "" }
             guard let first = current.first else { return }
             let folded = fold(current)
-            guard folded.count > 1 || folded.first?.isNumber == true else { return }
+            guard folded.count > 1 || first.isNumber || first.unicodeScalars.first?.properties.isIdeographic == true else { return }
             words.append(.init(folded: folded, isCapitalized: first.isUppercase))
         }
         var previous: Character?

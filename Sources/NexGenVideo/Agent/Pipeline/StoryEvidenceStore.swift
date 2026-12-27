@@ -34,6 +34,15 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
             isBlank && StoryPictureSurface.isBlank(other)
                 || StoryContext.collapsed(shows).caseInsensitiveCompare(StoryContext.collapsed(other)) == .orderedSame
         }
+
+        /// A blank object's image text says so; no other one calls its object blank.
+        func requireAgreement(of text: String, label: String, subject: String) throws {
+            guard StoryUserTexts.says(text, shows, about: entityID) || !isBlank && !StoryPictureSurface.namesBlank(text) else {
+                throw ToolError(isBlank
+                    ? "\(label): \"\(subject)\" is planned blank. Say that it is blank, and name nothing that is written or pictured on it."
+                    : "\(label): \"\(subject)\" shows \"\(self.text)\" in every image, but \(label) speaks of something blank or empty without saying that. Name what is on it.")
+            }
+        }
     }
 
     struct Gap: Codable, Sendable, Equatable {
@@ -50,7 +59,8 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
                 "“\(name)” is in the approved Storyboard but not in the Script, so it has to go back to the Storyboard: rewind to storyboard and "
                     + "remove it there, or give the Script passage and the word in it that names it in scriptNames."
             case .withoutContent: "Nothing says what is on “\(name)”. Say in objectContents what it shows, or that it is blank."
-            case .waitsForUser: "The user has not said yet what “\(name)” shows."
+            case .waitsForUser:
+                "The user has not said yet what “\(name)” shows. The app asks them after the draft is written; if no question is open there, write the draft again."
             }
         }
     }
@@ -72,6 +82,7 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
     // MARK: - Names
 
     mutating func add(_ claims: [Name], script: StoryScript) throws {
+        names.removeAll { !script.quotes($0.passage) }
         for claim in claims {
             let value = Name(entityID: claim.entityID, passage: StoryContext.collapsed(claim.passage), word: StoryContext.collapsed(claim.word))
             guard script.quotes(value.passage) else {
@@ -92,13 +103,15 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
     func content(for element: StoryElement) -> Content? { contents.first { $0.key == element.key && $0.source != .idea } }
 
     /// What the user said stays until the user says something else.
-    mutating func settle(_ new: [Content], elements: [StoryElement]) throws {
+    mutating func settle(_ new: [Content], elements: [StoryElement], readable: ProductionReferenceNames = .init()) throws {
+        let ids = elements.flatMap(\.names) + readable.subjects.keys
         var given: [String: Content] = [:]
         for item in new {
             guard let element = elements.first(where: { $0.key == item.key }) else {
                 throw ToolError("objectContents: \"\(item.entityID)\" is no planned object. Use the entityID of its continuity row, not a state.")
             }
-            let value = Content(entityID: element.entityID, shows: StoryContext.collapsed(item.shows), source: item.source)
+            let shows = StoryContext.collapsed(item.shows)
+            let value = Content(entityID: element.entityID, shows: item.source == .user ? shows : readable.text(shows, ids: ids), source: item.source)
             if let other = given[value.key], !other.says(value.shows) {
                 throw ToolError("objectContents: \"\(item.entityID)\" has two different contents, \"\(other.shows)\" and \"\(value.shows)\". One object shows the same in every image.")
             }
@@ -106,6 +119,14 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
             if value.source != .user, contents.contains(where: { $0.key == value.key && $0.source == .user }) { continue }
             contents.removeAll { $0.key == value.key }
             contents.append(value)
+        }
+    }
+
+    /// An idea waits for the user only while their own story names its object.
+    mutating func decideIdeas(_ texts: StoryUserTexts) {
+        contents = contents.map { item in
+            guard item.source == .idea, !texts.storyNames(item.entityID, names: names) else { return item }
+            return .init(entityID: item.entityID, shows: item.shows, source: .agent)
         }
     }
 
@@ -133,9 +154,7 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
         for (key, same) in Dictionary(grouping: elements, by: \.key).sorted(by: { $0.key < $1.key }) {
             let entityID = same[0].entityID
             func leave(_ reason: Gap.Reason) { gaps.append(.init(entityID: entityID, name: readable.subject(entityID), reason: reason)) }
-            let isNamed = same.contains { element in
-                script.names(element) || names.contains { element.isNamed($0.entityID) && script.quotes($0.passage) }
-            }
+            let isNamed = same.contains { element in script.names(element) || names.contains { element.isNamed($0.entityID) } }
             if !isNamed { leave(storyboard.contains(key) ? .approvedInStoryboard : .notInScript); continue }
             guard scope == .shotPlanning, content(for: same[0]) == nil else { continue }
             if contents.contains(where: { $0.key == key }) { leave(.waitsForUser) }
@@ -240,12 +259,15 @@ struct StoryUserTexts: Sendable {
             }
             return .init(entityID: claim.entityID, shows: shows, source: .user)
         }
-        let known = [claim.entityID] + names.filter { $0.key == StoryNameMatcher.normalized(claim.entityID) }.map(\.word)
-        let isOpen = story.map { text in known.contains { StoryNameMatcher.names($0, kind: .object, in: text) } } == true
-        return .init(entityID: claim.entityID, shows: shows, source: isOpen ? .idea : .agent)
+        return .init(entityID: claim.entityID, shows: shows, source: storyNames(claim.entityID, names: names) ? .idea : .agent)
     }
 
-    private static func says(_ quote: String, _ shows: String, about entityID: String) -> Bool {
+    func storyNames(_ entityID: String, names: [StoryEvidenceV2.Name]) -> Bool {
+        let known = [entityID] + names.filter { $0.key == StoryNameMatcher.normalized(entityID) }.map(\.word)
+        return story.map { text in known.contains { StoryNameMatcher.names($0, kind: .object, in: text) } } == true
+    }
+
+    static func says(_ quote: String, _ shows: String, about entityID: String) -> Bool {
         if StoryPictureSurface.isBlank(shows) { return StoryPictureSurface.namesBlank(quote) }
         let own = Set(StoryNameMatcher.contentWords(entityID))
         return StoryContext.isQuoted(shows, in: quote)
@@ -303,8 +325,8 @@ enum StoryEvidenceStore {
         let path = scope == .storyboard ? StoryboardTimingV1.currentPath : ShotPlanningDraftV1.currentPath
         let digest = try FileDigest.sha256(of: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
         guard let check = try load(projectID: projectID, dataRoot: dataRoot).checks.first(where: { $0.scope == scope }), check.sha256 == digest else {
-            throw GateBlocked(scope == .storyboard ? "The current Storyboard was not compared with the Script. Write it again."
-                : "The current Shot Planning was not compared with the Script. Write it again.")
+            let name = scope == .storyboard ? "Storyboard" : "Shot Planning"
+            throw GateBlocked("The current \(name) was not compared with the Script. Write it again; if \(name) is already approved, rewind to it first.")
         }
         guard check.gaps.isEmpty else { throw GateBlocked(check.gaps.map(\.detail).joined(separator: " ")) }
     }

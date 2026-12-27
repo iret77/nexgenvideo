@@ -559,7 +559,8 @@ final class AgentService {
         dialogSubmissionError = nil
         dialogOrigins[dialog.id] = origin
         dialogActivities[dialog.id] = taskActivity(from: origin)
-        suspendToolCalls(from: origin)
+        // An answer reaches no external session, so nothing would resume it.
+        if origin.chatSessionID != nil { suspendToolCalls(from: origin) }
         pendingDialog = dialog
         if let preselected = dialog.generatedImageQuestion?.preselected, !preselected.isEmpty {
             dialogChoiceSelections[GeneratedImageQuestion.selectionKey] = preselected

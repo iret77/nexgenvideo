@@ -81,7 +81,7 @@ extension ToolExecutor {
     /// What the plan leaves open on an object, the agent decides once, before the first prompt that shows it.
     func compiledObligation(_ args: [String: Any], editor: EditorViewModel) async throws -> ImageObligation? {
         let given = args.string("depicts").map(StoryContext.collapsed).flatMap { $0.isEmpty ? nil : $0 }
-        let found = try await imageObligation(args, editor: editor)
+        let found = try await imageObligation(args, editor: editor), intent = args.string("intent") ?? ""
         guard let planned = found, let element = planned.element else {
             guard given == nil else {
                 throw ToolError("depicts belongs to a planned object. Name its obligation with referenceShotID and obligationID, or leave depicts out.")
@@ -93,6 +93,7 @@ extension ToolExecutor {
                 throw ToolError("\"\(element.subject)\" shows the same in every image: \"\(settled.text)\". Leave depicts out. "
                     + "Only a change in Shot Planning changes it.")
             }
+            try settled.requireAgreement(of: intent, label: "intent", subject: element.subject)
             return planned
         }
         guard let depicts = given else {
@@ -105,9 +106,10 @@ extension ToolExecutor {
             throw ToolError("depicts: use at most \(StoryContentClaim.maximumLength) characters.")
         }
         try FinishedPromptGate.requireShownViews(in: depicts, label: "depicts")
+        let content = StoryEvidenceV2.Content(entityID: element.entityID, shows: depicts, source: .agent)
+        try content.requireAgreement(of: intent, label: "intent", subject: element.subject)
         _ = try await changeStoryEvidence(label: "Object content", editor: editor) { root, declaration in
-            try StoryEvidenceStore.decide(.init(entityID: element.entityID, shows: depicts, source: .agent), for: element,
-                projectID: planned.projectID, access: .init(dataRoot: root, declaration: declaration, phase: "bible"))
+            try StoryEvidenceStore.decide(content, for: element, projectID: planned.projectID, access: .init(dataRoot: root, declaration: declaration, phase: "bible"))
         }
         return try await imageObligation(args, editor: editor)
     }
@@ -136,23 +138,27 @@ extension ToolExecutor {
         }
     }
 
-    private func presentStoryDecision(_ plan: StoryDecisionPlan, editor: EditorViewModel, origin: ToolCallOrigin) throws -> ToolResult {
-        try requireDialogOrigin(origin)
-        let dialog = plan.dialog
-        try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor, callerHoldsMutation: true)
-        try editor.agentService.presentDialog(dialog, origin: origin)
-        return .suspended("The draft is written. The user decides what is on: " + plan.questions.map { "\"\($0.name)\"" }.joined(separator: ", ")
-            + ". STOP; the answer arrives as the next user turn.")
-    }
-
     /// The written draft's result, or the one card once only the user's words are missing.
     func shotPlanningResult(_ fields: [String: Any], evidence: StoryEvidenceV2, isComplete: Bool, dataRoot: URL, editor: EditorViewModel,
                             origin: ToolCallOrigin) throws -> ToolResult {
         let gaps = evidence.gaps(.shotPlanning)
+        var fields = fields
+        fields["story_gaps"] = Self.storyGaps(gaps)
         if isComplete, gaps.allSatisfy({ $0.reason == .waitsForUser }), let plan = StoryDecisionPlan(evidence),
-           editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == dataRoot,
-           let asked = try? presentStoryDecision(plan, editor: editor, origin: origin) { return asked }
-        return try jsonResult(fields.merging(["story_gaps": Self.storyGaps(gaps)]) { $1 })
+           editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == dataRoot {
+            let dialog = plan.dialog, objects = plan.questions.map { "\"\($0.name)\"" }.joined(separator: ", ")
+            do {
+                try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor, callerHoldsMutation: true)
+                try editor.agentService.presentDialog(dialog, origin: origin)
+                guard case .externalMCP = origin else {
+                    return .suspended("The draft is written. The user decides what is on: \(objects). STOP; the answer arrives as the next user turn.")
+                }
+                fields["user_question"] = "The app asks the user now what is on: \(objects). Wait until they have answered there, then request the approval."
+            } catch {
+                fields["user_question"] = "The app could not ask the user what is on: \(objects). \(error.agentMessage)"
+            }
+        }
+        return try jsonResult(fields)
     }
 
     static func storyGaps(_ gaps: [StoryEvidenceV2.Gap]) -> [[String: String]] { gaps.map { ["entityID": $0.entityID, "open": $0.detail] } }
