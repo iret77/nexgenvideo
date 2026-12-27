@@ -105,29 +105,18 @@ extension ToolExecutor {
             throw ToolError("depicts: use at most \(StoryContentClaim.maximumLength) characters.")
         }
         try FinishedPromptGate.requireShownViews(in: depicts, label: "depicts")
-        _ = try await changeStoryEvidence(label: "Object content", editor: editor) { root, declaration in
-            try StoryEvidenceStore.decide(.init(entityID: element.entityID, shows: depicts, source: .agent), for: element,
-                projectID: planned.projectID, access: .init(dataRoot: root, declaration: declaration, phase: "bible"))
-        }
-        return try await imageObligation(args, editor: editor)
-    }
-
-    private func changeStoryEvidence<Output: Sendable>(label: String, editor: EditorViewModel,
-        _ change: @escaping @Sendable (URL, ProjectPackGate.MutationDeclaration) throws -> Output) async throws -> Output {
-        let key = editor.openWorkingCopyKey
-        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }), key != nil || editor.projectURL == nil else {
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
             throw ToolError(String(localized: "Reopen the project, then try again."), kind: .reopenProject)
         }
+        // compile_prompt is a durable write, so the executor already holds the pipeline lease here.
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
-        let lease = try reservePipelineMutation(label: label, dataRoot: root, editor: editor)
-        defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
-        let output = try await Task.detached(priority: .userInitiated) {
-            if let key { try ProjectWorkingCopy.markDirty(key: key) }
-            return try change(root, declaration)
+        try await Task.detached(priority: .userInitiated) {
+            try StoryEvidenceStore.decide(.init(entityID: element.entityID, shows: depicts, source: .agent), for: element,
+                projectID: planned.projectID, access: .init(dataRoot: root, declaration: declaration, phase: "bible"))
         }.value
         try requireOpen(root, editor: editor)
         editor.onPipelineChanged?()
-        return output
+        return try await imageObligation(args, editor: editor)
     }
 
     private func requireOpen(_ dataRoot: URL, editor: EditorViewModel) throws {
@@ -165,14 +154,24 @@ extension ToolExecutor {
                             editor: EditorViewModel) async throws -> String {
         let contents = try plan.contents(selections: selections, customValues: customValues)
         for content in contents { try FinishedPromptGate.requireShownView(edited: content.shows) }
-        let open = try await changeStoryEvidence(label: "Story decision", editor: editor) { root, declaration -> [StoryEvidenceV2.Gap]? in
+        let key = editor.openWorkingCopyKey
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }), key != nil || editor.projectURL == nil else {
+            throw ToolError(String(localized: "Reopen the project, then try again."), kind: .reopenProject)
+        }
+        let declaration = try mutationPackDeclaration(editor, dataRoot: root)
+        let lease = try reservePipelineMutation(label: "Story decision", dataRoot: root, editor: editor)
+        defer { editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: root, id: lease) }
+        let open = try await Task.detached(priority: .userInitiated) { () -> [StoryEvidenceV2.Gap]? in
+            if let key { try ProjectWorkingCopy.markDirty(key: key) }
             guard let access = try? PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "shot_planning"),
                   let context = try? StoryContext.load(dataRoot: root) else { return nil }
             let asked = Set(StoryDecisionPlan(context.evidence)?.questions.map { StoryNameMatcher.normalized($0.entityID) } ?? [])
             guard contents.allSatisfy({ asked.contains($0.key) }) else { return nil }
             _ = try PipelineShotPlanningWriter.write(shots: context.draft.shots, contents: contents, origin: .userRevision, access: access)
             return try StoryContext.load(dataRoot: root).evidence.gaps(.shotPlanning)
-        }
+        }.value
+        try requireOpen(root, editor: editor)
+        editor.onPipelineChanged?()
         guard let gaps = open else {
             throw ToolError(String(localized: "Shot Planning changed after this question, so your answer was not saved. Close the question; the AI asks again if it is still open."))
         }
