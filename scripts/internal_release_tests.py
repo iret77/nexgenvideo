@@ -10,6 +10,7 @@ import subprocess
 
 from candidate_seal import (REPOSITORY, SHA, TEST_STEP, TESTS_RESULT, acquire, fresh_suite,
                             job_named, release_run, require)
+from run_macos_tests import merged_app_events
 from verified_pr_source_checks import git, original_checks, write
 
 SCHEMA = 'verified-tree-release-tests/v1'
@@ -61,15 +62,37 @@ def test_inputs(receipt, pr_id, test_id, version):
             'version': version, 'build': str(int(plist['CFBundleVersion']) + 1), 'toolchain': toolchain()}
 
 
+def verify_app_processes(phase, head):
+    """Every discovered App test ran once, in one of the serialized processes that each prove their own host."""
+    processes = phase['processes']
+    require(processes and len({process['pid'] for process in processes}) == len(processes),
+            'Missing or repeated App test process')
+    for process in (phase['discovery'], *processes):
+        receipt = process['originalHostReceipt']
+        require(process['exitCode'] == 0 and receipt['completed'] is True and receipt['abiSucceeded'] is True
+                and receipt['pid'] == process['pid'] and receipt['sourceSHA'] == head,
+                'App test host proof differs: ' + process['name'])
+    require(all(process['status'] == 'verified-execution' and process['framework']['passed'] is True
+                and '--no-parallel' in process['command'] and process['events']['runEnded'] == 1 for process in processes)
+            and merged_app_events(phase['events']['discoveredFunctionIDs'],
+                                  [process['events'] for process in processes]) == phase['events'],
+            'App test processes do not add up to the complete suite')
+
+
 def verify_suite(suite, head):
     fresh_suite(suite, head)
     frameworks = suite['combinedFrameworks']
+    # Runs before the split have one App process without its own record.
+    split = 'processes' in suite['phases'][-1]
+    app_runs = len(suite['phases'][-1]['processes']) if split else 1
     require(suite['serialAppTests'] is True and suite['testExecutions'] > 0
             and [phase['name'] for phase in suite['phases']] == PHASES
             and all(phase['status'] == 'verified-execution' for phase in suite['phases'])
             and frameworks['passed'] is True and not frameworks['failures']
-            and frameworks['startedRuns'] == frameworks['completedRuns'] == {'xctest': 2, 'swiftTesting': 2},
+            and frameworks['startedRuns'] == frameworks['completedRuns'] == {'xctest': 2, 'swiftTesting': 1 + app_runs},
             'Incomplete original Release suite')
+    if split:
+        verify_app_processes(suite['phases'][-1], head)
 
 
 def verify_binding(proof, source, run_id, identity):

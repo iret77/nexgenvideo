@@ -79,7 +79,8 @@ def phase_inventory(phase):
         return dict(passed=ids, skipped=[])
     events = phase['events']
     ids, skips = events['endedFunctionIDs'], events['skippedFunctionIDs']
-    require(events['runStarted'] == events['runEnded'] == 1 and events['startedFunctionIDs'] == ids
+    runs = len(phase.get('processes', [phase]))
+    require(events['runStarted'] == events['runEnded'] == runs and events['startedFunctionIDs'] == ids
             and events['functionExecutions'] == len(ids) and events['discoveredFunctionIDs'] == sorted(ids + skips)
             and not set(ids).intersection(skips), 'Swift Testing identity or completion mismatch')
     return dict(passed=ids, skipped=skips)

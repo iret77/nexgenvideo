@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import internal_release_tests as internal
+from run_macos_tests import VerificationError
 from test_candidate_seal import archived, job, RUN, SOURCE, SUITE
 
 HEAD, TREE, TEST_RUN = 'b' * 40, 'c' * 40, 300
@@ -84,6 +85,38 @@ class InternalReleaseTests(unittest.TestCase):
                        dict(combinedFrameworks=dict(self.suite['combinedFrameworks'], completedRuns={'xctest': 2}))):
             with self.subTest(change=change), patch.dict(self.suite, change), self.assertRaises(ValueError):
                 self.bind()
+
+    def test_split_app_tests_need_complete_proof_from_every_process(self):
+        def split():
+            suite = copy.deepcopy(self.suite)
+            def events(*ids, runs=1):
+                return dict(startedFunctionIDs=list(ids), endedFunctionIDs=list(ids), skippedFunctionIDs=[], recordCount=len(ids),
+                            functionExecutions=len(ids), runStarted=runs, runEnded=runs, discoveredFunctionIDs=list(ids),
+                            emptySelection=False, skippedSelection=False)
+            hosts = [dict(name=name, status='verified-execution', exitCode=0, pid=pid, command=['host', '--no-parallel'],
+                          framework=dict(passed=True), originalHostReceipt=dict(
+                              completed=True, abiSucceeded=True, pid=pid, sourceSHA=HEAD))
+                     for pid, name in enumerate(('discovery', 'process-1', 'process-2'), 1)]
+            hosts[1]['events'], hosts[2]['events'] = events('a'), events('b')
+            suite['phases'][-1].update(discovery=hosts[0], processes=hosts[1:], events=events('a', 'b', runs=2))
+            for key in ('startedRuns', 'completedRuns'):
+                suite['combinedFrameworks'][key] = dict(xctest=2, swiftTesting=3)
+            return suite, suite['phases'][-1]
+        internal.verify_suite(split()[0], HEAD)
+        for change in (lambda app: app['processes'].pop(),
+                       lambda app: app['processes'].append(app['processes'][0]),
+                       lambda app: app['discovery'].update(exitCode=1),
+                       lambda app: app['processes'][0].update(exitCode=1),
+                       lambda app: app['processes'][0].update(status='failed'),
+                       lambda app: app['processes'][0].update(command=['host']),
+                       lambda app: app['processes'][0]['framework'].update(passed=False),
+                       lambda app: app['processes'][0]['originalHostReceipt'].update(sourceSHA=SOURCE),
+                       lambda app: app['processes'][0].update(events=app['processes'][1]['events']),
+                       lambda app: app['events']['discoveredFunctionIDs'].append('c')):
+            suite, app = split()
+            change(app)
+            with self.assertRaises((ValueError, VerificationError)):
+                internal.verify_suite(suite, HEAD)
 
     def test_seal_binds_gate_artifact_original_run_and_current_tree(self):
         proof = self.bind()

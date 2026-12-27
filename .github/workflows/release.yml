@@ -680,6 +680,8 @@ jobs:
           retention-days: 90
 
       - name: Test the exact release configuration
+        # Hang protection: ends before the job limit, so the evidence is still uploaded.
+        timeout-minutes: 40
         shell: bash
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
@@ -699,7 +701,8 @@ jobs:
           if [ -n "${INTERNAL_TEST_BASELINE:-}" ]; then
             python3 scripts/internal_test_selection.py "$RUNNER_TEMP/release-test-evidence/suite.json" release-test.log
           else
-            python3 scripts/verify_swift_test_output.py --log release-test.log --swift-testing-runs 2 --xctest-runs 2
+            python3 scripts/verify_swift_test_output.py --log release-test.log --xctest-runs 2 \
+              --suite "$RUNNER_TEMP/release-test-evidence/suite.json"
           fi
 
       - name: Record every available native product after success or failure
