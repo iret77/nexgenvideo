@@ -27,7 +27,11 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         let image: ProductionImage
         let subject: GenerationSheetSubject?
         var verdict: Verdict? = nil
+        var title: String? = nil
         var id: String { image.id }
+
+        /// The planned element or the image's short title, never the description it was requested with.
+        var elementName: String { subject?.name ?? title ?? String(localized: "Look") }
 
         func keptAsMismatch(_ selected: Set<String>) -> Bool {
             guard case .mismatch = verdict else { return false }
@@ -39,6 +43,9 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
     let phase: String?
     let outputs: [Output]
     static let selectionKey = "host-generated-image-selection"
+
+    /// The images made for References; an image of another step never belongs there.
+    var referenceOutputs: [Output] { phase == "bible" ? outputs : [] }
 
     /// Mismatching images start selected for Regenerate, once: after an answer the user's own choice stands.
     var preselected: Set<String> {
@@ -97,7 +104,7 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
                 let title = item.sheetSubject.map { $0.name + " · " + $0.view } ?? receipt.asset.name
                 outputs.append(.init(image: .init(id: id, home: home, root: home, path: path,
                     title: title, group: item.sheetSubject?.name ?? item.purpose, sha256: receipt.sha256, object: .mediaAsset(id)),
-                    subject: item.sheetSubject))
+                    subject: item.sheetSubject, title: item.title))
             }
         }
         guard !outputs.isEmpty else { return nil }
@@ -125,7 +132,7 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         .init(batchID: batchID, projectKey: projectKey, phase: phase, outputs: outputs.map { output in
             .init(image: .init(id: output.id, home: home, root: home, path: output.image.path,
                 title: output.image.title, group: output.image.group, sha256: output.image.sha256,
-                object: .mediaAsset(output.id)), subject: output.subject, verdict: output.verdict)
+                object: .mediaAsset(output.id)), subject: output.subject, verdict: output.verdict, title: output.title)
         })
     }
 
