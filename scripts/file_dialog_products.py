@@ -10,7 +10,7 @@ import sys
 import tarfile
 import zipfile
 
-from retained_app_test_products import api, checksum, download, verify_artifact
+from retained_app_test_products import api, checksum, download, on_mac_runner, verify_artifact
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "external-gui"))
 from test_bundle import check_test_paths, products_sha256, unpack_products
@@ -60,7 +60,7 @@ def package(work, products, source):
 
 def client_producer_job(candidates, product, run_id, attempt):
     candidates = [j for j in candidates if j["conclusion"] == "success"]
-    job, = [j for j in candidates if j["labels"] == ["macrunner"]
+    job, = [j for j in candidates if on_mac_runner(j)
             and j["head_sha"] == product and j["run_id"] == run_id and j["run_attempt"] == attempt
             and any(s["name"] == "Build file dialog XCTest" and s["conclusion"] == "success" for s in j["steps"])]
     return job

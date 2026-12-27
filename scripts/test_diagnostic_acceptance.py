@@ -26,6 +26,8 @@ class FileDialogClientProducerTests(unittest.TestCase):
                    head_sha='a' * 40, run_id=123, run_attempt=1,
                    steps=[dict(name='Build file dialog XCTest', conclusion='success')])
         self.assertEqual(client_producer_job([job], job['head_sha'], 123, 1), job)
+        hosted = job | dict(labels=['xcode-27'])
+        self.assertEqual(client_producer_job([hosted], job['head_sha'], 123, 1), hosted)
         for difference in [dict(conclusion='failure'), dict(run_attempt=2), dict(head_sha='b' * 40), dict(run_id=124),
                            dict(labels=['other']), dict(steps=[dict(name='Build file dialog XCTest', conclusion='failure')])]:
             with self.subTest(difference=difference), self.assertRaises(ValueError):

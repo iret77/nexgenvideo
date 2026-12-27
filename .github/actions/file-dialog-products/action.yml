@@ -13,6 +13,8 @@ inputs:
 runs:
   using: composite
   steps:
+    - if: inputs.mode == 'build'
+      uses: ./.github/actions/setup-xcodegen
     - shell: bash
       env:
         DIALOG_MODE: ${{ inputs.mode }}
