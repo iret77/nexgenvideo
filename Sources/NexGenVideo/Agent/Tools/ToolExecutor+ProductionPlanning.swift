@@ -29,6 +29,9 @@ extension ToolExecutor {
     }
 
     func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
+        guard editor.agentService.pendingDialog?.purpose != .storyDecision else {
+            throw ToolError("The user is answering in the app what is on objects of this draft, so it cannot be changed now. Wait for the answer; the app saves it in the draft.")
+        }
         let access = try planningAccess(editor, args, phase: "shot_planning"), draftOrigin = try planningOrigin(args)
         let shots = try Self.decodePlanningArgument([ShotPlanningDraftV1.ShotIntent].self, value: args["shots"], field: "shots")
         try FinishedPromptGate.requirePlanningText(shots.flatMap(Self.planningTexts))
@@ -43,10 +46,9 @@ extension ToolExecutor {
         let (draft, deficits, evidence) = try await Task.detached(priority: .userInitiated) {
             let root = access.dataRoot, board = try PlanningWriterIO.storyboard(dataRoot: root)
             let projectID = board.storyboard.header.projectID
-            let known = try StoryEvidenceStore.load(projectID: projectID, dataRoot: root).names + names
             let texts = try StoryUserTexts.load(dataRoot: root, chat: chat)
             let draft = try PipelineShotPlanningWriter.write(shots: shots, continuity: continuity, scriptNames: names,
-                contents: claims.map { try texts.content($0, names: known) }, origin: draftOrigin, access: access)
+                contents: claims.map { try texts.content($0) }, origin: draftOrigin, access: access)
             return (draft, try ToolExecutor.continuityDeficits(.shotPlanning, board: board, access: access),
                 try StoryEvidenceStore.load(projectID: projectID, dataRoot: root))
         }.value

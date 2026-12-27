@@ -81,7 +81,7 @@ extension ToolExecutor {
     /// What the plan leaves open on an object, the agent decides once, before the first prompt that shows it.
     func compiledObligation(_ args: [String: Any], editor: EditorViewModel) async throws -> ImageObligation? {
         let given = args.string("depicts").map(StoryContext.collapsed).flatMap { $0.isEmpty ? nil : $0 }
-        let found = try await imageObligation(args, editor: editor), intent = args.string("intent") ?? ""
+        let found = try await imageObligation(args, editor: editor)
         guard let planned = found, let element = planned.element else {
             guard given == nil else {
                 throw ToolError("depicts belongs to a planned object. Name its obligation with referenceShotID and obligationID, or leave depicts out.")
@@ -93,7 +93,6 @@ extension ToolExecutor {
                 throw ToolError("\"\(element.subject)\" shows the same in every image: \"\(settled.text)\". Leave depicts out. "
                     + "Only a change in Shot Planning changes it.")
             }
-            try settled.requireAgreement(of: intent, label: "intent", subject: element.subject)
             return planned
         }
         guard let depicts = given else {
@@ -106,10 +105,9 @@ extension ToolExecutor {
             throw ToolError("depicts: use at most \(StoryContentClaim.maximumLength) characters.")
         }
         try FinishedPromptGate.requireShownViews(in: depicts, label: "depicts")
-        let content = StoryEvidenceV2.Content(entityID: element.entityID, shows: depicts, source: .agent)
-        try content.requireAgreement(of: intent, label: "intent", subject: element.subject)
         _ = try await changeStoryEvidence(label: "Object content", editor: editor) { root, declaration in
-            try StoryEvidenceStore.decide(content, for: element, projectID: planned.projectID, access: .init(dataRoot: root, declaration: declaration, phase: "bible"))
+            try StoryEvidenceStore.decide(.init(entityID: element.entityID, shows: depicts, source: .agent), for: element,
+                projectID: planned.projectID, access: .init(dataRoot: root, declaration: declaration, phase: "bible"))
         }
         return try await imageObligation(args, editor: editor)
     }
@@ -170,13 +168,14 @@ extension ToolExecutor {
         let open = try await changeStoryEvidence(label: "Story decision", editor: editor) { root, declaration -> [StoryEvidenceV2.Gap]? in
             guard let access = try? PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "shot_planning"),
                   let context = try? StoryContext.load(dataRoot: root) else { return nil }
-            let asked = Set(StoryDecisionPlan(context.evidence)?.questions.map(\.entityID) ?? [])
-            let answers = contents.filter { asked.contains($0.entityID) }
-            guard !answers.isEmpty else { return nil }
-            _ = try PipelineShotPlanningWriter.write(shots: context.draft.shots, contents: answers, origin: .userRevision, access: access)
+            let asked = Set(StoryDecisionPlan(context.evidence)?.questions.map { StoryNameMatcher.normalized($0.entityID) } ?? [])
+            guard contents.allSatisfy({ asked.contains($0.key) }) else { return nil }
+            _ = try PipelineShotPlanningWriter.write(shots: context.draft.shots, contents: contents, origin: .userRevision, access: access)
             return try StoryContext.load(dataRoot: root).evidence.gaps(.shotPlanning)
         }
-        guard let gaps = open else { return "Shot Planning changed after this question, so the answer was not saved. Read the current draft first." }
+        guard let gaps = open else {
+            throw ToolError(String(localized: "Shot Planning changed after this question, so your answer was not saved. Close the question; the AI asks again if it is still open."))
+        }
         await editor.refreshEngineState()
         return "The answers are saved in the draft and hold for every image of these objects. Do not write or ask them again. "
             + (gaps.isEmpty ? "Request approval when nothing else is open." : gaps.map(\.detail).joined(separator: " "))

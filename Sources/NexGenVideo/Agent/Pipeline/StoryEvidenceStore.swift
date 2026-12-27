@@ -34,15 +34,6 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
             isBlank && StoryPictureSurface.isBlank(other)
                 || StoryContext.collapsed(shows).caseInsensitiveCompare(StoryContext.collapsed(other)) == .orderedSame
         }
-
-        /// A blank object's image text says so; no other one calls its object blank.
-        func requireAgreement(of text: String, label: String, subject: String) throws {
-            guard StoryUserTexts.says(text, shows, about: entityID) || !isBlank && !StoryPictureSurface.namesBlank(text) else {
-                throw ToolError(isBlank
-                    ? "\(label): \"\(subject)\" is planned blank. Say that it is blank, and name nothing that is written or pictured on it."
-                    : "\(label): \"\(subject)\" shows \"\(self.text)\" in every image, but \(label) speaks of something blank or empty without saying that. Name what is on it.")
-            }
-        }
     }
 
     struct Gap: Codable, Sendable, Equatable {
@@ -122,11 +113,11 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
         }
     }
 
-    /// An idea waits for the user only while their own story names its object.
-    mutating func decideIdeas(_ texts: StoryUserTexts) {
+    /// What the user did not say waits for them while their own story names the object; otherwise the AI decides it.
+    mutating func assign(_ texts: StoryUserTexts) {
         contents = contents.map { item in
-            guard item.source == .idea, !texts.storyNames(item.entityID, names: names) else { return item }
-            return .init(entityID: item.entityID, shows: item.shows, source: .agent)
+            guard item.source != .user else { return item }
+            return .init(entityID: item.entityID, shows: item.shows, source: texts.storyNames(item.entityID, names: names) ? .idea : .agent)
         }
     }
 
@@ -244,8 +235,8 @@ struct StoryUserTexts: Sendable {
         return .init(story: source.flatMap { text($0.path) }, others: [text("lyrics/lyrics.txt"), text(PipelineLayout.briefFile)].compactMap { $0 } + chat)
     }
 
-    /// The user decides what they said, and what their own story names and leaves open; the AI decides the rest.
-    func content(_ claim: StoryContentClaim, names: [StoryEvidenceV2.Name]) throws -> StoryEvidenceV2.Content {
+    /// A checked quote makes it the user's content.
+    func content(_ claim: StoryContentClaim) throws -> StoryEvidenceV2.Content {
         let shows = StoryContext.collapsed(claim.shows)
         guard !shows.isEmpty, shows.count <= StoryContentClaim.maximumLength else {
             throw ToolError("objectContents: say in at most \(StoryContentClaim.maximumLength) characters what \"\(claim.entityID)\" shows, or \"\(StoryEvidenceV2.Content.blank)\".")
@@ -259,7 +250,7 @@ struct StoryUserTexts: Sendable {
             }
             return .init(entityID: claim.entityID, shows: shows, source: .user)
         }
-        return .init(entityID: claim.entityID, shows: shows, source: storyNames(claim.entityID, names: names) ? .idea : .agent)
+        return .init(entityID: claim.entityID, shows: shows, source: .agent)
     }
 
     func storyNames(_ entityID: String, names: [StoryEvidenceV2.Name]) -> Bool {
@@ -267,7 +258,7 @@ struct StoryUserTexts: Sendable {
         return story.map { text in known.contains { StoryNameMatcher.names($0, kind: .object, in: text) } } == true
     }
 
-    static func says(_ quote: String, _ shows: String, about entityID: String) -> Bool {
+    private static func says(_ quote: String, _ shows: String, about entityID: String) -> Bool {
         if StoryPictureSurface.isBlank(shows) { return StoryPictureSurface.namesBlank(quote) }
         let own = Set(StoryNameMatcher.contentWords(entityID))
         return StoryContext.isQuoted(shows, in: quote)

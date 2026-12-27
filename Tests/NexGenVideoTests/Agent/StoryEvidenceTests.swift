@@ -162,17 +162,6 @@ struct StoryEvidenceTests {
             .contains("Nothing says what is on \"Letter\""))
     }
 
-    @Test func aRequestThatContradictsThePlannedContentIsRefused() throws {
-        func answer(_ expected: String, planned: String) -> String {
-            refusal(check([obligation("letter", .prop, "Letter")], contents: [content("letter", planned)]),
-                request("letter", "prop", "Letter", view: "front", expected: expected))
-        }
-        #expect(answer("The letter with three lines of handwriting.", planned: "blank").contains("is planned blank"))
-        #expect(answer("The blank letter from the front.", planned: "blank") == "accepted")
-        #expect(answer("The blank letter from the front.", planned: "Three lines of handwriting").contains("Name what is on it"))
-        #expect(answer("The letter with its handwriting on a bare table.", planned: "Three lines of handwriting") == "accepted")
-    }
-
     @Test func anotherNameGoesBackToTheAgentWithThePlannedName() throws {
         let plan = check([obligation("easel", .prop, "Easel")],
             names: [.init(entityID: "easel", passage: "Die Malerin stellt die Staffelei ans Fenster.", word: "Staffelei")], contents: [content("Easel", "blank")])
@@ -240,24 +229,27 @@ struct StoryEvidenceTests {
         #expect(card.sections.map(\.label) == ["The AI suggests: “Portrait of Cleo Marsh above the word farewell”"])
     }
 
-    @Test func aPlanKeepsAnswersButNoQuestionWithoutTheUsersStoryAndNoWordTheScriptLost() throws {
+    @Test func theCurrentStoryDecidesWhatIsAskedAndAnswersStay() throws {
         var evidence = StoryEvidenceV2(projectID: "demo", names: [
             .init(entityID: "easel", passage: "stellt die Staffelei ans Fenster", word: "Staffelei"),
             .init(entityID: "gramophone", passage: "dreht das Grammophon auf", word: "Grammophon"),
         ], contents: [content("letter", "Three lines of handwriting", .idea), content("easel", "blank", .user)])
         try evidence.add([], script: script)
         #expect(evidence.names.map(\.entityID) == ["easel"])
-        evidence.decideIdeas(.init(story: "Cleo reads the letter.", others: []))
-        #expect(evidence.contents.map(\.source) == [.idea, .user])
-        evidence.decideIdeas(.init(story: nil, others: []))
-        #expect(evidence.contents.map(\.source) == [.agent, .user])
+        for (story, source) in [(nil, .agent), ("Cleo reads the letter by her easel.", .idea), ("Cleo waves.", .agent)] as [(String?, StoryEvidenceV2.Content.Source)] {
+            evidence.assign(.init(story: story, others: []))
+            #expect(evidence.contents.map(\.source) == [source, .user], "\(story ?? "no story")")
+        }
     }
 
     @Test func theUsersWordsDecideAndOnlyTheirOwnOpenStoryIsAskedAbout() throws {
         let german = StoryEvidenceV2.Name(entityID: "farewell_letter", passage: "Cleo liest den Abschiedsbrief.", word: "Abschiedsbrief")
         func source(_ shows: String, story: String?, quote: String? = nil, names: [StoryEvidenceV2.Name] = []) throws -> StoryEvidenceV2.Content.Source {
             let texts = StoryUserTexts(story: story, others: ["Her letter says Goodbye, Rex."])
-            return try texts.content(.init(entityID: "farewell_letter", shows: shows, userQuote: quote), names: names).source
+            var evidence = StoryEvidenceV2(projectID: "demo", names: names,
+                contents: [try texts.content(.init(entityID: "farewell_letter", shows: shows, userQuote: quote))])
+            evidence.assign(texts)
+            return evidence.contents[0].source
         }
         #expect(try source("Three lines", story: nil) == .agent)
         #expect(try source("Three lines", story: "Cleo waves.") == .agent)
@@ -473,15 +465,22 @@ struct StoryEvidenceTests {
         let service = offlineService(), caller = ToolCallOrigin.externalMCP(sessionID: UUID())
         let context = try await storyboarded(story: Self.story, agentService: service)
         defer { context.document.close() }
-        let written = try await writeDraft(without: ["Gramophone"], names: Self.names, contents: Self.contents, origin: "agentProposal",
+        // A question that cannot be shown is named.
+        try service.presentDialog(AgentDialog.parse(["title": "Direction", "sections": [["id": "note", "label": "What should change?", "type": "text"]]]))
+        let hidden = try await writeDraft(without: ["Gramophone"], names: Self.names, contents: Self.contents, origin: "agentProposal",
             from: caller, in: context)
+        #expect(!hidden.isError && ToolHarness.textOf(hidden).contains("could not ask the user"), "\(ToolHarness.textOf(hidden))")
+        service.abandonDialog()
+
+        let written = try await writeDraft(without: ["Gramophone"], from: caller, in: context)
         #expect(!written.isError && written.turnDisposition == .continueTurn, "\(ToolHarness.textOf(written))")
         #expect(ToolHarness.textOf(written).contains("The app asks the user now"), "\(ToolHarness.textOf(written))")
         let dialog = try #require(service.pendingDialog), messages = service.messages.count
 
-        // The session goes on, and a question that cannot be shown is named.
-        let again = try await writeDraft(without: ["Gramophone"], from: caller, in: context)
-        #expect(!again.isError && ToolHarness.textOf(again).contains("could not ask the user"), "\(ToolHarness.textOf(again))")
+        // The session goes on, but the draft waits for the answer.
+        let asked = try evidence(context), again = try await writeDraft(without: ["Gramophone"], from: caller, in: context)
+        #expect(again.isError && ToolHarness.textOf(again).contains("The user is answering in the app"), "\(ToolHarness.textOf(again))")
+        #expect(try evidence(context) == asked)
 
         service.submitDialog(dialog, result: .init(selectedLabels: [:], toggles: [:], direction: "", customValues: ["content-0": "Goodbye, Rex"]))
         try await savedInTheBackground(service)
@@ -517,15 +516,35 @@ struct StoryEvidenceTests {
         #expect(await approvalError("shot_planning", context) == nil)
     }
 
-    @Test func anAnswerIsNotSavedForAnObjectThatLeftThePlanMeanwhile() async throws {
-        let context = try await planned(story: Self.story)
+    @Test func anAnswerIsSavedForItsObjectOrTheCardStaysWithTheReason() async throws {
+        let service = offlineService()
+        let context = try await planned(story: Self.story, agentService: service)
         defer { context.document.close() }
-        let service = context.editor.agentService, plan = try #require(service.pendingDialog?.storyDecision)
+        // What the AI decided itself becomes a question once the user's own story names the object.
         service.abandonDialog()
+        var decided = try evidence(context)
+        decided.contents = decided.contents.map { content($0.entityID, $0.shows, .agent) }
+        try save(decided, in: context)
+        try await writeDraft(without: ["Gramophone"], in: context)
+        #expect(service.pendingDialog?.storyDecision?.questions.map(\.name) == ["Sealed letter"])
+
+        func answer(_ entityID: String) async throws -> AgentDialog {
+            service.abandonDialog()
+            let card = try #require(StoryDecisionPlan(waiting([content(entityID, "Three lines of handwriting", .idea)]))).dialog
+            try service.presentDialog(card)
+            service.submitDialog(card, result: .init(selectedLabels: [:], toggles: [:], direction: "", selectedOptionIDs: ["content-0": ["blank"]]))
+            try await savedInTheBackground(service)
+            return card
+        }
+        // Another spelling is the same object.
+        _ = try await answer("sealed_letter")
+        #expect(service.pendingDialog == nil && service.dialogSubmissionError == nil)
+        #expect(try evidence(context).contents.contains(content("Sealed letter", "blank", .user)))
+
         try await writeDraft(without: ["Gramophone", "Sealed letter"], in: context)
-        let before = try evidence(context)
-        let text = try await context.executor.applyStoryDecision(plan, selections: ["content-0": ["blank"]], customValues: [:], editor: context.editor)
-        #expect(text.contains("was not saved"))
+        let before = try evidence(context), card = try await answer("Sealed letter")
+        #expect(service.pendingDialog?.id == card.id)
+        #expect(service.dialogSubmissionError?.contains("was not saved") == true, "\(service.dialogSubmissionError ?? "no error")")
         #expect(try evidence(context) == before)
     }
 
@@ -549,14 +568,14 @@ struct StoryEvidenceTests {
             args["depicts"] = depicts
             return await executor.execute(name: "compile_prompt", args: args)
         }
-        let contradicting = await compile("blank")
-        #expect(contradicting.isError && ToolHarness.textOf(contradicting).contains("is planned blank"), "\(ToolHarness.textOf(contradicting))")
         let first = await compile("Two round travel stickers"), changed = await compile("A red star"), later = await compile(nil)
         #expect(changed.isError && ToolHarness.textOf(changed).contains("shows the same in every image"), "\(ToolHarness.textOf(changed))")
         for result in [first, later] {
             #expect(!result.isError, "\(ToolHarness.textOf(result))")
             let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(result).utf8)) as? [String: Any])
             #expect((value["compiledPrompt"] as? String)?.contains("Two round travel stickers") == true)
+            let tasks = value["readingTasks"] as? [String] ?? []
+            #expect(tasks.contains { $0.contains("in conflict | the plan says: On Suitcase: Two round travel stickers") }, "\(tasks)")
         }
         var suitcase = request("suitcase", "prop", "Suitcase", view: "front", expected: "The suitcase from the front.")
         suitcase["referenceShotID"] = shot
@@ -709,23 +728,24 @@ struct StoryEvidenceTests {
         let editor = context.editor, executor = makeExecutor(editor), root = context.dataRoot
         let shot = try #require(try StoryContext.load(dataRoot: root).draft.shots.first?.shotID)
         let model = "fal-ai/nano-banana-2"
-        func compile(_ obligation: [String: Any], intent: String = "One sealed envelope on a pale surface.") async -> ToolResult {
-            await executor.execute(name: "compile_prompt", args: obligation.merging(["intent": intent, "shotId": "none", "model": model]) { $1 })
-        }
-        func prompt(_ obligation: [String: Any]) async throws -> [String: Any] {
-            let compiled = await compile(obligation)
+        func compile(_ obligation: [String: Any]) async throws -> [String: Any] {
+            var args = obligation
+            args["intent"] = "One sealed envelope on a pale surface."
+            args["shotId"] = "none"
+            args["model"] = model
+            let compiled = await executor.execute(name: "compile_prompt", args: args)
             #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
             return try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
         }
         var letter = request("letter", "prop", "Sealed letter", view: "front", expected: "The sealed letter from the front.",
             extra: ["model": model, "aspectRatio": "16:9", "numImages": 1])
         letter["referenceShotID"] = shot
-        let unnamed = try await prompt([:])
+        let unnamed = try await compile([:])
         letter["prompt"] = try #require(unnamed["compiledPrompt"])
         letter["compileToken"] = try #require(unnamed["compileToken"])
         let unbound = await executor.execute(name: "prepare_generation_batch", args: batch([letter]))
         #expect(unbound.isError && ToolHarness.textOf(unbound).contains("differ from the ones its prompt was compiled with"))
-        let named: [String: Any] = ["referenceShotID": shot, "obligationID": "letter"], value = try await prompt(named)
+        let value = try await compile(["referenceShotID": shot, "obligationID": "letter"])
         letter["prompt"] = try #require(value["compiledPrompt"])
         letter["compileToken"] = try #require(value["compileToken"])
         let prepared = await executor.execute(name: "prepare_generation_batch", args: batch([letter]))
@@ -767,9 +787,8 @@ struct StoryEvidenceTests {
         try await Fixture.approve("shot_planning", in: context)
         do { try await resume(); Issue.record("A batch with the earlier content was sent.") }
         catch { #expect(error.localizedDescription.contains("no longer asks for"), "\(error)") }
-        let stale = await compile(named), fresh = await compile(named, intent: "One blank sealed envelope on a pale surface.")
-        #expect(stale.isError && ToolHarness.textOf(stale).contains("is planned blank"), "\(ToolHarness.textOf(stale))")
-        #expect(!fresh.isError, "\(ToolHarness.textOf(fresh))")
+        let fresh = try await executor.checkStoryRequests([letter], editor: editor)
+        #expect(fresh.map { $0?.depicts } == ["blank"])
 
         // Without its stored request nothing is sent.
         try FileManager.default.removeItem(at: root.appendingPathComponent("shot-planning/image-requests/\(item.id).v1.json"))
@@ -811,13 +830,13 @@ struct StoryEvidenceTests {
         try document.record(ImageVerdictFixture.verdict(media: rejected.id, sha256: sha256, subject: subject, serving: serving, mismatch: "The seal is broken."))
         try document.save(dataRoot: root)
 
-        func compile(_ obligationID: String) async -> ToolResult {
+        func compile(shotID: String, obligationID: String) async -> ToolResult {
             await executor.execute(name: "compile_prompt", args: ["intent": "One envelope with an intact wax seal on a pale surface.",
-                "shotId": "none", "model": model, "referenceMediaRefs": [rejected.id], "referenceShotID": shots[0], "obligationID": obligationID])
+                "shotId": "none", "model": model, "referenceMediaRefs": [rejected.id], "referenceShotID": shotID, "obligationID": obligationID])
         }
-        let foreign = await compile("suitcase")
+        let foreign = await compile(shotID: shots[1], obligationID: "easel")
         #expect(foreign.isError && ToolHarness.textOf(foreign).contains(finding), "\(ToolHarness.textOf(foreign))")
-        let compiled = await compile("letter")
+        let compiled = await compile(shotID: shots[0], obligationID: "letter")
         #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
         let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
         let prompt = try #require(value["compiledPrompt"] as? String), token = try #require(value["compileToken"] as? String)
