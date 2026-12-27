@@ -193,6 +193,7 @@ enum PromptCompiler {
         var steering: [PromptSteeringV1] = []
         var referencePlan: FrameReferencePlanV1? = nil
         var subjects: [LedgerDirectives.ShotRefs] = []
+        var content: String? = nil
     }
 
     /// Settings → Providers "Raw prompts (pro)". Off by default — the gate is the default path.
@@ -241,6 +242,7 @@ enum PromptCompiler {
         steering: [PromptSteeringV1] = [],
         referencePlan: FrameReferencePlanV1? = nil,
         subjects: [LedgerDirectives.ShotRefs] = [],
+        content: String? = nil,
         requestInputs: CompileRequestInputsV1? = nil
     ) async throws -> CompiledPrompt {
         try Task.checkCancellation()
@@ -366,7 +368,8 @@ enum PromptCompiler {
             imageContext: imageContext,
             capturesImageIR: workflowBefore != nil,
             steering: steering,
-            subjects: subjects
+            subjects: subjects,
+            content: content
         )
         try await beforePublication?()
         try Task.checkCancellation()
@@ -424,7 +427,8 @@ enum PromptCompiler {
                 binding: compiledBinding,
                 steering: steering,
                 referencePlan: referencePlan,
-                subjects: subjects
+                subjects: subjects,
+                content: content
             )
         )
         return compiled
@@ -481,6 +485,7 @@ enum PromptCompiler {
             steering: recipe.steering,
             referencePlan: referencePlan ?? recipe.referencePlan,
             subjects: recipe.subjects,
+            content: recipe.content,
             requestInputs: recipe.binding.requestInputs
         )
     }

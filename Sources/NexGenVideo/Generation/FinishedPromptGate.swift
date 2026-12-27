@@ -53,7 +53,8 @@ enum FinishedPromptGate {
         return .agent(text: texts.filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 
-    static func review(_ prompt: String, modality: PromptComposer.Modality, modelID: String, source: Source) -> Review {
+    /// `content` is what the plan says is on the object; the agent reads the prompt against it.
+    static func review(_ prompt: String, modality: PromptComposer.Modality, modelID: String, source: Source, content: String? = nil) -> Review {
         // Marble is registered as an image model, but its prompt describes the geometry of a 3D world.
         guard modality.usesVisualStyle, !prompt.isEmpty, !MarbleModelRegistry.isMarbleModel(modelID) else { return Review() }
         let isStill = modality == .image
@@ -76,7 +77,7 @@ enum FinishedPromptGate {
                 review.readingTasks.append((finding.isCertain ? "" : "The words alone do not settle this, read it: ") + result.line)
             }
         }
-        if isStill { addStillChecks(prompt, own: own, modelID: modelID, to: &review) }
+        if isStill { addStillChecks(prompt, own: own, modelID: modelID, content: content, to: &review) }
         return review
     }
 
@@ -179,7 +180,7 @@ enum FinishedPromptGate {
         return Refusal(code: finding.check.rawValue, passage: finding.passage, readings: readings, fix: fix)
     }
 
-    private static func addStillChecks(_ prompt: String, own: String?, modelID: String, to review: inout Review) {
+    private static func addStillChecks(_ prompt: String, own: String?, modelID: String, content: String?, to review: inout Review) {
         let model = modelID.lowercased().replacingOccurrences(of: "_", with: "-")
         // Handbook 24b: the only documented word budget, and the only models measured with percent of frame.
         let budget = model.contains("gpt-image") ? 300 : nil
@@ -202,7 +203,8 @@ enum FinishedPromptGate {
                     review.readingTasks.append("\(name): \(finding)")
                 }
             case .read:
-                review.readingTasks.append(([name] + result.findings).joined(separator: " | "))
+                let planned = result.check == .oneStatementPerAxis ? content.map { "the plan says: " + $0 } : nil
+                review.readingTasks.append(([name, planned].compactMap { $0 } + result.findings).joined(separator: " | "))
             }
         }
     }

@@ -86,6 +86,7 @@ enum ProductionPlanningToolContract {
             ], required: ["primaryStepID", "additionalStepIDs", "startTicks", "durationTicks", "framing", "moments"]), minimum: 1),
             "continuity": continuity(target: "moment", shot: false),
             "unusedEvents": array(object(["eventID": text, "reason": text], required: ["eventID", "reason"])),
+            "scriptNames": scriptNames,
         ], required: ["summary", "steps", "bindings", "timebase", "mode", "rangeStartTicks", "rangeDurationTicks", "shots"]),
     ], required: ["origin", "proposal"]) }
 
@@ -109,8 +110,8 @@ enum ProductionPlanningToolContract {
             "chainKind": enumeration(["none", "frameContinuation", "nativeExtension"]), "predecessorShotID": text,
         ], required: ["shotID", "sourceMode", "camera", "obligations", "chainKind"]), minimum: 1),
         "continuity": continuity(target: "planned shot", shot: true),
-        "storyEvidence": storyEvidence,
-    ], required: ["origin"]) }
+        "scriptNames": scriptNames, "objectContents": objectContents,
+    ], required: ["origin", "shots"]) }
 
     private static var movementDetail: [String: Any] {
         var detail = text
@@ -118,11 +119,23 @@ enum ProductionPlanningToolContract {
         return detail
     }
 
-    private static var storyEvidence: [String: Any] {
-        var rows = array(object(["shotID": text, "obligationID": text, "quote": text], required: ["shotID", "obligationID"]))
-        rows["description"] = "One entry per planned subject the host reports as not named in the story. quote is the exact passage you mean, copied word for "
-            + "word from the Script, the Storyboard or a message of the user, for example when it uses another word or language. Omit quote when there is "
-            + "none; never invent one. The host then asks the user once."
+    private static var scriptNames: [String: Any] {
+        var rows = array(object(["entityID": text, "passage": text, "word": text], required: ["entityID", "passage", "word"]))
+        rows["description"] = "One entry per element the Script calls by another word or in another language. entityID is its base entity, passage is copied word for "
+            + "word from the Script, word is the word in that passage that names the element. Entries given before stay. An element the Script only implies has no "
+            + "such word and is not planned."
+        return rows
+    }
+
+    private static var objectContents: [String: Any] {
+        let shows: [String: Any] = ["type": "string", "minLength": 1, "maxLength": StoryContentClaim.maximumLength,
+            "description": "What is written or pictured on it, or \"\(StoryEvidenceV2.Content.blank)\"."]
+        let quote: [String: Any] = ["type": "string", "minLength": 1,
+            "description": "The user's own words about it, copied word for word from the imported story, the lyrics, the Brief or a message of the user. Omit when there are none."]
+        var rows = array(object(["entityID": text, "shows": shows, "userQuote": quote], required: ["entityID", "shows"]))
+        rows["description"] = "One entry per object with writing or a picture on it (letter, poster, painting, photo, sign), by its base entityID. It holds for every state, "
+            + "shot and image of the object; the host adds it to its obligations, so do not repeat it there. Entries given before stay. When the user's imported "
+            + "story names the object and leaves its content open, the host shows your entry to the user as an idea and asks once."
         return rows
     }
 

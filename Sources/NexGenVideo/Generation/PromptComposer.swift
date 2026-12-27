@@ -172,7 +172,8 @@ enum PromptComposer {
         imageContext: ImageContext? = nil,
         capturesImageIR: Bool = false,
         steering: [PromptSteeringV1] = [],
-        subjects: [LedgerDirectives.ShotRefs] = []
+        subjects: [LedgerDirectives.ShotRefs] = [],
+        content: String? = nil
     ) async throws -> Composition {
         let trimmed = normalize(intent)
         guard !trimmed.isEmpty else { throw ComposeError.emptyIntent }
@@ -208,6 +209,7 @@ enum PromptComposer {
             modality: modality,
             references: shot.map { [$0.ledgerReferences] } ?? subjects
         )
+        if let content { directives = ProjectDirectives(all: directives.all + [content], locked: directives.locked) }
         // The preservation clause is COMPOSED IN, not asked for: it rides as a directive so it survives
         // into the built prompt deterministically, exactly like a locked ledger directive.
         if preserveComposition {

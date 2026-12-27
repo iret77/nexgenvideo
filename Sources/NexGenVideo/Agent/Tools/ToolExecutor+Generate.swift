@@ -719,9 +719,8 @@ extension ToolExecutor {
             references.append(Reference(role: Reference.timelineRole, id: "timeline",
                 sha256: FileDigest.sha256(of: try GenerationPackageV1.canonicalData(editor.timeline)), startFrame: start, endFrame: end))
         }
-        if let obligation = try await imageObligation(args, editor: editor)?.value {
-            references.append(Reference(role: "obligation", id: obligation.id,
-                sha256: FileDigest.sha256(of: try PlanningWriterIO.json(obligation))))
+        if let planned = try await imageObligation(args, editor: editor) {
+            references.append(Reference(role: "obligation", id: planned.value.id, sha256: try planned.sha256()))
         }
         return CompileRequestInputsV1(lyrics: args.string("lyrics"), styleInstructions: args.string("styleInstructions"),
             references: references)
@@ -1880,10 +1879,7 @@ extension ToolExecutor {
         guard !prompt.isEmpty else { throw ToolError("Empty prompt") }
         let storyRequest: StoryImageRequestV1?
         if GenerationBatchPreparation.current == nil {
-            switch try await checkStoryRequests([requested], editor: editor, origin: origin) {
-            case .ready(let records): storyRequest = records.first ?? nil
-            case .asked(let result): return result
-            }
+            storyRequest = try await checkStoryRequests([requested], editor: editor).first ?? nil
         } else { storyRequest = nil }
         let productionDesign = try productionDesignImageBinding(tool: .generateImage, editor: editor)
         let args = try await addingDesignReferences(to: requested, dataRoot: productionDesign?.dataRoot)
@@ -2562,7 +2558,6 @@ extension ToolExecutor {
             throw ToolError("Review the completed images in batch \(batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
         }
         try validateDialogMediaChoices(dialog, editor: editor)
-        try await requirePlannedPictures(dialog, editor: editor)
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
         try editor.agentService.presentDialog(dialog, origin: origin)
         // Canvas projection (A3, #124): reveal the Review gallery at the shot so its candidates are
@@ -2722,6 +2717,7 @@ extension ToolExecutor {
         }
         let obligation = args.string("referenceShotID").flatMap { shot in args.string("obligationID").map { shot + ":" + $0 } }
         let history = await modality == .image && shotId == "none" ? GenerationRunHistory.load(editor: editor) : nil
+        let planned = try await compiledObligation(args, editor: editor)
         let sent = try await addingDesignReferences(to: args, dataRoot: productionDesign?.dataRoot)
         let requestInputs = try await compileRequestInputs(sent, editor: editor,
             edit: history.map { .compiled(obligation: obligation, history: $0) })
@@ -2743,11 +2739,11 @@ extension ToolExecutor {
             style: args.string("style") ?? "",
             shotId: shotId, shot: projection, modelCatalog: modelCatalog, frameRole: frameRole,
             beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
-            subjects: try await imageObligation(args, editor: editor)?.subjects ?? [],
+            subjects: planned?.subjects ?? [], content: planned?.contentDirective,
             requestInputs: requestInputs)
         let source = FinishedPromptGate.source(binding: compiled.binding, modality: modality, isStoryboardSketch: false,
             recipe: PromptCompiler.rememberedRecipe(token: compiled.token, text: compiled.text, modelId: modelId))
-        let review = FinishedPromptGate.review(compiled.text, modality: modality, modelID: modelId, source: source)
+        let review = FinishedPromptGate.review(compiled.text, modality: modality, modelID: modelId, source: source, content: planned?.contentDirective)
         let rewriteOf = args.string("rewriteOf")
         guard review.refusals.isEmpty else {
             return try refusePrompt(review, source: source, rewriteOf: rewriteOf, editor: editor, origin: origin)
@@ -2759,6 +2755,7 @@ extension ToolExecutor {
             "shotId": compiled.binding.shotId,
             "notes": compiled.notes,
         ]
+        if let content = planned?.content { body["depicts"] = content.text }
         if !review.readingTasks.isEmpty { body["readingTasks"] = review.readingTasks }
         guard let json = Self.jsonString(body) else { return .error("Failed to encode compiled prompt") }
         return .ok(json)

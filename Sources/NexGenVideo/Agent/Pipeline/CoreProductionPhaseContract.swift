@@ -140,15 +140,16 @@ enum HostProductionPhaseGate {
             _ = try PipelineProductionAssemblyWriter.requireCurrent(dataRoot: dataRoot)
         case "script": _ = try PlanningWriterIO.script(dataRoot: dataRoot)
         case "storyboard":
-            _ = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
+            let storyboard = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
             try PipelineContinuityStore.requireComplete(.storyboard, dataRoot: dataRoot)
+            try StoryEvidenceStore.requireSettled(.storyboard, projectID: storyboard.storyboard.header.projectID, dataRoot: dataRoot)
         case "shot_planning":
             let storyboard = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
             let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot, storyboard: storyboard)
             try ShotPlanningValidatorV1.validate(draft, timing: storyboard.timing, approval: true)
             try PipelineShotPlanningWriter.requireSpatialInputs(draft, dataRoot: dataRoot)
             try PipelineContinuityStore.requireComplete(.shotPlanning, dataRoot: dataRoot)
-            try StoryContext.requireDecided(dataRoot: dataRoot, storyboard: storyboard)
+            try StoryEvidenceStore.requireSettled(.shotPlanning, projectID: draft.header.projectID, dataRoot: dataRoot)
         case "treatment": _ = try TreatmentCausalityStoreV2.requireCurrent(dataRoot: dataRoot, approval: true)
         default:
             throw PhaseContractError.registryMismatch("\(phase) has no normalized production artifact validator")

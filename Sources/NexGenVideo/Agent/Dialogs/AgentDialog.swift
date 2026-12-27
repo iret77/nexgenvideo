@@ -367,13 +367,6 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         let allowsCustom: Bool
         /// The card cannot be confirmed before this question has an answer.
         let required: Bool
-        /// The planned object whose picture this question is about; the answer decides what that picture shows.
-        let picture: Picture?
-
-        struct Picture: Equatable, Sendable, Codable {
-            let shotID: String
-            let obligationID: String
-        }
 
         init(
             id: String,
@@ -381,8 +374,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             shortLabel: String? = nil,
             kind: Kind,
             allowsCustom: Bool = false,
-            required: Bool = false,
-            picture: Picture? = nil
+            required: Bool = false
         ) {
             self.id = id
             self.label = label
@@ -391,11 +383,10 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             self.kind = kind
             self.allowsCustom = allowsCustom
             self.required = required
-            self.picture = picture
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, label, shortLabel, kind, allowsCustom, required, picture
+            case id, label, shortLabel, kind, allowsCustom, required
         }
 
         // `required` was added later; a decision saved before it must still reopen.
@@ -407,17 +398,6 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             kind = try container.decode(Kind.self, forKey: .kind)
             allowsCustom = try container.decode(Bool.self, forKey: .allowsCustom)
             required = try container.decodeIfPresent(Bool.self, forKey: .required) ?? false
-            picture = try container.decodeIfPresent(Picture.self, forKey: .picture)
-        }
-
-        /// What the user chose, in the words the card showed, and what they wrote.
-        func userWords(selections: [String: Set<String>], customValues: [String: String]) -> String? {
-            var words: [String] = []
-            if case .choices(let options, _) = kind {
-                words = options.filter { selections[id]?.contains($0.id) == true }.map(\.label)
-            }
-            if let written = customValues[id]?.trimmingCharacters(in: .whitespacesAndNewlines), !written.isEmpty { words.append(written) }
-            return words.isEmpty ? nil : words.joined(separator: "; ")
         }
 
         func isAnswered(selections: [String: Set<String>], customValues: [String: String]) -> Bool {
@@ -657,7 +637,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         }
         var sections: [Section] = []
         for (index, raw) in rawSections.enumerated() {
-            try validateFields(raw, field: "sections[\(index)]", strings: ["id", "label", "shortLabel", "type", "referenceShotID", "obligationID"],
+            try validateFields(raw, field: "sections[\(index)]", strings: ["id", "label", "shortLabel", "type"],
                 booleans: ["required", "defaultOn", "multiSelect", "allowsCustom", "multiline", "offersProposals"], containers: ["options"])
             let id = (raw["id"] as? String) ?? "section\(index)"
             guard let label = raw["label"] as? String,
@@ -672,7 +652,6 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             guard type == "text" || (raw["multiline"] == nil && raw["offersProposals"] == nil) else {
                 throw ToolError("show_dialog: 'multiline' and 'offersProposals' belong to a 'text' section.")
             }
-            let picture = try parsePicture(raw, type: type)
             switch type {
             case "text":
                 guard raw["options"] == nil, raw["multiSelect"] == nil, raw["allowsCustom"] == nil, raw["defaultOn"] == nil else {
@@ -681,7 +660,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 sections.append(Section(id: id, label: label, shortLabel: shortLabel,
                     kind: .text(multiline: (raw["multiline"] as? Bool) ?? false,
                                 offersProposals: (raw["offersProposals"] as? Bool) ?? false),
-                    required: required, picture: picture))
+                    required: required))
             case "toggle":
                 sections.append(Section(id: id, label: label, shortLabel: shortLabel,
                                         kind: .toggle(defaultOn: (raw["defaultOn"] as? Bool) ?? false)))
@@ -729,7 +708,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                                         kind: .choices(options: options,
                                                        multiSelect: (raw["multiSelect"] as? Bool) ?? false),
                                         allowsCustom: allowsCustom,
-                                        required: required, picture: picture))
+                                        required: required))
             case let other:
                 throw ToolError("show_dialog: unknown section type '\(other)' (use 'choices', 'text' or 'toggle').")
             }
@@ -780,14 +759,6 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         )
         try AgentDialogWording.validate(dialog)
         return dialog
-    }
-
-    private static func parsePicture(_ raw: [String: Any], type: String) throws -> Section.Picture? {
-        guard raw["referenceShotID"] != nil || raw["obligationID"] != nil else { return nil }
-        guard type != "toggle", let shotID = raw["referenceShotID"] as? String, let obligationID = raw["obligationID"] as? String else {
-            throw ToolError("show_dialog: a question about the picture on a planned object is a 'choices' or 'text' section with both referenceShotID and obligationID.")
-        }
-        return .init(shotID: shotID, obligationID: obligationID)
     }
 
     private static func canonicalWorkflowDisplay(
@@ -866,15 +837,17 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         }
     }
 
-    /// The answers a submitted card sends: a typed answer replaces the request for suggestions on its question.
+    /// Whether typing an answer to this question and choosing one exclude each other.
+    func typingExcludesChoosing(_ section: Section) -> Bool {
+        if case .text(_, true) = section.kind { return true }
+        return purpose == .storyDecision
+    }
+
+    /// The answers a submitted card sends: a typed answer replaces the chosen one where both exclude each other.
     func submittedSelections(_ selections: [String: Set<String>], customValues: [String: String]) -> [String: Set<String>] {
         var result = selections
-        for section in sections {
-            guard case .text(_, true) = section.kind,
-                  customValues[section.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { continue }
-            result[section.id]?.remove(Self.proposalChoice.id)
-            if result[section.id]?.isEmpty == true { result[section.id] = nil }
-        }
+        for section in sections where typingExcludesChoosing(section)
+            && customValues[section.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false { result[section.id] = nil }
         return result
     }
 

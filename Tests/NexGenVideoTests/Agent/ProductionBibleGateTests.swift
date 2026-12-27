@@ -25,6 +25,14 @@ struct ProductionBibleGateTests {
     @Test func storyboardApprovesWithoutSketchesAndGenerationWaitsForTheNamedAnchor() async throws {
         let context = try await Fixture.makeScript()
         defer { context.document.close() }
+        let scenes: [ScriptV1.Scene] = [
+            .init(id: "red", title: "Red circle", adaptation: "One quiet crossing.",
+                events: [.init(id: "event-red", action: "A courier crosses a pale street.", treatmentBeatIDs: ["beat-red"])]),
+            .init(id: "blue", title: "Blue square", adaptation: "One quiet pause.",
+                events: [.init(id: "event-blue", action: "The courier rests beside a blue door.", treatmentBeatIDs: ["beat-blue"])]),
+        ]
+        try await Fixture.run("write_script", args: ["origin": "agentRevision", "summary": "Two quiet moments.",
+            "scenes": try Fixture.object(scenes)], in: context)
         try await Fixture.approve("script", in: context)
         let board = try await Fixture.writeStoryboard(in: context)
         let shot = try #require(board.timing.shots.first)
@@ -49,7 +57,6 @@ struct ProductionBibleGateTests {
         try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(intents),
             "continuity": try Fixture.object(Fixture.emptyContinuity(intents))], in: context)
         #expect(refusal(.generateImage, context)?.contains("Courier (character, not in the Bible)") == true)
-        try await Fixture.keepUnnamedSubjects(in: context)
         try await Fixture.approve("shot_planning", in: context)
 
         // The Bible phase makes the anchors; everything else still waits and names what is missing.

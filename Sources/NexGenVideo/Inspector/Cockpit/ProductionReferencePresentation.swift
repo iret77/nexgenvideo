@@ -20,6 +20,14 @@ struct ProductionReferenceNames: Equatable, Sendable {
         return name.flatMap { $0.isEmpty ? nil : $0 } ?? Self.words(value)
     }
 
+    /// A text with the readable names in place of these internal IDs.
+    func text(_ value: String, ids: [String]) -> String {
+        Set(ids).filter(StoryNameMatcher.isIdentifier).sorted { $0.count > $1.count }.reduce(value) { text, id in
+            text.replacingOccurrences(of: "\\b" + NSRegularExpression.escapedPattern(for: id) + "\\b",
+                with: NSRegularExpression.escapedTemplate(for: subject(id)), options: [.regularExpression, .caseInsensitive])
+        }
+    }
+
     /// The view an asset shows, else what the requirement uses it for.
     func title(_ asset: AssetGraphNodeV1, kind: ShotPlanningDraftV1.Obligation.Kind) -> String {
         [asset.viewID, views[asset.path]].compactMap { $0 }.first { !$0.isEmpty }.map(Self.words) ?? Self.role(kind)
