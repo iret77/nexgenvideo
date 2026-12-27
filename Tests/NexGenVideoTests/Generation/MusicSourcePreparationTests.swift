@@ -82,27 +82,27 @@ struct MusicSourcePreparationTests {
         #expect(editor.timeline == timeline)
         #expect(editor.generationLog.spendEvents.isEmpty)
         #expect(editor.mediaAssets.allSatisfy { $0.generationStatus == .none })
-        #expect(prepared.preflight?() == nil)
+        #expect(await prepared.preflight?() == nil)
         #expect(try package.pricingInput().modality == .music)
         let restored = try package.restoreParameters()
         #expect(try GenerationPackageV1.requestJSON(parameters: restored, references: package.payload.references) == package.payload.requestParametersJSON)
         try await GenerationPackageInputs.persist(package: package, snapshot: #require(prepared.references), editor: editor)
         #expect(try await GenerationPackageInputs.restore(package: package, editor: editor).receipts == package.payload.references)
         editor.timeline.tracks[0].clips[0].opacity = 0.4
-        #expect(prepared.preflight?() != nil)
+        #expect(await prepared.preflight?() != nil)
         editor.timeline = timeline
-        #expect(prepared.preflight?() == nil)
+        #expect(await prepared.preflight?() == nil)
         let entryIndex = try #require(editor.mediaManifest.entries.firstIndex(where: { $0.id == source.id }))
         let originalSource = editor.mediaManifest.entries[entryIndex].source
         source.url = video
         editor.mediaManifest.entries[entryIndex].source = .external(absolutePath: video.path)
-        #expect(prepared.preflight?() != nil)
+        #expect(await prepared.preflight?() != nil)
         source.url = sourceURL
         editor.mediaManifest.entries[entryIndex].source = originalSource
-        #expect(prepared.preflight?() == nil)
+        #expect(await prepared.preflight?() == nil)
         let handle = try FileHandle(forWritingTo: sourceURL)
         try handle.seekToEnd(); try handle.write(contentsOf: Data([0])); try handle.close()
-        #expect(prepared.preflight?() != nil)
+        #expect(await prepared.preflight?() != nil)
         #expect(editor.generationLog.spendEvents.isEmpty)
     }
 
@@ -115,7 +115,7 @@ struct MusicSourcePreparationTests {
         #expect(prepared.submission.params.prompt == "Compiled quiet score")
         #expect(prepared.submission.genInput.intent == "Quiet score")
         #expect(prepared.submission.references.isEmpty)
-        #expect(prepared.preflight() == nil)
+        #expect(await prepared.preflight() == nil)
         #expect(editor.mediaAssets.isEmpty)
         #expect(editor.generationLog.spendEvents.isEmpty)
     }
