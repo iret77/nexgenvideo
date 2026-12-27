@@ -58,12 +58,13 @@ enum ModelChoiceOwnerAcceptance {
             let viewport = try ProductionV2OwnerAcceptance.actualViewport(window)
             guard viewport["textScale"] == scale else { throw GateBlocked("The native model picker uses a different interface scale.") }
             let briefScreenshot = try await captureBriefQuestion(context: context, window: window, output: output, session: sessionID)
-            func propose(_ model: String) async throws -> AgentDialog {
-                _ = try await executor.proposeModel(editor, ["task": "image_edit", "model": ModelCatalog.deriveLogicalId(model), "reason": reason], origin: .inAppChat(sessionID: sessionID))
+            func propose(_ model: String) throws -> AgentDialog {
+                _ = try executor.proposeModel(editor, ["task": "image_edit", "model": ModelCatalog.deriveLogicalId(model), "reason": reason], origin: .inAppChat(sessionID: sessionID))
                 guard let dialog = service.pendingDialog else { throw GateBlocked("propose_model did not present its actual dialog.") }
                 return dialog
             }
-            let dialog = try await propose(recommended)
+            try await executor.awaitModelIndex()
+            let dialog = try propose(recommended)
             try await driver.wait("native model shortlist") { driver.text("agent.model.row." + recommended, in: window) != nil }
             guard let content = window.contentView else { throw GateBlocked("The model choice has no document content.") }
             let panels = WorkspaceUIAcceptance.visiblePanelFrames(in: content)
@@ -140,7 +141,7 @@ enum ModelChoiceOwnerAcceptance {
             }
             try await savedPreferences(context).write(to: output.appendingPathComponent("preferences-once.json"))
             let oneTimeIDs = service.oneTimeModelChoices.filter { $0.sessionID == sessionID && $0.task == .imageEdit }.map(\.modelID)
-            let secondDialog = try await propose(alternate.id)
+            let secondDialog = try propose(alternate.id)
             guard case .modelChoice(_, _, let secondShortlist) = secondDialog.sections[0].kind,
                   let otherID = secondShortlist.first(where: { $0 != alternate.id }) else {
                 throw GateBlocked("The second dialog has no independent selection to change.")

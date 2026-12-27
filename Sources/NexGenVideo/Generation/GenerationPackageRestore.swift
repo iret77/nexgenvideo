@@ -151,13 +151,14 @@ extension GenerationPackageV1 {
 extension GenerationController {
     static func restoreApprovedBatchItem(_ authorization: GenerationBatchAuthorization,
                                          editor: EditorViewModel) async throws -> PreparedGeneration {
+        let coordinator = editor.generationBatchCoordinator
+        await coordinator.modelCatalog.awaitIndex { coordinator.providerActivation() }
         guard let home = editor.workingRoot else { throw GenerationRequestError.storage("Open the batch project before resuming generation.") }
         let stored = try GenerationBatchStore.load(id: authorization.batchID, home: home)
         guard let item = stored.batch.payload.items.first(where: { $0.id == authorization.itemID }) else {
             throw GenerationRequestError.gate("This item is not part of the approved batch.")
         }
         let package = item.package
-        await editor.generationBatchCoordinator.awaitCurrentModelIndex()
         try authorization.requireQueued(package: package, editor: editor)
         try await package.requireCurrentContext(editor: editor)
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
@@ -228,7 +229,6 @@ extension GenerationController {
                 .init(clipID: $0, resetTrim: package.payload.destination.resetTrim ?? false, editor: editor)
             })
         try await package.requireCurrentContext(editor: editor)
-        await editor.generationBatchCoordinator.awaitCurrentModelIndex()
         try scope.requireCurrent(editor: editor)
         try generation.attachReview(package)
         try generation.attachBatch(authorization, editor: editor)

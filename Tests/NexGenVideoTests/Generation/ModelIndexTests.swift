@@ -4,6 +4,15 @@ import Testing
 
 @testable import NexGenVideo
 
+extension ModelCatalog {
+    /// The finished index for a test that asks for the model answers of one activation.
+    @discardableResult
+    func currentIndex(activation: ProviderActivation, now: Date = Date()) async -> ModelCatalogIndex {
+        await ModelAvailabilityGate.shared.waitForIndex { (try? self.requireIndex(activation: activation, now: now)) != nil }
+        return index(activation: activation, now: now)
+    }
+}
+
 @Suite("Model index")
 @MainActor
 struct ModelIndexTests {
@@ -58,9 +67,11 @@ struct ModelIndexTests {
         })
     }
 
-    private func loaded(_ count: Int, _ builds: Builds, retiresAt: String? = nil) throws -> ModelCatalog {
+    private func loaded(
+        _ count: Int, _ builds: Builds, preferences: ModelPreferences = ModelPreferences(), retiresAt: String? = nil
+    ) throws -> ModelCatalog {
         let contracts = Self.contracts(count, retiresAt: retiresAt)
-        let catalog = ModelCatalog(preferences: ModelPreferences(), endpointContracts: {
+        let catalog = ModelCatalog(preferences: preferences, endpointContracts: {
             builds.record()
             return contracts
         })
@@ -108,23 +119,32 @@ struct ModelIndexTests {
         let first = Task { await catalog.currentIndex(activation: Self.fal) }
         for await _ in started { break }
         catalog.load(entries: [Self.entry(0), Self.entry(1)])
-        #expect(catalog.finishedIndex(activation: Self.fal) == nil)
+        #expect(throws: ToolError.self) { try catalog.requireIndex(activation: Self.fal) }
         let changed = await catalog.currentIndex(activation: Self.fal)
         #expect(changed.listing(Self.id(1)) != nil)
         release.signal()
         let answer = await first.value
         #expect(answer.listing(Self.id(1)) != nil)
-        #expect(catalog.finishedIndex(activation: Self.fal)?.listing(Self.id(1)) != nil)
-        #expect(builds.onMain == [false, false])
+        // A build that starts after the release ends after the outdated one.
+        await catalog.currentIndex(activation: ProviderActivation())
+        #expect(try catalog.requireIndex(activation: Self.fal).listing(Self.id(1)) != nil)
+        #expect(builds.onMain == [false, false, false])
     }
 
     @Test("a catalog change while a spend approval is open renews the approval with the new index, never on the main thread")
     func anOpenApprovalGetsTheNewIndex() async throws {
         let builds = Builds()
-        let catalog = try loaded(1, builds)
-        let preferences = ModelPreferences(setupSource: { catalog.index(activation: Self.fal) })
+        let preferences = ModelPreferences()
+        let catalog = try loaded(1, builds, preferences: preferences)
         await catalog.currentIndex(activation: Self.fal)
         let editor = EditorViewModel(), service = editor.agentService
+        // The approval card refreshes on the same notification; here it hears it before the setups can.
+        let observer = NotificationCenter.default.addObserver(forName: .modelCatalogChanged, object: nil, queue: nil) { _ in
+            guard Thread.isMainThread else { return }
+            MainActor.assumeIsolated { service.refreshSpendApproval() }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        preferences.useSetups(from: catalog, activation: { Self.fal })
         func approval() -> SpendApproval {
             let options = preferences.state.index.runnableIDs.sorted().map { id in
                 SpendOption(modelId: id, modelName: id, target: .init(modelId: id, provider: .fal, endpoint: id, binding: nil),
@@ -136,12 +156,6 @@ struct ModelIndexTests {
         _ = try service.requestSpendApproval(approval(), origin: .direct, editor: editor, refresh: approval,
                                              execute: { _, _ in .ok("unexpected") })
         defer { service.declineSpend() }
-        // The approval card refreshes on the same notification.
-        let observer = NotificationCenter.default.addObserver(forName: .modelCatalogChanged, object: nil, queue: nil) { _ in
-            guard Thread.isMainThread else { return }
-            MainActor.assumeIsolated { service.refreshSpendApproval() }
-        }
-        defer { NotificationCenter.default.removeObserver(observer) }
 
         catalog.load(entries: [Self.entry(0), Self.entry(1)])
         service.refreshSpendApproval()
@@ -172,9 +186,10 @@ struct ModelIndexTests {
         let date = "2020-01-01T00:00:00Z"
         let retirement = try #require(InternetDate.parse(date)), before = retirement.addingTimeInterval(-1)
         let builds = Builds()
-        let catalog = try loaded(3, builds, retiresAt: date)
-        var now = before
-        let preferences = ModelPreferences(setupSource: { catalog.index(activation: Self.fal, now: now) })
+        var now = before, source: ModelCatalog?
+        let preferences = ModelPreferences(setupSource: { source?.index(activation: Self.fal, now: now) ?? .empty })
+        let catalog = try loaded(3, builds, preferences: preferences, retiresAt: date)
+        source = catalog
         func isRetired() -> Bool? { preferences.state.index.tags[Self.id(0)].map { $0.status == .deprecated } }
         for _ in 0..<2 { await catalog.currentIndex(activation: Self.fal, now: before) }
         #expect(isRetired() == false)
@@ -183,7 +198,9 @@ struct ModelIndexTests {
         now = retirement
         let revision = preferences.revision
         #expect(isRetired() == false, "the last finished index stays visible")
-        #expect(catalog.finishedIndex(activation: Self.fal, now: before) == nil, "reading the setups starts the renewal")
+        #expect(throws: ToolError.self, "reading the setups starts the renewal") {
+            try catalog.requireIndex(activation: Self.fal, now: before)
+        }
         let renewed = await catalog.currentIndex(activation: Self.fal, now: retirement)
         #expect(renewed.tags[Self.id(0)]?.status == .deprecated)
         #expect(isRetired() == true)

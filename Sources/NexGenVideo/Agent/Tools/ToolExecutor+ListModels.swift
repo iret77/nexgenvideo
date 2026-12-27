@@ -8,7 +8,7 @@ extension ToolExecutor {
 
     /// Setups per use case; with `task` that setup's pool, with tag filters a search for the task, ranked by `needs`.
     /// A usable project preference comes first and is binding.
-    func listModels(_ args: [String: Any], preferences: ProjectModelPreferences = ProjectModelPreferences()) async -> ToolResult {
+    func listModels(_ args: [String: Any], preferences: ProjectModelPreferences = ProjectModelPreferences()) throws -> ToolResult {
         let typeFilter = args.string("type")
         let taskValue = args.string("task")
         let task = taskValue.flatMap(GenerationTask.init(rawValue:))
@@ -24,7 +24,7 @@ extension ToolExecutor {
             return .error("needs ranks one use case. Call list_models with task and needs.")
         }
         let activation = providerActivation()
-        let index = await modelCatalog.currentIndex(activation: activation)
+        let index = try modelCatalog.requireIndex(activation: activation)
         let state = ModelSetupState(index: index, choices: modelSetupChoices(), protectedIDs: [])
         func matchesType(_ id: String) -> Bool {
             typeFilter.map { index.listing(id)?.kind.rawValue == $0 } ?? true

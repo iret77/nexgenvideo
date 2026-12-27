@@ -824,10 +824,8 @@ final class AgentService {
         if dialog.purpose == .modelChoice {
             guard let plan = dialog.modelChoice, let editor, let toolExecutor else { return }
             do {
-                guard toolExecutor.modelCatalog.isLoaded,
-                      let index = toolExecutor.modelCatalog.finishedIndex(activation: toolExecutor.providerActivation()) else {
-                    throw ToolError(String(localized: "Models are still loading. Try again in a moment."))
-                }
+                guard toolExecutor.modelCatalog.isLoaded else { throw ModelCatalog.stillLoading }
+                let index = try toolExecutor.modelIndex()
                 let decision = try plan.decision(from: result.selectedOptionIDs, index: index)
                 guard plan.apply(decision, editor: editor) else {
                     throw ToolError(String(
@@ -2397,6 +2395,7 @@ final class AgentService {
         Task { @MainActor [weak self, weak editor] in
             guard let self else { return }
             defer { if self.autoApprovingSpendPhase == phase { self.autoApprovingSpendPhase = nil } }
+            try? await self.toolExecutor?.awaitModelIndex()
             guard let editor, self.pendingSpendApproval?.id == approvalID,
                   editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
             var selected = option
@@ -2496,15 +2495,19 @@ final class AgentService {
     }
 
     func approveSpend(_ option: SpendOption, recordSelection: Bool = true) async {
-        let isAvailable = await option.isCurrentlyAvailable
         guard runningSpendTask == nil else { return }
         guard let approval = pendingSpendApproval,
               approval.options.contains(option) else {
             spendApprovalError = "This provider and model are no longer part of the pending approval."
             return
         }
-        guard isAvailable else {
-            spendApprovalError = "This provider or model is no longer available. Choose another valid option."
+        do {
+            guard try option.isCurrentlyAvailable else {
+                spendApprovalError = "This provider or model is no longer available. Choose another valid option."
+                return
+            }
+        } catch {
+            spendApprovalError = error.localizedDescription
             return
         }
         if approval.requiresGenerationPackage == true, option.generationPackage == nil {

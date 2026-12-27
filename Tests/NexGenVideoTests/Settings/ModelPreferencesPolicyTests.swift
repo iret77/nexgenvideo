@@ -310,7 +310,7 @@ struct ModelPreferencesPolicyTests {
             prefs.remove("seedance/2.5", from: task)
             #expect(ModelsPaneProjection.canResetToAutomatic(try #require(prefs.setup(for: task))))
             source.index = ModelSetupFixture.index(ModelSetupFixture.base + [ModelSetupFixture.klingFour])
-            NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+            prefs.invalidateSetups()
             #expect(prefs.setup(for: task)?.modelIDs == ["kling/v3-pro", "seedance/2.5-lite", "kling/v3-std"],
                 "a catalog change never edits a manual setup")
 
@@ -334,7 +334,7 @@ struct ModelPreferencesPolicyTests {
             #expect(prefs.automaticChange(for: task) == nil)
 
             source.index = ModelSetupFixture.index(listings + [ModelSetupFixture.klingFour])
-            NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+            prefs.invalidateSetups()
             #expect(prefs.setup(for: task)?.modelIDs == ["seedance/2.5", "kling/v4-pro", "seedance/2.5-lite"])
             let change = try #require(prefs.automaticChange(for: task))
             #expect(change.removed == ["kling/v3-pro", "kling/v3-std"])

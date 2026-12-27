@@ -182,10 +182,10 @@ final class ModelPreferences {
         if changed { persist() }
     }
 
-    /// Synchronous on the posting thread, so a catalog rebuild never leaves stale setups behind.
+    /// Synchronous on the posting thread. The catalog itself invalidates the setups before it announces a new index.
     private func observeSetupInputs() {
         let names: [Notification.Name] = [
-            .modelCatalogChanged, .providerKeysChanged, .projectDocumentSetChanged, .projectModelChoicesChanged,
+            .providerKeysChanged, .projectDocumentSetChanged, .projectModelChoicesChanged,
         ]
         for name in names {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in

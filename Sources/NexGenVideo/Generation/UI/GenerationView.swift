@@ -2078,14 +2078,15 @@ struct GenerationView: View {
         isPreparingReview = true
         Task { @MainActor in
             defer { isPreparingReview = false }
+            await services.awaitModelIndex()
             do {
                 let generation = try await GenerationController.prepare(request, editor: editor, preflight: {
-                    let isAvailable: Bool
-                    if let target = request.target { isAvailable = await services.isCurrent(target) } else { isAvailable = false }
                     guard reviewAttemptID == attemptID, reviewDraft == draft, isActiveWorkspace, editor.showGenerationPanel else { return "The inputs changed. Review the request again." }
-                    guard isAvailable else {
-                        return "The reviewed provider or model is unavailable. Prepare the request again."
-                    }
+                    do {
+                        guard let target = request.target, try services.isCurrent(target) else {
+                            return "The reviewed provider or model is unavailable. Prepare the request again."
+                        }
+                    } catch { return error.localizedDescription }
                     return preflightValidation(audioDuration: audioDuration)
                 }).get()
                 _ = try await GenerationController.prepareReviewPackage(generation, editor: editor, quoteLoader: services.quoteLoader)

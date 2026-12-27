@@ -192,7 +192,7 @@ struct ProjectModelRoutingTests {
             $0["id"] as? String == ModelCatalog.deriveLogicalId(Self.outsideSetup)
         })
         #expect(outside["inSetup"] as? Bool == false && outside["usable"] as? Bool == true)
-        #expect(await tools.executor.routedModelID(for: .videoFromText, editor: tools.editor) == Self.outsideSetup)
+        #expect(try tools.executor.routedModelID(for: .videoFromText, editor: tools.editor) == Self.outsideSetup)
     }
 
     @Test("list_models falls back to a pick by fit and reports why the preference can't be used")
@@ -217,40 +217,42 @@ struct ProjectModelRoutingTests {
     @Test("a generate call without a model uses the runnable project preference, then the setup default")
     func generateDefaultPrecedence() async throws {
         let tools = try harness()
+        try await tools.executor.awaitModelIndex()
         func pick(_ requested: String? = nil, task: GenerationTask? = .videoFromText,
-                  available: [String] = ProjectModelRoutingTests.modelIDs) async -> String? {
-            await tools.executor.generationModel(
+                  available: [String] = ProjectModelRoutingTests.modelIDs) throws -> String? {
+            try tools.executor.generationModel(
                 requested: requested, task: task, editor: tools.editor, origin: .direct, available: available,
                 fallback: "catalog-first")?.id
         }
-        func replaced(_ requested: String?) async -> String? {
-            await tools.executor.generationModel(
+        func replaced(_ requested: String?) throws -> String? {
+            try tools.executor.generationModel(
                 requested: requested, task: .videoFromText, editor: tools.editor, origin: .direct,
                 available: Self.modelIDs, fallback: nil)?.replacedChoice?.modelId
         }
-        #expect(await pick() == Self.automatic[0], "setup default without a project preference")
-        #expect(await replaced(Self.automatic[1]) == nil, "a setup default is not the user's choice")
+        #expect(try pick() == Self.automatic[0], "setup default without a project preference")
+        #expect(try replaced(Self.automatic[1]) == nil, "a setup default is not the user's choice")
 
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/veo3"])
-        #expect(await replaced(Self.automatic[1]) == "fal-ai/veo3", "the agent's model replaces the user's choice")
-        #expect(await replaced(nil) == nil)
-        #expect(await replaced("fal-ai/veo3") == nil)
-        #expect(await pick() == "fal-ai/veo3", "the project preference comes first")
-        #expect(await tools.executor.routedModelID(for: .videoFromText, editor: tools.editor) == "fal-ai/veo3")
-        #expect(await pick(Self.automatic[1]) == Self.automatic[1], "an explicit model wins")
-        #expect(await pick(task: .music) == "catalog-first", "no setup serves the task")
-        #expect(await pick(task: nil) == "catalog-first", "the request names no single use case")
-        #expect(await pick(available: ["fal-ai/other"]) == "catalog-first", "the tool doesn't offer the routed model")
+        #expect(try replaced(Self.automatic[1]) == "fal-ai/veo3", "the agent's model replaces the user's choice")
+        #expect(try replaced(nil) == nil)
+        #expect(try replaced("fal-ai/veo3") == nil)
+        #expect(try pick() == "fal-ai/veo3", "the project preference comes first")
+        #expect(try tools.executor.routedModelID(for: .videoFromText, editor: tools.editor) == "fal-ai/veo3")
+        #expect(try pick(Self.automatic[1]) == Self.automatic[1], "an explicit model wins")
+        #expect(try pick(task: .music) == "catalog-first", "no setup serves the task")
+        #expect(try pick(task: nil) == "catalog-first", "the request names no single use case")
+        #expect(try pick(available: ["fal-ai/other"]) == "catalog-first", "the tool doesn't offer the routed model")
 
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: Self.outsideSetup])
-        #expect(await pick() == Self.outsideSetup, "a preference outside the user's setups is binding in the project")
+        #expect(try pick() == Self.outsideSetup, "a preference outside the user's setups is binding in the project")
         tools.editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: "fal-ai/retired-model"])
-        #expect(await pick() == Self.automatic[0], "a preference missing from the catalog falls back to the setup default")
+        #expect(try pick() == Self.automatic[0], "a preference missing from the catalog falls back to the setup default")
     }
 
     @Test("This Time Only holds the chosen model for the next generation of its use case in the asking chat session")
     func oneTimeChoiceHoldsForItsJob() async throws {
         let tools = try harness()
+        try await tools.executor.awaitModelIndex()
         tools.editor.setPreferredModel("fal-ai/veo3", for: .videoFromText)
         let kling = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"
         let plan = ProjectModelChoicePlan(task: .videoFromText, modelIDs: Self.automatic,
@@ -271,7 +273,7 @@ struct ProjectModelRoutingTests {
                  handOff: Bool = false) async throws -> String? {
             var picked: String?
             _ = try await tools.executor.finishingOneTimeModelChoices(tools.editor) {
-                picked = await tools.executor.generationModel(
+                picked = try tools.executor.generationModel(
                     requested: nil, task: .videoFromText, editor: tools.editor, origin: origin,
                     available: Self.modelIDs, fallback: nil)?.id
                 if handOff { OneTimeModelJob.current?.isHandedOff = true }
@@ -298,6 +300,7 @@ struct ProjectModelRoutingTests {
     @Test("the spend card's approved run, not its opening, ends a This Time Only choice")
     func spendCardRunSettlesTheOneTimeChoice() async throws {
         let tools = try harness()
+        try await tools.executor.awaitModelIndex()
         let service = tools.editor.agentService
         let session = UUID()
         let kling = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"
@@ -309,7 +312,7 @@ struct ProjectModelRoutingTests {
         /// A generate call that takes the one-time model and opens the spend card for it.
         func openCard() async throws {
             let result = try await tools.executor.finishingOneTimeModelChoices(tools.editor) {
-                #expect(await tools.executor.generationModel(
+                #expect(try tools.executor.generationModel(
                     requested: nil, task: .videoFromText, editor: tools.editor, origin: origin,
                     available: Self.modelIDs, fallback: nil)?.id == kling)
                 return try await tools.executor.withSpendApproval(
@@ -393,6 +396,7 @@ struct ProjectModelRoutingTests {
     @Test("a picker starts a job with the model the agent routes to: the project preference, else the setup default")
     func pickerFollowsTheRoute() async throws {
         let tools = try harness()
+        try await tools.executor.awaitModelIndex()
         let state = try await state()
         let enabled = Set(Self.automatic)
         func start(_ tasks: [GenerationTask], offered: [String] = ProjectModelRoutingTests.modelIDs) -> String? {
@@ -402,11 +406,11 @@ struct ProjectModelRoutingTests {
         }
         tools.editor.setPreferredModel("fal-ai/veo3", for: .videoFromText)
         #expect(start([.videoFromText]) == "fal-ai/veo3")
-        #expect(await start([.videoFromText]) == tools.executor.routedModelID(for: .videoFromText, editor: tools.editor))
+        #expect(try start([.videoFromText]) == tools.executor.routedModelID(for: .videoFromText, editor: tools.editor))
 
         tools.editor.setPreferredModel(nil, for: .videoFromText)
         #expect(start([.videoFromText]) == Self.automatic[0], "Use Setup Default hands the next job to the setup default")
-        #expect(await start([.videoFromText]) == tools.executor.routedModelID(for: .videoFromText, editor: tools.editor))
+        #expect(try start([.videoFromText]) == tools.executor.routedModelID(for: .videoFromText, editor: tools.editor))
         #expect(start([.music, .videoFromText]) == Self.automatic[0], "a use case without a setup yields to the next one")
         #expect(start([.videoFromText], offered: ["fal-ai/veo3"]) == nil, "the picker doesn't offer the routed model")
     }
@@ -504,11 +508,12 @@ struct ProjectModelRoutingTests {
         #expect(PromptCompiler.rememberedModelID(token: compiled.token, text: compiled.text + " again") == nil)
 
         let tools = try harness()
+        try await tools.executor.awaitModelIndex()
         let call: [String: Any] = ["sourceVideoMediaRef": "clip", "compileToken": compiled.token, "prompt": compiled.text]
-        let tasks = await tools.executor.compiledModelTasks(call)
+        let tasks = try tools.executor.compiledModelTasks(call)
         #expect(tasks.contains(.videoFromText) && !tasks.contains(.videoExtend))
-        #expect(await tools.executor.videoRequestTask(compiled: call) == .videoEdit)
-        #expect(await tools.executor.compiledModelTasks(["compileToken": "forged", "prompt": compiled.text]).isEmpty)
+        #expect(try tools.executor.videoRequestTask(compiled: call) == .videoEdit)
+        #expect(try tools.executor.compiledModelTasks(["compileToken": "forged", "prompt": compiled.text]).isEmpty)
     }
 
     @Test("a source extension renders the requested length; a source edit keeps the source's length")

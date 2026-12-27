@@ -128,6 +128,7 @@ struct CostGuardTests {
         var preparations = 0
         var dispatches = 0
         var cancels = 0
+        try await executor.awaitModelIndex()
         let result = try await executor.withSpendApproval(editor, currentModelId: option.modelId,
             currentModelName: option.modelName, actionLabel: "Generate image", selectionScope: .image,
             pipelineTool: .generateImage, origin: .direct, alternatives: { [] }, exactOptions: { [option] },

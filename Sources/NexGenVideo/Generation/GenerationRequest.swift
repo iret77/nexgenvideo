@@ -267,7 +267,7 @@ enum GenerationController {
     /// Optional preflight validation the adapter supplies — it already knows the model config and
     /// its reference/option rules (see `VideoGenerationSubmission.InputAssets.validate`). Returning a
     /// message blocks the request before compile.
-    typealias Preflight = @MainActor () async -> String?
+    typealias Preflight = @MainActor () -> String?
 
     /// Music-only progress passthroughs — the music submission is a self-contained async run with
     /// phase reporting that drives the music tab's spinner label. Other modalities ignore these.
@@ -278,7 +278,7 @@ enum GenerationController {
 
     static func prepareReviewPackage(_ generation: PreparedGeneration, editor: EditorViewModel,
                                     quoteLoader: GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote) async throws -> GenerationPackageV1 {
-        if let error = await generation.preflight?() { throw GenerationRequestError.optionsInvalid(error) }
+        if let error = generation.preflight?() { throw GenerationRequestError.optionsInvalid(error) }
         let estimate: GenerationMoney?
         let pricingFailure: GenerationPricingFailure?
         do {
@@ -312,7 +312,7 @@ enum GenerationController {
         if ["image", "video", "audio"].contains(package.payload.modality) {
             try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
         }
-        if let error = await generation.preflight?() { throw GenerationRequestError.optionsInvalid(error) }
+        if let error = generation.preflight?() { throw GenerationRequestError.optionsInvalid(error) }
         if let story = generation.storyRequest, let root = generation.home.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
             try StoryEvidenceStore.save(story, id: package.id, dataRoot: root)
         }
@@ -404,7 +404,7 @@ enum GenerationController {
         do { try replacementTarget?.requireCurrent(editor: editor, modality: request.modality) }
         catch let error as GenerationRequestError { return .failure(error) }
         catch { return .failure(.gate(error.localizedDescription)) }
-        if let message = await preflight?() { return .failure(.optionsInvalid(message)) }
+        if let message = preflight?() { return .failure(.optionsInvalid(message)) }
         let scope: GenerationProjectMutationScope?
         let binding: PromptBinding
         let compilerInputsSHA256: String
@@ -474,8 +474,7 @@ enum GenerationController {
             } else { musicPreflight = nil }
         } catch { return .failure(.optionsInvalid(error.localizedDescription)) }
         let effectivePreflight: Preflight = {
-            if let message = await preflight?() { return message }
-            return await musicPreflight?()
+            preflight?() ?? musicPreflight?()
         }
         let referenceSnapshot: GenerationReferenceSnapshot?
         do {
@@ -565,7 +564,7 @@ enum GenerationController {
             try scope?.requireCurrent(editor: editor)
             try destination.requireCurrent(editor: editor)
             try replacementTarget?.requireCurrent(editor: editor, modality: request.modality)
-            if let error = await effectivePreflight() { throw GenerationRequestError.gate(error) }
+            if let error = effectivePreflight() { throw GenerationRequestError.gate(error) }
             let generation = PreparedGeneration(request: request, submission: prepared, target: target,
                 compiledPrompt: compiled, notes: notes, home: requestHome, scope: scope, binding: binding,
                 compilerInputsSHA256: compilerInputsSHA256, destination: destination,
@@ -593,10 +592,9 @@ enum GenerationController {
         do {
             try generation.claimSubmission()
             if let item = generation.batchItem, let package = generation.reviewedPackage {
-                await editor.generationBatchCoordinator.awaitCurrentModelIndex()
                 try item.requireQueued(package: package, editor: editor)
             }
-            if let error = await generation.preflight?() { return .failure(.optionsInvalid(error)) }
+            if let error = generation.preflight?() { return .failure(.optionsInvalid(error)) }
             guard editor.workingRoot == requestHome else { return .failure(.gate("The prepared request belongs to another project.")) }
             try generation.scope?.requireCurrent(editor: editor)
             try generation.destination.requireCurrent(editor: editor)
@@ -666,7 +664,7 @@ enum GenerationController {
                ["image", "video", "audio"].contains(package.payload.modality) {
                 try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
             }
-            if let message = await generation.preflight?() { throw GenerationRequestError.optionsInvalid(message) }
+            if let message = generation.preflight?() { throw GenerationRequestError.optionsInvalid(message) }
             guard editor.workingRoot == requestHome else { throw GenerationRequestError.gate("The active project changed during reference validation.") }
             try authorization.projectMutationScope?.requireCurrent(editor: editor)
             try generation.destination.requireCurrent(editor: editor)

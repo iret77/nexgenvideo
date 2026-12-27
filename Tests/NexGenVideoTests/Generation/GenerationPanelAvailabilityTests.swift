@@ -18,13 +18,15 @@ struct GenerationPanelAvailabilityTests {
         let services = GenerationPanelServices(catalog: catalog, preferences: preferences,
             activation: { .init(active: active) }, quoteLoader: { _, _ in GenerationPackageFixture.money() })
         let target = try #require(catalog.image.map { services.target($0.id) }.first { $0.binding != nil })
-        #expect(await services.isCurrent(target))
+        await services.awaitModelIndex()
+        #expect(try services.isCurrent(target))
         let original = active
         active.removeAll()
-        #expect(await !services.isCurrent(target))
+        await services.awaitModelIndex()
+        #expect(try !services.isCurrent(target))
         active = original
-        #expect(await services.isCurrent(target))
+        #expect(try services.isCurrent(target))
         preferences.setEnabled(target.modelId, false)
-        #expect(await !services.isCurrent(target))
+        #expect(try !services.isCurrent(target))
     }
 }

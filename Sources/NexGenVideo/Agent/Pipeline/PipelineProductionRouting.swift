@@ -134,11 +134,14 @@ enum PipelineProductionRouting {
             )
         }
         try PipelineProductionSubmissionAuthority.requireReviewed(input: genInput, binding: binding, proof: proof, editor: editor, dataRoot: dataRoot)
+        let catalog = editor.generationBatchCoordinator.modelCatalog
+        let activation = editor.generationBatchCoordinator.providerActivation()
+        try catalog.requireIndex(activation: activation)
         let selection = try requireCurrent(
             shotID: proof.shotID,
             dataRoot: dataRoot,
-            activation: editor.generationBatchCoordinator.providerActivation(),
-            candidateProvider: { editor.generationBatchCoordinator.modelCatalog.productionRouteCandidates(activation: $0) }
+            activation: activation,
+            candidateProvider: { catalog.productionRouteCandidates(activation: $0) }
         )
         guard selection.modelID == proof.modelID,
               selection.target == target,

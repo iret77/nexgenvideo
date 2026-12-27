@@ -171,7 +171,6 @@ final class GenerationService {
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
                 try authorization.referenceSnapshot?.requireIdentity(references)
                 try await authorization.referenceSnapshot?.requireUnchanged()
-                await editor.generationBatchCoordinator.awaitCurrentModelIndex()
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
                 if let package = authorization.generationPackage {
                     try package.payload.destination.requireCurrent(editor: editor)
@@ -325,8 +324,6 @@ final class GenerationService {
                    ["image", "video", "audio"].contains(package.payload.modality) {
                     try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
                 }
-                // The checks from here to the batch item's submission are synchronous.
-                await editor.generationBatchCoordinator.awaitCurrentModelIndex()
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
                 try authorization.generationPackage?.payload.destination.requireCurrent(editor: editor)
                 if validatesVideoGeneration {

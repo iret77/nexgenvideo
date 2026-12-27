@@ -529,6 +529,7 @@ struct MusicTab: View {
         let direction = prompt
         let duration = textDuration
         preparationTask = Task { @MainActor in
+            await services.awaitModelIndex()
             do {
                 let generation = try await GenerationController.prepare(request, editor: editor, preflight: {
                     guard self.model?.id == model.id, self.effectiveMode == mode,

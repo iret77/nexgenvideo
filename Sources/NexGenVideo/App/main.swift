@@ -37,7 +37,7 @@ Task { @MainActor in await RemoteCatalog.refresh() }
 // Aleph line #223 — the registry's curated caps intersected with what the key really exposes).
 // Layered onto the catalog; re-runs on every activation change.
 CatalogDiscovery.pinnedFalEndpointIDs = {
-    await ModelCatalog.shared.currentIndex(activation: .current())
+    await ModelCatalog.shared.awaitIndex { .current() }
     return ModelPreferences.shared.pinnedFalEndpointIDs
 }
 CatalogDiscovery.start()

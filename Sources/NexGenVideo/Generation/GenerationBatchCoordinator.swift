@@ -24,7 +24,7 @@ final class GenerationBatchRecovery {
     func prepare(editor: EditorViewModel, option: SpendOption) async throws -> GenerationPackageV1 {
         guard let selected = options.first(where: { $0.id == option.id }),
               selected.target == option.target,
-              await selected.isCurrentlyAvailable else {
+              try selected.isCurrentlyAvailable else {
             throw GenerationRequestError.gate("The selected generation route is no longer available.")
         }
         if let pipelineScope {
@@ -85,11 +85,6 @@ final class GenerationBatchCoordinator {
     @ObservationIgnored var quoteLoader: GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote
     @ObservationIgnored var providerActivation: @MainActor () -> ProviderActivation = { .current() }
     @ObservationIgnored var modelCatalog: ModelCatalog = .shared
-
-    /// Awaited before the synchronous checks that let a paid request pass.
-    func awaitCurrentModelIndex() async {
-        await modelCatalog.currentIndex(activation: providerActivation())
-    }
     private(set) var pausedBatches: [String: Pause] = [:]
     @ObservationIgnored private var continuationAfterCancellation: (id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private var executionLifetimes: [String: GenerationBatchExecutionLifetime] = [:]
@@ -390,7 +385,7 @@ final class GenerationBatchCoordinator {
     func routeOptions(itemID: String) -> [SpendOption] {
         guard let item = pending?.payload.items.first(where: { $0.id == itemID }) else { return [] }
         return recoveries[itemID]?.options.filter {
-            $0.target != item.package.payload.target && $0.isAvailable(activation: .current())
+            $0.target != item.package.payload.target && (try? $0.isCurrentlyAvailable) == true
         } ?? []
     }
 

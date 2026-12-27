@@ -83,17 +83,17 @@ extension ToolExecutor {
             momentID: args.requireString("moment_id"), expectedFingerprint: args.requireString("expected_fingerprint"),
             pronounCharacters: args["pronoun_characters"] as? [String: String] ?? [:], editor: editor)
         let usesReferences = plan.references.contains { !$0.path.isEmpty }
-        let index = await modelIndex()
+        let index = try modelIndex()
         guard let choice = PipelineStoryboardSketchModel.choice(editor: editor, sessionID: origin.chatSessionID, dataRoot: root,
             references: usesReferences, catalog: modelCatalog, isRunnable: { index.isRunnable($0) }) else {
-            return try await presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
+            return try presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
                 reason: String(localized: "No image model is chosen for this project's Storyboard sketches."))
         }
         guard index.isRunnable(choice.modelID),
               let model = PipelineStoryboardSketchModel.variant(of: choice.modelID, references: usesReferences, index: index,
                 catalog: modelCatalog, isEnabled: isModelEnabled) else {
             let name = ProjectModelRouting.displayName(choice.modelID, index: index)
-            return try await presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
+            return try presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
                 reason: String(localized: "\(name) can't run this project's Storyboard sketches right now."))
         }
         if let requested = args.string("model") {
@@ -117,7 +117,7 @@ extension ToolExecutor {
     }
 
     private func presentSketchModelChoice(_ editor: EditorViewModel, dataRoot: URL, references: Bool, index: ModelCatalogIndex,
-                                          origin: ToolCallOrigin, reason: String) async throws -> ToolResult {
+                                          origin: ToolCallOrigin, reason: String) throws -> ToolResult {
         let state = ModelSetupState(index: index, choices: modelSetupChoices(), protectedIDs: [])
         guard let offered = PipelineStoryboardSketchModel.offeredChoices(references: references, state: state) else {
             throw ToolError("No usable image model serves Storyboard sketches. Ask the user to activate a provider in Settings → Providers.")
@@ -127,8 +127,7 @@ extension ToolExecutor {
             PipelineStoryboardSketchModel.variant(of: $0, references: references, index: index, catalog: modelCatalog,
                 isEnabled: isModelEnabled)?.id
         }
-        let routed = await routedModelID(for: task, editor: editor)
-        guard let proposed = [briefModel, routed, choices.first].compactMap({ $0 })
+        guard let proposed = [briefModel, try routedModelID(for: task, editor: editor), choices.first].compactMap({ $0 })
             .first(where: { choices.contains($0) }) else {
             throw ToolError("No usable image model serves Storyboard sketches. Ask the user to activate a provider in Settings → Providers.")
         }
