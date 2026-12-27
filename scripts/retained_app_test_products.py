@@ -11,15 +11,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from verify_diagnostic_candidate import on_mac_runner
+
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def on_mac_runner(job):
-    """macrunner, or the GitHub-hosted macOS 27 image that stands in while macrunner is down."""
-    return job.get("labels") in (["macrunner"], ["xcode-27"])
 
 
 def checksum(path):

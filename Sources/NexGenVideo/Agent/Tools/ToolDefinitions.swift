@@ -300,7 +300,7 @@ enum ToolDefinitions {
                             "storyboard_mode",
                             "storyboard_input",
                         ],
-                        "description": "Declares a phase-owned bounded decision. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice and the single Storyboard text intake after user_supplied.",
+                        "description": "Declares a phase-owned bounded decision. No decision asks whether the audio analysis or its interpretation is right: approve_gate asks that. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice and the single Storyboard text intake after user_supplied.",
                     ],
                     "fileIntake": [
                         "type": "object",

@@ -765,7 +765,7 @@ class ExternalTestBundleTests(unittest.TestCase):
         fixture = self.compiled_client_fixture()
         for name, before, after, reason in (
                 (fixture.action, b'runs:', b'runs: # changed', 'Xcode setup action'),
-                (fixture.workflow, b"runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}", b'runs-on: other-runner', 'build workflow')):
+                (fixture.workflow, b'runs-on: macrunner', b'runs-on: other-runner', 'build workflow')):
             unchanged = fixture.original[name]
             fixture.original[name] = unchanged.replace(before, after)
             self.assertNotEqual(fixture.original[name], unchanged)
@@ -776,7 +776,7 @@ class ExternalTestBundleTests(unittest.TestCase):
         workflow = (journey.REPOSITORY / '.github/workflows/external-gui-acceptance.yml').read_text()
         before = re.sub(r'(?m)^      test_bundle_artifact_(?:id|sha256):\n(?:        [^\n]+\n)+', '', workflow)
         self.assertEqual(bundle._workflow_build_view(before), bundle._workflow_build_view(workflow))
-        for old, new in [("runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}", 'runs-on: other-runner'),
+        for old, new in [('runs-on: macrunner', 'runs-on: other-runner'),
                          ('python3 scripts/external-gui/test_bundle.py build', 'python3 changed_builder.py build'),
                          ('contents: read', 'contents: write')]:
             changed = workflow.replace(old, new)

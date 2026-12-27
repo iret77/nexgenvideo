@@ -119,7 +119,7 @@ def require_job(job, run_id, source_sha, attempt):
             and job.get('run_attempt') == attempt and job.get('status') == 'completed'
             and job.get('conclusion') == 'success' and type(job.get('id')) is int and job['id'] > 0
             and job.get('name', '').split(' / ')[-1] == 'Build external UI tests'
-            and {'macrunner', 'xcode-27'} & set(job.get('labels', [])), 'UI test build job did not finish successfully')
+            and 'macrunner' in job.get('labels', []), 'UI test build job did not finish successfully')
 
 
 def _workflow_build_view(text):

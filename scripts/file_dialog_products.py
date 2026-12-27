@@ -10,7 +10,8 @@ import sys
 import tarfile
 import zipfile
 
-from retained_app_test_products import api, checksum, download, on_mac_runner, verify_artifact
+from retained_app_test_products import api, checksum, download, verify_artifact
+from verify_diagnostic_candidate import on_mac_runner
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "external-gui"))
 from test_bundle import check_test_paths, products_sha256, unpack_products

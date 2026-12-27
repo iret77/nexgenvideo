@@ -567,9 +567,10 @@ class SignedBpyCandidateTests(unittest.TestCase):
 
     def test_desktop_retention_has_a_distinct_role_and_keeps_producer_attempt_guards(self):
         self.artifact['name'] = 'workspace-ui-app'
-        self.jobs['jobs'][0]['labels'] = ['macrunner']
         arguments = [self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest]
-        verify_signed_desktop(*arguments, SIGNED_DESKTOP_HARNESS_PATHS)
+        for label in ('macrunner', 'xcode-27'):
+            self.jobs['jobs'][0]['labels'] = [label]
+            verify_signed_desktop(*arguments, SIGNED_DESKTOP_HARNESS_PATHS)
         for path in ('.github/workflows/chat-hang-replay.yml', '.github/workflows/private-example-analysis.yml',
                      'scripts/bundle.sh', 'Sources/NexGenVideo/App/NexGenVideoApp.swift',
                      'musicvideo/manifest.json', 'Package.resolved', 'scripts/unrelated.py'):
