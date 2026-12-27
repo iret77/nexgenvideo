@@ -306,6 +306,16 @@ result alone supplies missing test completion.
 Only the App child receives the selected toolchain, macOS platform and staged
 bundle loader paths; its recorded paths and native load result remain evidence.
 
+The complete Release run splits the App tests over up to four hosts that run at
+the same time, each with its own home, event stream, receipt and crash capture and
+serialized inside (`--serialize-app-tests`). The driver first lists every App test
+with the same host, assigns each top-level suite to one process and then requires
+that every listed test ended or was skipped in exactly one of them. Nothing names
+the suites: a new suite runs without an entry, and suites whose source uses the
+app, a window or system input share one process. The number of processes follows
+the cores and memory of the machine. Full-suite output then requires one Swift
+Testing completion from the Engine and one from each App process.
+
 Agent UI specification rendering runs in a separate Linux job for changes to its
 inputs or CI wiring. A documentation-only UI specification edit now produces
 render evidence without allocating a macOS runner. Runtime Markdown in source

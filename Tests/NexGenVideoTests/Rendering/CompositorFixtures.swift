@@ -13,7 +13,7 @@ enum CompositorFixtures {
 
     static func patternPNG(size: CGSize) throws -> URL {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("compositor-pattern-\(Int(size.width))x\(Int(size.height)).png")
+            .appendingPathComponent("compositor-pattern-\(ProcessInfo.processInfo.processIdentifier)-\(Int(size.width))x\(Int(size.height)).png")
         if FileManager.default.fileExists(atPath: url.path) { return url }
 
         let w = Int(size.width), h = Int(size.height)
@@ -53,7 +53,7 @@ enum CompositorFixtures {
     /// These levels leave room both ways while keeping chroma for saturation/temperature.
     static func midtonePNG(size: CGSize) throws -> URL {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("compositor-midtone-\(Int(size.width))x\(Int(size.height)).png")
+            .appendingPathComponent("compositor-midtone-\(ProcessInfo.processInfo.processIdentifier)-\(Int(size.width))x\(Int(size.height)).png")
         if FileManager.default.fileExists(atPath: url.path) { return url }
 
         let w = Int(size.width), h = Int(size.height)

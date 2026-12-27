@@ -897,7 +897,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for fragment in ('python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH"',
                          '-c release --scratch-path "$RUNNER_TEMP/release-tests" --swiftc-flag=-enable-testing',
                          '--serialize-app-tests', '--evidence "$RUNNER_TEMP/release-test-evidence" 2>&1 | tee release-test.log',
-                         'scripts/verify_swift_test_output.py --log release-test.log --swift-testing-runs 2 --xctest-runs 2'):
+                         'scripts/verify_swift_test_output.py --log release-test.log --xctest-runs 2',
+                         '--suite "$RUNNER_TEMP/release-test-evidence/suite.json"'):
             self.assertIn(fragment, parallel_test)
         self.assertIn("name: release-tests-result", tests["Retain the Release test result for the candidate seal"])
         for name, command in (("Build and sign app", "scripts/bundle.sh release --sign"),
@@ -1007,7 +1008,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(len(calls), 1 if status else 2)
                 if not status:
                     self.assertEqual(calls[1], ["scripts/verify_swift_test_output.py", "--log", "release-test.log",
-                                               "--swift-testing-runs", "2", "--xctest-runs", "2"])
+                                               "--xctest-runs", "2", "--suite", expected[-1] + "/suite.json"])
 
     def test_all_notary_submissions_use_the_retrying_helper(self):
         workflow = WORKFLOW.read_text()

@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import internal_release_tests
+import internal_test_selection
 import run_macos_tests as driver
 
 
@@ -23,15 +26,23 @@ XCTEST = ("Test Suite 'All tests' started at now.\n"
           "Test Suite 'All tests' passed at now.\n")
 
 
-def events(module, *, empty=False, version=0, count=1):
+APP_SOURCES = {"Pointer.swift": "NSApp.activate()", "Panel.swift": "let panel = NSPanel(", "Plain.swift": "", "Other.swift": ""}
+APP_TESTS = ["NexGenVideoTests.PointerTests/click()/Pointer.swift:3:6", "NexGenVideoTests.AlertTests/Nested/show()/Panel.swift:4:6",
+             "NexGenVideoTests.PlainTests/first()/Plain.swift:3:6", "NexGenVideoTests.PlainTests/second()/Plain.swift:7:6",
+             "NexGenVideoTests.PlainTestsMore/third()/Plain.swift:12:6", "NexGenVideoTests.free(_:)/Other.swift:2:2",
+             "NexGenVideoTests.OtherTests/last()/Other.swift:5:6"]
+
+
+def events(module, *, empty=False, version=0, count=1, identities=None):
     records = []
-    identities = []
-    if not empty:
-        for index in range(count):
-            identity = "opaque identity" if count == 1 else "opaque identity " + str(index)
-            identities.append(identity)
-            records.append({"kind": "test", "payload": {"kind": "function", "id": identity,
-                            "sourceLocation": {"fileID": module + "/Example.swift"}}})
+    if identities is None:
+        identities = ["opaque identity"] if count == 1 else ["opaque identity " + str(index) for index in range(count)]
+    if empty:
+        identities = []
+    for identity in identities:
+        source = re.search(r"/(\w+\.swift):\d+:\d+$", identity)
+        records.append({"kind": "test", "payload": {"kind": "function", "id": identity,
+                        "sourceLocation": {"fileID": module + "/" + (source[1] if source else "Example.swift")}}})
     records.append({"kind": "event", "payload": {"kind": "runStarted"}})
     for identity in identities:
         for kind in ("testStarted", "testEnded"):
@@ -150,7 +161,7 @@ raise SystemExit(7)
     def invoke(self, root, *, filter="", scope="all", exits=None, empty=(), console=None,
                receipt_change=None, query_error=None, capture_error=None, watchdog_error=None,
                output_capture=None, serialize_app=False,
-               configuration=None, internal_plan=None):
+               configuration=None, internal_plan=None, app_processes=3, app_change=None):
         binary_root = root / "built products"
         binary_root.mkdir(exist_ok=True)
         host = binary_root / "NexGenVideoAppKitTestHost"
@@ -170,6 +181,10 @@ raise SystemExit(7)
                                   serialize_app_tests=serialize_app)
         calls = []
         queries = []
+        sources = root / "app test sources"
+        sources.mkdir(exist_ok=True)
+        for source, text in APP_SOURCES.items():
+            (sources / source).write_text(text)
 
         def query(command, **kwargs):
             queries.append(command)
@@ -178,11 +193,13 @@ raise SystemExit(7)
             selected = binary_root if command[0] == "swift" else compiler if "--find" in command else platform
             return subprocess.CompletedProcess(command, 0, str(selected) + "\n", "")
 
-        def process(command, log, environment, observation=None):
+        def process(command, log, environment, observation=None, echo=True):
             name = log.parent.name
+            split = log.parent.parent.name == "app-swift-testing"
+            pid = 123 + int(name.partition("process-")[2] or 0)
             calls.append((name, command, environment))
             if observation is not None:
-                observation.update(pid=123, launchLatest=100, exitObserved=101)
+                observation.update(pid=pid, launchLatest=100, exitObserved=101)
                 if output_capture is not None:
                     observation["outputCapture"] = output_capture
             default = XCTEST.replace("All tests", "Selected tests") if filter else XCTEST
@@ -195,19 +212,26 @@ raise SystemExit(7)
                 log.write_text(output)
             if name != "xctest":
                 module = "NexGenEngineTests" if name == "engine-swift-testing" else "NexGenVideoTests"
-                records = events(module, empty=name in empty, count=1)
+                identities = None
+                if split:
+                    selected = re.compile(command[command.index("--filter") + 1] if "--filter" in command else "")
+                    identities = [identity for identity in APP_TESTS if selected.search(identity)]
+                    identities = app_change(name, identities) if app_change else identities
+                records = events(module, empty=name in empty, count=1, identities=identities)
+                if "--list-tests" in command:
+                    records = [record for record in records if record["kind"] == "test"]
                 write_events(log.parent / "events.jsonl", records)
-                if name == "app-swift-testing":
-                    receipt = {"schema": 1, "pid": 123, "parentPID": os.getpid(),
+                if split or name == "app-swift-testing":
+                    receipt = {"schema": 1, "pid": pid, "parentPID": os.getpid(),
                                "bundleBinary": str(bundle.resolve()), "hostExecutable": str(host.resolve()),
                                "sourceSHA": "a" * 40, "eventRecordCount": len(records)}
                     receipt.update(dict.fromkeys(("mainThread", "applicationRunningAtStart", "started",
                                                    "completed", "abiSucceeded", "runReturnedAfterCompletion"), True))
                     receipt.update(receipt_change or {})
                     (log.parent / "host-receipt.json").write_text(json.dumps(receipt))
-            return (exits or {}).get(name, 0), 123
+            return (exits or {}).get(name, 0), pid
 
-        actions_environment = {"GITHUB_SHA": "a" * 40}
+        actions_environment = {"GITHUB_SHA": "a" * 40, "RUNNER_TEMP": str(root)}
         if internal_plan:
             args.internal_selection = root / "internal-test-plan.json"
             args.internal_selection.write_text(json.dumps(internal_plan))
@@ -215,6 +239,8 @@ raise SystemExit(7)
         with patch.dict(os.environ, actions_environment, clear=True), \
                 patch.object(driver.subprocess, "run", side_effect=query), \
                 patch.object(driver, "run_process", side_effect=process), \
+                patch.object(driver, "app_process_count", return_value=app_processes), \
+                patch.object(driver, "APP_TEST_SOURCES", sources), \
                 patch.object(driver, "watchdog_report_directory", return_value=root / "watchdog-source"), \
                 patch.object(driver, "capture_watchdog_reports", side_effect=watchdog_error,
                              return_value={"status": "captured"}) as watchdog, \
@@ -263,19 +289,84 @@ raise SystemExit(7)
             self.assertEqual(receipt["combinedFrameworks"]["completedRuns"], {"swiftTesting": 2, "xctest": 2})
             self.assertEqual((root / "evidence/app-swift-testing/console.log").read_text(), SWIFT)
 
-    def test_complete_debug_and_release_serialize_only_the_app_host(self):
-        for configuration in ("debug", "release"):
-            with self.subTest(configuration=configuration), tempfile.TemporaryDirectory() as directory:
-                code, receipt, calls, _ = self.invoke(Path(directory), configuration=configuration,
-                                                      serialize_app=configuration == "release")
-                self.assertEqual(code, 0, receipt)
-                self.assertTrue(receipt['serialAppTests'])
-                self.assertEqual([call[0] for call in calls], ['xctest', 'engine-swift-testing', 'app-swift-testing'])
-                for name, command, _ in calls:
-                    self.assertEqual('--no-parallel' in command, name == 'app-swift-testing')
-                    self.assertNotIn('--filter', command)
-                    self.assertNotIn('--skip', command)
-                self.assertEqual(receipt['combinedFrameworks']['completedRuns'], {'swiftTesting': 2, 'xctest': 2})
+    def test_complete_debug_serializes_only_the_app_host(self):
+        with tempfile.TemporaryDirectory() as directory:
+            code, receipt, calls, _ = self.invoke(Path(directory), configuration="debug")
+            self.assertEqual(code, 0, receipt)
+            self.assertTrue(receipt['serialAppTests'])
+            self.assertEqual([call[0] for call in calls], ['xctest', 'engine-swift-testing', 'app-swift-testing'])
+            for name, command, _ in calls:
+                self.assertEqual('--no-parallel' in command, name == 'app-swift-testing')
+                self.assertNotIn('--filter', command)
+                self.assertNotIn('--skip', command)
+            self.assertEqual(receipt['combinedFrameworks']['completedRuns'], {'swiftTesting': 2, 'xctest': 2})
+
+    def test_release_runs_every_app_test_once_in_separate_serialized_processes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code, result, calls, _ = self.invoke(root, serialize_app=True)
+            self.assertEqual(code, 0, result)
+            self.assertEqual([call[0] for call in calls[:3]], ['xctest', 'engine-swift-testing', 'discovery'])
+            self.assertEqual(sorted(call[0] for call in calls[3:]), ['process-1', 'process-2', 'process-3'])
+            self.assertIn('--list-tests', calls[2][1])
+            for name, command, _ in calls:
+                self.assertEqual('--no-parallel' in command, name.startswith('process-'))
+            for key in ('HOME', 'CFFIXED_USER_HOME', 'NGV_APPKIT_TEST_EVENTS', 'NGV_APPKIT_TEST_RECEIPT',
+                        'NGV_APPKIT_EXCEPTION_EVIDENCE'):
+                self.assertEqual(len({environment[key] for _, _, environment in calls[3:]}), 3, key)
+            app = result['phases'][-1]
+            ran = [process['events']['endedFunctionIDs'] for process in app['processes']]
+            self.assertEqual(sorted(sum(ran, [])), sorted(APP_TESTS))
+            self.assertEqual(sum(any('Pointer' in test or 'Panel' in test for test in tests) for tests in ran), 1,
+                             'Suites that use the screen must share a process')
+            self.assertEqual(result['testExecutions'], 1 + 1 + len(APP_TESTS))
+            self.assertEqual(result['combinedFrameworks']['completedRuns'], {'swiftTesting': 4, 'xctest': 2})
+            log = (root / 'evidence/app-swift-testing/console.log').read_text()
+            self.assertEqual(log, SWIFT * 3)
+            internal_release_tests.verify_suite(result, 'a' * 40)
+            self.assertEqual(internal_test_selection.phase_inventory(app), dict(passed=sorted(APP_TESTS), skipped=[]))
+
+    def test_an_app_test_that_is_missing_repeated_or_undiscovered_fails(self):
+        extra = 'NexGenVideoTests.LateTests/late()/Late.swift:1:1'
+        changes = {
+            APP_TESTS[2]: lambda name, tests: [test for test in tests if name == 'discovery' or test != APP_TESTS[2]],
+            APP_TESTS[0]: lambda name, tests: sorted({*tests, APP_TESTS[0]}),
+            extra: lambda name, tests: tests + [extra] * (name == 'process-1'),
+        }
+        for identity, change in changes.items():
+            with self.subTest(identity=identity), tempfile.TemporaryDirectory() as directory:
+                code, result, _, _ = self.invoke(Path(directory), serialize_app=True, app_change=change)
+                self.assertEqual(code, 1)
+                self.assertFalse(result['completed'])
+                self.assertIn(identity, result['error'])
+
+    def test_a_failed_app_process_keeps_its_exit_and_the_evidence_of_the_others(self):
+        for exit_code, expected in ((1, 1), (-5, 133)):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as directory:
+                code, result, calls, _ = self.invoke(Path(directory), serialize_app=True, exits={'process-2': exit_code})
+                self.assertEqual(code, expected)
+                self.assertFalse(result['completed'])
+                self.assertEqual(len(calls), 6)
+                self.assertEqual([(process['name'], process['status'], process['exitCode'])
+                                  for process in result['phases'][-1]['processes']],
+                                 [('process-1', 'verified-execution', 0), ('process-2', 'failed', exit_code),
+                                  ('process-3', 'verified-execution', 0)])
+                self.assertEqual(len(self.post_mortem_calls), exit_code < 0)
+                self.assertEqual(len(self.watchdog_calls), 4)
+
+    def test_each_app_process_needs_its_own_receipt_and_completion(self):
+        for change in (dict(receipt_change={'sourceSHA': 'b' * 40}), dict(console={'process-1': '◇ Test run started.\n'}),
+                       dict(exits={'discovery': 1}), dict(empty=('discovery',))):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                code, result, _, _ = self.invoke(Path(directory), serialize_app=True, **change)
+                self.assertEqual(code, 1)
+                self.assertFalse(result['completed'])
+
+    def test_app_process_count_follows_cores_and_memory(self):
+        for memory, cores, expected in ((13, 10, 4), (64, 24, 4), (8, 10, 2), (64, 4, 2), (2, 1, 1)):
+            answer = subprocess.CompletedProcess([], 0, f'{memory * 1024 ** 3}\n{cores}\n')
+            with self.subTest(memory=memory, cores=cores), patch.object(driver.subprocess, 'run', return_value=answer):
+                self.assertEqual(driver.app_process_count(), expected)
 
     def test_app_serialization_rejects_partial_debug_and_diagnostic_contexts(self):
         for changes in ({'scope': 'app-swift-testing'}, {'filter': 'NativeButtonInteractionTests'},
