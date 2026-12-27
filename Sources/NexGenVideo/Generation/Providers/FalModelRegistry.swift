@@ -173,7 +173,6 @@ enum FalModelRegistry {
     private static let nanoBananaTextAspects = [
         "1:1", "21:9", "16:9", "3:2", "4:3", "5:4", "4:5", "3:4", "2:3", "9:16",
     ]
-    private static let gptImage25Aspects = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "auto"]
     private static let gptImage25Resolutions = [
         "auto", "1024x768", "768x1024", "1024x1024", "1024x1536", "1536x1024",
         "1920x1080", "1080x1920", "2560x1440", "1440x2560", "3840x2160", "2160x3840",
@@ -296,7 +295,7 @@ enum FalModelRegistry {
                 responseShape: .images,
                 uiCapabilities: .image(ImageCaps(
                     resolutions: gptImage25Resolutions,
-                    aspectRatios: gptImage25Aspects,
+                    aspectRatios: GPTImageEndpoint.aspectRatios,
                     qualities: gptImage25Qualities,
                     supportsImageReference: edit,
                     requiresImageReference: edit,
@@ -307,14 +306,7 @@ enum FalModelRegistry {
                     defaultOutputFormat: "png",
                     supportsOutputCompression: true,
                     supportsMask: edit,
-                    customSize: ImageCustomSizeCaps(
-                        dimensionMultiple: 16,
-                        maxEdge: 3_840,
-                        minPixels: 655_360,
-                        maxPixels: 8_294_400,
-                        minAspectRatio: 1.0 / 3.0,
-                        maxAspectRatio: 3.0
-                    )
+                    customSize: GPTImageEndpoint.customSize
                 )),
                 qualities: gptImage25Qualities,
                 card: ModelCard(
