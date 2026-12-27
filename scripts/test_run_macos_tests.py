@@ -356,7 +356,7 @@ raise SystemExit(7)
             def hold(name, identities):
                 deadline = time.monotonic() + 10
                 while name == 'process-1' and not seen and time.monotonic() < deadline:
-                    processes = json.loads((root / 'evidence/suite.json').read_text())['phases'][-1]['processes']
+                    processes = json.loads((root / 'evidence/suite.json').read_text())['phases'][-1].get('processes', [])
                     if any(process.get('exitCode') == -5 for process in processes):
                         seen.extend((process['name'], process['status']) for process in processes[:2])
                     time.sleep(.01)
