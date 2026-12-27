@@ -107,8 +107,7 @@ struct AgentDialogCard: View {
                 .padding(.horizontal, AppTheme.Spacing.md)
         }
         .padding(.vertical, AppTheme.Spacing.md)
-        .frame(maxHeight: min(availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale,
-                              AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale))
+        .frame(maxHeight: availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale)
         .background(
             RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
                 .fill(AppTheme.Background.raisedColor)
