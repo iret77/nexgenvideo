@@ -221,12 +221,14 @@ struct NativeBlockoutExporterTests {
         return front > -rear * 1.3
     }
 
+    /// Floor columns on the look axis from the marker to the look line itself, not to the corner of its slanted end.
     private func markerBackgroundGapColumns(in bitmap: NSBitmapImageRep, floor: NSColor, marks: PlanMarks) -> Int {
-        guard let lastMarkerX = marks.marker.map({ $0.x }).max(), let firstLookX = marks.look.map({ $0.x }).min(),
-              firstLookX > lastMarkerX else { return 0 }
+        guard let lastMarkerX = marks.marker.map({ $0.x }).max(), let lastLookX = marks.look.map({ $0.x }).max(),
+              lastLookX > lastMarkerX else { return 0 }
         var consecutive = 0, longest = 0
-        for x in (lastMarkerX + 1)..<firstLookX {
+        for x in (lastMarkerX + 1)..<lastLookX {
             let y = Int((marks.anchor.y + marks.direction.dy * (CGFloat(x) - marks.anchor.x) / marks.direction.dx).rounded())
+            if marks.look.contains(where: { $0.x == x && $0.y == y }) { break }
             let background = components(in: bitmap, x: x, y: y).map { isFloor($0, floor: floor) } ?? false
             consecutive = background ? consecutive + 1 : 0
             longest = max(longest, consecutive)
