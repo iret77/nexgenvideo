@@ -47,9 +47,9 @@ struct ProductionBibleGateTests {
                     requirement: "Keep the same courier in every shot.", required: true)])
         }
         try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(intents),
-            "continuity": try Fixture.object(Fixture.emptyContinuity(intents))], in: context)
+            "continuity": try Fixture.object(Fixture.emptyContinuity(intents)),
+            "scriptNames": [["entityID": "Courier", "passage": Fixture.actions[0], "word": "circle"]]], in: context)
         #expect(refusal(.generateImage, context)?.contains("Courier (character, not in the Bible)") == true)
-        try await Fixture.keepUnnamedSubjects(in: context)
         try await Fixture.approve("shot_planning", in: context)
 
         // The Bible phase makes the anchors; everything else still waits and names what is missing.

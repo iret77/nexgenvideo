@@ -380,7 +380,6 @@ struct AgentDialogCard: View {
                                    focus: $focusedControl,
                                    focusNamespace: section.id) { optionId in
                         toggleChoice(sectionId: section.id, optionId: optionId, multiSelect: false)
-                        if choiceSelections[section.id]?.isEmpty == false { customText[section.id] = nil }
                     }
                 }
             }
@@ -415,16 +414,14 @@ struct AgentDialogCard: View {
     private func customBinding(_ sectionID: String) -> Binding<String> {
         Binding(get: { customText[sectionID] ?? "" }, set: { value in
             customText[sectionID] = value
-            // A typed answer replaces the request for suggestions.
-            if offersProposals(sectionID), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if typingExcludesChoosing(sectionID), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 choiceSelections[sectionID] = nil
             }
         })
     }
 
-    private func offersProposals(_ sectionID: String) -> Bool {
-        guard case .text(_, true) = dialog.sections.first(where: { $0.id == sectionID })?.kind else { return false }
-        return true
+    private func typingExcludesChoosing(_ sectionID: String) -> Bool {
+        dialog.sections.contains { $0.id == sectionID && dialog.typingExcludesChoosing($0) }
     }
 
     /// The single text-input styling for a dialog card — reused by the free-text field, per-section
@@ -818,6 +815,7 @@ struct AgentDialogCard: View {
             current = current.contains(optionId) ? [] : [optionId]
         }
         choiceSelections[sectionId] = current
+        if !current.isEmpty, typingExcludesChoosing(sectionId) { customText[sectionId] = nil }
     }
 
     private func submit() {

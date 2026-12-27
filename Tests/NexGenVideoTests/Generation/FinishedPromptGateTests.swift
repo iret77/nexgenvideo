@@ -332,7 +332,6 @@ struct FinishedPromptGateTests {
         }
         try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try Fixture.object(shots),
             "continuity": try Fixture.object(Fixture.emptyContinuity(shots))], in: context)
-        try await Fixture.keepUnnamedSubjects(in: context)
         try await Fixture.approve("shot_planning", in: context)
         let shotID = try #require(shots.first?.shotID)
         ready = true
@@ -418,7 +417,7 @@ struct FinishedPromptGateTests {
              (.setLedgerAttribute, ["value": text]),
              (.renameMedia, ["entries": [["mediaRef": "one", "name": text]]]),
              (.generateImage, ["prompt": bad, "expected": text, "retake": ["finding": bad]]),
-             (.prepareGenerationBatch, ["items": [["request": ["prompt": bad, "depicts": text]]]])]
+             (.prepareGenerationBatch, ["items": [["request": ["prompt": bad, "expected": text]]]])]
         }
         for (tool, args) in arguments(bad) {
             let error = #expect(throws: ToolError.self, "\(tool)") { try ToolExecutor.requireShownViews(tool, args) }

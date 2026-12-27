@@ -321,13 +321,19 @@ enum ProductionPlanningAcceptanceFixture {
         shots.map { .init(targetID: $0.shotID, shows: []) }
     }
 
+    /// The abstract story's own words for the elements the flows plan.
+    private static let scriptNames: [StoryEvidenceV2.Name] = [
+        .init(entityID: ProductionBibleEntityAcceptance.performerID, passage: actions[0], word: "circle"),
+        .init(entityID: "Shape in its blue square state", passage: actions[1], word: "square"),
+    ] + OwnerFlowData.locationNames.map { StoryEvidenceV2.Name(entityID: $0, passage: actions[0], word: "wall") }
+
     static func writeShotPlanning(in context: Context,
                                   continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] = emptyContinuity) async throws -> ShotPlanningDraftV1 {
         let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot)
         let shots = board.timing.shots.map { ShotPlanningDraftV1.ShotIntent(shotID: $0.id, sourceMode: .generated,
             camera: .init(framing: $0.framing, movement: .static), obligations: []) }
         try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(shots),
-            "continuity": try object(continuity(shots))], in: context)
+            "continuity": try object(continuity(shots)), "scriptNames": try object(scriptNames)], in: context)
         return try ProductionPlanningStoreV1.readShotPlanning(dataRoot: context.dataRoot, storyboard: board)
     }
 
@@ -370,7 +376,6 @@ enum ProductionPlanningAcceptanceFixture {
             }
             try await run("write_shot_planning_draft", args: ["origin": "agentRevision", "shots": try object(intents)], in: context)
         }
-        try await keepUnnamedSubjects(in: context)
         try await approve("shot_planning", in: context)
         try await writeBible(in: context)
         if withPerformer {
@@ -733,15 +738,6 @@ enum ProductionPlanningAcceptanceFixture {
         }.value
     }
 
-    /// The user's answer about planned subjects the abstract story does not name.
-    static func keepUnnamedSubjects(in context: Context) async throws {
-        let story = try StoryContext.load(dataRoot: context.dataRoot)
-        guard !story.open.isEmpty else { return }
-        let plan = StoryDecisionPlan(context: story, phase: "shot_planning", questions: story.open.map { .init(topic: .object, open: $0) })
-        let kept = plan.initialSelections.mapValues { _ in Set([StoryEvidenceV1.Decision.Answer.keep.rawValue]) }
-        _ = try await context.executor.applyStoryDecision(plan, selections: kept, editor: context.editor)
-    }
-
     static func makeStateVariantBible() async throws -> Context {
         let context = try await makeScript()
         var ready = false
@@ -757,8 +753,7 @@ enum ProductionPlanningAcceptanceFixture {
                     requirement: "Use the explicitly declared blue state of the same geometric symbol.", required: true)])
         }
         try await run("write_shot_planning_draft", args: ["origin": "agentProposal", "shots": try object(intents),
-            "continuity": try object(emptyContinuity(intents))], in: context)
-        try await keepUnnamedSubjects(in: context)
+            "continuity": try object(emptyContinuity(intents)), "scriptNames": try object(scriptNames)], in: context)
         try await approve("shot_planning", in: context)
         var destinations: [String] = []
         for (index, identity) in [("shape", "Shape"), ("shape_blue", "Shape blue")].enumerated() {

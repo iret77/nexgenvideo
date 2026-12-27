@@ -731,27 +731,16 @@ final class AgentService {
             dialogSubmissionError = "Choose one story source: a file or pasted text."
             return
         }
-        let decidesPicture = dialog.purpose == .chatClarification && dialog.sections.contains { $0.picture != nil }
-        guard dialog.generatedImageQuestion != nil || decidesPicture, let editor else {
+        guard let question = dialog.generatedImageQuestion, let editor else {
             submitVerifiedDialog(dialog, result: result)
             return
         }
-        let toolExecutor = self.toolExecutor
-        let chosen = result.selectedOptionIDs.isEmpty ? dialogChoiceSelections : result.selectedOptionIDs
         submittingDialogID = dialog.id
         let context = IdentityIntakeContext(editor: editor, service: self)
         Task { [weak self] in
             var failure: String?
             do {
-                try await dialog.generatedImageQuestion?.validate(editor: editor,
-                    selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? [])
-                if decidesPicture {
-                    guard let toolExecutor else { throw ToolError(String(localized: "Reopen the project, then answer again.")) }
-                    try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
-                    var answered = result
-                    answered.selectedOptionIDs = chosen
-                    try await toolExecutor.recordPictureAnswers(dialog, result: answered, editor: editor)
-                }
+                try await question.validate(editor: editor, selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? [])
             } catch { failure = error.localizedDescription }
             guard let self, self.submittingDialogID == dialog.id else { return }
             let isCurrent = context.matches(self)
@@ -837,8 +826,10 @@ final class AgentService {
             let context = IdentityIntakeContext(editor: editor, service: self)
             Task { [weak self] in
                 var saved: String?, failure: String?
-                do { saved = try await toolExecutor.applyStoryDecision(plan, selections: result.selectedOptionIDs, editor: editor) }
-                catch { failure = error.localizedDescription }
+                do {
+                    saved = try await toolExecutor.applyStoryDecision(plan, selections: result.selectedOptionIDs,
+                        customValues: result.customValues, editor: editor)
+                } catch { failure = error.localizedDescription }
                 guard let self, self.submittingDialogID == dialog.id else { return }
                 let isCurrent = context.matches(self)
                 self.submittingDialogID = nil

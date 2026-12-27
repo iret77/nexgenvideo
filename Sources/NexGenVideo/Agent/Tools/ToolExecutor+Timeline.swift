@@ -491,6 +491,7 @@ extension ToolExecutor {
             if asset.generationInput != nil, let root = DataRootResolver.dataRoot(of: home),
                let request = try? ImageVerdictBasis.current(of: asset, editor: editor, dataRoot: root).request {
                 meta["expected"] = request.expected
+                meta["depicts"] = request.depicts
                 meta["referenceShotID"] = request.referenceShotID
                 meta["obligationID"] = request.obligationID
                 meta["look"] = request.look

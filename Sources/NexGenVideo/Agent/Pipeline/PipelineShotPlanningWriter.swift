@@ -4,6 +4,7 @@ import NexGenEngine
 enum PipelineShotPlanningWriter {
     /// `continuity` holds one row per shot; omitted rows keep those of the current draft.
     static func write(shots proposed: [ShotPlanningDraftV1.ShotIntent], continuity: [ContinuityRowV1]? = nil,
+                      scriptNames: [StoryEvidenceV2.Name] = [], contents: [StoryEvidenceV2.Content] = [],
                       origin: PlanningArtifactHeaderV1.Origin, access: PipelinePlanningWriteAccess) throws -> ShotPlanningDraftV1 {
         guard access.phase == "shot_planning" else { throw GateBlocked("Shot planning has a different phase owner.") }
         let root = access.dataRoot
@@ -38,7 +39,15 @@ enum PipelineShotPlanningWriter {
             PlanningWriterIO.read(ShotPlanningDraftV1.self, at: ShotPlanningDraftV1.currentPath, dataRoot: root), dataRoot: root)
         let ledger = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: continuity, previous: previousRows,
             targetIDs: proposed.map(\.shotID), projectID: storyboard.storyboard.header.projectID, revision: revision)
-        let shots = PipelineContinuityStore.surfacingObligations(proposed, rows: ledger.rows)
+        let surfaced = PipelineContinuityStore.surfacingObligations(proposed, rows: ledger.rows)
+        let shown = ledger.rows.flatMap { $0.shows + $0.ends }, inStoryboard = try StoryContext.boardItems(storyboard, dataRoot: root)
+        let items = shown + inStoryboard
+        let elements = shown.map { StoryElement($0) } + surfaced.flatMap(\.obligations).compactMap { StoryElement($0, items: items) }
+        let script = StoryScript(try PlanningWriterIO.script(dataRoot: root))
+        var evidence = try StoryEvidenceStore.load(projectID: storyboard.storyboard.header.projectID, dataRoot: root)
+        try evidence.add(scriptNames, script: script)
+        try evidence.settle(contents, elements: elements)
+        let shots = evidence.stating(surfaced, items: items)
         let inputs = try currentInputs(shots: shots, storyboard: storyboard, dataRoot: root) + [ledger.reference]
         let draft = ShotPlanningDraftV1(header: .init(projectID: storyboard.storyboard.header.projectID,
             revision: revision, origin: origin, inputs: inputs),
@@ -50,8 +59,11 @@ enum PipelineShotPlanningWriter {
             }
         }
         let bytes = try PlanningWriterIO.json(draft)
+        evidence.check(.shotPlanning, elements: elements, script: script, storyboard: Set(inStoryboard.map { StoryElement($0).key }),
+            sha256: FileDigest.sha256(of: bytes), readable: (try? ProductionReferenceNames.bible(dataRoot: root)) ?? .init())
+        let evidenceFile = try StoryEvidenceStore.file(evidence)
         let files = [(path: ShotPlanningDraftV1.versionPath(revision), bytes: bytes), (path: ShotPlanningDraftV1.currentPath, bytes: bytes),
-            ledger.file]
+            ledger.file, evidenceFile]
         try access.publish(files) {
             let saved = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: storyboard)
             try requireSpatialInputs(saved, dataRoot: root)

@@ -8,6 +8,8 @@ A user may already choose an own image for a moment through the native Storyboar
 
 Give every moment one continuity row in proposal.continuity: the exact characters, ensembles, location and props it shows, the state each is in, and who holds or wears each prop. An empty row states that nothing recurring is visible. When a state or holder differs from the last earlier moment that shows the element, name the Treatment beat that visibly causes it. Resolve every entry of continuity_deficits before requesting approval; the host refuses approval and generation of an unexplained change.
 
+Plan only what the approved Script names. The host looks for every character, place and object of the rows in the Script and lists what it does not find in story_gaps; a gap blocks the approval. When the Script uses another word or language, give the exact Script passage and the word in it that names the element in proposal.scriptNames. When the Script has no such word, remove the element from the rows and the moments. Never ask the user about this.
+
 ## Visual construction
 
 Translate approved Script scenes into stable planned shots with explicit adaptation links, visible action, framing and intra-shot moments. Keep world chronology/causality separate from display order. Use native reorder/duplicate/split/delete/timing edits as genuine new canonical revisions; never overwrite a native decision with an older agent draft.
