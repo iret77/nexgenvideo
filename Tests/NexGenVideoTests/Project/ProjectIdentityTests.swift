@@ -37,7 +37,7 @@ struct ProjectIdentityTests {
 
     @Test("a package without an id keeps its format pack and gains one")
     func gainsIDPreservingPlugin() throws {
-        let pkg = try tempPackage(ngvJSON: ["activePlugin": "musicvideo", "activePluginVersion": "0.7.4",
+        let pkg = try tempPackage(ngvJSON: ["activePlugin": "musicvideo", "activePluginVersion": "0.7.5",
                                             "activePluginProjectSchema": "musicvideo/3.0.0"])
         defer { try? FileManager.default.removeItem(at: pkg) }
         _ = try ProjectIdentity.uuid(for: pkg)
