@@ -39,6 +39,6 @@ extension ToolExecutor {
         guard await modelAvailability.waitUntilUsable(isUsable) != .stillLoading else {
             throw ToolError(Self.catalogStillLoading, kind: .hostBusy)
         }
-        await modelCatalog.prepareIndex(activation: providerActivation())
+        await modelIndex()
     }
 }

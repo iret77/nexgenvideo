@@ -51,9 +51,9 @@ enum EditSubmitter {
                 placement: replacementTarget.map { .replaceClip(id: $0.clipID, resetTrim: $0.resetTrim) },
                 frameSource: PipelineProductionFrameUpscale.source(asset, editor: editor))
             let generation = try await GenerationController.prepare(request, editor: editor, preflight: {
+                guard await services.isCurrent(selectedTarget) else { return "The selected upscaler or provider is unavailable." }
                 do {
                     try replacementTarget?.requireCurrent(editor: editor)
-                    guard services.isCurrent(selectedTarget) else { return "The selected upscaler or provider is unavailable." }
                     return nil
                 }
                 catch { return error.localizedDescription }

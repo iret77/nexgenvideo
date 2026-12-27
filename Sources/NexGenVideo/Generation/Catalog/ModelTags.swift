@@ -218,6 +218,8 @@ struct ModelCatalogIndex: Sendable {
         self.byID = byID
     }
 
+    func isOutdated(at date: Date) -> Bool { nextRetirement.map { $0 <= date } ?? false }
+
     func listing(_ id: String) -> ModelListing? { byID[id] }
 
     func listings(serving task: GenerationTask) -> [ModelListing] {

@@ -128,7 +128,11 @@ struct SpendOption: Identifiable, Equatable, Sendable, Codable {
 
     @MainActor
     var isCurrentlyAvailable: Bool {
-        isAvailable(activation: .current())
+        get async {
+            guard requiresCatalogAvailability else { return true }
+            await ModelCatalog.shared.currentIndex(activation: .current())
+            return isAvailable(activation: .current())
+        }
     }
 
     @MainActor

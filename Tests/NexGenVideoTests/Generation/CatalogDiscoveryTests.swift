@@ -1033,6 +1033,22 @@ struct CatalogDiscoveryTests {
     }
 
     @MainActor
+    @Test("A client from before an account change neither fills nor reads the detail cache")
+    func anEarlierAccountDoesNotShareDetails() async {
+        let earlier = CatalogDiscovery.detailCacheGeneration
+        CatalogDiscovery.invalidateDetailCache()
+        defer { CatalogDiscovery.invalidateDetailCache() }
+        let old = DetailStressClient(modelCount: 2, failingModelIDs: [])
+        let new = DetailStressClient(modelCount: 2, failingModelIDs: [])
+
+        _ = await CatalogDiscovery.discoverResult(.higgsfield, client: old, cacheGeneration: earlier)
+        _ = await CatalogDiscovery.discoverResult(.higgsfield, client: new)
+        #expect(await new.snapshot().detailCalls == 2)
+        _ = await CatalogDiscovery.discoverResult(.higgsfield, client: old, cacheGeneration: earlier)
+        #expect(await old.snapshot().detailCalls == 4)
+    }
+
+    @MainActor
     @Test("A truncated job-set detail sibling preserves the cached detail contract")
     func truncatedJobSetDetailSiblingPreservesCachedDetails() async throws {
         CatalogDiscovery.invalidateDetailCache()

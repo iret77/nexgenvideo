@@ -157,6 +157,7 @@ extension GenerationController {
             throw GenerationRequestError.gate("This item is not part of the approved batch.")
         }
         let package = item.package
+        await editor.generationBatchCoordinator.awaitCurrentModelIndex()
         try authorization.requireQueued(package: package, editor: editor)
         try await package.requireCurrentContext(editor: editor)
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
@@ -227,6 +228,7 @@ extension GenerationController {
                 .init(clipID: $0, resetTrim: package.payload.destination.resetTrim ?? false, editor: editor)
             })
         try await package.requireCurrentContext(editor: editor)
+        await editor.generationBatchCoordinator.awaitCurrentModelIndex()
         try scope.requireCurrent(editor: editor)
         try generation.attachReview(package)
         try generation.attachBatch(authorization, editor: editor)

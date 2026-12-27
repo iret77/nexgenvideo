@@ -95,6 +95,18 @@ struct GeneratedImageQuestionTests {
         #expect(GeneratedImageQuestion.Output(image: image, subject: nil).elementName == "Look")
     }
 
+    @Test func aLookImageIsListedUnderTheNameItWasRequestedWith() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("look-title-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try StoryEvidenceStore.save(.init(expected: "A quiet harbour at dusk.", name: "Harbour dusk"), id: "reference", dataRoot: root)
+        try StoryEvidenceStore.save(.init(expected: "A wet street under lamps.", look: "Night street light"), id: "design", dataRoot: root)
+        let titles = ["reference", "design", "unnamed"].map { item in
+            GeneratedImageQuestion.lookTitle(.init(batchID: "batch", itemID: item), packageID: "package", dataRoot: root)
+        }
+        #expect(titles == ["Harbour dusk", "Night street light", nil])
+    }
+
     private func judgedQuestion() -> GeneratedImageQuestion {
         let plain = question()
         let verdicts: [GeneratedImageQuestion.Verdict] = [.match, .mismatch(line: "The scar is on the wrong side.", answered: false),

@@ -73,15 +73,15 @@ struct ProjectModelChoiceEdgeCaseTests {
     // MARK: - Confirming a waiting or restored model choice
 
     @Test("a model choice is checked against what can run when the user confirms it")
-    func decisionChecksWhatCanRunNow() throws {
+    func decisionChecksWhatCanRunNow() async throws {
         let catalog = try catalog()
         let plan = self.plan
         let selections: [String: Set<String>] = ["model": [Self.kling], "scope": ["this_time"]]
-        let runnable = ModelCatalogOverview.index(catalog: catalog, activation: Self.fal)
+        let runnable = await catalog.currentIndex(activation: Self.fal)
         #expect(try plan.decision(from: selections, index: runnable)
             == ProjectModelChoicePlan.Decision(modelID: Self.kling, scope: .thisTime))
 
-        let offline = ModelCatalogOverview.index(catalog: catalog, activation: ProviderActivation(active: []))
+        let offline = await catalog.currentIndex(activation: ProviderActivation(active: []))
         do {
             _ = try plan.decision(from: selections, index: offline)
             Issue.record("a model no connected provider can run was accepted")
@@ -92,9 +92,11 @@ struct ProjectModelChoiceEdgeCaseTests {
     }
 
     @Test("Use Model keeps a restored choice open with the reason when its model can no longer run")
-    func confirmRefusesAModelThatCanNoLongerRun() throws {
+    func confirmRefusesAModelThatCanNoLongerRun() async throws {
         let dialog = plan.dialog(reason: "It fits the brief.", displayName: { ModelCatalog.deriveLogicalId($0) })
-        let editor = editor(activation: ProviderActivation(active: []), catalog: try catalog())
+        let offline = ProviderActivation(active: []), catalog = try catalog()
+        await catalog.currentIndex(activation: offline)
+        let editor = editor(activation: offline, catalog: catalog)
         let service = editor.agentService
         try service.presentDialog(dialog, origin: .inAppChat(sessionID: UUID()))
 
@@ -107,17 +109,21 @@ struct ProjectModelChoiceEdgeCaseTests {
         #expect(service.pendingDialog?.id == dialog.id)
         #expect(service.oneTimeModelChoices.isEmpty)
 
-        let loading = self.editor(activation: Self.fal, catalog: ModelCatalog())
-        try loading.agentService.presentDialog(dialog, origin: .inAppChat(sessionID: UUID()))
-        loading.agentService.submitDialog(dialog, result: answer(.thisTime))
-        #expect(loading.agentService.pendingDialog?.id == dialog.id)
-        #expect(loading.agentService.dialogSubmissionError == "Models are still loading. Try again in a moment.")
+        for unfinished in [ModelCatalog(), try self.catalog()] {
+            let loading = self.editor(activation: Self.fal, catalog: unfinished)
+            try loading.agentService.presentDialog(dialog, origin: .inAppChat(sessionID: UUID()))
+            loading.agentService.submitDialog(dialog, result: answer(.thisTime))
+            #expect(loading.agentService.pendingDialog?.id == dialog.id)
+            #expect(loading.agentService.dialogSubmissionError == "Models are still loading. Try again in a moment.")
+        }
     }
 
     @Test("Use Model confirms a runnable choice; Always keeps unreadable preferences unless the user replaces them")
-    func confirmAppliesARunnableChoiceAndKeepsUnreadablePreferences() throws {
+    func confirmAppliesARunnableChoiceAndKeepsUnreadablePreferences() async throws {
         let dialog = plan.dialog(reason: "It fits the brief.", displayName: { ModelCatalog.deriveLogicalId($0) })
-        let editor = editor(activation: Self.fal, catalog: try catalog())
+        let catalog = try catalog()
+        await catalog.currentIndex(activation: Self.fal)
+        let editor = editor(activation: Self.fal, catalog: catalog)
         let service = editor.agentService
         editor.projectModelPreferences = ProjectModelPreferences.decode(Self.newer)
         editor.confirmReplacingUnreadableModelPreferences = { false }

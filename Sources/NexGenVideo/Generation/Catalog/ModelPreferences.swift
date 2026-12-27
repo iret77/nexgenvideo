@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 final class ModelPreferences {
     static let shared = ModelPreferences(
-        setupSource: { ModelCatalogOverview.index(catalog: .shared, activation: ActivationCache.current) },
+        setupSource: { ModelCatalog.shared.index(activation: ActivationCache.current) },
         routeProtection: { ModelRouteProtection.openProjectModelIDs() }
     )
 
@@ -49,7 +49,7 @@ final class ModelPreferences {
         let start = setupSource == nil
         setupSource = { [weak catalog] in
             guard let catalog else { return .empty }
-            return ModelCatalogOverview.index(catalog: catalog, activation: activation())
+            return catalog.index(activation: activation())
         }
         if start { observeSetupInputs() }
         invalidateSetups()
@@ -63,7 +63,11 @@ final class ModelPreferences {
 
     var state: ModelSetupState {
         _ = revision
-        if let cachedState { return cachedState }
+        if let cachedState {
+            // Reading the source starts the renewal, whose end invalidates this state.
+            if cachedState.index.isOutdated(at: Date()) { _ = setupSource?() }
+            return cachedState
+        }
         guard let setupSource else { return .empty }
         let protectedIDs = cachedProtectedIDs ?? routeProtection?() ?? []
         cachedProtectedIDs = protectedIDs

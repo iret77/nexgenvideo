@@ -84,8 +84,15 @@ final class ModelCatalog {
     @ObservationIgnored private var researchEpoch = UUID()
     @ObservationIgnored private let preferences: ModelPreferences
     @ObservationIgnored private let endpointContracts: EndpointContracts
-    /// The index per activation for the current state; every change drops them all.
-    @ObservationIgnored private var indexBuilds: [Set<ProviderActivation.Key>: ModelIndexBuild] = [:]
+    private struct IndexBuild {
+        let id: UUID
+        let task: Task<Void, Never>
+        var isFinished = false
+    }
+    /// The builds for the current catalog, and the last finished index, per set of active providers.
+    @ObservationIgnored private var indexBuilds: [Set<ProviderActivation.Key>: IndexBuild] = [:]
+    @ObservationIgnored private var indexes: [Set<ProviderActivation.Key>: ModelCatalogIndex] = [:]
+    @ObservationIgnored private var latestIndex = ModelCatalogIndex.empty
     @ObservationIgnored private var indexActivation: ProviderActivation?
     /// The curated base: launch-seed registries, then the hosted remote catalog. Replaced wholesale by
     /// `load(entries:)`.
@@ -112,43 +119,66 @@ final class ModelCatalog {
         self.endpointContracts = endpointContracts
     }
 
+    /// The last finished index, for display only; `.modelCatalogChanged` announces the next one.
     func index(activation: ProviderActivation, now: Date = Date()) -> ModelCatalogIndex {
-        dropRetired(indexBuild(for: activation, now: now).index(), now: now)
-        return indexBuild(for: activation, now: now).index()
+        _ = indexBuild(for: activation, now: now)
+        return indexes[activation.active] ?? latestIndex
     }
 
-    /// Finishes the index off the main actor, so that the next question about a model finds it ready.
-    func prepareIndex(activation: ProviderActivation) async {
-        var build: ModelIndexBuild
-        repeat {
-            let now = Date()
-            build = indexBuild(for: activation, now: now)
-            await build.finish()
-            dropRetired(build.index(), now: now)
-        } while indexBuilds[activation.active] !== build
+    /// The index of the current catalog, or nil while it is being built.
+    func finishedIndex(activation: ProviderActivation, now: Date = Date()) -> ModelCatalogIndex? {
+        indexBuild(for: activation, now: now).isFinished ? indexes[activation.active] : nil
     }
 
-    private func dropRetired(_ index: ModelCatalogIndex, now: Date) {
-        if let retirement = index.nextRetirement, retirement <= now { indexBuilds = [:] }
+    /// The index of the current catalog. Whatever decides about a paid request awaits it first.
+    @discardableResult
+    func currentIndex(activation: ProviderActivation, now: Date = Date()) async -> ModelCatalogIndex {
+        while true {
+            if let index = finishedIndex(activation: activation, now: now) { return index }
+            await indexBuild(for: activation, now: now).task.value
+        }
     }
 
-    private func indexBuild(for activation: ProviderActivation, now: Date) -> ModelIndexBuild {
+    private func indexBuild(for activation: ProviderActivation, now: Date) -> IndexBuild {
+        let key = activation.active
         indexActivation = activation
-        if let build = indexBuilds[activation.active] { return build }
-        let build = ModelIndexBuild(input: ModelIndexInput(
-            entries: image.map(\.entry) + video.map(\.entry) + audio.map(\.entry) + upscale.map(\.entry),
-            offersByID: offersById, discoveredByProvider: discoveredByProvider, providerDiscovery: providerDiscovery,
-            activation: activation, endpointContracts: endpointContracts, now: now))
-        indexBuilds[activation.active] = build
+        if let build = indexBuilds[key], !build.isFinished || indexes[key]?.isOutdated(at: now) != true { return build }
+        let id = UUID()
+        let build = IndexBuild(id: id, task: Task { [weak self] in
+            // Several changes in one turn need only the last build.
+            guard let input = self?.indexInput(for: activation, build: id, now: now) else { return }
+            let index = await input.index()
+            self?.publish(index, for: key, build: id)
+        })
+        indexBuilds[key] = build
         return build
     }
 
+    private func indexInput(for activation: ProviderActivation, build id: UUID, now: Date) -> ModelIndexInput? {
+        guard indexBuilds[activation.active]?.id == id else { return nil }
+        return ModelIndexInput(
+            entries: image.map(\.entry) + video.map(\.entry) + audio.map(\.entry) + upscale.map(\.entry),
+            offersByID: offersById, discoveredByProvider: discoveredByProvider, providerDiscovery: providerDiscovery,
+            activation: activation, endpointContracts: endpointContracts, now: now)
+    }
+
+    /// The index of an outdated catalog is dropped.
+    private func publish(_ index: ModelCatalogIndex, for key: Set<ProviderActivation.Key>, build id: UUID) {
+        guard indexBuilds[key]?.id == id else { return }
+        indexBuilds[key]?.isFinished = true
+        indexes[key] = index
+        latestIndex = index
+        NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+    }
+
+    /// Once somebody reads an index, a change is announced together with the index that belongs to it.
     private func catalogChanged() {
         indexBuilds = [:]
         if let indexActivation {
-            Task { [weak self] in await self?.prepareIndex(activation: indexActivation) }
+            _ = indexBuild(for: indexActivation, now: Date())
+        } else {
+            NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
         }
-        NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
     }
 
     func configure() {

@@ -1051,11 +1051,9 @@ final class ToolExecutor {
             }
         case .importMedia:   return try await importMedia(editor, args)
         case .listModels:
-            await modelCatalog.prepareIndex(activation: providerActivation())
-            return listModels(args, preferences: editor.projectModelPreferences)
+            return await listModels(args, preferences: editor.projectModelPreferences)
         case .proposeModel:
-            await modelCatalog.prepareIndex(activation: providerActivation())
-            return try proposeModel(editor, args, origin: origin)
+            return try await proposeModel(editor, args, origin: origin)
         case .proposeMediaOrganization: return try proposeMediaOrganization(editor, args, origin: origin)
         case .proposeCaptionRevision: return try await proposeCaptionRevision(editor, args, origin: origin)
         case .listFolders:   return listFolders(editor)

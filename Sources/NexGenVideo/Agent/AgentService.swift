@@ -824,12 +824,10 @@ final class AgentService {
         if dialog.purpose == .modelChoice {
             guard let plan = dialog.modelChoice, let editor, let toolExecutor else { return }
             do {
-                guard toolExecutor.modelCatalog.isLoaded else {
+                guard toolExecutor.modelCatalog.isLoaded,
+                      let index = toolExecutor.modelCatalog.finishedIndex(activation: toolExecutor.providerActivation()) else {
                     throw ToolError(String(localized: "Models are still loading. Try again in a moment."))
                 }
-                let index = ModelCatalogOverview.index(
-                    catalog: toolExecutor.modelCatalog, activation: toolExecutor.providerActivation()
-                )
                 let decision = try plan.decision(from: result.selectedOptionIDs, index: index)
                 guard plan.apply(decision, editor: editor) else {
                     throw ToolError(String(
@@ -2498,13 +2496,14 @@ final class AgentService {
     }
 
     func approveSpend(_ option: SpendOption, recordSelection: Bool = true) async {
+        let isAvailable = await option.isCurrentlyAvailable
         guard runningSpendTask == nil else { return }
         guard let approval = pendingSpendApproval,
               approval.options.contains(option) else {
             spendApprovalError = "This provider and model are no longer part of the pending approval."
             return
         }
-        guard option.isCurrentlyAvailable else {
+        guard isAvailable else {
             spendApprovalError = "This provider or model is no longer available. Choose another valid option."
             return
         }

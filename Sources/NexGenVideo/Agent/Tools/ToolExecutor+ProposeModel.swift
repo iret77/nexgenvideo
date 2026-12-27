@@ -2,7 +2,7 @@ import Foundation
 
 extension ToolExecutor {
     /// Presents the host-owned model choice; only the user's answer changes the project's preferred model.
-    func proposeModel(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) throws -> ToolResult {
+    func proposeModel(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
         try requireDialogOrigin(origin)
         guard let task = GenerationTask(rawValue: try args.requireString("task")) else {
             throw ToolError("task: expected one of \(GenerationTask.allCases.map(\.rawValue).joined(separator: ", "))")
@@ -11,7 +11,7 @@ extension ToolExecutor {
         let reason = try args.requireString("reason").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reason.isEmpty else { throw ToolError("reason: say in one sentence why this model fits.") }
 
-        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        let index = await modelIndex()
         let state = ModelSetupState(index: index, choices: modelSetupChoices(), protectedIDs: [])
         let choices = ProjectModelRouting.choices(for: task, state: state)
         let modelID = modelCatalog.internalId(forLogical: requested)

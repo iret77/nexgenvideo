@@ -39,7 +39,8 @@ struct GenerationPanelServices {
             }
     }
 
-    func isCurrent(_ target: ResolvedGenerationTarget) -> Bool {
+    func isCurrent(_ target: ResolvedGenerationTarget) async -> Bool {
+        await catalog.currentIndex(activation: activation())
         guard preferences.isEnabled(target.modelId), let binding = target.binding else { return false }
         return activation().isActive(binding.provider, binding.transport)
             && ProviderManifest.bindings(forModelId: target.modelId, catalog: catalog).contains(binding)

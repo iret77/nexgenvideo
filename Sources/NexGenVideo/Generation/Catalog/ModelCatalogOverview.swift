@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 enum ModelDiscoveryStatus: Sendable, Equatable {
     case refreshing(lastUpdated: Date?, message: String? = nil)
@@ -58,7 +57,7 @@ extension ModelEndpointMetadata {
     }
 }
 
-/// Everything one index build reads, copied from the catalog so that the build can run on any thread.
+/// Everything one index build reads, copied from the catalog so that the build runs off the main actor.
 struct ModelIndexInput: Sendable {
     let entries: [CatalogEntry]
     let offersByID: [String: [ProviderOffer]]
@@ -68,7 +67,8 @@ struct ModelIndexInput: Sendable {
     let endpointContracts: ModelCatalog.EndpointContracts
     let now: Date
 
-    func index() -> ModelCatalogIndex {
+    @concurrent
+    func index() async -> ModelCatalogIndex {
         let contracts = endpointContracts()
         let overview = ModelOverview.build(entries.map { entry in
             let fal = FalModelRegistry.model(for: entry.id)
@@ -97,33 +97,5 @@ struct ModelIndexInput: Sendable {
             if !active.isEmpty { runnable.insert(listing.id) }
         }
         return ModelCatalogIndex(overview: overview, runnableIDs: runnable, providers: providers, now: now)
-    }
-}
-
-/// One index of one catalog state: whoever needs it first computes it, everyone else gets that result.
-final class ModelIndexBuild: Sendable {
-    private let input: ModelIndexInput
-    private let finished = OSAllocatedUnfairLock<ModelCatalogIndex?>(initialState: nil)
-
-    init(input: ModelIndexInput) { self.input = input }
-
-    func index() -> ModelCatalogIndex {
-        finished.withLock { [input] stored in
-            if let stored { return stored }
-            let index = input.index()
-            stored = index
-            return index
-        }
-    }
-
-    @concurrent
-    func finish() async { _ = index() }
-}
-
-@MainActor
-enum ModelCatalogOverview {
-    /// Overview, tags and runnability for the catalog's current revision.
-    static func index(catalog: ModelCatalog, activation: ProviderActivation) -> ModelCatalogIndex {
-        catalog.index(activation: activation)
     }
 }

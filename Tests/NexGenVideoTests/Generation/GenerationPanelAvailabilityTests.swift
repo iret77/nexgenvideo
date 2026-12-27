@@ -5,7 +5,7 @@ import Testing
 @MainActor
 @Suite("Previously selected generation target becomes unavailable")
 struct GenerationPanelAvailabilityTests {
-    @Test func actualPanelServicesRejectWithdrawalAndDisabledModelWithoutCredentials() throws {
+    @Test func actualPanelServicesRejectWithdrawalAndDisabledModelWithoutCredentials() async throws {
         let catalog = ModelCatalog()
         catalog.load(entries: ModelCatalog.launchEntries)
         let suite = "generation-panel-availability-" + UUID().uuidString
@@ -18,13 +18,13 @@ struct GenerationPanelAvailabilityTests {
         let services = GenerationPanelServices(catalog: catalog, preferences: preferences,
             activation: { .init(active: active) }, quoteLoader: { _, _ in GenerationPackageFixture.money() })
         let target = try #require(catalog.image.map { services.target($0.id) }.first { $0.binding != nil })
-        #expect(services.isCurrent(target))
+        #expect(await services.isCurrent(target))
         let original = active
         active.removeAll()
-        #expect(!services.isCurrent(target))
+        #expect(await !services.isCurrent(target))
         active = original
-        #expect(services.isCurrent(target))
+        #expect(await services.isCurrent(target))
         preferences.setEnabled(target.modelId, false)
-        #expect(!services.isCurrent(target))
+        #expect(await !services.isCurrent(target))
     }
 }

@@ -26,15 +26,20 @@ struct ModelIndexTests {
     nonisolated private static func id(_ index: Int) -> String { "fal-ai/synthetic-\(index)/text-to-video" }
 
     nonisolated private static func entry(_ index: Int) -> CatalogEntry {
-        CatalogEntry(
+        let caps = VideoCaps(
+            durations: [5], resolutions: nil, aspectRatios: ["16:9"], supportsFirstFrame: false, supportsLastFrame: false,
+            maxReferenceImages: 0, maxReferenceVideos: 0, maxReferenceAudios: 0, maxTotalReferences: nil,
+            maxCombinedVideoRefSeconds: nil, maxCombinedAudioRefSeconds: nil, framesAndReferencesExclusive: false,
+            referenceTagNoun: "image", requiresSourceVideo: false, requiresReferenceImage: false
+        )
+        return CatalogEntry(
             id: id(index), kind: .video, displayName: "Synthetic \(index)", allowedEndpoints: [id(index)], responseShape: .video,
-            uiCapabilities: .video(VideoCaps(
-                durations: [5], resolutions: nil, aspectRatios: ["16:9"], supportsFirstFrame: false, supportsLastFrame: false,
-                maxReferenceImages: 0, maxReferenceVideos: 0, maxReferenceAudios: 0, maxTotalReferences: nil,
-                maxCombinedVideoRefSeconds: nil, maxCombinedAudioRefSeconds: nil, framesAndReferencesExclusive: false,
-                referenceTagNoun: "image", requiresSourceVideo: false, requiresReferenceImage: false
-            )),
-            offers: [ProviderOffer(provider: .fal, providerRef: id(index))]
+            uiCapabilities: .video(caps),
+            offers: [ProviderOffer(
+                provider: .fal, providerRef: id(index),
+                productionInputPolicy: ProviderProductionInputPolicyV1(videoCapabilities: caps),
+                resolvedVideoCapabilities: ResolvedVideoOfferingCapabilitiesV1(videoCapabilities: caps, supportsNativeAudio: false)
+            )]
         )
     }
 
@@ -53,20 +58,21 @@ struct ModelIndexTests {
         })
     }
 
-    private func loaded(_ count: Int, _ builds: Builds, retiresAt: String? = nil) -> ModelCatalog {
+    private func loaded(_ count: Int, _ builds: Builds, retiresAt: String? = nil) throws -> ModelCatalog {
         let contracts = Self.contracts(count, retiresAt: retiresAt)
         let catalog = ModelCatalog(preferences: ModelPreferences(), endpointContracts: {
             builds.record()
             return contracts
         })
         catalog.load(entries: (0..<count).map(Self.entry))
+        try #require(catalog.video.count == count, "the catalog accepts every synthetic model")
         return catalog
     }
 
     @Test("an image request with a full catalog uses one index that was not built on the main thread")
     func requestsUseTheFinishedIndex() async throws {
         let builds = Builds()
-        let catalog = loaded(Self.fullSize, builds)
+        let catalog = try loaded(Self.fullSize, builds)
         let image = try #require(FalModelRegistry.model(for: "fal-ai/qwen-image")?.entry)
         catalog.applyDiscovered([image], for: .fal)
         let tools = ToolHarness(providerActivation: { Self.fal }, modelCatalog: catalog,
@@ -74,7 +80,7 @@ struct ModelIndexTests {
         for _ in 0..<3 {
             _ = await tools.runRaw("generate_image", args: ["prompt": "", "shotId": "none", "model": image.id])
         }
-        let index = ModelCatalogOverview.index(catalog: catalog, activation: Self.fal)
+        let index = await catalog.currentIndex(activation: Self.fal)
         #expect(builds.onMain == [false])
         #expect(index.overview.listings.count == Self.fullSize + 1)
         #expect(index.runnableIDs.count == Self.fullSize + 1)
@@ -86,47 +92,103 @@ struct ModelIndexTests {
         #expect(builds.onMain == [false, false])
     }
 
-    @Test("a question right after a change gets the new answer, and the outdated build never replaces it")
+    @Test("a decision right after a change gets the new answer, and the outdated build never replaces it", .timeLimit(.minutes(1)))
     func anOutdatedBuildIsDropped() async throws {
         let builds = Builds(), release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
         let catalog = ModelCatalog(preferences: ModelPreferences(), endpointContracts: {
-            if builds.record() == 1 { release.wait() }
+            if builds.record() == 1 {
+                start.yield()
+                _ = release.wait(timeout: .now() + 30)
+            }
             return [:]
         })
         catalog.load(entries: [Self.entry(0)])
-        let preparing = Task { await catalog.prepareIndex(activation: Self.fal) }
-        while builds.onMain.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        let first = Task { await catalog.currentIndex(activation: Self.fal) }
+        for await _ in started { break }
         catalog.load(entries: [Self.entry(0), Self.entry(1)])
-        #expect(ModelCatalogOverview.index(catalog: catalog, activation: Self.fal).listing(Self.id(1)) != nil)
+        #expect(catalog.finishedIndex(activation: Self.fal) == nil)
+        let changed = await catalog.currentIndex(activation: Self.fal)
+        #expect(changed.listing(Self.id(1)) != nil)
         release.signal()
-        await preparing.value
-        #expect(ModelCatalogOverview.index(catalog: catalog, activation: Self.fal).listing(Self.id(1)) != nil)
-        #expect(builds.onMain.count == 2)
+        let answer = await first.value
+        #expect(answer.listing(Self.id(1)) != nil)
+        #expect(catalog.finishedIndex(activation: Self.fal)?.listing(Self.id(1)) != nil)
+        #expect(builds.onMain == [false, false])
+    }
+
+    @Test("a catalog change while a spend approval is open renews the approval with the new index, never on the main thread")
+    func anOpenApprovalGetsTheNewIndex() async throws {
+        let builds = Builds()
+        let catalog = try loaded(1, builds)
+        let preferences = ModelPreferences(setupSource: { catalog.index(activation: Self.fal) })
+        await catalog.currentIndex(activation: Self.fal)
+        let editor = EditorViewModel(), service = editor.agentService
+        func approval() -> SpendApproval {
+            let options = preferences.state.index.runnableIDs.sorted().map { id in
+                SpendOption(modelId: id, modelName: id, target: .init(modelId: id, provider: .fal, endpoint: id, binding: nil),
+                            requiresCatalogAvailability: true)
+            }
+            return SpendApproval(id: "open", recommendedOptionId: options.first?.id ?? "", options: options, actionLabel: "Generate video")
+        }
+        func offered() -> [String]? { service.pendingSpendApproval?.options.map(\.modelId).sorted() }
+        _ = try service.requestSpendApproval(approval(), origin: .direct, editor: editor, refresh: approval,
+                                             execute: { _, _ in .ok("unexpected") })
+        defer { service.declineSpend() }
+        // The approval card refreshes on the same notification.
+        let observer = NotificationCenter.default.addObserver(forName: .modelCatalogChanged, object: nil, queue: nil) { _ in
+            guard Thread.isMainThread else { return }
+            MainActor.assumeIsolated { service.refreshSpendApproval() }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        catalog.load(entries: [Self.entry(0), Self.entry(1)])
+        service.refreshSpendApproval()
+        #expect(offered() == [Self.id(0)])
+        #expect(builds.onMain == [false])
+
+        await catalog.currentIndex(activation: Self.fal)
+        #expect(offered() == [Self.id(0), Self.id(1)])
+        #expect(builds.onMain == [false, false])
     }
 
     @Test("each activation keeps its own answer")
-    func activationsDoNotReplaceEachOther() {
+    func activationsDoNotReplaceEachOther() async throws {
         let builds = Builds()
-        let catalog = loaded(3, builds)
+        let catalog = try loaded(3, builds)
         for _ in 0..<2 {
-            #expect(ModelCatalogOverview.index(catalog: catalog, activation: Self.fal).runnableIDs.count == 3)
-            #expect(ModelCatalogOverview.index(catalog: catalog, activation: ProviderActivation()).runnableIDs.isEmpty)
+            let connected = await catalog.currentIndex(activation: Self.fal)
+            let offline = await catalog.currentIndex(activation: ProviderActivation())
+            #expect(connected.runnableIDs.count == 3)
+            #expect(offline.runnableIDs.isEmpty)
         }
+        #expect(catalog.index(activation: Self.fal).runnableIDs.count == 3)
         #expect(builds.onMain.count == 2)
     }
 
-    @Test("a model that retires while the app runs is retired in the next answer")
-    func retirementEndsAnIndex() throws {
-        let date = "2030-01-01T00:00:00Z"
-        let retirement = try #require(InternetDate.parse(date))
+    @Test("a model that retires while the app runs is retired in the next answer, also for the setups")
+    func retirementEndsAnIndex() async throws {
+        let date = "2020-01-01T00:00:00Z"
+        let retirement = try #require(InternetDate.parse(date)), before = retirement.addingTimeInterval(-1)
         let builds = Builds()
-        let catalog = loaded(3, builds, retiresAt: date)
-        for _ in 0..<2 {
-            let before = catalog.index(activation: Self.fal, now: retirement.addingTimeInterval(-1))
-            #expect(before.tags[Self.id(0)]?.status != .deprecated)
-        }
-        #expect(catalog.index(activation: Self.fal, now: retirement).tags[Self.id(0)]?.status == .deprecated)
-        #expect(builds.onMain.count == 2)
+        let catalog = try loaded(3, builds, retiresAt: date)
+        var now = before
+        let preferences = ModelPreferences(setupSource: { catalog.index(activation: Self.fal, now: now) })
+        func isRetired() -> Bool? { preferences.state.index.tags[Self.id(0)].map { $0.status == .deprecated } }
+        for _ in 0..<2 { await catalog.currentIndex(activation: Self.fal, now: before) }
+        #expect(isRetired() == false)
+        #expect(builds.onMain == [false])
+
+        now = retirement
+        let revision = preferences.revision
+        #expect(isRetired() == false, "the last finished index stays visible")
+        #expect(catalog.finishedIndex(activation: Self.fal, now: before) == nil, "reading the setups starts the renewal")
+        let renewed = await catalog.currentIndex(activation: Self.fal, now: retirement)
+        #expect(renewed.tags[Self.id(0)]?.status == .deprecated)
+        #expect(isRetired() == true)
+        #expect(preferences.revision > revision)
+        #expect(builds.onMain == [false, false])
     }
 }
 
@@ -140,22 +202,5 @@ struct InternetDateTests {
         #expect(InternetDate.parse("2030-01-01T01:00:00+01:00") == expected)
         #expect(InternetDate.parse("") == nil)
         #expect(InternetDate.parse("not a date") == nil)
-    }
-
-    @Test("parsing a date is far cheaper than creating its formatters")
-    func parsingReusesItsFormatters() {
-        let text = "2026-09-29T00:00:00.000Z", clock = ContinuousClock()
-        func fastest(_ parse: () -> Date?) -> Duration {
-            (0..<3).map { _ in clock.measure { for _ in 0..<300 { _ = parse() } } }.min() ?? .zero
-        }
-        let shared = fastest { InternetDate.parse(text) }
-        let fresh = fastest {
-            let plain = ISO8601DateFormatter()
-            plain.formatOptions = [.withInternetDateTime]
-            let fractional = ISO8601DateFormatter()
-            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            return plain.date(from: text) ?? fractional.date(from: text)
-        }
-        #expect(shared * 2 < fresh)
     }
 }

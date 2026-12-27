@@ -466,29 +466,31 @@ struct ModelPreferencesPolicyTests {
     }
 
     @Test("an existing route keeps its catalog route live although setups leave the model out")
-    func protectedRouteStaysLive() throws {
-        try ModelSetupFixture.withDefaults { defaults in
-            let newer = "bytedance/seedance-2.5/text-to-video"
-            let older = "bytedance/seedance-2.0/text-to-video"
-            let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
-            let source = ModelSetupSource()
-            let prefs = ModelPreferences(defaults: defaults, routeProtection: { source.protectedIDs })
-            let catalog = ModelCatalog(preferences: prefs, endpointContracts: { [:] })
-            catalog.load(entries: try [newer, older].map { try #require(FalModelRegistry.model(for: $0)?.entry) })
-            prefs.useSetups(from: catalog, activation: { activation })
-            try #require(prefs.setup(for: task)?.modelIDs == [newer])
-            @MainActor func live(_ id: String) -> [Bool] {
-                catalog.productionRouteCandidates(activation: activation).filter { $0.modelID == id }
-                    .map(\.candidate.liveAvailable)
-            }
-            #expect(!live(newer).isEmpty && live(newer).allSatisfy { $0 })
-            #expect(!live(older).isEmpty && live(older).allSatisfy { !$0 })
-
-            source.protectedIDs = [older]
-            NotificationCenter.default.post(name: .projectDocumentSetChanged, object: nil)
-            #expect(live(older).allSatisfy { $0 })
-            #expect(prefs.setup(for: task)?.modelIDs == [newer])
+    func protectedRouteStaysLive() async throws {
+        let name = "model-setups." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let newer = "bytedance/seedance-2.5/text-to-video"
+        let older = "bytedance/seedance-2.0/text-to-video"
+        let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
+        let source = ModelSetupSource()
+        let prefs = ModelPreferences(defaults: defaults, routeProtection: { source.protectedIDs })
+        let catalog = ModelCatalog(preferences: prefs, endpointContracts: { [:] })
+        catalog.load(entries: try [newer, older].map { try #require(FalModelRegistry.model(for: $0)?.entry) })
+        prefs.useSetups(from: catalog, activation: { activation })
+        await catalog.currentIndex(activation: activation)
+        try #require(prefs.setup(for: task)?.modelIDs == [newer])
+        @MainActor func live(_ id: String) -> [Bool] {
+            catalog.productionRouteCandidates(activation: activation).filter { $0.modelID == id }
+                .map(\.candidate.liveAvailable)
         }
+        #expect(!live(newer).isEmpty && live(newer).allSatisfy { $0 })
+        #expect(!live(older).isEmpty && live(older).allSatisfy { !$0 })
+
+        source.protectedIDs = [older]
+        NotificationCenter.default.post(name: .projectDocumentSetChanged, object: nil)
+        #expect(live(older).allSatisfy { $0 })
+        #expect(prefs.setup(for: task)?.modelIDs == [newer])
     }
 
     @Test("open projects protect their brief image models and every stored route")

@@ -2080,8 +2080,10 @@ struct GenerationView: View {
             defer { isPreparingReview = false }
             do {
                 let generation = try await GenerationController.prepare(request, editor: editor, preflight: {
+                    let isAvailable: Bool
+                    if let target = request.target { isAvailable = await services.isCurrent(target) } else { isAvailable = false }
                     guard reviewAttemptID == attemptID, reviewDraft == draft, isActiveWorkspace, editor.showGenerationPanel else { return "The inputs changed. Review the request again." }
-                    guard let target = request.target, services.isCurrent(target) else {
+                    guard isAvailable else {
                         return "The reviewed provider or model is unavailable. Prepare the request again."
                     }
                     return preflightValidation(audioDuration: audioDuration)

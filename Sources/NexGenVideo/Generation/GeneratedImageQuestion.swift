@@ -30,7 +30,7 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         var title: String? = nil
         var id: String { image.id }
 
-        /// The planned element or the image's short title, never the description it was requested with.
+        /// The planned element, the look's name or the image's short title, never the description it was requested with.
         var elementName: String { subject?.name ?? title ?? String(localized: "Look") }
 
         func keptAsMismatch(_ selected: Set<String>) -> Bool {
@@ -84,6 +84,13 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         try GenerationBatchOutput.images(of: GenerationBatchStore.load(id: batchID, home: home), home: home)
     }
 
+    /// The name the look's image was requested under.
+    static func lookTitle(_ batch: GenerationBatchAuthorization, packageID: String, dataRoot: URL?) -> String? {
+        guard let dataRoot, let request = try? StoryEvidenceStore.imageRequest(packageID: packageID, batch: batch, dataRoot: dataRoot)
+        else { return nil }
+        return request.name ?? request.look
+    }
+
     @MainActor
     static func load(editor: EditorViewModel, batchID: String) async throws -> Self? {
         guard let home = editor.workingRoot, let key = editor.projectId,
@@ -94,9 +101,12 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
               finished(editor: editor).contains(where: { $0.batch.id == batchID && $0.journal == snapshot.journal }) else {
             throw ToolError("The project or its images changed while they were read. Read get_generation_batches and ask again.")
         }
+        let dataRoot = DataRootResolver.dataRoot(of: home)
         var outputs: [Output] = []
         for item in snapshot.batch.payload.items where item.package.payload.modality == "image" {
             guard let execution = snapshot.journal.executions.first(where: { $0.itemID == item.id }), execution.state == .complete else { continue }
+            let shortTitle = item.sheetSubject != nil ? item.title : lookTitle(.init(batchID: batchID, itemID: item.id),
+                packageID: item.package.id, dataRoot: dataRoot) ?? item.title
             for id in execution.outputAssetIDs {
                 guard let receipt = receipts[id], case .project(let path) = receipt.asset.source else {
                     throw ToolError("The completed image has no verified project-local output receipt.")
@@ -104,12 +114,12 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
                 let title = item.sheetSubject.map { $0.name + " · " + $0.view } ?? receipt.asset.name
                 outputs.append(.init(image: .init(id: id, home: home, root: home, path: path,
                     title: title, group: item.sheetSubject?.name ?? item.purpose, sha256: receipt.sha256, object: .mediaAsset(id)),
-                    subject: item.sheetSubject, title: item.title))
+                    subject: item.sheetSubject, title: shortTitle))
             }
         }
         guard !outputs.isEmpty else { return nil }
-        if let root = DataRootResolver.dataRoot(of: home) {
-            let review = try ImageVerdictReview.load(dataRoot: root)
+        if let dataRoot {
+            let review = try ImageVerdictReview.load(dataRoot: dataRoot)
             for index in outputs.indices {
                 let id = outputs[index].id, sha256 = outputs[index].image.sha256
                 // Two outputs can have the same bytes and serve different views; the media ID tells them apart.
