@@ -13,7 +13,7 @@ struct PhaseSpendApprovalTests {
         let package: URL
     }
 
-    private func pipelineEditor() throws -> Fixture {
+    private func pipelineEditor(_ agentService: AgentService? = nil) throws -> Fixture {
         let package = FileManager.default.temporaryDirectory
             .appendingPathComponent("phase-approval-\(UUID().uuidString).ngv")
         try Fixtures.prepareProjectPackage(at: package)
@@ -22,7 +22,7 @@ struct PhaseSpendApprovalTests {
         try Data("project: phase-approval\nmode: test\n".utf8).write(
             to: pipeline.appendingPathComponent("project.yaml")
         )
-        let editor = EditorViewModel()
+        let editor = agentService.map { EditorViewModel(agentService: $0) } ?? EditorViewModel()
         editor.projectURL = package
         let workingRoot = try #require(editor.workingRoot)
         let dataRoot = try #require(DataRootResolver.dataRoot(of: workingRoot))
@@ -333,6 +333,48 @@ struct PhaseSpendApprovalTests {
         #expect(service.spendApprovalError == nil)
         #expect(!service.spendApprovalIsRunning)
         #expect(approvals.current?.runs.isEmpty == true)
+        service.declineSpend()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anApprovalWithdrawnWhileTheModelIndexIsBuiltSubmitsNothing() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let catalog = ModelCatalog(preferences: ModelPreferences(), endpointContracts: {
+            start.yield()
+            _ = release.wait(timeout: .now() + 30)
+            return [:]
+        })
+        let fixture = try pipelineEditor(AgentService(refreshBackendStatusOnInit: false, toolExecutorFactory: {
+            ToolExecutor(editor: $0, providerActivation: { ProviderActivation() }, modelCatalog: catalog)
+        }))
+        defer { cleanup(fixture) }
+        try writeGates(fixture.dataRoot, briefApprovedAt: "2026-10-16T08:00:00Z")
+        let approvals = fixture.editor.phaseSpendApproval
+        _ = try #require(approvals.grant(phase: "frames", editor: fixture.editor, coversUnknownPrices: true))
+        let selected = option()
+        var providerWasCalled = false
+        let service = fixture.editor.agentService
+        _ = try service.requestSpendApproval(
+            SpendApproval(id: "withdrawn-while-loading", recommendedOptionId: selected.id, options: [selected],
+                actionLabel: "Generate image"),
+            origin: .direct, editor: fixture.editor, pipelineScope: scope(fixture, phase: "frames"),
+            execute: { _, _ in
+                providerWasCalled = true
+                return .ok("unexpected")
+            })
+        for await _ in started { break }
+        #expect(service.autoApprovingSpendPhase == "frames")
+        approvals.withdraw(editor: fixture.editor)
+        release.signal()
+
+        // Reaching the approval would fail with "phase changed" in this fixture.
+        await waitUntil { service.autoApprovingSpendPhase == nil }
+        #expect(!providerWasCalled)
+        #expect(service.pendingSpendApproval?.id == "withdrawn-while-loading")
+        #expect(service.spendApprovalError == nil)
+        #expect(!service.spendApprovalIsRunning)
         service.declineSpend()
     }
 }

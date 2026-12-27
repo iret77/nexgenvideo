@@ -29,31 +29,16 @@ enum ModelDiscoveryStatus: Sendable, Equatable {
     }
 }
 
-/// Runtime facts the catalog itself does not carry: provider listing metadata and discovery progress.
+/// Discovery progress per provider, which the catalog reports from two sources.
 @MainActor
 struct ModelCatalogFacts {
-    let endpointMetadata: @MainActor (String) -> ModelEndpointMetadata?
     let discoveryStatus: @MainActor (GenerationProvider) -> ModelDiscoveryStatus?
 
-    init(
-        endpointMetadata: @escaping @MainActor (String) -> ModelEndpointMetadata? = { _ in nil },
-        discoveryStatus: @escaping @MainActor (GenerationProvider) -> ModelDiscoveryStatus? = { _ in nil }
-    ) {
-        self.endpointMetadata = endpointMetadata
-        self.discoveryStatus = discoveryStatus
-    }
-
-    /// The single wiring point between provider discovery and the model overview, Settings and list_models.
-    static func live(catalog: ModelCatalog, falRuntime: FalRuntimeCatalog = .shared) -> ModelCatalogFacts {
-        ModelCatalogFacts(
-            endpointMetadata: { id in
-                falRuntime.snapshot()?.contracts[id].map { ModelEndpointMetadata(fal: $0.metadata) }
-            },
-            discoveryStatus: { provider in
-                ModelDiscoveryStatus(runtime: catalog.runtimeCatalogDiscovery[provider])
-                    ?? ModelDiscoveryStatus(provider: catalog.providerDiscovery[provider])
-            }
-        )
+    static func live(catalog: ModelCatalog) -> ModelCatalogFacts {
+        ModelCatalogFacts(discoveryStatus: { provider in
+            ModelDiscoveryStatus(runtime: catalog.runtimeCatalogDiscovery[provider])
+                ?? ModelDiscoveryStatus(provider: catalog.providerDiscovery[provider])
+        })
     }
 }
 
@@ -65,78 +50,52 @@ extension ModelEndpointMetadata {
             groupKey: metadata.groupKey,
             status: metadata.status == .deprecated ? .deprecated : .active,
             replacement: metadata.replacement,
-            retiresAt: Self.date(metadata.retiresAt),
-            releaseDate: Self.date(metadata.releaseDate),
+            retiresAt: metadata.retiresAt.flatMap(InternetDate.parse),
+            releaseDate: metadata.releaseDate.flatMap(InternetDate.parse),
             providerTags: metadata.tags
         )
     }
-
-    static func date(_ text: String?) -> Date? {
-        guard let text, !text.isEmpty else { return nil }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return plain.date(from: text) ?? fractional.date(from: text)
-    }
 }
 
-@MainActor
-enum ModelCatalogOverview {
-    static func inputs(catalog: ModelCatalog, facts: ModelCatalogFacts) -> [ModelListingInput] {
-        let entries = catalog.image.map(\.entry) + catalog.video.map(\.entry)
-            + catalog.audio.map(\.entry) + catalog.upscale.map(\.entry)
-        return entries.map { entry in
+/// Everything one index build reads, copied from the catalog so that the build runs off the main actor.
+struct ModelIndexInput: Sendable {
+    let entries: [CatalogEntry]
+    let offersByID: [String: [ProviderOffer]]
+    let discoveredByProvider: [GenerationProvider: [CatalogEntry]]
+    let providerDiscovery: [GenerationProvider: ProviderDiscoveryState]
+    let activation: ProviderActivation
+    let endpointContracts: ModelCatalog.EndpointContracts
+    let now: Date
+
+    @concurrent
+    func index() async -> ModelCatalogIndex {
+        let contracts = endpointContracts()
+        let overview = ModelOverview.build(entries.map { entry in
             let fal = FalModelRegistry.model(for: entry.id)
             return ModelListingInput(
                 entry: entry,
                 schemaTask: fal?.schemaDialect.map { GenerationTask($0.task) },
                 isWorldModel: MarbleModelRegistry.isMarbleModel(entry.id),
-                metadata: facts.endpointMetadata(entry.id),
+                metadata: contracts[entry.id].map { ModelEndpointMetadata(fal: $0.metadata) },
                 promptInput: fal?.schemaDialect.map { $0.prompt != nil },
                 generatesAudio: fal?.videoGeneratesAudio ?? false
             )
+        }, store: .shared)
+        var discovered: [String: [GenerationProvider: [CatalogEntry]]] = [:]
+        for (provider, entries) in discoveredByProvider {
+            for entry in entries { discovered[entry.id, default: [:]][provider, default: []].append(entry) }
         }
-    }
-
-    static func overview(
-        catalog: ModelCatalog,
-        facts: ModelCatalogFacts,
-        store: ModelKnowledgeStore = .shared
-    ) -> ModelOverview {
-        ModelOverview.build(inputs(catalog: catalog, facts: facts), store: store)
-    }
-
-    /// Settings' notion of runnable: an active provider offers a live binding.
-    static func runnableIDs(
-        in overview: ModelOverview,
-        catalog: ModelCatalog,
-        activation: ProviderActivation
-    ) -> Set<String> {
-        Set(overview.listings.filter {
-            !catalog.settingsBindings(forModelID: $0.id, activation: activation).isEmpty
-        }.map(\.id))
-    }
-
-    /// Overview, tags and runnability for the catalog's current revision.
-    static func index(
-        catalog: ModelCatalog,
-        activation: ProviderActivation,
-        facts: ModelCatalogFacts? = nil,
-        store: ModelKnowledgeStore = .shared,
-        now: Date = Date()
-    ) -> ModelCatalogIndex {
-        let current = overview(catalog: catalog, facts: facts ?? .live(catalog: catalog), store: store)
         var providers: [String: [GenerationProvider]] = [:]
-        for listing in current.listings {
-            let offered = Set(ProviderManifest.bindings(forModelId: listing.id, catalog: catalog).map(\.provider))
+        var runnable = Set<String>()
+        for listing in overview.listings {
+            let bindings = ProviderManifest.bindings(
+                from: offersByID[listing.id] ?? ProviderManifest.defaultOffers(forModelId: listing.id), modelId: listing.id)
+            let offered = Set(bindings.map(\.provider))
             providers[listing.id] = GenerationProvider.allCases.filter { offered.contains($0) }
+            let active = ModelCatalog.settingsBindings(bindings, modelID: listing.id, kind: listing.kind, activation: activation,
+                discoveredByProvider: discovered[listing.id] ?? [:], providerDiscovery: providerDiscovery)
+            if !active.isEmpty { runnable.insert(listing.id) }
         }
-        return ModelCatalogIndex(
-            overview: current,
-            runnableIDs: runnableIDs(in: current, catalog: catalog, activation: activation),
-            providers: providers,
-            now: now
-        )
+        return ModelCatalogIndex(overview: overview, runnableIDs: runnable, providers: providers, now: now)
     }
 }

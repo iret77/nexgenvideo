@@ -1154,6 +1154,7 @@ struct GenerationBatchTests {
             limitCents: CostGuard.autoApproveLimitCents(defaults: defaults)))
         let collector = GenerationBatchPreparation()
         let executor = ToolExecutor(editor: editor, enforceHardGates: false, spendApprovalDefaults: defaults)
+        try await executor.awaitModelIndex()
         let option = SpendOption(modelId: package.payload.target.modelId, modelName: "Fixture", target: package.payload.target,
             requiresCatalogAvailability: false)
         var dispatches = 0
@@ -1620,6 +1621,7 @@ struct GenerationBatchTests {
         let authorization = GenerationBatchAuthorization(batchID: batch.id, itemID: item.id)
         for active in [ProviderActivation(), ProviderActivation(active: [.init(provider: .fal, transport: .api)])] {
             editor.generationBatchCoordinator.providerActivation = { active }
+            await catalog.currentIndex(activation: active)
             #expect(throws: (any Error).self) { try authorization.requireQueued(package: item.package, editor: editor) }
         }
         #expect(editor.generationLog.spendEvents.isEmpty)

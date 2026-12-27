@@ -36,7 +36,21 @@ extension ToolExecutor {
     }
 
     private func awaitCatalog(_ isUsable: @escaping @MainActor () -> Bool) async throws {
-        guard await modelAvailability.waitUntilUsable(isUsable) == .stillLoading else { return }
-        throw ToolError(Self.catalogStillLoading, kind: .hostBusy)
+        guard await modelAvailability.waitUntilUsable(isUsable) != .stillLoading else {
+            throw ToolError(Self.catalogStillLoading, kind: .hostBusy)
+        }
+        try await awaitModelIndex()
+    }
+
+    /// The call's only wait for the model index, before it checks anything.
+    func awaitModelIndex() async throws {
+        await modelCatalog.awaitIndex(gate: modelAvailability) { self.providerActivation() }
+        try modelIndex()
+    }
+
+    /// The index every later decision of the call takes, for the providers active at that moment.
+    @discardableResult
+    func modelIndex() throws -> ModelCatalogIndex {
+        try modelCatalog.requireIndex(activation: providerActivation())
     }
 }

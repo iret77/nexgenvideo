@@ -610,6 +610,38 @@ enum AgentTranscriptProjection {
     }
 }
 
+/// What the panel shows of one state of the transcript; every part is projected once, on its first use.
+@MainActor
+final class AgentTranscriptState {
+    let messages: [AgentMessage]
+    let isStreaming: Bool
+    let openApprovalID: String?
+
+    init(messages: [AgentMessage], isStreaming: Bool, openApprovalID: String?) {
+        self.messages = messages
+        self.isStreaming = isStreaming
+        self.openApprovalID = openApprovalID
+    }
+
+    private(set) lazy var taskItems = AgentTranscriptProjection.taskItems(
+        messages: messages, isStreaming: isStreaming, openApprovalID: openApprovalID)
+
+    private(set) lazy var finishedResults = AgentTranscriptProjection.finishedResults(
+        messages: messages, isStreaming: isStreaming, openApprovalID: openApprovalID)
+
+    private(set) lazy var turns = AgentTranscriptProjection.turns(messages: messages, isStreaming: isStreaming)
+
+    private(set) lazy var toolResults: [String: ToolRunResult] = {
+        var out: [String: ToolRunResult] = [:]
+        for message in messages where message.role == .user {
+            for case .toolResult(let id, let content, let isError) in message.blocks {
+                out[id] = ToolRunResult(content: content, isError: isError)
+            }
+        }
+        return out
+    }()
+}
+
 enum AgentTaskResultMarker {
     static func lastEarlierResultID(
         items: [AgentTranscriptItem],

@@ -38,11 +38,9 @@ struct AgentSurfaceState: Equatable {
         var hasSpendRun = false
         var hasBatchRun = false
         var phaseIsRunning = false
-        var phaseHasTranscriptActivity = false
         var phaseHasFailed = false
         var hasHostFollowUp = false
         var isStreaming = false
-        var streamHasTranscriptActivity = false
         var hasTurnFailure = false
         var isCheckingBackend = false
         var needsBackendRecovery = false
@@ -52,7 +50,6 @@ struct AgentSurfaceState: Equatable {
 
     let dockOwner: DockOwner
     let statusOwner: StatusOwner
-    let statusHasTranscriptActivity: Bool
 
     static func resolve(_ input: Input) -> AgentSurfaceState {
         let dockOwner: DockOwner
@@ -105,15 +102,6 @@ struct AgentSurfaceState: Equatable {
             statusOwner = .ready
         }
 
-        let statusHasTranscriptActivity = switch statusOwner {
-        case .phaseRun: input.phaseHasTranscriptActivity
-        case .stream: input.streamHasTranscriptActivity
-        default: false
-        }
-        return AgentSurfaceState(
-            dockOwner: dockOwner,
-            statusOwner: statusOwner,
-            statusHasTranscriptActivity: statusHasTranscriptActivity
-        )
+        return AgentSurfaceState(dockOwner: dockOwner, statusOwner: statusOwner)
     }
 }

@@ -151,6 +151,8 @@ extension GenerationPackageV1 {
 extension GenerationController {
     static func restoreApprovedBatchItem(_ authorization: GenerationBatchAuthorization,
                                          editor: EditorViewModel) async throws -> PreparedGeneration {
+        let coordinator = editor.generationBatchCoordinator
+        await coordinator.modelCatalog.awaitIndex { coordinator.providerActivation() }
         guard let home = editor.workingRoot else { throw GenerationRequestError.storage("Open the batch project before resuming generation.") }
         let stored = try GenerationBatchStore.load(id: authorization.batchID, home: home)
         guard let item = stored.batch.payload.items.first(where: { $0.id == authorization.itemID }) else {

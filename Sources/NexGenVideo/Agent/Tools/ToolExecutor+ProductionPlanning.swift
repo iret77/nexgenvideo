@@ -83,7 +83,7 @@ extension ToolExecutor {
             momentID: args.requireString("moment_id"), expectedFingerprint: args.requireString("expected_fingerprint"),
             pronounCharacters: args["pronoun_characters"] as? [String: String] ?? [:], editor: editor)
         let usesReferences = plan.references.contains { !$0.path.isEmpty }
-        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        let index = try modelIndex()
         guard let choice = PipelineStoryboardSketchModel.choice(editor: editor, sessionID: origin.chatSessionID, dataRoot: root,
             references: usesReferences, catalog: modelCatalog, isRunnable: { index.isRunnable($0) }) else {
             return try presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
@@ -127,7 +127,7 @@ extension ToolExecutor {
             PipelineStoryboardSketchModel.variant(of: $0, references: references, index: index, catalog: modelCatalog,
                 isEnabled: isModelEnabled)?.id
         }
-        guard let proposed = [briefModel, routedModelID(for: task, editor: editor), choices.first].compactMap({ $0 })
+        guard let proposed = [briefModel, try routedModelID(for: task, editor: editor), choices.first].compactMap({ $0 })
             .first(where: { choices.contains($0) }) else {
             throw ToolError("No usable image model serves Storyboard sketches. Ask the user to activate a provider in Settings → Providers.")
         }

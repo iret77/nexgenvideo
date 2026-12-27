@@ -59,6 +59,7 @@ final class ModelCatalog {
     static let launchEntries =
         FalModelRegistry.entries + MarbleModelRegistry.entries
     static let bootstrapEntries = launchEntries + RunwayModelRegistry.entries
+    typealias EndpointContracts = @Sendable () -> [String: FalEndpointContract]
 
     private(set) var video: [VideoModelConfig] = []
     private(set) var image: [ImageModelConfig] = []
@@ -82,6 +83,16 @@ final class ModelCatalog {
     @ObservationIgnored private var researchRecords: [ModelCapabilityResearchOverlayRecordV1] = []
     @ObservationIgnored private var researchEpoch = UUID()
     @ObservationIgnored private let preferences: ModelPreferences
+    @ObservationIgnored private let endpointContracts: EndpointContracts
+    private struct IndexBuild {
+        let id: UUID
+        var isFinished = false
+    }
+    /// The builds for the current catalog, and the last finished index, per set of active providers.
+    @ObservationIgnored private var indexBuilds: [Set<ProviderActivation.Key>: IndexBuild] = [:]
+    @ObservationIgnored private var indexes: [Set<ProviderActivation.Key>: ModelCatalogIndex] = [:]
+    @ObservationIgnored private var latestIndex = ModelCatalogIndex.empty
+    @ObservationIgnored private var indexActivation: ProviderActivation?
     /// The curated base: launch-seed registries, then the hosted remote catalog. Replaced wholesale by
     /// `load(entries:)`.
     @ObservationIgnored private var baseEntries: [CatalogEntry] = []
@@ -99,7 +110,80 @@ final class ModelCatalog {
         routeChecks.append(contentsOf: checks.filter { $0.provider == provider })
     }
 
-    init(preferences: ModelPreferences = .shared) { self.preferences = preferences }
+    init(
+        preferences: ModelPreferences = .shared,
+        endpointContracts: @escaping EndpointContracts = { FalRuntimeCatalog.shared.snapshot()?.contracts ?? [:] }
+    ) {
+        self.preferences = preferences
+        self.endpointContracts = endpointContracts
+    }
+
+    /// The last finished index, for views only; `.modelCatalogChanged` announces the next one.
+    func index(activation: ProviderActivation, now: Date = Date()) -> ModelCatalogIndex {
+        _ = indexBuild(for: activation, now: now)
+        return indexes[activation.active] ?? latestIndex
+    }
+
+    /// For every decision about a paid request: the index of the current catalog and of exactly these providers.
+    @discardableResult
+    func requireIndex(activation: ProviderActivation, now: Date = Date()) throws -> ModelCatalogIndex {
+        guard indexBuild(for: activation, now: now).isFinished, let index = indexes[activation.active] else {
+            throw Self.stillLoading
+        }
+        return index
+    }
+
+    static var stillLoading: ToolError {
+        ToolError(String(localized: "Models are still loading. Try again in a moment."), kind: .hostBusy)
+    }
+
+    /// The wait at the start of a flow, before it checks anything; `requireIndex` then answers or throws.
+    func awaitIndex(gate: ModelAvailabilityGate = .shared, activation: @escaping @MainActor () -> ProviderActivation) async {
+        await gate.waitForIndex { (try? self.requireIndex(activation: activation())) != nil }
+    }
+
+    private func indexBuild(for activation: ProviderActivation, now: Date) -> IndexBuild {
+        let key = activation.active
+        indexActivation = activation
+        if let build = indexBuilds[key], !build.isFinished || indexes[key]?.isOutdated(at: now) != true { return build }
+        let build = IndexBuild(id: UUID())
+        indexBuilds[key] = build
+        Task { [weak self] in
+            // Several changes in one turn need only the last build.
+            guard let input = self?.indexInput(for: activation, build: build.id, now: now) else { return }
+            let index = await input.index()
+            self?.publish(index, for: key, build: build.id)
+        }
+        return build
+    }
+
+    private func indexInput(for activation: ProviderActivation, build id: UUID, now: Date) -> ModelIndexInput? {
+        guard indexBuilds[activation.active]?.id == id else { return nil }
+        return ModelIndexInput(
+            entries: image.map(\.entry) + video.map(\.entry) + audio.map(\.entry) + upscale.map(\.entry),
+            offersByID: offersById, discoveredByProvider: discoveredByProvider, providerDiscovery: providerDiscovery,
+            activation: activation, endpointContracts: endpointContracts, now: now)
+    }
+
+    /// The index of an outdated catalog is dropped.
+    private func publish(_ index: ModelCatalogIndex, for key: Set<ProviderActivation.Key>, build id: UUID) {
+        guard indexBuilds[key]?.id == id else { return }
+        indexBuilds[key]?.isFinished = true
+        indexes[key] = index
+        latestIndex = index
+        preferences.invalidateSetups()
+        NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+    }
+
+    /// Once somebody reads an index, a change is announced together with the index that belongs to it.
+    private func catalogChanged() {
+        indexBuilds = [:]
+        if let indexActivation {
+            _ = indexBuild(for: indexActivation, now: Date())
+        } else {
+            NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+        }
+    }
 
     func configure() {
         guard !didConfigure else { return }
@@ -186,12 +270,12 @@ final class ModelCatalog {
     ) {
         guard providerDiscovery[provider] != state else { return }
         providerDiscovery[provider] = state
-        NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+        catalogChanged()
     }
 
     private func rebuild() {
         apply(mergedEntries())
-        NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+        catalogChanged()
     }
 
     func refreshCapabilityResolution() {
@@ -206,17 +290,37 @@ final class ModelCatalog {
 
     func settingsBindings(forModelID id: String, activation: ProviderActivation) -> [ProviderBinding] {
         guard let model = byId[id] else { return [] }
-        let modality: CapabilityModalityV1?
+        let kind: CatalogEntry.Kind
         switch model {
+        case .image: kind = .image
+        case .video: kind = .video
+        case .audio: kind = .audio
+        case .upscale: kind = .upscale
+        }
+        return Self.settingsBindings(ProviderManifest.bindings(forModelId: id, catalog: self), modelID: id, kind: kind,
+            activation: activation, discoveredByProvider: discoveredByProvider, providerDiscovery: providerDiscovery)
+    }
+
+    /// Settings' notion of runnable: an active provider offers a live binding.
+    nonisolated static func settingsBindings(
+        _ bindings: [ProviderBinding],
+        modelID: String,
+        kind: CatalogEntry.Kind,
+        activation: ProviderActivation,
+        discoveredByProvider: [GenerationProvider: [CatalogEntry]],
+        providerDiscovery: [GenerationProvider: ProviderDiscoveryState]
+    ) -> [ProviderBinding] {
+        let modality: CapabilityModalityV1?
+        switch kind {
         case .image: modality = .image
         case .video: modality = .video
         case .audio: modality = .audio
         case .upscale: modality = nil
         }
-        return ProviderManifest.bindings(forModelId: id, catalog: self).filter { binding in
+        return bindings.filter { binding in
             guard activation.isActive(binding.provider, binding.transport) else { return false }
             guard let modality else { return true }
-            return Self.productionOfferingIsLive(modelID: id, modality: modality, binding: binding,
+            return productionOfferingIsLive(modelID: modelID, modality: modality, binding: binding,
                 modelExists: true, modelEnabled: true, discoveredByProvider: discoveredByProvider,
                 providerDiscovery: providerDiscovery)
         }

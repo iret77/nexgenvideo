@@ -127,6 +127,7 @@ extension ToolExecutor {
             )
         }
         do {
+            try modelIndex()
             return (
                 try PipelineProductionRouting.requireCurrent(
                     shotID: shotID,
@@ -457,7 +458,7 @@ extension ToolExecutor {
                         + "generation_model '\(productionRouting.selection.modelID)'."
                 )
             }
-            let routedModel = productionRouting == nil ? generationModel(
+            let routedModel = try productionRouting == nil ? generationModel(
                 requested: requestedModelID, task: videoRequestTask(compiled: arguments), editor: editor, origin: origin,
                 available: modelCatalog.video.map(\.id), fallback: modelCatalog.video.first?.id
             ) : nil
@@ -560,6 +561,7 @@ extension ToolExecutor {
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
             throw ToolError("Open the production project before generating its shot.")
         }
+        try modelIndex()
         let selection = try PipelineProductionRouting.requireCurrent(shotID: shotId, dataRoot: root,
             activation: providerActivation(), candidateProvider: productionRouteCandidates)
         let actual = try await productionVideoInputs(selection: selection, editor: editor, dataRoot: root)
@@ -817,6 +819,7 @@ extension ToolExecutor {
         prepare: (@MainActor (EditorViewModel, SpendOption) async throws -> AgentPreparedGeneration)? = nil,
         execute: (@MainActor (EditorViewModel, SpendOption) async throws -> ToolResult)? = nil
     ) async throws -> ToolResult {
+        try modelIndex()
         let pipelineScope = try spendPipelineScope(tool: pipelineTool, editor: editor)
         let isFreeInProduction = isFreeVisual && ["frames", "render"].contains(pipelineScope?.phase)
         let requiresConfirmation = replacedModelChoice != nil || isFreeInProduction
@@ -824,6 +827,7 @@ extension ToolExecutor {
         func prepareSelected(_ editor: EditorViewModel, _ option: SpendOption) async throws -> GenerationPackageV1 {
             guard let prepare else { throw ToolError("This operation has no generation-package preparer.") }
             prepared.removeAll()
+            try modelIndex()
             let value = try await prepare(editor, option)
             guard value.package.payload.target == option.target else { throw ToolError("The prepared package changed the selected provider or model.") }
             prepared = [option.id: value]
@@ -945,6 +949,7 @@ extension ToolExecutor {
                 pipelineScope: pipelineScope,
                 requiresConfirmation: requiresConfirmation
             ) { editor, option in
+                try self.modelIndex()
                 let replacement = try await prepare(editor, option)
                 guard replacement.package.payload.target == option.target,
                       let references = replacement.generation?.references else {
@@ -1907,7 +1912,7 @@ extension ToolExecutor {
         let imageTask = GenerationTaskInference.image(
             mask: args.string("maskMediaRef") != nil, references: requestedEditInputs
         )
-        let routedModel = requiredModel == nil ? generationModel(
+        let routedModel = try requiredModel == nil ? generationModel(
             requested: requestedModelID, task: imageTask, editor: editor, origin: origin,
             available: self.modelCatalog.image.map(\.id), fallback: defaultModel?.id
         ) : nil
@@ -2320,7 +2325,7 @@ extension ToolExecutor {
         if let requestedModelID, requestedModelID != modelID {
             throw PipelineStoryboardSketchModel.refusal(requested: requestedModelID, required: modelID)
         }
-        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        let index = try modelIndex()
         let references = sketch.selection.references?.contains { !$0.path.isEmpty } == true
         if sketch.selection.modelSource == .thisTime {
             // One choice covers one sketch: this job reserves it, and its result uses it up.
@@ -2764,13 +2769,13 @@ extension ToolExecutor {
         _ args: [String: Any],
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
-        let audioTask = Self.audioRequestTask(args)
+        let audioTask = try Self.audioRequestTask(args)
             ?? compiledModelTasks(args).first(where: { $0.medium == .audio })
             ?? Self.videoSourcedAudioTask(
                 args, choices: editor.agentService.oneTimeModelChoices, sessionID: origin.chatSessionID,
                 scoresVideo: { id in AudioModelConfig.allModels.first(where: { $0.id == id })?.inputs.contains(.video) == true }
             )
-        guard let routedModel = generationModel(
+        guard let routedModel = try generationModel(
             requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
             task: audioTask,
             editor: editor, origin: origin,
@@ -2917,7 +2922,7 @@ extension ToolExecutor {
             origin: origin,
             alternatives: { [] },
             replacedModelChoice: routedModel.replacedChoice,
-            modelTask: primaryTask(of: model.id),
+            modelTask: try primaryTask(of: model.id),
             cancel: { _ in
                 for url in cleanupURLs { try? FileManager.default.removeItem(at: url) }
             },
@@ -2969,7 +2974,7 @@ extension ToolExecutor {
             return $0.targetResolution?.caseInsensitiveCompare(targetResolution) == .orderedSame
         }
         let upscaleTask = GenerationTaskInference.upscale(video: asset.type == .video)
-        guard let routedModel = generationModel(
+        guard let routedModel = try generationModel(
             requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
             task: upscaleTask, editor: editor, origin: origin,
             available: candidates.map(\.model.id), fallback: candidates.first?.model.id

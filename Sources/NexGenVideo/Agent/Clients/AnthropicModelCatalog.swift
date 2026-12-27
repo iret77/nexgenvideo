@@ -157,12 +157,7 @@ enum AnthropicModelsAPI {
 
     /// RFC 3339; the API uses an epoch value when the release date is unknown.
     static func releaseDate(_ value: String) -> Date? {
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = plain.date(from: value) ?? fractional.date(from: value),
-              date.timeIntervalSince1970 > 0 else { return nil }
+        guard let date = InternetDate.parse(value), date.timeIntervalSince1970 > 0 else { return nil }
         return date
     }
 }

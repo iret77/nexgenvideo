@@ -321,6 +321,23 @@ struct CatalogDiscoveryTests {
         #expect(result.modelListingIsComplete)
     }
 
+    @Test("Provider tool lists are evaluated while the main thread is busy")
+    @MainActor
+    func toolListsNeedNoMainThread() {
+        let client = StubClient(
+            tools: [MCPProviderClient.DiscoveredTool(
+                name: "generate_image", description: "Generate an image.", inputSchema: .object([:])
+            )] + HiggsfieldMCPSurface.lifecycleTools,
+            listing: "{}"
+        )
+        let finished = DispatchSemaphore(value: 0)
+        Task.detached {
+            _ = await CatalogDiscovery.discoverResult(.higgsfield, client: client)
+            finished.signal()
+        }
+        #expect(finished.wait(timeout: .now() + 20) == .success)
+    }
+
     @MainActor
     @Test("Higgsfield job_type catalog entries remain runnable")
     func higgsfieldJobTypeCatalogRemainsRunnable() async {
@@ -1013,6 +1030,22 @@ struct CatalogDiscoveryTests {
         #expect(candidates.count == 12)
         #expect(candidates.allSatisfy { $0.target.provider == .higgsfield })
         CatalogDiscovery.invalidateDetailCache()
+    }
+
+    @MainActor
+    @Test("A client from before an account change neither fills nor reads the detail cache")
+    func anEarlierAccountDoesNotShareDetails() async {
+        let earlier = CatalogDiscovery.detailCacheGeneration
+        CatalogDiscovery.invalidateDetailCache()
+        defer { CatalogDiscovery.invalidateDetailCache() }
+        let old = DetailStressClient(modelCount: 2, failingModelIDs: [])
+        let new = DetailStressClient(modelCount: 2, failingModelIDs: [])
+
+        _ = await CatalogDiscovery.discoverResult(.higgsfield, client: old, cacheGeneration: earlier)
+        _ = await CatalogDiscovery.discoverResult(.higgsfield, client: new)
+        #expect(await new.snapshot().detailCalls == 2)
+        _ = await CatalogDiscovery.discoverResult(.higgsfield, client: old, cacheGeneration: earlier)
+        #expect(await old.snapshot().detailCalls == 4)
     }
 
     @MainActor

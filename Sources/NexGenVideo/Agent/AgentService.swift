@@ -342,7 +342,24 @@ final class AgentService {
     var sessions: [ChatSession] = []
     var currentSessionId: UUID?
     var messages: [AgentMessage] = [] {
-        didSet { captureDiagnosticTranscript() }
+        didSet {
+            projectedTranscript = nil
+            captureDiagnosticTranscript()
+        }
+    }
+
+    @ObservationIgnored
+    private var projectedTranscript: AgentTranscriptState?
+
+    /// Kept until a message, the running turn or the open approval changes.
+    var transcript: AgentTranscriptState {
+        let shown = self.messages, openApprovalID = pendingGateApproval?.id
+        if let current = projectedTranscript, current.isStreaming == isStreaming, current.openApprovalID == openApprovalID {
+            return current
+        }
+        let current = AgentTranscriptState(messages: shown, isStreaming: isStreaming, openApprovalID: openApprovalID)
+        projectedTranscript = current
+        return current
     }
 
     @ObservationIgnored
@@ -807,12 +824,8 @@ final class AgentService {
         if dialog.purpose == .modelChoice {
             guard let plan = dialog.modelChoice, let editor, let toolExecutor else { return }
             do {
-                guard toolExecutor.modelCatalog.isLoaded else {
-                    throw ToolError(String(localized: "Models are still loading. Try again in a moment."))
-                }
-                let index = ModelCatalogOverview.index(
-                    catalog: toolExecutor.modelCatalog, activation: toolExecutor.providerActivation()
-                )
+                guard toolExecutor.modelCatalog.isLoaded else { throw ModelCatalog.stillLoading }
+                let index = try toolExecutor.modelIndex()
                 let decision = try plan.decision(from: result.selectedOptionIDs, index: index)
                 guard plan.apply(decision, editor: editor) else {
                     throw ToolError(String(
@@ -2382,6 +2395,7 @@ final class AgentService {
         Task { @MainActor [weak self, weak editor] in
             guard let self else { return }
             defer { if self.autoApprovingSpendPhase == phase { self.autoApprovingSpendPhase = nil } }
+            try? await self.toolExecutor?.awaitModelIndex()
             guard let editor, self.pendingSpendApproval?.id == approvalID,
                   editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
             var selected = option
@@ -2487,8 +2501,13 @@ final class AgentService {
             spendApprovalError = "This provider and model are no longer part of the pending approval."
             return
         }
-        guard option.isCurrentlyAvailable else {
-            spendApprovalError = "This provider or model is no longer available. Choose another valid option."
+        do {
+            guard try option.isCurrentlyAvailable else {
+                spendApprovalError = "This provider or model is no longer available. Choose another valid option."
+                return
+            }
+        } catch {
+            spendApprovalError = error.localizedDescription
             return
         }
         if approval.requiresGenerationPackage == true, option.generationPackage == nil {
@@ -3555,9 +3574,7 @@ final class AgentService {
 
     func replyTask(to messageID: UUID) -> PendingFunction? {
         guard messages.contains(where: { $0.id == messageID && $0.role == .assistant }) else { return nil }
-        let title = AgentTranscriptProjection.finishedResults(messages: messages, isStreaming: isStreaming,
-            openApprovalID: pendingGateApproval?.id)
-            .first { $0.message.id == messageID }?.title ?? String(localized: "Agent message")
+        let title = transcript.finishedResults.first { $0.message.id == messageID }?.title ?? String(localized: "Agent message")
         return PendingFunction(title: String(localized: "Reply to \(title)"), systemImage: "arrowshape.turn.up.left",
             prompt: "Answer the agent's preceding message. Treat the supplied text as an answer, not as a new project-change request. Preserve all phase and spending approval requirements.",
             requiresDirection: true, replyToMessageID: messageID)
@@ -3566,8 +3583,7 @@ final class AgentService {
     /// What the activity input sends: the staged task, else an answer to the newest finished result, else a plain message.
     var composerTask: PendingFunction {
         if let pendingFunction { return pendingFunction }
-        if let result = AgentTranscriptProjection.lastResult(messages: messages, isStreaming: isStreaming,
-               openApprovalID: pendingGateApproval?.id), let reply = replyTask(to: result.message.id) {
+        if let result = transcript.finishedResults.last, let reply = replyTask(to: result.message.id) {
             return reply
         }
         return PendingFunction(title: String(localized: "Message"), systemImage: "text.bubble",

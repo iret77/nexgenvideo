@@ -6,17 +6,17 @@ import Testing
 @MainActor
 @Suite("Model choice shortlist and catalog presentation")
 struct ModelChoicePresentationTests {
-    private func index() -> ModelCatalogIndex {
+    private func index() async -> ModelCatalogIndex {
         let catalog = ModelCatalog()
         catalog.load(entries: ModelChoiceOwnerAcceptance.entries())
         catalog.setDiscovered([.fal: ModelChoiceOwnerAcceptance.entries()])
-        return ModelCatalogOverview.index(catalog: catalog,
+        return await catalog.currentIndex(
             activation: ProviderActivation(active: [.init(provider: .fal, transport: .api)]))
     }
 
     @Test("The recommendation precedes three evidence-ranked alternatives from distinct families")
-    func recommendationAndAlternatives() throws {
-        let index = index()
+    func recommendationAndAlternatives() async throws {
+        let index = await index()
         let ids = ProjectModelRouting.choices(for: .imageEdit,
             state: ModelSetupState(index: index, choices: ModelSetupChoices(), protectedIDs: []))
         let proposed = ModelChoiceOwnerAcceptance.recommended
@@ -45,8 +45,8 @@ struct ModelChoicePresentationTests {
     }
 
     @Test("Full-list identities and labels survive dialog submission and storage")
-    func fullListSemantics() throws {
-        let index = index(), ids = index.overview.listings.map(\.id)
+    func fullListSemantics() async throws {
+        let index = await index(), ids = index.overview.listings.map(\.id)
         let plan = ProjectModelChoicePlan(task: .imageEdit, modelIDs: ids,
             proposedID: ModelChoiceOwnerAcceptance.recommended, currentID: nil, alternativeIDs: [])
         let dialog = plan.dialog(reason: "Preserve the subject.",

@@ -190,6 +190,8 @@ struct ModelCatalogIndex: Sendable {
     let overview: ModelOverview
     let runnableIDs: Set<String>
     let tags: [String: ModelTags]
+    /// The next moment a listed model retires and the index stops being true.
+    let nextRetirement: Date?
     private let byID: [String: ModelListing]
 
     static let empty = ModelCatalogIndex(overview: .empty, runnableIDs: [], providers: [:], now: Date())
@@ -197,6 +199,7 @@ struct ModelCatalogIndex: Sendable {
     init(overview: ModelOverview, runnableIDs: Set<String>, providers: [String: [GenerationProvider]], now: Date) {
         self.overview = overview
         self.runnableIDs = runnableIDs
+        nextRetirement = overview.listings.compactMap(\.metadata.retiresAt).filter { $0 > now }.min()
         let newest = ModelShortlist.newestGenerationIDs(in: overview.listings.flatMap { listing in
             listing.tasks.map { listing.candidate(for: $0) }
         })
@@ -214,6 +217,8 @@ struct ModelCatalogIndex: Sendable {
         self.tags = tags
         self.byID = byID
     }
+
+    func isOutdated(at date: Date) -> Bool { nextRetirement.map { $0 <= date } ?? false }
 
     func listing(_ id: String) -> ModelListing? { byID[id] }
 

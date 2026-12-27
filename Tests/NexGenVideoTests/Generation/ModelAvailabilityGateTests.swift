@@ -76,6 +76,20 @@ struct ModelAvailabilityGateTests {
             "without discovery behind the gate nothing waits")
     }
 
+    @Test("the wait for the model index ends at the limit and on cancellation, not with a discovery pass", .timeLimit(.minutes(1)))
+    func indexWaitIsBounded() async {
+        await ModelAvailabilityGate(maxWait: 0.1).waitForIndex { false }
+
+        let gate = ModelAvailabilityGate(maxWait: 3_600)
+        let waiting = Task { await gate.waitForIndex { false } }
+        await awaitRegistration(gate)
+        gate.passEnded()
+        #expect(gate.waitingCalls == 1)
+        waiting.cancel()
+        await waiting.value
+        #expect(gate.waitingCalls == 0)
+    }
+
     @Test("three generation calls start at once with a persisted fal catalog and wait only once without one")
     func generationCallsDuringALongPass() async throws {
         let entry = try #require(FalModelRegistry.model(for: "fal-ai/qwen-image")?.entry)
