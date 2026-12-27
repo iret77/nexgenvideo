@@ -97,13 +97,21 @@ final class AnthropicRuntimeAdapter: AgentRuntimeAdapter {
                 loadsUpFront: pinned.contains($0.name)
             )
         }
-        let toolSearch = client.supportsToolSearch
-        let searchActive = AnthropicToolSearch.loadedToolNames(
+        var toolSearch = client.supportsToolSearch
+        var searchActive = AnthropicToolSearch.loadedToolNames(
             tools.map(\.name), enabled: toolSearch, pinned: pinned
         ) != nil
+        var toolSearchRejected = false
         var pauseContinuations = 0
         do {
             run: while !Task.isCancelled {
+                // Another chat may have hit the rejection while this turn was running.
+                if searchActive, toolSearchRejected || !client.supportsToolSearch {
+                    toolSearch = false
+                    searchActive = false
+                    // Thinking is signed over the tool list that just changed.
+                    messages = AnthropicReplay.strippingAllThinking(messages)
+                }
                 var assistantContent: [AgentRuntimeContent] = []
                 var toolCalls: [(id: String, name: String, inputJSON: String)] = []
                 var stopReason: AgentRuntimeStopReason?
@@ -121,38 +129,44 @@ final class AnthropicRuntimeAdapter: AgentRuntimeAdapter {
                     tools: tools,
                     messages: wire.map(Self.anthropicMessage)
                 )
-                for try await event in stream {
-                    try Task.checkCancellation()
-                    switch event {
-                    case .responseMetadata(let messageID, let modelID):
-                        responseMetadata = (messageID, modelID)
-                    case .thinkingComplete(let block):
-                        assistantContent.append(.thinking(block))
-                        relay.yield(.thinking(messageID: nil, block: block))
-                    case .serverToolComplete(let block):
-                        assistantContent.append(.serverTool(block))
-                        relay.yield(.serverTool(messageID: nil, block: block))
-                    case .textDelta(let value):
-                        if case .text(let existing)? = assistantContent.last {
-                            assistantContent[assistantContent.count - 1] = .text(existing + value)
-                        } else {
-                            assistantContent.append(.text(value))
+                do {
+                    for try await event in stream {
+                        try Task.checkCancellation()
+                        switch event {
+                        case .responseMetadata(let messageID, let modelID):
+                            responseMetadata = (messageID, modelID)
+                        case .thinkingComplete(let block):
+                            assistantContent.append(.thinking(block))
+                            relay.yield(.thinking(messageID: nil, block: block))
+                        case .serverToolComplete(let block):
+                            assistantContent.append(.serverTool(block))
+                            relay.yield(.serverTool(messageID: nil, block: block))
+                        case .textDelta(let value):
+                            if case .text(let existing)? = assistantContent.last {
+                                assistantContent[assistantContent.count - 1] = .text(existing + value)
+                            } else {
+                                assistantContent.append(.text(value))
+                            }
+                            relay.yield(.text(messageID: nil, value: value, isDelta: true))
+                        case .toolUseComplete(let id, let name, let inputJSON):
+                            if let metadata = responseMetadata {
+                                responseByToolID[id] = try? AgentModelResponseEvidence(sessionID: request.sessionID,
+                                    turnID: request.turnID, messageID: metadata.messageID, modelID: metadata.modelID,
+                                    toolUseID: id, toolName: name, inputJSON: inputJSON)
+                            }
+                            toolCalls.append((id, name, inputJSON))
+                            assistantContent.append(.toolUse(id: id, name: name, inputJSON: inputJSON))
+                            relay.yield(.toolCall(messageID: nil, id: id, name: name, inputJSON: inputJSON))
+                        case .usage(let usage):
+                            relay.yield(.usage(usage))
+                        case .messageStop(let reason):
+                            stopReason = Self.stopReason(reason)
                         }
-                        relay.yield(.text(messageID: nil, value: value, isDelta: true))
-                    case .toolUseComplete(let id, let name, let inputJSON):
-                        if let metadata = responseMetadata {
-                            responseByToolID[id] = try? AgentModelResponseEvidence(sessionID: request.sessionID,
-                                turnID: request.turnID, messageID: metadata.messageID, modelID: metadata.modelID,
-                                toolUseID: id, toolName: name, inputJSON: inputJSON)
-                        }
-                        toolCalls.append((id, name, inputJSON))
-                        assistantContent.append(.toolUse(id: id, name: name, inputJSON: inputJSON))
-                        relay.yield(.toolCall(messageID: nil, id: id, name: name, inputJSON: inputJSON))
-                    case .usage(let usage):
-                        relay.yield(.usage(usage))
-                    case .messageStop(let reason):
-                        stopReason = Self.stopReason(reason)
                     }
+                } catch let error as AnthropicClientError where searchActive && error.rejectsToolSearch {
+                    client.disableToolSearch()
+                    toolSearchRejected = true
+                    continue run
                 }
                 if Task.isCancelled || relay.terminal != nil {
                     break run

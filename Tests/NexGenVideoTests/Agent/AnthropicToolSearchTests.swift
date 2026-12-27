@@ -21,7 +21,7 @@ struct AnthropicToolSearchTests {
         try #require(body["tools"] as? [[String: Any]])
     }
 
-    @Test("a documented model loads the core set and defers every other tool behind tool search")
+    @Test("a supporting model loads the core set and defers every other tool behind tool search")
     func deferredRequestShape() throws {
         let tools = hostTools
         let model = AnthropicModelFixtures.info(AnthropicModelFixtures.opus55)
@@ -96,23 +96,24 @@ struct AnthropicToolSearchTests {
         #expect(blocks.filter(isDeferred).compactMap { $0["name"] as? String } == ["write_treatment"])
     }
 
-    @Test("tool search is documented for Claude 4.5 and later", arguments: [
-        ("claude-opus-5-6", true), ("claude-sonnet-5-6", true), ("claude-fable-5-2", true), ("claude-haiku-5-5", true),
-        ("claude-opus-5", true), ("claude-sonnet-4-5-20250929", true), ("claude-haiku-4-5-20251001", false),
-        ("claude-opus-4-1-20250805", false), ("claude-opus-4-20250514", false), ("claude-3-5-sonnet-20241022", false),
-        ("custom-model", false),
+    @Test("tool search follows the model version, so a model released later needs no app update", arguments: [
+        ("claude-opus-5-6", true), ("claude-sonnet-9", true), ("claude-opus-10-1", true),
+        ("claude-newline-7-20290101", true), ("claude-next", true),
+        ("claude-haiku-4-5-20251001", true), ("claude-opus-4-5", true),
+        ("claude-opus-4-1-20250805", false), ("claude-sonnet-4-20250514", false),
+        ("claude-3-7-sonnet-20250219", false),
     ])
-    func documentedModels(id: String, expected: Bool) {
-        #expect(AnthropicToolSearch.isDocumented(modelID: id) == expected)
+    func supportFollowsVersion(modelID: String, supported: Bool) {
+        #expect(AnthropicModelInfo.unlisted(modelID).supportsToolSearch == supported)
     }
 
-    @Test("an undocumented or unlisted model sends every tool loaded, as before")
-    func unsupportedModelFallsBack() throws {
+    @Test("a model without tool search gets every tool loaded")
+    func modelWithoutToolSearchLoadsEverything() throws {
         let tools = hostTools
-        let undocumented = AnthropicModelFixtures.info(AnthropicModelFixtures.entry(
-            id: "claude-opus-4-1-20250805", name: "Claude Opus 4.1", created: "2025-08-05T00:00:00Z", line: "opus"
-        ))
-        for model in [undocumented, AnthropicModelInfo.unlisted("custom-model")] {
+        let rejected = AnthropicModelInfo.unlisted("claude-rejected-by-provider-9")
+        #expect(rejected.supportsToolSearch)
+        AnthropicToolSearch.recordRejection(modelID: rejected.id)
+        for model in [rejected, .unlisted("claude-sonnet-4-20250514")] {
             #expect(!model.supportsToolSearch)
             let blocks = try toolBlocks(AnthropicRequestBody.build(
                 model: model, system: "Edit.", tools: tools, messages: [userTurn]

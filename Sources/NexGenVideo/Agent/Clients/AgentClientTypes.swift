@@ -48,6 +48,13 @@ enum AnthropicClientError: LocalizedError, Sendable {
         case .streamError(let msg): "Stream error: \(msg)"
         }
     }
+
+    /// The provider names tool search as the reason for refusing the request.
+    var rejectsToolSearch: Bool {
+        guard case .httpError(status: 400, let body) = self else { return false }
+        let reason = body.lowercased().replacingOccurrences(of: "_", with: " ")
+        return reason.contains("tool search") || reason.contains("defer loading")
+    }
 }
 
 // MARK: - Client protocol
@@ -55,6 +62,9 @@ enum AnthropicClientError: LocalizedError, Sendable {
 protocol AgentClient: Sendable {
     /// Whether requests defer non-core tools behind server-side tool search.
     var supportsToolSearch: Bool { get }
+
+    /// Later requests for this model load every tool directly.
+    func disableToolSearch()
 
     func stream(
         system: String,
@@ -65,6 +75,7 @@ protocol AgentClient: Sendable {
 
 extension AgentClient {
     var supportsToolSearch: Bool { false }
+    func disableToolSearch() {}
 }
 
 // MARK: - Shared SSE parser
