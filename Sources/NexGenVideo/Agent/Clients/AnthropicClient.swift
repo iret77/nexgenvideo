@@ -42,6 +42,8 @@ struct AnthropicClient: AgentClient {
 
     var supportsToolSearch: Bool { model.supportsToolSearch }
 
+    func disableToolSearch() { AnthropicToolSearch.recordRejection(modelID: model.id) }
+
     private static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
 
     func stream(

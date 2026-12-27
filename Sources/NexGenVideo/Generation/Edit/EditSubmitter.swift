@@ -338,6 +338,7 @@ enum EditSubmitter {
             ).first
             let refs = primaryRefs + [mask].compactMap { $0 }
             let refCount = replayURLs?.count ?? primaryRefs.count
+            gen = Self.withExplicitImageSize(gen, model: imageModel)
             if let err = imageModel.validate(
                 aspectRatio: gen.aspectRatio, resolution: gen.resolution, quality: gen.quality,
                 imageRefCount: refCount, numImages: count,
@@ -522,7 +523,8 @@ enum EditSubmitter {
                     promptCharacterCount: gen.prompt.count,
                     promptUTF8ByteCount: gen.prompt.utf8.count,
                     generateAudio: generateAudio,
-                    referenceCount: max(0, referenceCount)
+                    referenceCount: max(0, referenceCount),
+                    prompt: gen.prompt
                 ),
                 target: target ?? GenerationService.dispatchTarget(modelId: gen.model),
                 editor: editor,
@@ -531,6 +533,14 @@ enum EditSubmitter {
         } catch {
             throw RerunError.budget(error.localizedDescription)
         }
+    }
+
+    /// Images made before their model offered free sizes carry only an aspect ratio.
+    static func withExplicitImageSize(_ gen: GenerationInput, model: ImageModelConfig) -> GenerationInput {
+        guard model.customSize != nil, gen.resolution?.isEmpty != false else { return gen }
+        var sized = gen
+        sized.resolution = model.matchingResolution(for: gen.aspectRatio)
+        return sized
     }
 
     /// Recompose a rerun's stored intent against the current ledger. Returns the fresh compiled prompt,

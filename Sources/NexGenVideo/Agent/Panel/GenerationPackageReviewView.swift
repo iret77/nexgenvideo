@@ -218,7 +218,7 @@ struct GenerationReferenceThumbnails: View {
     var limit: Int? = nil
 
     var body: some View {
-        WrapLayout(spacing: AppTheme.Spacing.xs) {
+        WrapLayout(spacing: AppTheme.Spacing.xs, topAligned: true) {
             ForEach(Array(package.payload.references.indices.prefix(limit ?? Int.max)), id: \.self) { index in
                 GenerationReferenceThumbnail(
                     package: package,

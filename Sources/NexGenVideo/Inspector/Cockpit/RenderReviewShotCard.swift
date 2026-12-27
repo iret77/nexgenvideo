@@ -173,7 +173,7 @@ struct RenderReviewShotCard: View {
         let recipe = includesPredecessor ? shot.review.predecessor : nil
         if !pictures.isEmpty || recipe != nil {
             let gallery = pictures.filter { $0.medium == .image }.map { $0.image(home: home, root: root) }
-            WrapLayout(spacing: AppTheme.Spacing.md) {
+            WrapLayout(spacing: AppTheme.Spacing.md, topAligned: true) {
                 if let recipe { predecessorTile(recipe) }
                 ForEach(pictures) { input in
                     RenderReviewInputTile(input: input, home: home, root: root, gallery: gallery,

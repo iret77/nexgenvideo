@@ -294,6 +294,9 @@ final class PluginManager {
     /// else available (its primary action `Activate` installs-then-binds).
     nonisolated static func catalogStatus(entry: PluginCatalog.Entry, appVersion: String?) -> PluginRow.Status {
         if let blocked = catalogIncompatibility(entry, appVersion: appVersion) {
+            if case .requiresEngineContract = blocked {
+                return .unavailable(reason: "No version fits this version of NexGenVideo yet.")
+            }
             return .unavailable(reason: blocked.reason)
         }
         return .available(entry)
@@ -308,7 +311,7 @@ final class PluginManager {
             return .malformedMetadata("invalid catalog entry")
         }
         return PluginGate.versionCheck(minAppVersion: entry.minAppVersion, appVersion: appVersion)
-            ?? entry.engineContract.flatMap { PluginGate.contractCheck(packContract: $0) }
+            ?? PluginGate.contractCheck(packContract: entry.engineContract ?? 0)
     }
 
     /// The catalog entry, but only when it's installable on this app version.

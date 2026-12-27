@@ -4,6 +4,11 @@ import Foundation
 import HangStackSampler
 import os
 
+/// Step deadlines only end a hung step; a hosted Mac needs up to four times as long as macrunner.
+enum NativeAcceptancePatience {
+    static let factor = 4.0
+}
+
 /// Ends a native acceptance run whose main queue stops serving work. It ticks on its own queue, so a stalled main
 /// thread cannot hold it back, and leaves the stalled stage, its pointer step and the thread stacks as evidence.
 enum NativeAcceptanceStallGuard {

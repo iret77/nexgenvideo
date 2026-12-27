@@ -11,6 +11,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from verify_diagnostic_candidate import on_mac_runner
+
 
 def require(condition, message):
     if not condition:

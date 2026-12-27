@@ -12,9 +12,9 @@ struct AnthropicModelInfo: Codable, Sendable, Hashable, Identifiable {
 
     var isRetired: Bool { lifecycle == "retired" }
     var isActive: Bool { lifecycle == nil || lifecycle == "active" }
-    var supportsToolSearch: Bool { AnthropicToolSearch.isDocumented(modelID: id) }
+    var supportsToolSearch: Bool { AnthropicToolSearch.isSupported(modelID: id) }
 
-    /// A stored id the provider has not listed (yet): no capability is assumed.
+    /// A stored id the provider has not listed (yet): no listed capability is assumed.
     static func unlisted(_ id: String, family: String? = nil) -> AnthropicModelInfo {
         AnthropicModelInfo(
             id: id,

@@ -8,7 +8,7 @@ import re
 import tempfile
 import zipfile
 
-from retained_app_test_products import api, archive_bytes, checksum, download, require, verify_artifact
+from retained_app_test_products import api, archive_bytes, checksum, download, on_mac_runner, require, verify_artifact
 
 
 REPOSITORY = 'iret77/nexgenvideo'
@@ -31,7 +31,7 @@ def job_named(jobs, name, run_id, source, labels, *, conclusion='success'):
     matches = [job for job in jobs if job.get('name') == name]
     require(len(matches) == 1, 'Missing or ambiguous candidate job: ' + name)
     job = matches[0]
-    require(job.get('labels') == list(labels) and job.get('status') == 'completed'
+    require((on_mac_runner(job) if labels == ('macrunner',) else job.get('labels') == list(labels)) and job.get('status') == 'completed'
             and job.get('conclusion') == conclusion and job.get('run_id') == run_id
             and job.get('head_sha') == source and job.get('run_attempt') == 1,
             'Candidate job identity differs: ' + name)

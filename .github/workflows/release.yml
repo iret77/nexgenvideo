@@ -99,7 +99,7 @@ jobs:
     if: inputs.internal_tests_only == false
     env:
       GH_TOKEN: ${{ github.token }}
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     timeout-minutes: 75
     outputs:
       publication-resumed: ${{ steps.publication-state.outputs.resumed }}
@@ -556,7 +556,7 @@ jobs:
     needs: release-gate
     if: ${{ !cancelled() && ((inputs.internal_tests_only && needs.release-gate.result == 'skipped') || (inputs.internal_release_tests_run_id == '' && needs.release-gate.result == 'success' && needs.release-gate.outputs.pipeline == 'parallel' && needs.release-gate.outputs.publication-resumed != 'true')) }}
     # Native tests run on the second macrunner VM while the release job signs and notarizes.
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     timeout-minutes: 120
     permissions:
       contents: read
@@ -770,7 +770,7 @@ jobs:
     needs: release-gate
     if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.release-gate.outputs.publication-resumed != 'true' }}
     # Xcode 27 is required to compile, sign, notarize, staple, and package the app.
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     timeout-minutes: 240
     outputs:
       dmg_sha256: ${{ steps.gui-input.outputs.dmg_sha256 }}
@@ -1978,7 +1978,7 @@ jobs:
           DMG_SHA256: ${{ needs.release.outputs.dmg_sha256 }}
         run: |
           [[ "$DMG_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
-          echo "::error::Internal DMG $DMG_SHA256 awaits runtime and GUI acceptance."
+          echo "::error::Internal DMG $DMG_SHA256 awaits runtime and GUI acceptance. Publish its format pack in the plugin catalog before sharing the image: without a pack for its engine contract, New Project cannot create a Music Video project."
           exit 1
 
   ci-time-budget:

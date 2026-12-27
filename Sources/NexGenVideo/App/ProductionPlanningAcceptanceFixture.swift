@@ -634,7 +634,7 @@ enum ProductionPlanningAcceptanceFixture {
         let key = editor.openWorkingCopyKey, generation = editor.openWorkingCopyGeneration
         let draft = editor.renderReviewDraft
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(10))
+        let deadline = clock.now.advanced(by: .seconds(10 * NativeAcceptancePatience.factor))
         diagnosticStage("native-review.wait-ui.before")
         while true {
             try Task.checkCancellation()

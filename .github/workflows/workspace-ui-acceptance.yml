@@ -94,8 +94,8 @@ env:
 jobs:
   source:
     if: inputs.requalify_run_id == ''
-    runs-on: macrunner
-    timeout-minutes: 5
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
+    timeout-minutes: 15
     outputs:
       lanes: ${{ steps.plan.outputs.lanes }}
       native: ${{ steps.plan.outputs.native }}
@@ -305,8 +305,8 @@ jobs:
   build:
     needs: source
     if: inputs.runtime_artifact == '' && inputs.runtime_run_id == ''
-    runs-on: macrunner
-    timeout-minutes: 45
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
+    timeout-minutes: 75
     outputs:
       app_ready: ${{ steps.upload_app.outcome == 'success' && steps.upload_app.outputs.artifact-id != '' && steps.upload_receipts.outputs.artifact-id != '' }}
       app_artifact_id: ${{ steps.upload_app.outputs.artifact-id }}
@@ -411,7 +411,7 @@ jobs:
   runtime:
     needs: [source, build]
     if: ${{ !cancelled() && needs.source.result == 'success' && ((needs.build.result == 'success' && needs.build.outputs.app_ready == 'true') || (needs.build.result == 'skipped' && (inputs.runtime_artifact != '' || inputs.runtime_run_id != ''))) }}
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     timeout-minutes: 30
     outputs:
       artifact_id: ${{ steps.resolve.outputs.artifact_id }}
@@ -489,7 +489,7 @@ jobs:
       max-parallel: 2
       matrix: ${{ fromJSON(needs.source.outputs.lanes) }}
     name: Native lane ${{ matrix.lane }}
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     # Runtime restore, setup and parser preparation plus every entry's model, inner and teardown ceiling.
     timeout-minutes: ${{ matrix.timeout }}
     steps:
@@ -544,7 +544,7 @@ jobs:
   qualification:
     needs: [source, runtime, acceptance]
     if: ${{ always() && needs.source.result == 'success' && needs.runtime.result == 'success' }}
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

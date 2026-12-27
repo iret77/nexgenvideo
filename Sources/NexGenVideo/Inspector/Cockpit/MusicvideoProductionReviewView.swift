@@ -150,7 +150,7 @@ struct MusicvideoProductionReviewView: View {
                 }
             }
             .lineLimit(1)
-            WrapLayout(spacing: AppTheme.Spacing.md) {
+            WrapLayout(spacing: AppTheme.Spacing.md, topAligned: true) {
                 ForEach(section.shotIDs, id: \.self) { shot($0, in: section.sectionID, images: images) }
             }
             HStack(spacing: AppTheme.Spacing.sm) {

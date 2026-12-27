@@ -979,7 +979,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
         jobs = workflow["jobs"]
         for job in jobs.values():
             if "runs-on" in job and job["runs-on"] != "ubuntu-24.04":
-                self.assertEqual(job["runs-on"], "macrunner")
+                self.assertIn(job["runs-on"], ("macrunner", "${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}"))
             for key in ("env", "if", "runs-on", "timeout-minutes", "concurrency"):
                 self.assertNotRegex(json.dumps(job.get(key)), r"\$\{\{[^}]*\b(?:runner|env|steps|job)\.", key)
         package = {step.get("name"): step for step in jobs["release"]["steps"]}

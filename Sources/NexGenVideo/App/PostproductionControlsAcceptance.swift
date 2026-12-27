@@ -212,7 +212,7 @@ enum PostproductionControlsAcceptance {
     }
 
     static func readablePreview(_ editor: EditorViewModel) async throws -> [UInt8] {
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
         var lastError: Error?
         while ProcessInfo.processInfo.systemUptime < deadline {
             do { return try await previewPixels(editor) } catch { lastError = error }
@@ -247,7 +247,7 @@ enum PostproductionControlsAcceptance {
     }
 
     static func changedPreview(_ editor: EditorViewModel, from original: [UInt8]) async throws -> [UInt8] {
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
         var lastError: Error?, lastDifference: Double?
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
@@ -274,7 +274,7 @@ enum PostproductionControlsAcceptance {
     }
 
     static func brightenedPreview(_ editor: EditorViewModel, from original: [UInt8]) async throws -> (pixels: [UInt8], share: Double) {
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
         var lastError: Error?, lastShare: Double?, lastDifference: Double?
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
@@ -293,7 +293,7 @@ enum PostproductionControlsAcceptance {
 
     @discardableResult
     static func matchingPreview(_ editor: EditorViewModel, expected: [UInt8]) async throws -> Double {
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
         var lastError: Error?
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {

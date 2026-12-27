@@ -36,8 +36,9 @@ def triggers(path):
 RC_SOURCE_RUNNER = (
     "${{ github.event_name == 'pull_request' && github.actor == 'iret77' && github.repository == 'iret77/nexgenvideo' && "
     "github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'iret77/rc-delivery-base-795' "
-    "&& 'macrunner' || 'ubuntu-24.04' }}"
+    "&& (vars.MACRUNNER_FALLBACK || 'macrunner') || 'ubuntu-24.04' }}"
 )
+FALLBACK_MAC_RUNNER = "${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}"
 
 
 def run_commands(text):
@@ -310,7 +311,7 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertNotIn("  batch-review:\n", workspace)
         lanes = workspace.split("\n  acceptance:\n", 1)[1].split("\n  qualification:\n", 1)[0]
         self.assertIn("needs: [source, runtime]", lanes)
-        self.assertIn("runs-on: macrunner", lanes)
+        self.assertIn("runs-on: " + FALLBACK_MAC_RUNNER, lanes)
         self.assertIn("uses: ./.github/actions/prepare-native-runtime", lanes)
         self.assertIn("artifact-id: ${{ needs.runtime.outputs.artifact_id }}", lanes)
         self.assertIn("scripts/workspace_native_ci.py run-lane", lanes)
@@ -484,7 +485,7 @@ class CIWorkflowTests(unittest.TestCase):
                 runners = [line.split(":", 1)[1].strip() for line in text.splitlines()
                            if line.strip().startswith("runs-on:")]
                 # PR Checks adds the Linux flow data scope, the owner-only Flow Data job and its time budget report.
-                self.assertEqual(runners, [RC_SOURCE_RUNNER, "ubuntu-24.04", "macrunner", "ubuntu-24.04"]
+                self.assertEqual(runners, [RC_SOURCE_RUNNER, "ubuntu-24.04", FALLBACK_MAC_RUNNER, "ubuntu-24.04"]
                                  if path == PR_CHECKS else [RC_SOURCE_RUNNER])
                 self.assertNotIn("uses: ./.github/workflows/", text)
 
@@ -496,7 +497,9 @@ class CIWorkflowTests(unittest.TestCase):
                     continue
                 runner = line.split(":", 1)[1].strip()
                 with self.subTest(workflow=path.name, line=index + 1):
-                    self.assertIn(runner, {"ubuntu-24.04", "macrunner", RC_SOURCE_RUNNER} if path.name in {"pr-checks.yml", "ci-lint.yml"} else {"ubuntu-24.04", "macrunner"})
+                    self.assertIn(runner, {"ubuntu-24.04", FALLBACK_MAC_RUNNER, RC_SOURCE_RUNNER} if path.name in {"pr-checks.yml", "ci-lint.yml"}
+                                  else {"ubuntu-24.04", FALLBACK_MAC_RUNNER} if path.name == "workspace-ui-acceptance.yml"
+                                  else {"ubuntu-24.04", "macrunner", FALLBACK_MAC_RUNNER} if path.name in {"release.yml", "diagnostic-acceptance.yml"} else {"ubuntu-24.04", "macrunner"})
 
     def test_pull_request_check_mirrors_the_ci_light_job(self):
         light = CI.read_text().split("  source_gate:\n", 1)[1].split("\n  ui_render:\n", 1)[0]

@@ -26,6 +26,8 @@ class FileDialogClientProducerTests(unittest.TestCase):
                    head_sha='a' * 40, run_id=123, run_attempt=1,
                    steps=[dict(name='Build file dialog XCTest', conclusion='success')])
         self.assertEqual(client_producer_job([job], job['head_sha'], 123, 1), job)
+        hosted = job | dict(labels=['xcode-27'])
+        self.assertEqual(client_producer_job([hosted], job['head_sha'], 123, 1), hosted)
         for difference in [dict(conclusion='failure'), dict(run_attempt=2), dict(head_sha='b' * 40), dict(run_id=124),
                            dict(labels=['other']), dict(steps=[dict(name='Build file dialog XCTest', conclusion='failure')])]:
             with self.subTest(difference=difference), self.assertRaises(ValueError):
@@ -565,9 +567,10 @@ class SignedBpyCandidateTests(unittest.TestCase):
 
     def test_desktop_retention_has_a_distinct_role_and_keeps_producer_attempt_guards(self):
         self.artifact['name'] = 'workspace-ui-app'
-        self.jobs['jobs'][0]['labels'] = ['macrunner']
         arguments = [self.run, self.jobs, self.artifact, 12, self.source, 34, self.digest]
-        verify_signed_desktop(*arguments, SIGNED_DESKTOP_HARNESS_PATHS)
+        for label in ('macrunner', 'xcode-27'):
+            self.jobs['jobs'][0]['labels'] = [label]
+            verify_signed_desktop(*arguments, SIGNED_DESKTOP_HARNESS_PATHS)
         for path in ('.github/workflows/chat-hang-replay.yml', '.github/workflows/private-example-analysis.yml',
                      'scripts/bundle.sh', 'Sources/NexGenVideo/App/NexGenVideoApp.swift',
                      'musicvideo/manifest.json', 'Package.resolved', 'scripts/unrelated.py'):

@@ -78,7 +78,8 @@ def record_crash(output, pid, started):
 BATCH_LIMIT_SECONDS = 300
 
 
-SECTION_TIMEOUT_SECONDS = 600
+# Only ends a hung section; the longest one takes 372 s on macrunner and up to three times that on a hosted Mac.
+SECTION_TIMEOUT_SECONDS = 1800
 
 
 def timeout_for(case, section=None):

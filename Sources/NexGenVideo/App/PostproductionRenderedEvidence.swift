@@ -51,7 +51,7 @@ enum PostproductionRenderedEvidence {
 
     static func capture(editor: EditorViewModel, baseline: Raster? = nil, matching: Raster? = nil) async throws -> Raster {
         let expectedTimeline = editor.timeline
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
         var reason = "The current player composition has not produced the expected pixels."
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {

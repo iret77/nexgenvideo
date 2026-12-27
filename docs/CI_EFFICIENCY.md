@@ -7,7 +7,10 @@ provides `Light Checks` (AppTheme lint, pack pipeline contracts, script tests),
 and `ci-lint.yml` checks workflow policy and YAML syntax. `Light Checks` is the
 required status check for `main`, without an up-to-date requirement. `ci-lint`
 is not yet required; issue #674 tracks its activation after successful CI.
-No push, pull request or schedule starts a macOS runner. All macOS jobs use `macrunner`.
+No push, pull request or schedule starts a macOS runner. All macOS jobs use `macrunner`;
+while it is down, the repository variable `MACRUNNER_FALLBACK` moves the owner's PR checks, the
+Workspace UI Acceptance, the internal image and its signed scene check to a GitHub-hosted macOS 27 image.
+The external user journey always runs on `macrunner`.
 
 Heavy verification starts manually through `ci-batch.yml` or a focused acceptance
 workflow. When approval is required, it covers the build incident rather than

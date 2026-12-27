@@ -1,11 +1,13 @@
 import SwiftUI
 
 /// Minimal wrapping row: subviews flow left-to-right and break onto new lines at the
-/// proposed width (badge rows, action rows in narrow panels). Conformance is
+/// proposed width (badge rows, action rows in narrow panels). Items of a line share its
+/// centre; pictures with captions share their top edge (`topAligned`). Conformance is
 /// SwiftUI-qualified — the app's own `Layout` constants enum shadows the protocol name.
 struct WrapLayout: SwiftUI.Layout {
     var spacing: CGFloat
     var trailingLastItem = false
+    var topAligned = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGSize {
         arrangement(
@@ -60,7 +62,8 @@ struct WrapLayout: SwiftUI.Layout {
             },
             maxWidth: maxWidth,
             spacing: spacing,
-            trailingLastItem: trailingLastItem
+            trailingLastItem: trailingLastItem,
+            topAligned: topAligned
         )
         return (result.origins, result.subviewSizes, result.size)
     }
@@ -85,7 +88,8 @@ enum WrapLayoutGeometry {
         sizes: [CGSize],
         maxWidth: CGFloat?,
         spacing: CGFloat,
-        trailingLastItem: Bool = false
+        trailingLastItem: Bool = false,
+        topAligned: Bool = false
     ) -> Arrangement {
         let availableWidth = maxWidth.flatMap {
             $0.isFinite
@@ -99,6 +103,13 @@ enum WrapLayoutGeometry {
         var origins: [CGPoint] = []
         var subviewSizes: [CGSize] = []
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, width: CGFloat = 0
+        var rowStart = 0
+        func centerRow() {
+            guard !topAligned else { return }
+            for index in rowStart..<origins.count {
+                origins[index].y += (rowHeight - subviewSizes[index].height) / 2
+            }
+        }
         for rawSize in sizes {
             let size = CGSize(
                 width: safeDimension(rawSize.width, positiveInfinityFallback: rowLimit),
@@ -108,6 +119,8 @@ enum WrapLayoutGeometry {
                 )
             )
             if x > 0, size.width > max(rowLimit - x, AppTheme.Spacing.none) {
+                centerRow()
+                rowStart = origins.count
                 x = 0
                 y = finiteSum(y, finiteSum(rowHeight, safeSpacing))
                 rowHeight = 0
@@ -118,8 +131,9 @@ enum WrapLayoutGeometry {
             width = max(width, finiteSum(x, size.width))
             x = finiteSum(x, finiteSum(size.width, safeSpacing))
         }
+        centerRow()
         if trailingLastItem, let availableWidth, width <= availableWidth,
-           !origins.isEmpty, origins.allSatisfy({ $0.y == 0 }), let lastSize = subviewSizes.last {
+           rowStart == 0, let lastSize = subviewSizes.last {
             origins[origins.count - 1].x = availableWidth - lastSize.width
             width = availableWidth
         }

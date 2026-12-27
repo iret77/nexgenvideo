@@ -1161,8 +1161,8 @@ struct InspectorView: View {
         } label: {
             InspectorCropAspectLabel(label: active.label)
         }
-        .menuStyle(.borderlessButton)
-        .tint(AppTheme.Text.secondaryColor)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(single == nil)

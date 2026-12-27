@@ -100,6 +100,11 @@ struct ProjectCockpitView: View {
         // Image review shares the pane with the viewer and has no separate status row.
         let dockInsets = AppTheme.Spacing.md * 2 + AppTheme.Spacing.xs
             + (reviewsImages ? AppTheme.Spacing.xs : AppTheme.Layout.productionDockStatusLineHeight * interfaceScale + AppTheme.Spacing.sm)
+        let availableHeight = max(AppTheme.Spacing.none, dockMaximumHeight - dockInsets)
+        // A question takes up to half of the area, so the step's content stays in view; a small window keeps the card's own limit.
+        let decisionHeight = dockOwner == .dialog
+            ? min(availableHeight, max(sharedDockHeight - dockInsets, AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale))
+            : availableHeight
         let dockLeads = ProductionCenterContent.dockLeadsContent(dockOwner)
         VStack(spacing: AppTheme.Spacing.none) {
             if production {
@@ -153,7 +158,7 @@ struct ProjectCockpitView: View {
                 .panelHeaderBar()
             }
             if showsDock && dockLeads {
-                decisionDock(maximumHeight: dockMaximumHeight, insets: dockInsets)
+                decisionDock(maximumHeight: dockMaximumHeight, decisionHeight: decisionHeight)
             }
             Group {
                 if center == .startProduction {
@@ -202,7 +207,7 @@ struct ProjectCockpitView: View {
             .modifier(ProductionImageViewerHost(presentation: $editor.productionImagePresentation))
             if showsDock && !dockLeads {
                 AppDivider()
-                decisionDock(maximumHeight: dockMaximumHeight, insets: dockInsets)
+                decisionDock(maximumHeight: dockMaximumHeight, decisionHeight: decisionHeight)
             }
         }
         }
@@ -217,11 +222,11 @@ struct ProjectCockpitView: View {
 
     private var shownPhase: String? { editor.shownProductionPhase }
 
-    private func decisionDock(maximumHeight: CGFloat, insets: CGFloat) -> some View {
+    private func decisionDock(maximumHeight: CGFloat, decisionHeight: CGFloat) -> some View {
         ScrollView {
             PipelinePanelView(presentation: .dock)
                 .environment(\.productionDecisionCompact, true)
-                .environment(\.generationDecisionMaximumHeight, max(AppTheme.Spacing.none, maximumHeight - insets))
+                .environment(\.generationDecisionMaximumHeight, decisionHeight)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .scrollBounceBehavior(.basedOnSize)

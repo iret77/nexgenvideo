@@ -116,8 +116,8 @@ struct ChatSession: Codable, Identifiable {
         self.claudeSessionId = try c.decodeIfPresent(String.self, forKey: .claudeSessionId)
         self.draft = try c.decodeIfPresent(ChatSessionDraft.self, forKey: .draft)
         let pending = try c.decodeIfPresent(SavedDecisionHeader.self, forKey: .decision)
-        self.decision = pending?.dialog.workflowDecision == "production_technique"
-            ? nil : try c.decodeIfPresent(ChatSessionDecision.self, forKey: .decision)
+        let retired = pending?.dialog.workflowDecision.map { AgentDialog.WorkflowDecision(rawValue: $0) == nil } == true
+        self.decision = retired ? nil : try c.decodeIfPresent(ChatSessionDecision.self, forKey: .decision)
         self.workTime = try c.decodeIfPresent(AgentWorkTime.self, forKey: .workTime)
         self.approvalEvidence = try c.decodeIfPresent([GateApprovalEvidence].self, forKey: .approvalEvidence)
         self.tokenUsage = try c.decodeIfPresent(AgentTokenUsage.self, forKey: .tokenUsage)

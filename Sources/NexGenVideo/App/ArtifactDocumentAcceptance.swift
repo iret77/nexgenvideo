@@ -117,7 +117,7 @@ enum ArtifactDocumentAcceptance {
                     return driver.probeFraction(ofScreenRect: rect, "brief.notes.block.1", in: window) != nil
                 }
             }
-            let notesDeadline = ProcessInfo.processInfo.systemUptime + 10
+            let notesDeadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
             repeat {
                 try Task.checkCancellation()
                 notesRead = await driver.publicAccessibility(of: window)

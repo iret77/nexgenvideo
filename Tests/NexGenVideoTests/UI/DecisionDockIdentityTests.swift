@@ -97,6 +97,43 @@ struct DecisionDockIdentityTests {
         #expect(after > before, "The question is not taller than the dock before it, so this test proves nothing.")
     }
 
+    /// With room in the window, a card of three written questions shows the last answer field without scrolling.
+    @Test func aQuestionUsesTheFreeHeightOfTheWindow() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("decision-dock-\(UUID().uuidString)", isDirectory: true)
+        let harness = ToolHarness()
+        defer {
+            harness.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try openProduction(harness, at: directory.appendingPathComponent("proj", isDirectory: true))
+        try harness.editor.agentService.presentDialog(AgentDialog(id: "three-questions", title: "Settle the story", symbol: "book",
+            intro: "A courier brings a parcel back.", costHint: nil, confirmLabel: "Continue", textField: nil,
+            sections: ["start", "middle", "end"].map {
+                AgentDialog.Section(id: $0, label: "What happens at the \($0)?",
+                    kind: .text(multiline: false, offersProposals: true), required: true)
+            }))
+
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 1100), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: ProjectCockpitView(production: true)
+            .environment(harness.editor).environment(\.pipelineAcceptanceProbes, true))
+        window.contentView = host
+        window.orderFront(nil)
+        func field(_ id: String) -> NSView? {
+            AgentActivityColumnAcceptance.shown(in: host, id: "agent.dialog.custom.\(id)").first
+        }
+        func isWhole(_ view: NSView?) -> Bool { view.map { $0.visibleRect.contains($0.bounds) } == true }
+        for _ in 0..<500 where !isWhole(field("end")) {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(isWhole(field("start")))
+        #expect(isWhole(field("end")), "The last question is cut off although the window has room.")
+        #expect(isWhole(AgentActivityColumnAcceptance.shown(in: host, id: Self.missing).first))
+    }
+
     private func openProduction(_ harness: ToolHarness, at home: URL) throws {
         _ = try harness.openProject(dataRoot: CurrentProductionProjectFixture.create(at: home, name: "demo"))
     }

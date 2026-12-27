@@ -1137,19 +1137,11 @@ struct AgentPanelView: View {
     private func modelMenu<Items: View>(title: String, isEnabled: Bool, help: String,
                                         @ViewBuilder items: () -> Items) -> some View {
         Menu(content: items) {
-            HStack(spacing: AppTheme.Spacing.xs) {
-                Text(title)
-                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
-                    .foregroundStyle(isEnabled ? AppTheme.Text.secondaryColor : AppTheme.Text.disabledControlColor)
-                Image(systemName: "chevron.down")
-                    .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(isEnabled ? AppTheme.Text.tertiaryColor : AppTheme.Text.disabledControlColor)
-            }
-            .opacity(isEnabled ? AppTheme.Opacity.opaque : AppTheme.Opacity.disabledControl)
+            ActionMenuLabel(title: title)
         }
-        .menuStyle(.borderlessButton)
-        .tint(isEnabled ? AppTheme.Text.secondaryColor : AppTheme.Text.disabledControlColor)
+        .menuStyle(.button)
         .menuIndicator(.hidden)
+        .buttonStyle(.capsule(.secondary, size: .small))
         .fixedSize()
         .disabled(!isEnabled)
         .help(help)

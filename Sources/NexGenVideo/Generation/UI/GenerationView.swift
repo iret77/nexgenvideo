@@ -1218,8 +1218,8 @@ struct GenerationView: View {
             .padding(.vertical, AppTheme.Spacing.xs)
         }
         .reviewAcceptanceProbe(probeID("voice"), text: selectedVoice.isEmpty ? audioModel.defaultVoice : selectedVoice)
-        .menuStyle(.borderlessButton)
-        .tint(AppTheme.Text.secondaryColor)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .hoverHighlight()
     }
@@ -1792,8 +1792,8 @@ struct GenerationView: View {
             .padding(.horizontal, AppTheme.Spacing.xs)
             .padding(.vertical, AppTheme.Spacing.xxs)
         }
-        .menuStyle(.borderlessButton)
-        .tint(AppTheme.Text.secondaryColor)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .hoverHighlight()
         .help("Model — you decide. Changing it changes what this render costs and runs on.")

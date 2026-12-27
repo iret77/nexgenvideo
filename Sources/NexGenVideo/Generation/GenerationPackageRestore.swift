@@ -38,7 +38,8 @@ extension GenerationPackageV1 {
             promptCharacterCount: payload.prompt.count,
             promptUTF8ByteCount: payload.prompt.utf8.count,
             generateAudio: generateAudio,
-            referenceCount: parameters.referenceSlots.count
+            referenceCount: parameters.referenceSlots.count,
+            prompt: payload.prompt
         )
     }
 
