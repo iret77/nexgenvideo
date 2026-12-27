@@ -124,6 +124,13 @@ class CandidateSealTests(unittest.TestCase):
             saved = json.loads((Path(directory) / 'seal/release-candidate-seal.json').read_text())
             self.assertEqual(seal.verify_record(saved, SOURCE, RUN), saved)
 
+    def test_the_hosted_mac_that_stands_in_for_macrunner_seals_too(self):
+        with tempfile.TemporaryDirectory() as directory:
+            producer = Producer()
+            for item in producer.jobs[RUN]:
+                if item['labels'] == ['macrunner']: item['labels'] = ['xcode-27']
+            self.assertEqual(self.seal(producer, Path(directory))['dmgSHA256'], DMG)
+
     def test_continuation_seals_the_original_runs_tests(self):
         with tempfile.TemporaryDirectory() as directory:
             record = self.seal(Producer(tests_run=400), Path(directory))

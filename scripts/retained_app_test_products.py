@@ -17,6 +17,11 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def on_mac_runner(job):
+    """macrunner, or the GitHub-hosted macOS 27 image that stands in while macrunner is down."""
+    return job.get("labels") in (["macrunner"], ["xcode-27"])
+
+
 def checksum(path):
     result = hashlib.sha256()
     with Path(path).open("rb") as stream:

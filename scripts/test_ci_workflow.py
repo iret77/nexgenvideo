@@ -498,7 +498,8 @@ class CIWorkflowTests(unittest.TestCase):
                 runner = line.split(":", 1)[1].strip()
                 with self.subTest(workflow=path.name, line=index + 1):
                     self.assertIn(runner, {"ubuntu-24.04", FALLBACK_MAC_RUNNER, RC_SOURCE_RUNNER} if path.name in {"pr-checks.yml", "ci-lint.yml"}
-                                  else {"ubuntu-24.04", FALLBACK_MAC_RUNNER} if path.name == "workspace-ui-acceptance.yml" else {"ubuntu-24.04", "macrunner"})
+                                  else {"ubuntu-24.04", FALLBACK_MAC_RUNNER} if path.name == "workspace-ui-acceptance.yml"
+                                  else {"ubuntu-24.04", "macrunner", FALLBACK_MAC_RUNNER} if path.name in {"release.yml", "external-gui-acceptance.yml"} else {"ubuntu-24.04", "macrunner"})
 
     def test_pull_request_check_mirrors_the_ci_light_job(self):
         light = CI.read_text().split("  source_gate:\n", 1)[1].split("\n  ui_render:\n", 1)[0]

@@ -136,7 +136,7 @@ concurrency:
 
 jobs:
   cases:
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     timeout-minutes: 5
     outputs:
       scales: ${{ steps.select.outputs.scales }}
@@ -280,7 +280,7 @@ jobs:
     needs: cases
     if: inputs.test_bundle_run_id == ''
     name: Build external UI tests
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     timeout-minutes: 10
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
@@ -313,7 +313,7 @@ jobs:
   test-runtime:
     needs: [cases, test-build]
     if: ${{ !cancelled() && needs.cases.result == 'success' && (needs.test-build.result == 'success' || (needs.test-build.result == 'skipped' && inputs.test_bundle_run_id != '')) }}
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     timeout-minutes: 10
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
@@ -354,7 +354,7 @@ jobs:
       matrix:
         scale: ${{ fromJSON(needs.cases.outputs.scales) }}
     name: ${{ inputs.scenario == 'transport' && 'Public transport at' || 'Normal app at' }} ${{ matrix.scale }} text size
-    runs-on: macrunner
+    runs-on: ${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

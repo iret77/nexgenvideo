@@ -16,7 +16,7 @@ import time
 import urllib.error
 import zipfile
 
-from retained_app_test_products import api, archive_bytes, checksum, download, require, verify_artifact, write
+from retained_app_test_products import api, archive_bytes, checksum, download, on_mac_runner, require, verify_artifact, write
 
 
 REPOSITORY = "iret77/nexgenvideo"
@@ -363,7 +363,7 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
         producers = [job for job in jobs['jobs'] if job['name'] == job_name]
         require(len(producers) == 1, 'Ambiguous internal image producer')
         job = producers[0]
-        require(job.get('labels') == list(labels) and job.get('conclusion') == 'success'
+        require((on_mac_runner(job) if labels == ('macrunner',) else job.get('labels') == list(labels)) and job.get('conclusion') == 'success'
                 and job.get('status') == 'completed' and job.get('run_attempt') == 1
                 and job.get('run_id') == run_id and job.get('head_sha') == source,
                 'Internal image producer identity differs')
@@ -478,7 +478,7 @@ def require_saved_notary(producer, jobs, inventory, root):
     name = selected["name"]
     packaging = [job for job in jobs if job.get("name") == "release"]
     require(len(packaging) == 1 and packaging[0].get("head_sha") == producer["head_sha"]
-            and packaging[0].get("labels") == ["macrunner"], "Original notary job differs")
+            and on_mac_runner(packaging[0]), "Original notary job differs")
     artifact = api(f"actions/artifacts/{selected['id']}")
     digest = artifact.get("digest", "")
     require(re.fullmatch(r"sha256:[a-f0-9]{64}", digest) and artifact["size_in_bytes"] < 4 * 1024**2,
@@ -515,7 +515,7 @@ def require_saved_notary(producer, jobs, inventory, root):
 
 def signed_builder(jobs, source, run_id):
     signers = [job for job in jobs if job.get("name") == "release" and job.get("conclusion") != "skipped"]
-    require(len(signers) == 1 and signers[0].get("head_sha") == source and signers[0].get("labels") == ["macrunner"]
+    require(len(signers) == 1 and signers[0].get("head_sha") == source and on_mac_runner(signers[0])
             and signers[0].get("status") == "completed" and signers[0].get("run_attempt") == 1
             and signers[0].get("run_id") == run_id, "Original signed build did not pass")
     steps = {step.get("name"): step.get("conclusion") for step in signers[0].get("steps", [])}
@@ -669,7 +669,7 @@ def prepare_notary(run_id, root):
     jobs = api(f"actions/runs/{run_id}/attempts/1/jobs?per_page=100")
     require(jobs.get("total_count") == len(jobs.get("jobs", [])), "Incomplete notarization job inventory")
     matches = [job for job in jobs["jobs"] if job.get("name") == "release"]
-    require(len(matches) == 1 and matches[0].get("labels") == ["macrunner"]
+    require(len(matches) == 1 and on_mac_runner(matches[0])
             and matches[0].get("head_sha") == source and matches[0].get("run_id") == run_id
             and matches[0].get("run_attempt") == 1
             and matches[0].get("status") == "completed", "Original notarization job differs")

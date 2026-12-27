@@ -336,7 +336,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         workflow = self.workflow()
         jobs = workflow["jobs"]
         self.assertEqual(jobs["release-tests"]["needs"], "release-gate")
-        self.assertEqual(jobs["release-tests"]["runs-on"], "macrunner")
+        self.assertEqual(jobs["release-tests"]["runs-on"], "${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}")
         self.assertEqual(jobs["release"]["needs"], "release-gate")
         for continuation in (False, True):
             self.assertTrue(condition_enabled(jobs["release"]["if"], True, True, continuation=continuation))
