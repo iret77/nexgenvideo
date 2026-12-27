@@ -68,13 +68,12 @@ for timing; do not describe the song's structure from "listening".
   done: `interpretation.section_labels` is written through the typed tool (the
   measured sections are labeled). Run the DSP for real, THEN interpret, THEN approve — approving
   right after the DSP run is refused. After writing the interpretation, give a
-  summary (BPM, section labels, anomalies). If a review choice is still needed,
-  use `show_dialog` with `workflowDecision="analysis_interpretation_review"`
-  (`change_label / re_analyze / continue_to_gate`) — never an approval option.
-  Once the artifact is ready, call
-  `approve_gate(project_dir, "analysis", notes=...)` directly. It surfaces the
-  approval to the user and writes only after they tap Approve; you're
-  requesting it, not granting it. On a decline, stay on this phase.
+  summary (BPM, section labels, anomalies) and call
+  `approve_gate(project_dir, "analysis", notes=...)` directly. Never ask first whether
+  the interpretation is right: the approval card is that question, and its
+  Request changes answer covers other labels and a new analysis. The card
+  writes only after the user taps Approve; you're requesting it, not granting
+  it. On a decline, stay on this phase.
 
 ## Steps
 
@@ -156,21 +155,20 @@ review decision; never summarize this state as fully resolved consensus.
 
 You are spawned fresh on every `/continue`. Before doing any work:
 
-- Does `analysis/<song>.json` already contain a completed top-level
+- Did the user answer the approval card with changes?
+  - Other labels → change only what they name and call
+    `write_analysis_interpretation` with the complete revised interpretation and
+    the existing persisted `tempo_multiplier` unchanged. Do not reset or re-ask
+    the multiplier unless the user explicitly requests a tempo change.
+  - A new analysis → return to A1, run the analysis, then interpret its new
+    measured result. Never silently replace measured evidence while editing labels.
+  - Then request the approval again.
+- Otherwise: does `analysis/<song>.json` already contain a completed top-level
   `interpretation` with `section_labels` covering every measured section, `anomalies`,
-  `overall_character`? → show_dialog with
-  `workflowDecision="analysis_interpretation_review"`: "An interpretation already
-  exists. Continue to its gate review, change its labels, or
-  run the audio analysis again?" On `continue_to_gate` → if the current
+  `overall_character`? → do not ask whether to continue. If the current
   `structure_resolution.status` is `review_required`, first tell the user that some
   section starts are estimates and show the single-detector boundary times as m:ss,
   keeping those labels explicitly provisional; then call `approve_gate` directly.
-  On `change_label` → re-ask only the affected field and call
-  `write_analysis_interpretation` with the complete revised interpretation and
-  the existing persisted `tempo_multiplier` unchanged. Do not reset or re-ask
-  the multiplier unless the user explicitly requests a tempo change.
-  On `re_analyze` → return to A1, run the analysis, then interpret its new
-  measured result. Never silently replace measured evidence while editing labels.
 - If the complete interpretation is missing → normal flow, generate it fresh;
   a fresh A1 anomaly block with empty `section_labels` is not completed A2.
 
@@ -251,8 +249,8 @@ Never hand-edit or rewrite the measured analysis artifact.
 
 ## Mandatory rules
 
-- In A2, interpretation works on the JSON only. An explicit `re_analyze`
-  decision returns to A1 before running the DSP again.
+- In A2, interpretation works on the JSON only. Only the
+  user's request for a new analysis returns to A1 and runs the DSP again.
 - **Invent nothing.** Timing comes from the measured `downbeats`/`sections`
   only. If you didn't run analysis, you have no structure — run it. The
   analysis gate will reject approval without a real artifact.

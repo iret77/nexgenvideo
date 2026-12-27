@@ -277,7 +277,6 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
 
     enum WorkflowDecision: String, Equatable, Hashable, Sendable, Codable {
         case analysisTempo = "analysis_tempo"
-        case analysisInterpretationReview = "analysis_interpretation_review"
         case analysisTrackReplacement = "analysis_track_replacement"
         case treatmentPath = "treatment_path"
         case treatmentVariant = "treatment_variant"

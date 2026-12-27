@@ -681,12 +681,11 @@ final class PipelineAgentHarness {
         case "analysis":
             let analysisDecisions: Set<AgentDialog.WorkflowDecision> = [
                 .analysisTempo,
-                .analysisInterpretationReview,
                 .analysisTrackReplacement,
             ]
             guard dialog.workflowDecision.map(analysisDecisions.contains) == true else {
                 throw ToolError(
-                    "Audio Analysis accepts only its bounded tempo, interpretation-review, or track-replacement dialog. Do not ask about story, identity, style, or later phases yet."
+                    "Audio Analysis accepts only its bounded tempo or track-replacement dialog. Never ask whether the interpretation is right: approve_gate asks that. Do not ask about story, identity, style, or later phases yet."
                 )
             }
             try guardPhaseWork(
