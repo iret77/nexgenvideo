@@ -161,7 +161,7 @@ raise SystemExit(7)
     def invoke(self, root, *, filter="", scope="all", exits=None, empty=(), console=None,
                receipt_change=None, query_error=None, capture_error=None, watchdog_error=None,
                output_capture=None, serialize_app=False,
-               configuration=None, internal_plan=None, app_processes=3, app_change=None):
+               configuration=None, internal_plan=None, app_processes=3, app_change=None, discovery_events=()):
         binary_root = root / "built products"
         binary_root.mkdir(exist_ok=True)
         host = binary_root / "NexGenVideoAppKitTestHost"
@@ -220,6 +220,8 @@ raise SystemExit(7)
                 records = events(module, empty=name in empty, count=1, identities=identities)
                 if "--list-tests" in command:
                     records = [record for record in records if record["kind"] == "test"]
+                    records += [{"version": 0, "kind": "event", "payload": {"kind": kind, "testID": APP_TESTS[0]}}
+                                for kind in discovery_events]
                 write_events(log.parent / "events.jsonl", records)
                 if split or name == "app-swift-testing":
                     receipt = {"schema": 1, "pid": pid, "parentPID": os.getpid(),
@@ -340,6 +342,29 @@ raise SystemExit(7)
                 self.assertFalse(result['completed'])
                 self.assertIn(identity, result['error'])
 
+    def test_a_discovery_that_executes_a_test_fails_before_any_process_starts(self):
+        for kind in ('testStarted', 'testCaseStarted'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                code, result, calls, _ = self.invoke(Path(directory), serialize_app=True, discovery_events=[kind])
+                self.assertEqual(code, 1)
+                self.assertIn('discovery executed tests', result['error'])
+                self.assertEqual(calls[-1][0], 'discovery')
+
+    def test_a_crash_is_recorded_while_another_app_process_still_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, seen = Path(directory), []
+            def hold(name, identities):
+                deadline = time.monotonic() + 10
+                while name == 'process-1' and not seen and time.monotonic() < deadline:
+                    processes = json.loads((root / 'evidence/suite.json').read_text())['phases'][-1]['processes']
+                    if any(process.get('exitCode') == -5 for process in processes):
+                        seen.extend((process['name'], process['status']) for process in processes[:2])
+                    time.sleep(.01)
+                return identities
+            code, _, _, _ = self.invoke(root, serialize_app=True, app_change=hold, exits={'process-2': -5})
+            self.assertEqual(code, 133)
+            self.assertEqual(seen, [('process-1', 'running'), ('process-2', 'failed')])
+
     def test_a_failed_app_process_keeps_its_exit_and_the_evidence_of_the_others(self):
         for exit_code, expected in ((1, 1), (-5, 133)):
             with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as directory:
@@ -363,7 +388,7 @@ raise SystemExit(7)
                 self.assertFalse(result['completed'])
 
     def test_app_process_count_follows_cores_and_memory(self):
-        for memory, cores, expected in ((13, 10, 4), (64, 24, 4), (8, 10, 2), (64, 4, 2), (2, 1, 1)):
+        for memory, cores, expected in ((13, 10, 3), (64, 24, 3), (8, 10, 2), (64, 4, 2), (2, 1, 1)):
             answer = subprocess.CompletedProcess([], 0, f'{memory * 1024 ** 3}\n{cores}\n')
             with self.subTest(memory=memory, cores=cores), patch.object(driver.subprocess, 'run', return_value=answer):
                 self.assertEqual(driver.app_process_count(), expected)

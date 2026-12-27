@@ -680,6 +680,8 @@ jobs:
           retention-days: 90
 
       - name: Test the exact release configuration
+        # Hang protection: ends before the job limit, so the evidence is still uploaded.
+        timeout-minutes: 40
         shell: bash
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home

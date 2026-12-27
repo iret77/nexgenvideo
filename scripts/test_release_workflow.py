@@ -943,9 +943,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(arguments, expected + ["-c", config])
 
     def test_native_products_survive_staging_and_execution_failures(self):
-        steps = self.workflow()['jobs']['release-tests']['steps']
+        job = self.workflow()['jobs']['release-tests']
+        steps = job['steps']
         names = [step.get('name') for step in steps]
         by_name = {step.get('name'): step for step in steps}
+        # A hang must end in this step, so that the uploads after it still run.
+        self.assertLess(by_name['Test the exact release configuration']['timeout-minutes'], job['timeout-minutes'] / 2)
+        self.assertEqual(by_name['Upload release test evidence']['if'], 'always()')
         ordered = ['Record native test product paths before compilation',
                    'Build the exact release test configuration',
                    'Checkpoint successful native compiler products before staging',

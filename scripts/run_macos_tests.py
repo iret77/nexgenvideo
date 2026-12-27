@@ -167,11 +167,11 @@ def swift_events(path, module):
 
 
 def app_process_count():
-    """Half the cores and 3 GiB for each process, at most four: another job can run on the same Mac."""
+    """Half the cores and 3 GiB for each process, at most three: another job can run on the same Mac."""
     query = subprocess.run(["sysctl", "-n", "hw.memsize", "hw.logicalcpu"], stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, text=True, timeout=60, check=True)
     memory, cores = map(int, query.stdout.split())
-    return max(1, min(4, cores // 2, memory // (3 * 1024 ** 3)))
+    return max(1, min(3, cores // 2, memory // (3 * 1024 ** 3)))
 
 
 def app_process_suites(tests, count):
@@ -693,7 +693,7 @@ def run_app_host(command, folder, environment, record, echo=True):
     return code
 
 
-def run_app_processes(host, folder, environment, phase, receipt):
+def run_app_processes(host, folder, environment, phase, receipt, save):
     """List every App test, then run all suites in parallel processes that are serialized inside."""
     base = [str(host), "--event-stream-version", "0"]
 
@@ -714,26 +714,32 @@ def run_app_processes(host, folder, environment, phase, receipt):
         return code
     records = native_records(listing / "events.jsonl")
     tests = native_tests(records)
+    if any(record.get("kind") == "event" and record["payload"].get("kind") in ("testStarted", "testCaseStarted")
+           for record in records):
+        raise VerificationError("App test discovery executed tests instead of only listing them")
     discovery.update(originalHostReceipt=receipt(listing, {"recordCount": len(records)}, discovery["pid"]),
                      recordCount=len(records), status="verified-discovery")
     jobs = {}
     plan = app_process_suites(tests, app_process_count())
     with ThreadPoolExecutor(len(plan)) as pool:
         for index, suites in enumerate(plan, 1):
-            record = {"name": "process-" + str(index)}
+            record, outcome = {"name": "process-" + str(index), "status": "running"}, {}
             phase["processes"].append(record)
             (folder / record["name"]).mkdir()
             home = tempfile.mkdtemp(prefix="nexgenvideo-test-home-", dir=environment.get("RUNNER_TEMP"))
             command = [*base, "--filter", "^(?:" + "|".join(map(re.escape, suites)) + ")(?:/|$)", "--no-parallel"]
             jobs[pool.submit(run_app_host, command, folder / record["name"], isolated_environment(environment, home),
-                             record, echo=False)] = record
+                             outcome, echo=False)] = record, outcome
+        save()
         for job in as_completed(jobs):
-            publish(jobs[job])
+            record, outcome = jobs[job]
+            record.update(outcome, status="finished" if outcome.get("exitCode") == 0 else "failed")
+            save()
+            publish(record)
     phase["largestChildPeakBytes"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     failed = [code for code in [job.result() for job in jobs] if code]
     for record in phase["processes"]:
         if record["exitCode"]:
-            record["status"] = "failed"
             continue
         events = swift_events(folder / record["name"] / "events.jsonl", "NexGenVideoTests")
         record.update(events=events, originalHostReceipt=receipt(folder / record["name"], events, record["pid"]),
@@ -836,7 +842,8 @@ def run(args):
             result["phases"].append(phase)
             write_json(result_path, result)
             if split_app:
-                code = phase["exitCode"] = run_app_processes(host, folder, environment, phase, receipt)
+                code = phase["exitCode"] = run_app_processes(host, folder, environment, phase, receipt,
+                                                             lambda: write_json(result_path, result))
             elif name == "app-swift-testing":
                 code = run_app_host(command, folder, environment, phase)
             else:
