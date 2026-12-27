@@ -342,7 +342,24 @@ final class AgentService {
     var sessions: [ChatSession] = []
     var currentSessionId: UUID?
     var messages: [AgentMessage] = [] {
-        didSet { captureDiagnosticTranscript() }
+        didSet {
+            projectedTranscript = nil
+            captureDiagnosticTranscript()
+        }
+    }
+
+    @ObservationIgnored
+    private var projectedTranscript: AgentTranscriptState?
+
+    /// Kept until a message, the running turn or the open approval changes.
+    var transcript: AgentTranscriptState {
+        let shown = self.messages, openApprovalID = pendingGateApproval?.id
+        if let current = projectedTranscript, current.isStreaming == isStreaming, current.openApprovalID == openApprovalID {
+            return current
+        }
+        let current = AgentTranscriptState(messages: shown, isStreaming: isStreaming, openApprovalID: openApprovalID)
+        projectedTranscript = current
+        return current
     }
 
     @ObservationIgnored
@@ -3555,9 +3572,7 @@ final class AgentService {
 
     func replyTask(to messageID: UUID) -> PendingFunction? {
         guard messages.contains(where: { $0.id == messageID && $0.role == .assistant }) else { return nil }
-        let title = AgentTranscriptProjection.finishedResults(messages: messages, isStreaming: isStreaming,
-            openApprovalID: pendingGateApproval?.id)
-            .first { $0.message.id == messageID }?.title ?? String(localized: "Agent message")
+        let title = transcript.finishedResults.first { $0.message.id == messageID }?.title ?? String(localized: "Agent message")
         return PendingFunction(title: String(localized: "Reply to \(title)"), systemImage: "arrowshape.turn.up.left",
             prompt: "Answer the agent's preceding message. Treat the supplied text as an answer, not as a new project-change request. Preserve all phase and spending approval requirements.",
             requiresDirection: true, replyToMessageID: messageID)
@@ -3566,8 +3581,7 @@ final class AgentService {
     /// What the activity input sends: the staged task, else an answer to the newest finished result, else a plain message.
     var composerTask: PendingFunction {
         if let pendingFunction { return pendingFunction }
-        if let result = AgentTranscriptProjection.lastResult(messages: messages, isStreaming: isStreaming,
-               openApprovalID: pendingGateApproval?.id), let reply = replyTask(to: result.message.id) {
+        if let result = transcript.finishedResults.last, let reply = replyTask(to: result.message.id) {
             return reply
         }
         return PendingFunction(title: String(localized: "Message"), systemImage: "text.bubble",

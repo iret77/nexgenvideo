@@ -59,6 +59,7 @@ final class ModelCatalog {
     static let launchEntries =
         FalModelRegistry.entries + MarbleModelRegistry.entries
     static let bootstrapEntries = launchEntries + RunwayModelRegistry.entries
+    typealias EndpointContracts = @Sendable () -> [String: FalEndpointContract]
 
     private(set) var video: [VideoModelConfig] = []
     private(set) var image: [ImageModelConfig] = []
@@ -82,6 +83,10 @@ final class ModelCatalog {
     @ObservationIgnored private var researchRecords: [ModelCapabilityResearchOverlayRecordV1] = []
     @ObservationIgnored private var researchEpoch = UUID()
     @ObservationIgnored private let preferences: ModelPreferences
+    @ObservationIgnored private let endpointContracts: EndpointContracts
+    /// The index per activation for the current state; every change drops them all.
+    @ObservationIgnored private var indexBuilds: [Set<ProviderActivation.Key>: ModelIndexBuild] = [:]
+    @ObservationIgnored private var indexActivation: ProviderActivation?
     /// The curated base: launch-seed registries, then the hosted remote catalog. Replaced wholesale by
     /// `load(entries:)`.
     @ObservationIgnored private var baseEntries: [CatalogEntry] = []
@@ -99,7 +104,52 @@ final class ModelCatalog {
         routeChecks.append(contentsOf: checks.filter { $0.provider == provider })
     }
 
-    init(preferences: ModelPreferences = .shared) { self.preferences = preferences }
+    init(
+        preferences: ModelPreferences = .shared,
+        endpointContracts: @escaping EndpointContracts = { FalRuntimeCatalog.shared.snapshot()?.contracts ?? [:] }
+    ) {
+        self.preferences = preferences
+        self.endpointContracts = endpointContracts
+    }
+
+    func index(activation: ProviderActivation, now: Date = Date()) -> ModelCatalogIndex {
+        dropRetired(indexBuild(for: activation, now: now).index(), now: now)
+        return indexBuild(for: activation, now: now).index()
+    }
+
+    /// Finishes the index off the main actor, so that the next question about a model finds it ready.
+    func prepareIndex(activation: ProviderActivation) async {
+        var build: ModelIndexBuild
+        repeat {
+            let now = Date()
+            build = indexBuild(for: activation, now: now)
+            await build.finish()
+            dropRetired(build.index(), now: now)
+        } while indexBuilds[activation.active] !== build
+    }
+
+    private func dropRetired(_ index: ModelCatalogIndex, now: Date) {
+        if let retirement = index.nextRetirement, retirement <= now { indexBuilds = [:] }
+    }
+
+    private func indexBuild(for activation: ProviderActivation, now: Date) -> ModelIndexBuild {
+        indexActivation = activation
+        if let build = indexBuilds[activation.active] { return build }
+        let build = ModelIndexBuild(input: ModelIndexInput(
+            entries: image.map(\.entry) + video.map(\.entry) + audio.map(\.entry) + upscale.map(\.entry),
+            offersByID: offersById, discoveredByProvider: discoveredByProvider, providerDiscovery: providerDiscovery,
+            activation: activation, endpointContracts: endpointContracts, now: now))
+        indexBuilds[activation.active] = build
+        return build
+    }
+
+    private func catalogChanged() {
+        indexBuilds = [:]
+        if let indexActivation {
+            Task { [weak self] in await self?.prepareIndex(activation: indexActivation) }
+        }
+        NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+    }
 
     func configure() {
         guard !didConfigure else { return }
@@ -186,12 +236,12 @@ final class ModelCatalog {
     ) {
         guard providerDiscovery[provider] != state else { return }
         providerDiscovery[provider] = state
-        NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+        catalogChanged()
     }
 
     private func rebuild() {
         apply(mergedEntries())
-        NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
+        catalogChanged()
     }
 
     func refreshCapabilityResolution() {
@@ -206,17 +256,37 @@ final class ModelCatalog {
 
     func settingsBindings(forModelID id: String, activation: ProviderActivation) -> [ProviderBinding] {
         guard let model = byId[id] else { return [] }
-        let modality: CapabilityModalityV1?
+        let kind: CatalogEntry.Kind
         switch model {
+        case .image: kind = .image
+        case .video: kind = .video
+        case .audio: kind = .audio
+        case .upscale: kind = .upscale
+        }
+        return Self.settingsBindings(ProviderManifest.bindings(forModelId: id, catalog: self), modelID: id, kind: kind,
+            activation: activation, discoveredByProvider: discoveredByProvider, providerDiscovery: providerDiscovery)
+    }
+
+    /// Settings' notion of runnable: an active provider offers a live binding.
+    nonisolated static func settingsBindings(
+        _ bindings: [ProviderBinding],
+        modelID: String,
+        kind: CatalogEntry.Kind,
+        activation: ProviderActivation,
+        discoveredByProvider: [GenerationProvider: [CatalogEntry]],
+        providerDiscovery: [GenerationProvider: ProviderDiscoveryState]
+    ) -> [ProviderBinding] {
+        let modality: CapabilityModalityV1?
+        switch kind {
         case .image: modality = .image
         case .video: modality = .video
         case .audio: modality = .audio
         case .upscale: modality = nil
         }
-        return ProviderManifest.bindings(forModelId: id, catalog: self).filter { binding in
+        return bindings.filter { binding in
             guard activation.isActive(binding.provider, binding.transport) else { return false }
             guard let modality else { return true }
-            return Self.productionOfferingIsLive(modelID: id, modality: modality, binding: binding,
+            return productionOfferingIsLive(modelID: modelID, modality: modality, binding: binding,
                 modelExists: true, modelEnabled: true, discoveredByProvider: discoveredByProvider,
                 providerDiscovery: providerDiscovery)
         }

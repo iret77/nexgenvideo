@@ -321,6 +321,23 @@ struct CatalogDiscoveryTests {
         #expect(result.modelListingIsComplete)
     }
 
+    @Test("Provider tool lists are evaluated while the main thread is busy")
+    @MainActor
+    func toolListsNeedNoMainThread() {
+        let client = StubClient(
+            tools: [MCPProviderClient.DiscoveredTool(
+                name: "generate_image", description: "Generate an image.", inputSchema: .object([:])
+            )] + HiggsfieldMCPSurface.lifecycleTools,
+            listing: "{}"
+        )
+        let finished = DispatchSemaphore(value: 0)
+        Task.detached {
+            _ = await CatalogDiscovery.discoverResult(.higgsfield, client: client)
+            finished.signal()
+        }
+        #expect(finished.wait(timeout: .now() + 20) == .success)
+    }
+
     @MainActor
     @Test("Higgsfield job_type catalog entries remain runnable")
     func higgsfieldJobTypeCatalogRemainsRunnable() async {

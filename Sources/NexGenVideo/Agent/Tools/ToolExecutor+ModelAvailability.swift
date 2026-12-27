@@ -36,7 +36,9 @@ extension ToolExecutor {
     }
 
     private func awaitCatalog(_ isUsable: @escaping @MainActor () -> Bool) async throws {
-        guard await modelAvailability.waitUntilUsable(isUsable) == .stillLoading else { return }
-        throw ToolError(Self.catalogStillLoading, kind: .hostBusy)
+        guard await modelAvailability.waitUntilUsable(isUsable) != .stillLoading else {
+            throw ToolError(Self.catalogStillLoading, kind: .hostBusy)
+        }
+        await modelCatalog.prepareIndex(activation: providerActivation())
     }
 }

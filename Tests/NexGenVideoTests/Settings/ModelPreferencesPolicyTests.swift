@@ -473,9 +473,9 @@ struct ModelPreferencesPolicyTests {
             let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
             let source = ModelSetupSource()
             let prefs = ModelPreferences(defaults: defaults, routeProtection: { source.protectedIDs })
-            let catalog = ModelCatalog(preferences: prefs)
+            let catalog = ModelCatalog(preferences: prefs, endpointContracts: { [:] })
             catalog.load(entries: try [newer, older].map { try #require(FalModelRegistry.model(for: $0)?.entry) })
-            prefs.useSetups(from: catalog, activation: { activation }, facts: ModelCatalogFacts())
+            prefs.useSetups(from: catalog, activation: { activation })
             try #require(prefs.setup(for: task)?.modelIDs == [newer])
             @MainActor func live(_ id: String) -> [Bool] {
                 catalog.productionRouteCandidates(activation: activation).filter { $0.modelID == id }

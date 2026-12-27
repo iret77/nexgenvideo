@@ -44,16 +44,8 @@ struct FalListedEndpoint: Codable, Sendable, Equatable {
     var isTraining: Bool { kind == "training" || category == "training" }
 
     func isRetired(at date: Date) -> Bool {
-        guard let retiresAt, let retirement = Self.date(retiresAt) else { return false }
+        guard let retiresAt, let retirement = InternetDate.parse(retiresAt) else { return false }
         return retirement <= date
-    }
-
-    static func date(_ value: String) -> Date? {
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return plain.date(from: value) ?? fractional.date(from: value)
     }
 }
 

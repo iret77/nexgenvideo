@@ -29,6 +29,32 @@ struct AgentTranscriptProjectionTests {
         }
     }
 
+    @Test("the panel projects one state of the transcript once, whatever else redraws it")
+    @MainActor
+    func oneChangeOfTheTranscriptIsProjectedOnce() {
+        let service = AgentService(refreshBackendStatusOnInit: false)
+        service.loadSessions(from: nil)
+        let answer = AgentMessage(role: .assistant, blocks: [.text("The brief is ready.")])
+        service.messages = [answer]
+        let first = service.transcript
+        service.draft = "A reply being typed"
+        #expect(service.composerTask.replyToMessageID == answer.id)
+        #expect(service.transcript === first)
+        let request = AgentMessage(role: .user, blocks: [.text("Continue.")])
+        let next = AgentMessage(role: .assistant, blocks: [.toolUse(id: "read", name: "read_file", inputJSON: "{}")])
+        service.messages.append(contentsOf: [request, next])
+        let running = service.transcript
+        #expect(running !== first)
+        #expect(running.finishedResults.map(\.message.id) == [answer.id])
+        service.messages[2].blocks.append(.text("The next step is ready."))
+        service.messages.append(.init(role: .user, blocks: [.toolResult(toolUseId: "read", content: [.text("Done")], isError: true)]))
+        #expect(service.transcript.taskItems.count == 2)
+        #expect(service.transcript.toolResults["read"]?.isError == true)
+        service.isStreaming = true
+        #expect(service.composerTask.replyToMessageID == answer.id)
+        #expect(service.transcript === service.transcript)
+    }
+
     @Test("task notices and rich output retain chronological identity after interruption")
     func taskNoticeAndPartialMessageRemainReadable() {
         let notice = AgentMessage(role: .user, blocks: [], hidden: true,

@@ -44,13 +44,12 @@ final class ModelPreferences {
     /// Derives setups from `catalog`, for a catalog created with these preferences.
     func useSetups(
         from catalog: ModelCatalog,
-        activation: @escaping @MainActor () -> ProviderActivation,
-        facts: ModelCatalogFacts? = nil
+        activation: @escaping @MainActor () -> ProviderActivation
     ) {
         let start = setupSource == nil
         setupSource = { [weak catalog] in
             guard let catalog else { return .empty }
-            return ModelCatalogOverview.index(catalog: catalog, activation: activation(), facts: facts)
+            return ModelCatalogOverview.index(catalog: catalog, activation: activation())
         }
         if start { observeSetupInputs() }
         invalidateSetups()

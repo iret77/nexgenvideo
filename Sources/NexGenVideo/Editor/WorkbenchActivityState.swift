@@ -76,7 +76,7 @@ enum WorkbenchActivityState: Equatable {
 
 extension AgentSurfaceState.Input {
     @MainActor
-    static func current(editor: EditorViewModel, hasTranscriptActivity: Bool = false) -> Self {
+    static func current(editor: EditorViewModel) -> Self {
         let service = editor.agentService
         let batch = editor.generationBatchCoordinator
         let root = editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
@@ -98,14 +98,12 @@ extension AgentSurfaceState.Input {
             hasSpendRun: service.currentSpendRun != nil,
             hasBatchRun: batch.activeBatchID != nil,
             phaseIsRunning: phaseRunning || snapshot?.isRunning == true,
-            phaseHasTranscriptActivity: hasTranscriptActivity,
             phaseHasFailed: {
                 if case .failed? = snapshot?.status { return true }
                 return false
             }(),
             hasHostFollowUp: service.hasPendingHostFollowUp,
             isStreaming: service.isStreaming,
-            streamHasTranscriptActivity: hasTranscriptActivity,
             hasTurnFailure: service.streamError != nil && !authenticationError,
             isCheckingBackend: service.isCheckingBackend,
             needsBackendRecovery: !service.isCheckingBackend && (!service.canStream || authenticationError),
