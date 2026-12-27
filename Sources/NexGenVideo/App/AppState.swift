@@ -471,6 +471,13 @@ final class AppState {
                     case .unavailable(let reason):
                         progress.close()
                         notify(message: "Couldn't prepare the “\(format)” format", informative: reason)
+                    case .noCompatibleVersion(let name):
+                        progress.close()
+                        if confirm(
+                            message: "No \(name) pack fits this version of NexGenVideo",
+                            informative: "Install a pack file made for this version, or try again later.",
+                            action: "Install Format Pack…"
+                        ) { LocalPackImport.presentPanel() }
                     }
                     return nil
                 }

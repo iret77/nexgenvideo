@@ -25,6 +25,16 @@ enum NewProjectFormat: Identifiable, Equatable {
         ).filter { !loadedIDs.contains($0.id) }.sorted { $0.id < $1.id }
         return [.generic] + loaded.map(Self.loaded) + available.map(Self.catalog)
     }
+
+    /// Catalog formats without any version for this app, by display name.
+    static func namesWithoutCompatiblePack(
+        loaded: [InstalledPack], catalog: [PluginCatalog.Entry], appVersion: String?
+    ) -> [String] {
+        let loadedIDs = Set(loaded.map(\.name))
+        return PluginManager.selectCompatiblePerPack(catalog, appVersion: appVersion)
+            .filter { !loadedIDs.contains($0.id) && PluginManager.installableEntry($0, appVersion: appVersion) == nil }
+            .map(\.displayName).sorted()
+    }
 }
 
 struct NewProjectFormatSheet: View {
@@ -33,6 +43,7 @@ struct NewProjectFormatSheet: View {
     @State private var options = NewProjectFormat.options(
         loaded: InstalledPack.all, catalog: [], appVersion: AppVersion.marketing
     )
+    @State private var withoutCompatiblePack: [String] = []
     @State private var loading = true
     @State private var finished = false
 
@@ -77,6 +88,22 @@ struct NewProjectFormatSheet: View {
                 maxHeight: AppTheme.ComponentSize.formatSheetCardListMaxHeight
             )
 
+            if !withoutCompatiblePack.isEmpty {
+                HStack(spacing: AppTheme.Spacing.md) {
+                    Text("No \(withoutCompatiblePack.joined(separator: ", ")) pack fits this version of NexGenVideo.")
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: AppTheme.Spacing.sm)
+                    Button("Install Format Pack…") {
+                        finish(create: false)
+                        LocalPackImport.presentPanel()
+                    }
+                    .buttonStyle(.capsule(.secondary, size: .regular))
+                    .reviewAcceptanceProbe("home.format.install-pack")
+                }
+            }
+
             HStack {
                 Button("Cancel") { finish(create: false) }
                     .buttonStyle(.capsule(.secondary, size: .regular))
@@ -94,14 +121,18 @@ struct NewProjectFormatSheet: View {
         .task {
             let result = await PluginCatalogService.fetch()
             guard !Task.isCancelled, !finished else { return }
+            let catalog = try? result.get().plugins
             let choices = NewProjectFormat.options(
-                loaded: InstalledPack.all, catalog: try? result.get().plugins, appVersion: AppVersion.marketing
+                loaded: InstalledPack.all, catalog: catalog, appVersion: AppVersion.marketing
             )
             if choices.isEmpty {
                 finish(create: true)
                 return
             }
             options = choices
+            withoutCompatiblePack = NewProjectFormat.namesWithoutCompatiblePack(
+                loaded: InstalledPack.all, catalog: catalog ?? [], appVersion: AppVersion.marketing
+            )
             loading = false
         }
     }

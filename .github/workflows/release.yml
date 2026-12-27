@@ -1978,7 +1978,7 @@ jobs:
           DMG_SHA256: ${{ needs.release.outputs.dmg_sha256 }}
         run: |
           [[ "$DMG_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
-          echo "::error::Internal DMG $DMG_SHA256 awaits runtime and GUI acceptance."
+          echo "::error::Internal DMG $DMG_SHA256 awaits runtime and GUI acceptance. Publish its format pack in the plugin catalog before sharing the image: without a pack for its engine contract, New Project cannot create a Music Video project."
           exit 1
 
   ci-time-budget:

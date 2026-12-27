@@ -8,7 +8,7 @@ import Testing
 @Suite("New project formats")
 struct NewProjectFormatTests {
     private func entry(
-        _ id: String, version: String = "0.5.8", minimum: String = "0.7.8", contract: Int? = nil
+        _ id: String, version: String = "0.5.8", minimum: String = "0.7.8", contract: Int? = EngineContract.current
     ) -> PluginCatalog.Entry {
         PluginCatalog.Entry(
             id: id, displayName: "Catalog \(id)", tagline: "Workflow", version: version,
@@ -19,7 +19,7 @@ struct NewProjectFormatTests {
 
     @Test func catalogOnlyOffersNewestCompatibleVersionForEachID() {
         let music = entry("musicvideo")
-        let trailer = entry("trailer", contract: EngineContract.current)
+        let trailer = entry("trailer")
         let choices = NewProjectFormat.options(loaded: [], catalog: [
             trailer, entry("musicvideo", version: "0.4.0"), music,
             entry("musicvideo", version: "0.6.0", contract: EngineContract.current + 1)
@@ -31,12 +31,31 @@ struct NewProjectFormatTests {
     @Test func hostNeverSelectsAPackBelowItsContract() throws {
         let catalog = try PluginCatalogService.decode(Data("""
         {"schema":"plugins/v2","plugins":[
-        {"id":"musicvideo","displayName":"Music Video","tagline":"Workflow","version":"0.7.4","projectSchema":"musicvideo/3.0.0",
-        "minAppVersion":"0.8.0","engineContract":\(EngineContract.current),"url":"https://example.com/musicvideo-0.7.4.ngvpack.zip","sha256":"abc"},
         {"id":"musicvideo","displayName":"Music Video","tagline":"Workflow","version":"0.7.5","projectSchema":"musicvideo/3.0.0",
-        "minAppVersion":"0.8.0","engineContract":\(EngineContract.minimumCompatible - 1),"url":"https://example.com/musicvideo-0.7.5.ngvpack.zip","sha256":"abc"}]}
+        "minAppVersion":"0.8.0","engineContract":\(EngineContract.current),"url":"https://example.com/musicvideo-0.7.5.ngvpack.zip","sha256":"abc"},
+        {"id":"musicvideo","displayName":"Music Video","tagline":"Workflow","version":"0.7.6","projectSchema":"musicvideo/3.0.0",
+        "minAppVersion":"0.8.0","engineContract":\(EngineContract.minimumCompatible - 1),"url":"https://example.com/musicvideo-0.7.6.ngvpack.zip","sha256":"abc"}]}
         """.utf8)).plugins
-        #expect(PluginManager.selectCompatiblePerPack(catalog, appVersion: "0.8.0").map(\.version) == ["0.7.4"])
+        #expect(PluginManager.selectCompatiblePerPack(catalog, appVersion: "0.8.0").map(\.version) == ["0.7.5"])
+    }
+
+    /// The live catalog of 27 December 2026: newer packs for an older contract, and older ones that state none.
+    @Test func aCatalogWithoutAFittingPackSaysSo() {
+        let catalog = [
+            entry("musicvideo", version: "0.7.2", minimum: "0.8.0", contract: EngineContract.minimumCompatible - 1),
+            entry("musicvideo", version: "0.6.0", minimum: "0.8.0", contract: nil),
+        ]
+        #expect(NewProjectFormat.options(loaded: [], catalog: catalog, appVersion: "0.8.0") == [.generic])
+        #expect(NewProjectFormat.namesWithoutCompatiblePack(loaded: [], catalog: catalog, appVersion: "0.8.0")
+            == ["Catalog musicvideo"])
+        if case .unavailable(let reason) = PluginManager.catalogStatus(entry: catalog[1], appVersion: "0.8.0") {
+            #expect(reason == "No version fits this version of NexGenVideo yet.")
+        } else { Issue.record("a pack without a stated contract must not be offered") }
+        let loaded = [InstalledPack(MusicvideoPack())]
+        #expect(NewProjectFormat.namesWithoutCompatiblePack(loaded: loaded, catalog: catalog, appVersion: "0.8.0").isEmpty)
+        #expect(NewProjectFormat.namesWithoutCompatiblePack(
+            loaded: [], catalog: catalog + [entry("musicvideo", version: "0.7.5", minimum: "0.8.0")], appVersion: "0.8.0"
+        ).isEmpty)
     }
 
     @Test func loadedPackWinsWithoutHidingOtherCatalogIDs() {

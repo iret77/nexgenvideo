@@ -16,6 +16,7 @@ final class PluginUpdateCenter {
         case ready(ProjectPackBinding)
         case restartRequired(ProjectPackBinding)
         case unavailable(String)
+        case noCompatibleVersion(name: String)
     }
 
     enum ActivationRequirement: Equatable {
@@ -247,7 +248,7 @@ final class PluginUpdateCenter {
             installed = newest
         } else {
             guard let entry = candidates.first else {
-                return .unavailable("No compatible version of this format pack is available.")
+                return .noCompatibleVersion(name: catalog.plugins.first { $0.id == packID }?.displayName ?? packID)
             }
             if PluginPaths.installedBundle(id: packID, version: entry.version) == nil {
                 do {

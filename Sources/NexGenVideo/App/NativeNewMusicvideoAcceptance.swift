@@ -49,11 +49,11 @@ enum NativeNewMusicvideoAcceptance {
         let zipURL = URL(string: "https://native-new-musicvideo.invalid/musicvideo.ngvpack.zip")!
         let entry = PluginCatalog.Entry(id: info.id, displayName: info.displayName, tagline: info.tagline,
             version: info.version, projectSchema: info.projectSchema, migratesFrom: info.migratesFrom,
-            minAppVersion: info.minAppVersion, url: zipURL, sha256: FileDigest.sha256(of: zipBytes))
+            minAppVersion: info.minAppVersion, engineContract: info.engineContract, url: zipURL, sha256: FileDigest.sha256(of: zipBytes))
         let catalogBytes = try JSONSerialization.data(withJSONObject: ["plugins": [["id": entry.id,
             "displayName": entry.displayName, "tagline": entry.tagline, "version": entry.version,
             "projectSchema": entry.projectSchema, "migratesFrom": entry.migratesFrom,
-            "minAppVersion": entry.minAppVersion, "url": zipURL.absoluteString, "sha256": entry.sha256]]], options: [.sortedKeys])
+            "minAppVersion": entry.minAppVersion, "engineContract": info.engineContract, "url": zipURL.absoluteString, "sha256": entry.sha256]]], options: [.sortedKeys])
         try catalogBytes.write(to: output.appendingPathComponent("native-new-project-catalog.json"), options: .atomic)
         let previousSession = PluginCatalogService.nativeAcceptanceSession
         let previousFactory = AppState.shared.newProjectDocumentFactory

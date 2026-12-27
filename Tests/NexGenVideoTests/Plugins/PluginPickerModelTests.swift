@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 import Testing
 
 @testable import NexGenVideo
@@ -22,7 +23,7 @@ struct PluginPickerModelTests {
         PluginCatalog.Entry(
             id: id, displayName: "Music Video Studio", tagline: "structured",
             headline: headline, benefit: benefit, version: version,
-            projectSchema: "\(id)/1.0.0", minAppVersion: minApp,
+            projectSchema: "\(id)/1.0.0", minAppVersion: minApp, engineContract: EngineContract.current,
             url: URL(string: "https://ex.com/\(id).ngvpack.zip")!, sha256: "abc", badge: badge)
     }
 
