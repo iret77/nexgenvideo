@@ -45,7 +45,7 @@
             "Render Review shows each shot as one card with its inputs as pictures and its findings below them.",
             "A running generation batch shows its requests as picture tiles and names what is missing in the film.",
             "Every workspace has the same media inspector: picture, actions, inputs, then reason, prompt and technical details. A failure banner names the item.",
-            "Before Shot Planning is approved, NexGenVideo asks about planned subjects the story does not name: keep them or leave them out.",
+            "Before Shot Planning is approved, NexGenVideo asks only when your own imported story names an object and leaves open what is written or shown on it, with the AI’s idea as an answer. Everything else the AI decides itself.",
             "Prompts the agent writes are checked for unclear wording before anything is priced, image prompts also for contradictions.",
             "Repeating a sketch, reference image, frame or take starts with a look at the previous result, and its approval shows what changes.",
             "In Frames and Render, images, videos and upscales that belong to no shot always ask first, and so does any change of the model you chose.",
