@@ -15,6 +15,9 @@ runs:
   steps:
     - if: inputs.mode == 'build'
       uses: ./.github/actions/setup-xcodegen
+    # The build jobs select Xcode themselves; the restored test must run with the same version.
+    - if: inputs.mode == 'restore'
+      uses: ./.github/actions/setup-xcode-27
     - shell: bash
       env:
         DIALOG_MODE: ${{ inputs.mode }}

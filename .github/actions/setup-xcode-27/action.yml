@@ -6,8 +6,16 @@ runs:
   steps:
     - name: Verify Xcode and Metal toolchains
       shell: bash
+      env:
+        # macrunner's version; GitHub's image selects 27.1, whose compiler crashes on the test target.
+        PINNED_XCODE: '27.2'
       run: |
         set -euo pipefail
+        pinned="/Applications/Xcode_$PINNED_XCODE.app"
+        if [ "$(xcodebuild -version | awk 'NR == 1 { print $2 }')" != "$PINNED_XCODE" ] && [ -d "$pinned" ]; then
+          sudo -n xcode-select --switch "$pinned"
+        fi
+        xcodebuild -version
         xcode_version="$(xcodebuild -version | awk 'NR == 1 { print $2 }')"
         xcode_major="${xcode_version%%.*}"
         if [ "$xcode_major" -lt 27 ]; then
