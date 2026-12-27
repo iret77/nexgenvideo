@@ -90,6 +90,17 @@ struct AgentDialogQuestionTests {
         }
     }
 
+    @Test("the card never says where a message is")
+    func placesAreRefused() throws {
+        for intro in ["My reading of the song is in the message above this card.", "See above.", "This follows the summary below."] {
+            #expect(throws: ToolError.self, "\(intro)") { try AgentDialog.parse(card(intro: intro, [written("How does it end?")])) }
+        }
+        #expect(throws: ToolError.self) { try AgentDialog.parse(card([pick("Is it as described above?")])) }
+        for label in ["What does the message above the door say?", "Who lives below this apartment?"] {
+            #expect(throws: Never.self, "\(label)") { try AgentDialog.parse(card([written(label)])) }
+        }
+    }
+
     @Test("each question gets its own answer control")
     func bundledQuestionsAreRefused() throws {
         #expect(throws: ToolError.self) { try AgentDialog.parse(card([written("Where does it start? How does it end?")])) }

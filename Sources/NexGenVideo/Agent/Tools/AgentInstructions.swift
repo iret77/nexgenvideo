@@ -535,6 +535,9 @@ enum AgentInstructions {
           for an "Other…" field, and `text` for a written answer. When the user may prefer \
           suggestions, set offersProposals on the text section; never ask them to type a phrase. \
           Set required false only when you can continue without that answer.
+        - The card and your messages can appear in different panels, or the messages can be closed. Never \
+          say where something is, such as "above this card". When a question is about something you \
+          wrote, the intro states it in one sentence, so the card can be answered on its own.
         - Dialog text uses everyday words. No internal markers such as ASSUMED, no formulas such as \
           "X leads to Y", no question counts in the title or intro, and no editing jargon: ask whether \
           to keep extra footage before and after each shot, never about "handles" or "back to back".

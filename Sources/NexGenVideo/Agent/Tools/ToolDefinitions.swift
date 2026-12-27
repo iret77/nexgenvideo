@@ -287,7 +287,7 @@ enum ToolDefinitions {
                     "imageBatchID": ["type": "string", "description": "For a question about generated images, the exact completed batch ID from get_generation_batches. The host attaches and verifies every completed image and provides Keep all / Regenerate selected controls. In Production Design and Bible, record every image's verdict with record_image_verdict first. Do not duplicate those controls in sections."],
                     "title": ["type": "string", "description": "Short imperative title, e.g. 'Shape the B-roll'."],
                     "symbol": ["type": "string", "description": "SF Symbol for the dialog, e.g. 'film'."],
-                    "intro": ["type": "string", "description": "One short sentence of context (optional). No questions and no count of the questions; the card shows them."],
+                    "intro": ["type": "string", "description": "One short sentence of context (optional) that is understood without your messages: what the question is about, never where a message is. No questions and no count of the questions; the card shows them."],
                     "costHint": ["type": "string", "description": "Approximate cost of the confirmed step, e.g. '\u{2248} \u{20AC}0.80'."],
                     "confirmLabel": ["type": "string", "description": "Confirm button label (default 'Continue')."],
                     "workflowDecision": [

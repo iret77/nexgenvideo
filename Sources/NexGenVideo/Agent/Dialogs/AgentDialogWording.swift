@@ -11,6 +11,9 @@ enum AgentDialogWording {
         #"(?i)\b(?:type|write|enter|reply|say)\s+["“„'‘][^"“”'‘’]{1,60}["“”'’]\s+(?:to\s+(?:get|see|have|receive)\b|for\s+(?:proposals|suggestions|options|ideas)\b)"#
     private static let questionCount =
         #"(?i)\b(?:(?:[2-9]|[1-9]\d|two|three|four|five|six|seven|eight|nine|ten)\s+(?:[\p{L}-]+\s+){0,3}(?:questions|choices|decisions|items|gaps|answers|details)|(?:1|one|a\s+single)\s+(?:[\p{L}-]+\s+){0,2}(?:question|choice|decision|(?:item|gap|answer|detail)\s+(?:is\s+)?(?:still|left|open|missing|needed|remains|remaining)))\b"#
+    /// Where a message or card appears depends on the open panels, so the text cannot know it.
+    private static let position =
+        #"(?i)\b(?:(?:above|below|beneath|beside|next\s+to|(?:left|right)\s+of)\s+this\s+(?:card|question|form|dialog)|(?:message|chat|summary|reading|text|notes?|list)\s+(?:above|below)(?=\s*(?:[.,;:!?)]|$))|(?:see|as|described|shown|listed|written)\s+(?:above|below)(?=\s*(?:[.,;:!?)]|$)))"#
     private static let questionMark = #"[?？](?=[\s"“”'‘’)\]]|$)"#
     /// Quoted text, such as a song title or a line of dialogue, is not the card's own question.
     private static let quotation = #"“[^”]*”|„[^“”]*[“”]|"[^"]*"|‘[^’]*’|«[^»]*»"#
@@ -33,6 +36,11 @@ enum AgentDialogWording {
         }
         for text in questions where firstMatch(of: [typedPhrase], in: text) != nil {
             throw ToolError("show_dialog: the user never types a phrase to get something. Set offersProposals on the text section, or make it an option.")
+        }
+        for text in questions {
+            if let place = firstMatch(of: [position], in: text) {
+                throw ToolError("show_dialog: “\(place)” points to a place, but the card and your messages can appear in different panels. State in the intro, in one sentence, what the user is asked about.")
+            }
         }
         guard dialog.intro.map({ questionMarks(in: ownText($0)) == 0 }) ?? true else {
             throw ToolError("show_dialog: the intro asks a question, but only a section has an answer control. Move the question into its own section.")
