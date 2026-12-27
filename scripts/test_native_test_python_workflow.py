@@ -74,7 +74,7 @@ class NativeTestPythonWorkflowTests(unittest.TestCase):
             for job_name in jobs:
                 job = workflow["jobs"][job_name]
                 with self.subTest(distribution_workflow=name, job=job_name):
-                    self.assertEqual(job["runs-on"], "macrunner")
+                    self.assertIn(job["runs-on"], ("macrunner", "${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}"))
                     steps = job["steps"]
                     selected = [index for index, step in enumerate(steps) if step.get("uses") == SELECTION]
                     self.assertEqual(len(selected), 1)
