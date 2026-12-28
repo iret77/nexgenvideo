@@ -449,6 +449,8 @@ final class ProductionVisualSourcesDriver {
         return flipped ? first.minY < second.minY : first.maxY > second.maxY
     }
 
+    private typealias ListRow = (position: Int, scroll: NSScrollView, frame: NSRect, visible: Bool)
+
     // Lazy rows need a wheel approach from a visible neighbour before reveal can measure the target.
     func realizeLazyControl(_ id: String, order: [String], in target: NSWindow, verifyOrder: Bool = false) async throws {
         guard let index = order.firstIndex(of: id), Set(order).count == order.count else {
@@ -458,25 +460,41 @@ final class ProductionVisualSourcesDriver {
         func presented() async throws {
             try await waitForPresentation(of: target, control: id)
         }
+        func realizedRows(_ root: NSView) -> [ListRow] {
+            order.indices.compactMap { position -> ListRow? in
+                guard let row = shownProbe(order[position], root: root, window: target),
+                      let scroll = row.enclosingScrollView else { return nil }
+                let frame = row.convert(row.bounds, to: scroll.contentView)
+                return (position, scroll, frame, frame.intersects(scroll.contentView.visibleRect))
+            }
+        }
+        func requireOrder(_ visible: [ListRow]) throws {
+            guard verifyOrder, let flipped = visible.first?.scroll.contentView.isFlipped else { return }
+            guard zip(visible, visible.dropFirst()).allSatisfy({ Self.reads($0.0.frame, before: $0.1.frame, flipped: flipped) }) else {
+                try record("native list order differs", fields: ["id": id, "visible": visible.map { order[$0.position] },
+                    "frames": visible.map { rect($0.frame) }, "flipped": flipped])
+                throw GateBlocked("The native list shows its rows in a different order than expected: " + id)
+            }
+        }
+        func arrived() async throws {
+            try await presented()
+            guard let root = target.contentView, let list = settledProbe(id, in: target)?.enclosingScrollView else { return }
+            try requireOrder(realizedRows(root).filter { $0.visible && $0.scroll === list })
+        }
         // Rows without a listed probe can fill the viewport; the last anchor's list and direction still lead to the target.
         var lastAnchor: (scroll: NSScrollView, forward: Bool, id: String)?
         // Each step must move the list towards the target, so a finite list ends the loop without a step budget;
         // the overall limit only guards against a hang.
         let hangLimit = ProcessInfo.processInfo.systemUptime + 60 * NativeAcceptancePatience.factor
         while true {
-            if settledProbe(id, in: target) != nil { try await presented(); return }
+            if settledProbe(id, in: target) != nil { try await arrived(); return }
             guard ProcessInfo.processInfo.systemUptime < hangLimit else { throw GateBlocked("Native scrolling did not reach " + id) }
             try await waitForPresentation(of: target)
-            if settledProbe(id, in: target) != nil { try await presented(); return }
+            if settledProbe(id, in: target) != nil { try await arrived(); return }
             guard let root = target.contentView, let screen = NSScreen.screens.first else {
                 throw GateBlocked("The native list window closed: " + id)
             }
-            let realized = order.indices.compactMap { position -> (position: Int, scroll: NSScrollView, frame: NSRect, visible: Bool)? in
-                guard let row = shownProbe(order[position], root: root, window: target),
-                      let scroll = row.enclosingScrollView else { return nil }
-                let frame = row.convert(row.bounds, to: scroll.contentView)
-                return (position, scroll, frame, frame.intersects(scroll.contentView.visibleRect))
-            }
+            let realized = realizedRows(root)
             let visible = realized.filter { $0.visible }
             let rows = visible.isEmpty ? realized : visible
             let scroll: NSScrollView, forward: Bool, anchor: String, carried: Bool
@@ -484,14 +502,7 @@ final class ProductionVisualSourcesDriver {
                 guard realized.allSatisfy({ $0.scroll === first.scroll }), index < first.position || index > last.position else {
                     throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
                 }
-                if verifyOrder {
-                    let flipped = first.scroll.contentView.isFlipped
-                    guard zip(visible, visible.dropFirst()).allSatisfy({ Self.reads($0.0.frame, before: $0.1.frame, flipped: flipped) }) else {
-                        try record("native list order differs", fields: ["id": id, "visible": visible.map { order[$0.position] },
-                            "frames": visible.map { rect($0.frame) }, "flipped": flipped])
-                        throw GateBlocked("The native list shows its rows in a different order than expected: " + id)
-                    }
-                }
+                try requireOrder(visible)
                 forward = index > last.position
                 scroll = first.scroll
                 anchor = order[forward ? last.position : first.position]
