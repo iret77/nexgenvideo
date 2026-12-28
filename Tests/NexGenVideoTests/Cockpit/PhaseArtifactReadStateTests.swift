@@ -10,9 +10,11 @@ struct PhaseArtifactReadStateTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root) == .missing)
+        #expect(PhaseArtifactReadState.isMissing(phase: "production_design", dataRoot: root))
         let path = root.appendingPathComponent(PipelineLayout.productionDesignFile)
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("[not closed".utf8).write(to: path)
+        #expect(!PhaseArtifactReadState.isMissing(phase: "production_design", dataRoot: root))
         #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root).diagnostic != nil)
         try Data("project: example\n".utf8).write(to: path)
         #expect(PhaseArtifactReadState.read(phase: "production_design", dataRoot: root).diagnostic != nil)

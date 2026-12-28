@@ -21,7 +21,6 @@ import SwiftUI
 struct ProductionRenderReviewView: View {
     @Environment(EditorViewModel.self) private var editor
     @Bindable var draft: ProductionRenderReviewDraft
-    var starting = false
     @State private var snapshot: PipelineRenderReviewWriter.Snapshot?
     @State private var review: RenderReviewV1?
     @State private var reviewIsCurrent = false
@@ -54,7 +53,6 @@ struct ProductionRenderReviewView: View {
                 header
                 Text("Recording this inspection does not authorize generation costs.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
-                if starting { Text(PhaseStartPresentation.message("render_review")).foregroundStyle(AppTheme.Text.secondaryColor) }
                 AgentReviewProgressView()
                 if loading { ProgressView("Reading current render inputs…") }
                 if let current, let home = loadedHome, let root = DataRootResolver.dataRoot(of: home) {
@@ -67,7 +65,11 @@ struct ProductionRenderReviewView: View {
                     let order = current.shots.map(\.shotID)
                     let rows = RenderReviewPresentation.rows(review: review, isCurrent: reviewIsCurrent, unsaved: draft.findings)
                     let cards = RenderReviewPresentation.cards(rows, order: order)
-                    if let review { recordedReview(review) }
+                    if let review {
+                        recordedReview(review)
+                    } else {
+                        Text(PhaseStartPresentation.message("render_review")).foregroundStyle(AppTheme.Text.secondaryColor)
+                    }
                     ForEach(cards[String?.none] ?? []) { row in
                         RenderReviewFindingRow(row: row, shots: "", writable: writable,
                             keep: { beginKeeping(row.finding) }, remove: { discard(row.finding) })

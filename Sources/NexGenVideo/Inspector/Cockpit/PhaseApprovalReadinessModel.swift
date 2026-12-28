@@ -51,6 +51,8 @@ final class PhaseApprovalReadinessModel {
     private(set) var root: URL?
     private(set) var isRefreshing = false
     private(set) var noOpenPhase = false
+    /// Known when a check starts, so the dock can reserve the room of the Start question before the check ends.
+    private(set) var documentMissing = false
     @ObservationIgnored private var token = 0
     @ObservationIgnored private var queued = false
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -113,6 +115,7 @@ final class PhaseApprovalReadinessModel {
         revision = nil
         root = nil
         noOpenPhase = false
+        documentMissing = false
     }
 
     /// One pass of the shared check owned by its caller, so a later background refresh cannot supersede it.
@@ -144,6 +147,10 @@ final class PhaseApprovalReadinessModel {
         revision = nil
         noOpenPhase = false
         phase = requested
+        documentMissing = requested.flatMap { phase in
+            editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
+                .map { PhaseArtifactReadState.isMissing(phase: phase, dataRoot: $0) }
+        } ?? false
         approval = .blocked("Checking approval readiness.")
         mutation = .checking
         queued = true

@@ -175,7 +175,7 @@ struct ProjectCockpitView: View {
                     case .storyboard:
                         StoryboardPlanningView(session: editor.openWorkingCopyGeneration).id(editor.openWorkingCopyGeneration)
                     case .shotPlanning: ShotPlanningView()
-                    case .renderReview: ProductionRenderReviewView(draft: editor.renderReviewDraft, starting: shownStatus == .notStarted)
+                    case .renderReview: ProductionRenderReviewView(draft: editor.renderReviewDraft)
                     case .bible: BiblePanelView()
                     case .pipeline:
                         if production {

@@ -65,6 +65,25 @@ struct PhaseDockLayoutTests {
         }
     }
 
+    @Test func theFirstCheckOfAPhaseWithoutADocumentKeepsTheStartHeight() throws {
+        let checking = PhaseDockReadiness(phase: phase, mutation: .checking, approval: checkingApproval)
+        let busy = PhaseDockReadiness(phase: phase, mutation: .busy("Prepare review inputs"), approval: checkingApproval)
+        let start = PhaseDockReadiness(phase: phase, mutation: .ready, approval: .blocked("Artifact missing."), artifact: .missing)
+        for scale in scales {
+            for width in widths {
+                let result = try measure(.resolve(phase: phase, current: start, settled: start, saving: false),
+                                         current: start, scale: scale, width: width)
+                for current in [checking, busy] {
+                    let first = try measure(.resolve(phase: phase, current: current, settled: nil, saving: false, documentMissing: true),
+                                            current: current, scale: scale, width: width)
+                    let context = "scale=\(scale), width=\(width), state=\(current.message)"
+                    #expect(!first.offersAction, "\(context)")
+                    #expect(abs(first.height - result.height) < 0.5, "\(context): \(first) vs \(result)")
+                }
+            }
+        }
+    }
+
     @Test func approvedPhaseRevisionKeepsItsHeightWhileRecheckingAfterAnEdit() {
         for scale in scales {
             for width in widths {
