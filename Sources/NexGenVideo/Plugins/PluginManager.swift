@@ -302,7 +302,7 @@ final class PluginManager {
         return .available(entry)
     }
 
-    nonisolated private static func catalogIncompatibility(
+    nonisolated static func catalogIncompatibility(
         _ entry: PluginCatalog.Entry, appVersion: String?
     ) -> PluginIncompatibility? {
         guard PluginPaths.isValidID(entry.id), PluginPaths.isValidVersion(entry.version),
