@@ -209,11 +209,16 @@ struct AgentInputBox<LeadingTools: View>: View {
                 .frame(height: AppTheme.BorderWidth.hairline)
             HStack(spacing: AppTheme.Spacing.md) {
                 attachButton
-                // In a narrow chat the tools take a second line instead of breaking their labels.
-                WrapLayout(spacing: AppTheme.Spacing.sm) { leadingTools }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                GlassEffectContainer(spacing: AppTheme.Spacing.xs) {
-                    sendStopButton
+                // In a narrow chat the tools and Run Task take further lines instead of breaking their labels.
+                WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: runsTask) {
+                    leadingTools
+                    if runsTask { runTaskButton }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !runsTask {
+                    GlassEffectContainer(spacing: AppTheme.Spacing.xs) {
+                        sendStopButton
+                    }
                 }
             }
             // The paperclip glyph sits at the leading edge of its hit frame, so it shares the text's content edge at every scale.
@@ -221,6 +226,18 @@ struct AgentInputBox<LeadingTools: View>: View {
             .padding(.trailing, AppTheme.Spacing.sm)
             .padding(.vertical, AppTheme.Spacing.sm)
         }
+    }
+
+    private var runsTask: Bool {
+        guard !isSending, let task = editor.agentService.pendingFunction else { return false }
+        return task.replyToMessageID == nil
+    }
+
+    private var runTaskButton: some View {
+        Button("Run Task", action: onSend)
+            .buttonStyle(.capsule(.prominent, size: .regular))
+            .disabled(!canSend)
+            .reviewAcceptanceProbe("agent.task.run", state: canSend)
     }
 
     @ViewBuilder
@@ -238,11 +255,6 @@ struct AgentInputBox<LeadingTools: View>: View {
             .glassEffectID("sendStop", in: sendStopNamespace)
             .help("Stop")
             .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
-        } else if let task = editor.agentService.pendingFunction, task.replyToMessageID == nil {
-            Button("Run Task", action: onSend)
-                .buttonStyle(.capsule(.prominent, size: .regular))
-                .disabled(!canSend)
-                .reviewAcceptanceProbe("agent.task.run", state: canSend)
         } else {
             Button(action: onSend) {
                 Image(systemName: "arrow.up")
