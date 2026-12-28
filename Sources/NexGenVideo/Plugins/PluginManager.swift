@@ -306,12 +306,18 @@ final class PluginManager {
         _ entry: PluginCatalog.Entry, appVersion: String?
     ) -> PluginIncompatibility? {
         guard PluginPaths.isValidID(entry.id), PluginPaths.isValidVersion(entry.version),
-              PluginGate.isValidProjectSchema(entry.projectSchema, packID: entry.id),
               PluginInstaller.isHTTPS(entry.url) else {
             return .malformedMetadata("invalid catalog entry")
         }
-        return PluginGate.versionCheck(minAppVersion: entry.minAppVersion, appVersion: appVersion)
-            ?? PluginGate.contractCheck(packContract: entry.engineContract ?? 0)
+        // Same order as `PluginGate.evaluate`: an entry for another contract is outdated, not damaged.
+        if let reason = PluginGate.versionCheck(minAppVersion: entry.minAppVersion, appVersion: appVersion)
+            ?? PluginGate.contractCheck(packContract: entry.engineContract ?? 0) {
+            return reason
+        }
+        guard PluginGate.isValidProjectSchema(entry.projectSchema, packID: entry.id) else {
+            return .malformedMetadata("invalid catalog entry")
+        }
+        return nil
     }
 
     /// The catalog entry, but only when it's installable on this app version.
