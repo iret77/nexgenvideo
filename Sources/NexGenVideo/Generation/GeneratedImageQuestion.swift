@@ -28,6 +28,8 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         let subject: GenerationSheetSubject?
         var verdict: Verdict? = nil
         var title: String? = nil
+        /// The planned element the recorded look was made for.
+        var entityID: String? = nil
         var id: String { image.id }
 
         /// The planned element, the look's name or the image's short title, never the description it was requested with.
@@ -70,12 +72,11 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
 
         /// Two images can have the same bytes and serve different elements or views.
         func holds(_ output: Output) -> Bool {
-            guard sha256 == output.image.sha256 else { return false }
-            guard let subject = output.subject else { return true }
+            guard let subject = output.subject, sha256 == output.image.sha256,
+                  kind.rawValue == subject.kind.rawValue, view == subject.view else { return false }
+            if let confirmed = output.entityID { return entityID == confirmed }
             let element = GenerationBatchFacts.words(subject.name)
-            return kind.rawValue == subject.kind.rawValue
-                && GenerationBatchFacts.words(view) == GenerationBatchFacts.words(subject.view)
-                && (GenerationBatchFacts.words(name) == element || GenerationBatchFacts.words(entityID) == element)
+            return GenerationBatchFacts.words(name) == element || GenerationBatchFacts.words(entityID) == element
         }
     }
 
@@ -169,6 +170,7 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
                 if let verdict = try review.deciding(asked.isEmpty ? own : asked) {
                     outputs[index].verdict = verdict.matches ? .match
                         : .mismatch(line: verdict.mismatch ?? "The check is incomplete.", answered: verdict.answered)
+                    if !asked.isEmpty { outputs[index].entityID = verdict.subject.entityID }
                 } else if ImageVerdictV1.Kind.precedesQuestion(in: phase) { outputs[index].verdict = .missing }
             }
         }
@@ -179,7 +181,8 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         .init(batchID: batchID, projectKey: projectKey, phase: phase, outputs: outputs.map { output in
             .init(image: .init(id: output.id, home: home, root: home, path: output.image.path,
                 title: output.image.title, group: output.image.group, sha256: output.image.sha256,
-                object: .mediaAsset(output.id)), subject: output.subject, verdict: output.verdict, title: output.title)
+                object: .mediaAsset(output.id)), subject: output.subject, verdict: output.verdict, title: output.title,
+                entityID: output.entityID)
         })
     }
 
