@@ -94,7 +94,17 @@ struct AgentDialogCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+        // In the dock a long title or footer grows the card instead of taking the answers' room; the dock scrolls to the rest.
+        GenerationBatchDecisionLayout(
+            maximumHeight: max(AppTheme.Spacing.none,
+                (availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale)
+                    - AppTheme.Spacing.md - AppTheme.Spacing.md),
+            minimumBodyHeight: dialog.generatedImageQuestion == nil
+                ? AppTheme.ComponentSize.productionDecisionSummaryMinHeight * interfaceScale : AppTheme.Spacing.none,
+            spacing: AppTheme.Spacing.smMd,
+            fillsMaximumHeight: availableHeight == nil,
+            hasExplicitHeightLimit: availableHeight == nil
+        ) {
             header
                 .padding(.horizontal, AppTheme.Spacing.md)
             ScrollView {
@@ -107,7 +117,6 @@ struct AgentDialogCard: View {
                 .padding(.horizontal, AppTheme.Spacing.md)
         }
         .padding(.vertical, AppTheme.Spacing.md)
-        .frame(maxHeight: availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale)
         .background(
             RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
                 .fill(AppTheme.Background.raisedColor)
