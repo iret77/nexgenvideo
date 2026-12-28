@@ -674,6 +674,8 @@ struct AnthropicRuntimeAdapterTests {
         "messages.1.content.1.tool_search_tool_result.content: Field required",
         "messages.1: tool_search_tool_regex call has no result",
         "Unexpected tool_use_id in tool_search_tool_result blocks: srvtoolu_1",
+        "Unexpected tool_use_id in Tool_Search_Tool_Result blocks: srvtoolu_1",
+        "Messages[1].content[0]: tool_search_tool_regex call has no result",
     ])
     func refusedStoredSearchStepKeepsTheModel(reason: String) async throws {
         let client = ScriptedAnthropicClient(scripts: [

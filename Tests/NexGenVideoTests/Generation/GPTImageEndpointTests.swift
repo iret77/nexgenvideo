@@ -104,10 +104,46 @@ struct GPTImageEndpointTests {
             imageRefCount: 0, numImages: 1
         ) == nil)
         stored.resolution = nil
-        #expect(GenerationPanelSeed.resolution(stored, imageModel: config) == "1920x1088")
+        #expect(GenerationPanelSeed.imageSize(stored, model: config, panelAspect: "1:1").resolution == "1920x1088")
         stored.resolution = "2560x1440"
-        #expect(GenerationPanelSeed.resolution(stored, imageModel: config) == "2560x1440")
+        #expect(GenerationPanelSeed.imageSize(stored, model: config, panelAspect: "1:1").resolution == "2560x1440")
         #expect(EditSubmitter.withExplicitImageSize(stored, model: config).resolution == "2560x1440")
+    }
+
+    @MainActor
+    @Test func anEditWithoutAStoredSizeOpensWithAPairTheModelAccepts() throws {
+        let config = try model(Self.edit).config
+        let seed = GenerationInput(prompt: "", model: config.id, duration: 0, aspectRatio: "", resolution: nil)
+        for (panel, aspect, resolution) in [("16:9", "16:9", "1920x1088"), ("21:9", "1:1", "1024x1024"), ("auto", "auto", "auto")] {
+            let size = GenerationPanelSeed.imageSize(seed, model: config, panelAspect: panel)
+            #expect(size.aspectRatio == aspect)
+            #expect(size.resolution == resolution)
+            #expect(config.validate(
+                aspectRatio: size.aspectRatio, resolution: size.resolution, quality: "high", imageRefCount: 1, numImages: 1
+            ) == nil)
+        }
+    }
+
+    @MainActor
+    @Test func aRestoredCustomSizeStaysSelectedAndAmongTheChoices() throws {
+        let config = try model(Self.generate).config
+        var stored = GenerationInput(prompt: "p", model: config.id, duration: 0, aspectRatio: "2.4:1", resolution: "2400x1008")
+        let size = GenerationPanelSeed.imageSize(stored, model: config, panelAspect: "16:9")
+        #expect(size.aspectRatio == "2.4:1")
+        #expect(size.resolution == "2400x1008")
+        let kept = GenerationPanelSeed.storedSize(stored, model: config)
+        #expect(GenerationPanelSeed.choices(config.aspectRatios, adding: kept?.aspectRatio) == config.aspectRatios + ["2.4:1"])
+        let resolutions = try #require(config.resolutions)
+        #expect(GenerationPanelSeed.choices(resolutions, adding: kept?.resolution) == resolutions + ["2400x1008"])
+        #expect(GenerationPanelSeed.choices(resolutions, adding: "1024x1024") == resolutions)
+        #expect(GenerationPanelSeed.resolution(forPicked: "2.4:1", stored: stored, model: config) == "2400x1008")
+        #expect(GenerationPanelSeed.resolution(forPicked: "16:9", stored: stored, model: config) == "1920x1088")
+
+        stored.resolution = "2400x1600"
+        #expect(GenerationPanelSeed.storedSize(stored, model: config)?.resolution == nil)
+        let replaced = GenerationPanelSeed.imageSize(stored, model: config, panelAspect: "16:9")
+        #expect(replaced.aspectRatio == "1:1")
+        #expect(replaced.resolution == "1024x1024")
     }
 
     @Test func fallbackPrefersThePricedRouteThenTheNewestStandardRoute() {

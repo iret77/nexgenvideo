@@ -172,6 +172,7 @@ struct PromptWordingTests {
         "Two men begin by painting the wall from above.",
         "Start by painting the wall blue, then film her from behind.",
         "Draw an arrow from over his shoulder.",
+        "Start by drawing an arrow from over his shoulder.",
         "Paint the wall blue, filmed from over her shoulder.",
         "A satchel hangs from over her shoulder, painted flowers on it.",
         "Paint the bar from behind the counter.",

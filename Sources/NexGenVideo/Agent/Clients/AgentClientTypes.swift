@@ -59,8 +59,9 @@ enum AnthropicClientError: LocalizedError, Sendable {
     /// False when the refusal is about a search step stored in this chat, which says nothing about the model.
     var modelRejectsToolSearch: Bool {
         guard rejectsToolSearch, case .httpError(_, let body) = self else { return false }
-        return !body.contains("tool_search_tool_result")
-            && body.range(of: #"messages\.\d"#, options: .regularExpression) == nil
+        let reason = body.lowercased()
+        return !reason.contains("tool_search_tool_result")
+            && reason.range(of: #"messages(?:\.|\[)\d"#, options: .regularExpression) == nil
     }
 }
 

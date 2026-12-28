@@ -99,6 +99,21 @@ struct GeneratedImageQuestionTests {
         #expect(try pending(harbour, sha256: String(repeating: "b", count: 64)) == ["wide", "reverse", "office"])
     }
 
+    @Test func anImageIsAssignedOnlyByItsExactViewAndConfirmedElement() {
+        let home = URL(fileURLWithPath: "/fixture/project"), bytes = String(repeating: "a", count: 64)
+        func output(_ id: String, view: String?, entityID: String? = nil) -> GeneratedImageQuestion.Output {
+            .init(image: .init(id: id, home: home, root: home, path: "media/\(id).png", title: id, group: "Mara", sha256: bytes),
+                subject: view.map { .init(kind: .character, name: "Mara", view: $0) }, entityID: entityID)
+        }
+        let question = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: [
+            output("left", view: "yaw+45"), output("right", view: "yaw-45"), output("look", view: nil),
+            output("same", view: "yaw+45", entityID: "mara"), output("other", view: "yaw+45", entityID: "mara-young"),
+        ])
+        let sheet = GeneratedImageQuestion.AssignedSheet(kind: .character, entityID: "mara", name: "Mara", view: "yaw+45", sha256: bytes)
+        #expect(question.pendingReferenceOutputs(assigned: [sheet]).map(\.id) == ["right", "look", "other"])
+        #expect(question.rebased(to: home).pendingReferenceOutputs(assigned: [sheet]).map(\.id) == ["right", "look", "other"])
+    }
+
     @Test func aLookImageKeepsItsShortTitleAndNeverItsDescription() throws {
         let home = URL(fileURLWithPath: "/fixture/project")
         let description = "A quiet harbour at dusk with wet cobblestones and warm window light."
