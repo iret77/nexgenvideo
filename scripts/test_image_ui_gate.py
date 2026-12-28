@@ -190,6 +190,38 @@ class ImageGateTests(unittest.TestCase):
         self.assertFalse(report['accepted'])
         self.assertEqual(set(self.states(report).values()), {'mismatch'})
 
+    def test_a_reviewed_scope_carries_only_the_sections_no_changed_path_reaches(self):
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True))
+        candidate = self.repository.write({'Sources/NexGenVideo/App/main.swift': 'print(3)\n',
+                                           'Sources/NexGenVideo/Frames.swift': 'let frames = 1\n'}, 'product change')
+        scopes = [{'paths': ['Sources/NexGenVideo/App/main.swift'], 'sections': []},
+                  {'paths': ['Sources/NexGenVideo/Frames*'], 'sections': ['frames.*']}]
+        def judge(scopes, runs=(1,)):
+            return gate.evaluate(runs, candidate, self.github, self.repository.root, SECTIONS, scopes)
+        report = judge(scopes)
+        self.assertFalse(report['accepted'])
+        self.assertEqual(self.states(report), {'planning.script-100': 'carried', 'frames.sketches-100': 'mismatch',
+                                               'performance-100': 'carried'})
+        self.assertEqual(set(self.states(judge(scopes[:1])).values()), {'mismatch'})
+        self.add(2, candidate, {'frames.sketches-100': True})
+        self.assertTrue(judge(scopes, (1, 2))['accepted'])
+        self.add(3, self.first, {'planning.script-100': False})
+        self.assertEqual(self.states(judge(scopes, (1, 2, 3)))['planning.script-100'], 'red')
+
+    def test_a_scope_reviewed_for_another_product_carries_nothing(self):
+        path = self.repository.root / 'scope.json'
+        scopes = [{'paths': ['Sources/*'], 'sections': []}]
+        path.write_text(json.dumps({'schema': 'nexgenvideo/ui-section-scope/1', 'fingerprint': 'a' * 64, 'scopes': scopes}))
+        self.assertEqual(gate.load_scopes('a' * 64, path), scopes)
+        self.assertEqual(gate.load_scopes('b' * 64, path), [])
+        path.write_text(json.dumps({'schema': 'nexgenvideo/ui-section-scope/1', 'fingerprint': 'a' * 64,
+                                    'scopes': [{'paths': [], 'sections': []}]}))
+        with self.assertRaises(ValueError):
+            gate.load_scopes('a' * 64, path)
+
+    def test_the_repository_scope_is_valid(self):
+        gate.load_scopes('')
+
     def test_an_acceptance_only_difference_keeps_green_sections_valid(self):
         self.add(1, self.first, dict.fromkeys(SECTIONS, True))
         candidate = self.repository.write({DRIVER: 'enum PlanningFlowAcceptance { static let fixed = 3 }\n',

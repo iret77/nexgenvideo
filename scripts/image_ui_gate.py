@@ -6,8 +6,12 @@ first-parent history or the exact head of a pull request merged into it). It eit
 head commit, or it requalified such a run's evidence with its own validators; then the origin run's app and driver
 count, and the product may not differ between the two commits. The gate recomputes the product fingerprint from
 git and never accepts a recorded value alone. Before the build, --allow-running lets the image start beside runs on
-the same product that are not red so far; the candidate seal waits for them and applies the full gate."""
+the same product that are not red so far; the candidate seal waits for them and applies the full gate.
+
+A green section stays valid on a later product when ui_section_scope.json, reviewed for exactly that product, names
+every changed product path and none of the entries for these paths names the section."""
 import argparse
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -50,6 +54,27 @@ def required_sections(module=None):
     if not set(REQUIRED_CASES) <= covered:
         raise ValueError('The required image sections omit ' + ', '.join(sorted(set(REQUIRED_CASES) - covered)))
     return sections
+
+
+SCOPE_FILE = Path(__file__).with_name('ui_section_scope.json')
+
+
+def load_scopes(candidate_print, path=SCOPE_FILE):
+    """The reviewed reach of each changed path; empty, so nothing carries over, for any other product."""
+    value = json.loads(path.read_text())
+    if value.get('schema') != 'nexgenvideo/ui-section-scope/1' or not isinstance(value.get('scopes'), list) or not all(
+            set(item) == {'paths', 'sections'} and item['paths'] and all(
+                isinstance(name, str) and name for name in item['paths'] + item['sections']) for item in value['scopes']):
+        raise ValueError('ui_section_scope.json is malformed')
+    return value['scopes'] if value.get('fingerprint') == candidate_print else []
+
+
+def carries_over(section, changed, scopes):
+    for path in changed:
+        entries = [item for item in scopes if any(fnmatch.fnmatchcase(path, name) for name in item['paths'])]
+        if not entries or any(fnmatch.fnmatchcase(section, name) for item in entries for name in item['sections']):
+            return False
+    return True
 
 
 def parse_runs(value):
@@ -266,10 +291,11 @@ def qualify_run(github, run_id, states, workspace, cwd):
             'validatorCommit': head, 'originRunID': origin, 'fingerprint': computed, 'sections': rows}
 
 
-def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sections=None):
+def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sections=None, scopes=None):
     github = github or GitHub()
     sections = sections or required_sections()
     candidate_print = product_fingerprint.fingerprint(candidate, cwd)
+    scopes = load_scopes(candidate_print) if scopes is None else scopes
     states = merged_states(candidate, cwd)
     runs, refused = [], []
     with tempfile.TemporaryDirectory(prefix='image-ui-gate-') as workspace:
@@ -281,18 +307,21 @@ def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sect
                 refused.append({'runID': run_id, 'reason': str(error) or type(error).__name__})
     # The newest run decides, not the newest attempt: a later rerun of an older run never overrides a newer run.
     newest_first = sorted(runs, key=lambda item: (item['runNumber'], item['runID']), reverse=True)
+    changed = {item['commit']: product_fingerprint.changed_paths(item['commit'], candidate, cwd) for item in runs}
     verdicts = []
     for section in sections:
         decider = next((item for item in newest_first if section in item['sections']), None)
         if decider is None:
             verdicts.append({'section': section, 'state': 'missing'})
-        elif decider['fingerprint'] != candidate_print:
-            verdicts.append({'section': section, 'state': 'mismatch', 'runID': decider['runID'], 'commit': decider['commit']})
         elif not decider['sections'][section]:
             verdicts.append({'section': section, 'state': 'red', 'runID': decider['runID'], 'attempt': decider['attempt']})
+        elif decider['fingerprint'] != candidate_print:
+            state = 'carried' if carries_over(section, changed[decider['commit']], scopes) else 'mismatch'
+            verdicts.append({'section': section, 'state': state, 'runID': decider['runID'],
+                             'attempt': decider['attempt'], 'commit': decider['commit']})
         else:
             verdicts.append({'section': section, 'state': 'green', 'runID': decider['runID'], 'attempt': decider['attempt']})
-    accepted = not refused and all(item['state'] == 'green' for item in verdicts)
+    accepted = not refused and all(item['state'] in ('green', 'carried') for item in verdicts)
     return {'schema': REPORT_SCHEMA, 'candidate': candidate, 'candidateFingerprint': candidate_print,
             'accepted': accepted, 'sections': verdicts, 'runs': [
                 {key: item[key] for key in ('runID', 'attempt', 'commit', 'validatorCommit', 'originRunID', 'fingerprint')}
