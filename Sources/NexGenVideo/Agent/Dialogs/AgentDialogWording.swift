@@ -30,12 +30,13 @@ enum AgentDialogWording {
     private static let joinedQuestion =
         #"(?i)[,;]\s*(?:and|or|but|und|oder|aber)\s+(?:who|what|when|where|why|how|which|whose|whom|wer|was|wann|wo|warum|wie|welche[rsmn]?|wessen|wem|wen)\b|\s(?:and|but)\s+(?:who|what|when|where|why|how|which)\s+(?:does|do|did|is|are|was|were|will|would|should|can|could|has|have|had|happens|happened)\b|\s(?:und|aber)\s+(?:wer|was|wann|wo|warum|wie|welche[rsmn]?)\s+(?:ist|sind|war|wird|soll|kann|passiert|geschieht|endet|beginnt)\b"#
 
-    static func validate(_ dialog: AgentDialog) throws {
+    /// `shortLabels` are the ones the agent sent; a label the host shortened can lose the words that make it harmless.
+    static func validate(_ dialog: AgentDialog, shortLabels: [String]) throws {
         let framing = [dialog.title, dialog.intro].compactMap { $0 }
         let questions = framing + dialog.sections.map(\.label)
-        var everything = questions + dialog.sections.map(\.shortLabel) + [dialog.confirmLabel]
+        var everything = questions + [dialog.confirmLabel]
         everything += [dialog.costHint, dialog.fileIntake?.prompt].compactMap { $0 }
-        let options: [String] = dialog.sections.compactMap(\.kind.options).flatMap { $0 }.flatMap { [$0.label, $0.shortLabel] }
+        let options: [String] = dialog.sections.compactMap(\.kind.options).flatMap { $0 }.map(\.label) + shortLabels
         everything += options
         everything += dialog.projection.timelineRanges.map(\.label)
 

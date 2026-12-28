@@ -110,7 +110,12 @@ struct AgentDialogQuestionTests {
         for option in ["The look described above", "Wie oben beschrieben"] {
             #expect(throws: ToolError.self, "\(option)") { try AgentDialog.parse(offering(option)) }
         }
-        for option in ["Text below", "Use the text below", "Message above the door"] {
+        let sent = ["id": "a", "label": "The letter", "shortLabel": "The letter she hid in the wall, exactly as described above"]
+        #expect(throws: ToolError.self) {
+            try AgentDialog.parse(card([pick("Which look fits?", ["options": [sent, ["id": "b", "label": "A new look"]]])]))
+        }
+        for option in ["Text below", "Use the text below", "Message above the door", "The credits as listed below\nthe photo",
+                       "Now the camera slowly reveals the message above the door"] {
             #expect(throws: Never.self, "\(option)") { try AgentDialog.parse(offering(option)) }
         }
     }
