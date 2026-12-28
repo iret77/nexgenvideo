@@ -1,7 +1,7 @@
 {
   "schema": "nexgenvideo/ui-section-scope/1",
   "from": "2fb0f21ab4fcd4e18d17b28cbbd0a96bf6cf58bf14800ac749f82c40eb4fa4c8",
-  "to": "d337140dbb3733ee72ba505951ce20aa714d408e1535ce9e867426d43518b978",
+  "to": "4db53c551b1170423d5891c4296fbb3206bde29e3b0897ec1bfb5fafa7807f84",
   "scopes": [
     {
       "paths": [
@@ -36,7 +36,8 @@
         "*.references-100",
         "*.shotlist-100",
         "*.storyboard-100",
-        "*.take-100"
+        "*.take-100",
+        "*.reopen-100"
       ]
     },
     {
@@ -53,7 +54,21 @@
         "*.references-100",
         "*.shotlist-100",
         "*.storyboard-100",
-        "*.take-100"
+        "*.take-100",
+        "*.reopen-100"
+      ]
+    },
+    {
+      "paths": [
+        "Sources/NexGenVideo/Agent/Pipeline/StoryEvidenceStore.swift",
+        "Sources/NexGenVideo/Agent/Pipeline/StoryNameMatcher.swift",
+        "Sources/NexGenVideo/Agent/Pipeline/PipelineShotPlanningWriter.swift",
+        "Sources/NexGenVideo/Agent/Tools/ToolExecutor+StoryEvidence.swift",
+        "Sources/NexGenVideo/Agent/Tools/ToolExecutor+ProductionPlanning.swift",
+        "Sources/NexGenVideo/Agent/Tools/ProductionPlanningToolContract.swift"
+      ],
+      "sections": [
+        "*.shotplanning-100"
       ]
     }
   ]
