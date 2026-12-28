@@ -289,8 +289,11 @@ extension PromptLinter {
         let isDirection = view.lowercased().hasPrefix("from"), isRear = viewName(view) == "from behind"
         if isAttributive, Rx.search(before, shownEarlierRE) { return nil }
         let sentence = Rx.firstMatchGroup0(before, sentenceStartRE) ?? ""
-        if verb.hasPrefix("dr"), Rx.search(between, pulledObjectRE) || Rx.search(sentence, pulledSubjectRE) {
-            return verb == "draw" ? false : nil
+        // "Start by drawing an arrow" leaves the verb group empty and still means "draw".
+        let isDrawOrder = verb == "draw"
+            || (isStarted && (Rx.group(match, 0, in: prompt) ?? "").lowercased().hasPrefix("drawing"))
+        if isDrawOrder || verb.hasPrefix("dr"), Rx.search(between, pulledObjectRE) || Rx.search(sentence, pulledSubjectRE) {
+            return isDrawOrder ? false : nil
         }
         if Rx.search(between, lightOrGazeRE), isDirection || !isOrder {
             // Light falls from above or the side; a view "in moonlight from behind" is most likely the subject's.
