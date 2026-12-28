@@ -142,6 +142,17 @@ struct GenerationBatchTilesTests {
         #expect(presentation(try snapshot([(item(try package(stored.package, outputs: 4)), .complete)])).progress == "1 of 1 request")
     }
 
+    @Test func routesWithTheSameNameStillCountAsDifferent() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let (_, other) = try await GenerationPackageFixture.prepare(editor: stored.editor, model: "fixture-second")
+        let value = try snapshot([(item(stored.package), .queued), (item(other), .queued)])
+        let shown = GenerationBatchPresentation(snapshot: value, facts: nil, progresses: true, library: [], modelName: { _ in "Fixture image" })
+        #expect(shown.routesDiffer)
+        #expect(shown.route.hasPrefix("2 models"))
+        #expect(shown.tiles.map(\.route) == [stored.package, other].map { "Fixture image · fal.ai · " + $0.payload.target.endpoint })
+    }
+
     @Test func severalOutputsAreCountedAndAMissingOneIsNotAnImage() async throws {
         let stored = try await project()
         defer { cleanup(stored) }
@@ -150,6 +161,8 @@ struct GenerationBatchTilesTests {
         let shown = presentation(value, library: ["\(several.id)-1", "\(several.id)-2"])
         #expect(shown.tiles[0].outputs == ["\(several.id)-1", "\(several.id)-2"])
         #expect(shown.tiles[0].caption == "2 × Palette")
+        #expect((0..<2).map { shown.tiles[0].outputName($0) } == ["Palette · 1", "Palette · 2"])
+        #expect(presentation(value).tiles[1].outputName(0) == "Gone")
         #expect(shown.tiles[1].picture == .notInLibrary)
         #expect(shown.tiles[1].help.hasPrefix("Not in the library"))
         #expect(shown.progress == "2 of 2 requests")
@@ -240,7 +253,9 @@ struct GenerationBatchTilesTests {
             shot("a", "red-lantern"), shot("b", "the Red Lantern, lit"), shot("c", "red lantern", required: false),
             shot("d", "red lanterns"), shot("e", "red lantern", kind: .look)])
         let subject = GenerationSheetSubject(kind: .prop, name: "Red lantern", view: "front")
-        #expect(GenerationBatchFacts.shots(needing: subject, shotlist: nil, bible: nil, draft: draft) == [1, 2])
+        #expect(GenerationBatchFacts.shots(needing: subject, shotlist: nil, bible: nil, draft: draft) == [1])
+        // Part of a planned name is another element.
+        #expect(GenerationBatchFacts.shots(needing: .init(kind: .prop, name: "Lantern", view: "front"), shotlist: nil, bible: nil, draft: draft).isEmpty)
     }
 
     @Test func onlyAnAvailableResultOfTheCurrentPlanHidesAMissingFrame() async throws {
@@ -595,6 +610,23 @@ struct GenerationBatchTilesTests {
     }
 
     // MARK: Actions
+
+    @Test func aRunningBatchOffersToCancelItsRemainingRequests() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let coordinator = stored.editor.generationBatchCoordinator
+        let value = try snapshot([(item(stored.package), .running), (item(stored.package), .queued)])
+        coordinator.record(value)
+        // Holds the batch active without reaching a provider.
+        coordinator.catalogReadiness = { _ = try? await Task.sleep(for: .seconds(60)) }
+        coordinator.start(batchID: value.batch.id, editor: stored.editor)
+        defer { coordinator.cancelForClose() }
+        try #require(coordinator.activeBatchID == value.batch.id)
+        let window = show(stored, batch: value.batch.id, size: .init(width: 460, height: 300))
+        defer { window.close() }
+        try await settle(window) { probes("generation-batch.cancel-remaining." + value.batch.id, in: window).first?.acceptanceState == true }
+        #expect(probes("generation-batch.continue." + value.batch.id, in: window).isEmpty)
+    }
 
     @Test func aBlockedContinueNamesItsReason() async throws {
         let stored = try await project()

@@ -137,18 +137,13 @@ struct GenerationBatchFacts: Equatable, Sendable {
         return shots.indices.filter { index in
             shots[index].obligations.contains { obligation in
                 obligation.required && kinds.contains(obligation.kind)
-                    && names.contains { contains(words(obligation.subject), run: $0) }
+                    && names.contains(words(obligation.subject))
             }
         }.map { $0 + 1 }
     }
 
     private static func words(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-    }
-
-    private static func contains(_ text: [String], run: [String]) -> Bool {
-        guard !run.isEmpty, text.count >= run.count else { return false }
-        return (0...(text.count - run.count)).contains { Array(text[$0..<($0 + run.count)]) == run }
     }
 }
 

@@ -86,26 +86,14 @@ struct GenerationBatchReviewProjection: Equatable {
         modelName: (String) -> String = { ModelRegistry.displayName(for: $0) }
     ) {
         var routeOrder: [String] = []
-        var routeLabels: [String: String] = [:]
         var routeCounts: [String: Int] = [:]
-        var routeBaseLabels: [String: String] = [:]
-        for value in batch.payload.items {
-            let target = value.package.payload.target
-            let routeID = Self.routeID(target)
-            routeBaseLabels[routeID] = Self.routeBaseLabel(target, modelName: modelName)
+        let routeLabels = Self.routeLabels(batch.payload.items.map(\.package.payload.target)) {
+            Self.routeBaseLabel($0, modelName: modelName)
         }
-        let ambiguousLabels = Set(Dictionary(grouping: routeBaseLabels.keys) { routeBaseLabels[$0]! }
-            .filter { $0.value.count > 1 }
-            .map(\.key))
         let items = batch.payload.items.enumerated().map { index, value in
-            let target = value.package.payload.target
-            let routeID = Self.routeID(target)
+            let routeID = Self.routeID(value.package.payload.target)
             if routeCounts[routeID] == nil { routeOrder.append(routeID) }
             routeCounts[routeID, default: 0] += 1
-            let baseLabel = routeBaseLabels[routeID]!
-            routeLabels[routeID] = ambiguousLabels.contains(baseLabel)
-                ? [baseLabel, target.endpoint, target.binding?.modelParam].compactMap { $0 }.joined(separator: " · ")
-                : baseLabel
             return Item(
                 id: value.id,
                 manifestIndex: index,
@@ -145,7 +133,20 @@ struct GenerationBatchReviewProjection: Equatable {
         itemCount = items.count
     }
 
-    private static func routeID(_ target: ResolvedGenerationTarget) -> String {
+    /// By route ID; routes that would read the same also name their endpoint.
+    static func routeLabels(_ targets: [ResolvedGenerationTarget], base: (ResolvedGenerationTarget) -> String) -> [String: String] {
+        let routes = Dictionary(targets.map { (routeID($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let names = routes.mapValues(base)
+        let ambiguous = Set(Dictionary(grouping: names.values, by: { $0 }).filter { $0.value.count > 1 }.map(\.key))
+        var labels = names
+        for (id, target) in routes {
+            guard let name = names[id], ambiguous.contains(name) else { continue }
+            labels[id] = [name, target.endpoint, target.binding?.modelParam].compactMap { $0 }.joined(separator: " · ")
+        }
+        return labels
+    }
+
+    static func routeID(_ target: ResolvedGenerationTarget) -> String {
         [
             target.modelId,
             target.provider.rawValue,

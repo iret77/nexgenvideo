@@ -277,14 +277,13 @@ struct GenerationBatchContent: View {
     private func actions(_ presentation: GenerationBatchPresentation, library: [String: MediaAsset]) -> some View {
         let notice = coordinator.activityNotices(projectID: editor.projectId).first { $0.batchID == id }
         let continuation = coordinator.continuation(for: snapshot, editor: editor)
-        let continueReason = continuation == nil ? nil : coordinator.continueBlockReason(editor: editor)
-        let cancels = snapshot.authorityAvailable && coordinator.activeBatchID != id
-            && snapshot.journal.executions.contains { $0.state == .queued }
+        let cancels = snapshot.authorityAvailable && snapshot.journal.executions.contains { $0.state == .queued }
         let cancelReason = cancels ? coordinator.cancelBlockReason : nil
         let pause = coordinator.pausedBatches[id]
         let active = coordinator.activeBatchID == id
         // A failed download has its own action; asking the provider again would only repeat it.
         let continues = !active && (continuation == .queuedRequests || (continuation == .recordedJobs && presentation.waiting != nil))
+        let continueReason = continues ? coordinator.continueBlockReason(editor: editor) : nil
         let downloads = presentation.failedDownloads.compactMap { library[$0] }
         if !snapshot.authorityAvailable {
             Text("Execution authority is not available on this Mac. This batch is history only.")
@@ -335,7 +334,7 @@ struct GenerationBatchContent: View {
             .buttonStyle(InlineActionButtonStyle())
         }
         let reasons = [continueReason, cancelReason == continueReason ? nil : cancelReason].compactMap { $0 }.joined(separator: " ")
-        if continues || cancels, !active, !reasons.isEmpty {
+        if !reasons.isEmpty {
             Text(reasons)
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -381,13 +380,9 @@ struct GenerationBatchContent: View {
                 }
             }
             .contextMenu {
-                ForEach(assets) { asset in
-                    Button(assets.count == 1 ? String(localized: "Show in Media Library") : String(localized: "Show \(asset.libraryDisplayName) in Media Library")) {
-                        editor.selectMediaAsset(asset)
-                    }
-                }
+                libraryActions(tile, assets: assets)
             }
-            .accessibilityAction(named: Text("Show in Media Library")) { editor.selectMediaAsset(first) }
+            .accessibilityActions { libraryActions(tile, assets: assets) }
         } else {
             GenerationBatchTileFrame(caption: tile.caption, muted: tile.picture == .waiting || tile.picture == .canceled) {
                 symbol(tile)
@@ -395,6 +390,13 @@ struct GenerationBatchContent: View {
             .help(tile.help)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tile.accessibilityLabel)
+        }
+    }
+
+    private func libraryActions(_ tile: GenerationBatchPresentation.Tile, assets: [MediaAsset]) -> some View {
+        ForEach(Array(assets.enumerated()), id: \.offset) { index, asset in
+            Button(assets.count == 1 ? String(localized: "Show in Media Library")
+                : String(localized: "Show \(tile.outputName(index)) in Media Library")) { editor.selectMediaAsset(asset) }
         }
     }
 
@@ -425,7 +427,7 @@ struct GenerationBatchContent: View {
             let output = facts?.outputs[asset.id].flatMap { image.root == image.home && $0.path == image.path ? $0 : nil }
             // In the AI activity an inspected object would open the inspector in its place and lose the tile.
             return ProductionImage(id: image.id, home: image.home, root: image.root, path: image.path,
-                title: assets.count > 1 ? "\(tile.name) · \(index + 1)" : tile.name, group: tile.id,
+                title: tile.outputName(index), group: tile.id,
                 sha256: output?.sha256, object: scrolls ? image.object : nil)
         }
     }
@@ -484,9 +486,9 @@ struct GenerationBatchContent: View {
                     }
                     if !tile.outputs.isEmpty {
                         WrapLayout(spacing: AppTheme.Spacing.md) {
-                            ForEach(tile.outputs, id: \.self) { output in
+                            ForEach(Array(tile.outputs.enumerated()), id: \.element) { index, output in
                                 if let asset = library[output] {
-                                    Button("Show \(asset.libraryDisplayName) in Media Library") { editor.selectMediaAsset(asset) }
+                                    Button("Show \(tile.outputName(index)) in Media Library") { editor.selectMediaAsset(asset) }
                                         .buttonStyle(InlineActionButtonStyle())
                                         .reviewAcceptanceProbe("generation-batch.library." + output)
                                 }

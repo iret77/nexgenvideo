@@ -53,6 +53,8 @@ struct GenerationBatchPresentation {
         let outputs: [String]
 
         var caption: String { outputs.count > 1 ? "\(outputs.count) × \(name)" : name }
+        /// "Palette · 2" for one of several outputs.
+        func outputName(_ index: Int) -> String { outputs.count > 1 ? "\(name) · \(index + 1)" : name }
         var help: String {
             ([picture == .notInLibrary ? GenerationBatchPresentation.notInLibrary : nil, place, purpose, route, stateLabel] as [String?])
                 .compactMap { $0 }.joined(separator: "\n")
@@ -101,10 +103,12 @@ struct GenerationBatchPresentation {
         let items = snapshot.batch.payload.items
         let executions = Dictionary(snapshot.journal.executions.map { ($0.itemID, $0) }, uniquingKeysWith: { first, _ in first })
         let subjectNames = Dictionary(grouping: items.compactMap(\.sheetSubject), by: \.name)
+        let routeLabels = GenerationBatchReviewProjection.routeLabels(items.map(\.package.payload.target)) {
+            modelName($0.modelId) + " · " + $0.provider.displayName
+        }
         var tiles: [Tile] = [], failedDownloads: [String] = [], undelivered: Set<String> = []
         for (index, item) in items.enumerated() {
             guard let execution = executions[item.id] else { continue }
-            let target = item.package.payload.target
             let outputs = execution.outputAssetIDs.filter(library.contains)
             let required = facts?.missing[item.id] != nil
             let failed = execution.state == .blocked ? execution.placeholders.map(\.id).filter { downloads[$0] == .failed } : []
@@ -128,7 +132,7 @@ struct GenerationBatchPresentation {
                 name: Self.name(item, index: index, repeated: item.sheetSubject.map { (subjectNames[$0.name]?.count ?? 0) > 1 } ?? false, place: place),
                 modality: item.package.payload.modality, state: execution.state, picture: picture,
                 stateLabel: label,
-                route: modelName(target.modelId) + " · " + target.provider.displayName, purpose: item.purpose,
+                route: routeLabels[GenerationBatchReviewProjection.routeID(item.package.payload.target)] ?? "", purpose: item.purpose,
                 place: place.flatMap { place in place.moment.map { String(localized: "Shot \(place.shot), moment \($0)") } },
                 detail: execution.detail, outputs: outputs))
         }
@@ -140,11 +144,15 @@ struct GenerationBatchPresentation {
         progress = snapshot.journal.executions.allSatisfy { $0.state == .canceled } ? String(localized: "All requests canceled")
             : String(localized: "\(completed) of \(Self.size(shown))")
 
-        let models = Set(shown.map { modelName($0.package.payload.target.modelId) })
-        let providers = Set(shown.map(\.package.payload.target.provider.displayName))
-        routesDiffer = models.count > 1 || providers.count > 1
-        let shared = models.count > 1 ? String(localized: "\(models.count) models")
-            : (models.first ?? "") + " · " + (providers.count > 1 ? String(localized: "\(providers.count) providers") : providers.first ?? "")
+        let targets = shown.map(\.package.payload.target)
+        let models = Set(targets.map(\.modelId)), providers = Set(targets.map(\.provider.displayName))
+        let routes = Set(targets.map { GenerationBatchReviewProjection.routeID($0) })
+        routesDiffer = routes.count > 1
+        let model = targets.first.map { modelName($0.modelId) } ?? ""
+        let shared: String = if models.count > 1 { String(localized: "\(models.count) models") }
+            else if providers.count > 1 { model + " · " + String(localized: "\(providers.count) providers") }
+            else if routes.count > 1 { model + " · " + String(localized: "\(routes.count) routes") }
+            else { model + " · " + (providers.first ?? "") }
         let unpriced = shown.count(where: { $0.package.payload.estimate == nil })
         let price: String? = if unpriced == 0 { nil }
             else if unpriced == shown.count { String(localized: "price unknown") }
