@@ -42,13 +42,14 @@ extension ToolExecutor {
             try Self.decodePlanningArgument([StoryContentClaim].self, value: $0, field: "objectContents")
         } ?? []
         try FinishedPromptGate.requirePlanningText(claims.map { .init(label: "objectContents, \($0.entityID)", text: $0.shows) }, checks: [.paintedView])
-        let chat = Self.userTexts(editor)
+        let chats = Self.userChats(editor)
         let (draft, deficits, evidence) = try await Task.detached(priority: .userInitiated) {
             let root = access.dataRoot, board = try PlanningWriterIO.storyboard(dataRoot: root)
             let projectID = board.storyboard.header.projectID
-            let texts = try StoryUserTexts.load(dataRoot: root, chat: chat)
+            let texts = try StoryUserTexts.load(dataRoot: root, chats: chats)
+            let earlier = try StoryEvidenceStore.load(projectID: projectID, dataRoot: root).contents
             let draft = try PipelineShotPlanningWriter.write(shots: shots, continuity: continuity, scriptNames: names,
-                contents: claims.map { try texts.content($0) }, origin: draftOrigin, access: access)
+                contents: claims.map { try texts.content($0, earlier: earlier) }, origin: draftOrigin, access: access)
             return (draft, try ToolExecutor.continuityDeficits(.shotPlanning, board: board, access: access),
                 try StoryEvidenceStore.load(projectID: projectID, dataRoot: root))
         }.value

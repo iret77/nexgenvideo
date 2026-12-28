@@ -55,7 +55,7 @@ struct StoryDecisionPlan: Codable, Equatable, Sendable {
             purpose: .storyDecision, storyDecision: self)
     }
 
-    func contents(selections: [String: Set<String>], customValues: [String: String]) throws -> [StoryEvidenceV2.Content] {
+    func contents(selections: [String: Set<String>], customValues: [String: String], answeredAfter: [UUID]) throws -> [StoryEvidenceV2.Content] {
         try questions.enumerated().map { index, question in
             let written = StoryContext.collapsed(customValues[Self.sectionID(index)] ?? "")
             let chosen = (selections[Self.sectionID(index)] ?? []).compactMap(Option.init(rawValue:))
@@ -66,7 +66,7 @@ struct StoryDecisionPlan: Codable, Equatable, Sendable {
                 throw ToolError(String(localized: "Describe \(question.name) in at most \(StoryContentClaim.maximumLength) characters."))
             }
             let shows = !written.isEmpty ? written : chosen[0] == .idea ? question.idea : StoryEvidenceV2.Content.blank
-            return .init(entityID: question.entityID, shows: shows, source: .user)
+            return .init(entityID: question.entityID, shows: shows, source: .user, answeredAfter: answeredAfter)
         }
     }
 }

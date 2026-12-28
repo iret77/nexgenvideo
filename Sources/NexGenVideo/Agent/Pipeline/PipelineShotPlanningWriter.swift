@@ -48,7 +48,7 @@ enum PipelineShotPlanningWriter {
         let readable = (try? ProductionReferenceNames.bible(dataRoot: root)) ?? .init()
         try evidence.add(scriptNames, script: script)
         try evidence.settle(contents, elements: elements, readable: readable)
-        if evidence.contents.contains(where: { $0.source != .user }) { evidence.assign(try StoryUserTexts.load(dataRoot: root, chat: [])) }
+        if evidence.contents.contains(where: { $0.source != .user }) { evidence.assign(try StoryUserTexts.load(dataRoot: root, chats: [])) }
         let shots = evidence.stating(surfaced, items: items)
         let inputs = try currentInputs(shots: shots, storyboard: storyboard, dataRoot: root) + [ledger.reference]
         let draft = ShotPlanningDraftV1(header: .init(projectID: storyboard.storyboard.header.projectID,

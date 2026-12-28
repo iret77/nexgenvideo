@@ -26,6 +26,8 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
         let entityID: String
         let shows: String
         let source: Source
+        /// Set for an answer on the card: the last user message of each chat until then. Only what the user writes later replaces the answer.
+        var answeredAfter: [UUID]? = nil
         var key: String { StoryNameMatcher.normalized(entityID) }
         var isBlank: Bool { StoryPictureSurface.isBlank(shows) }
         var text: String { isBlank ? Self.blank : shows }
@@ -102,7 +104,8 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
                 throw ToolError("objectContents: \"\(item.entityID)\" is no planned object. Use the entityID of its continuity row, not a state.")
             }
             let shows = StoryContext.collapsed(item.shows)
-            let value = Content(entityID: element.entityID, shows: item.source == .user ? shows : readable.text(shows, ids: ids), source: item.source)
+            let value = Content(entityID: element.entityID, shows: item.source == .user ? shows : readable.text(shows, ids: ids), source: item.source,
+                answeredAfter: item.answeredAfter)
             if let other = given[value.key], !other.says(value.shows) {
                 throw ToolError("objectContents: \"\(item.entityID)\" has two different contents, \"\(other.shows)\" and \"\(value.shows)\". One object shows the same in every image.")
             }
@@ -225,30 +228,40 @@ struct StoryScript: Sendable {
 }
 
 struct StoryUserTexts: Sendable {
+    struct Message: Sendable {
+        let id: UUID
+        let text: String
+    }
+
     /// The user's own story; nil when the AI develops it.
     let story: String?
     let others: [String]
+    /// What the user wrote, in order, for each chat.
+    var chats: [[Message]] = []
 
-    static func load(dataRoot: URL, chat: [String]) throws -> Self {
+    static func load(dataRoot: URL, chats: [[Message]]) throws -> Self {
         func text(_ path: String) -> String? { try? String(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot), encoding: .utf8) }
         let source = try PlanningWriterIO.read(StorySourceV1.self, at: StorySourceV1.currentPath, dataRoot: dataRoot).source
-        return .init(story: source.flatMap { text($0.path) }, others: [text("lyrics/lyrics.txt"), text(PipelineLayout.briefFile)].compactMap { $0 } + chat)
+        return .init(story: source.flatMap { text($0.path) }, others: [text("lyrics/lyrics.txt"), text(PipelineLayout.briefFile)].compactMap { $0 }, chats: chats)
     }
 
-    /// A checked quote makes it the user's content.
-    func content(_ claim: StoryContentClaim) throws -> StoryEvidenceV2.Content {
+    /// A checked quote makes it the user's content. An earlier answer on the card stays unless the user wrote the quote after it.
+    func content(_ claim: StoryContentClaim, earlier: [StoryEvidenceV2.Content] = []) throws -> StoryEvidenceV2.Content {
         let shows = StoryContext.collapsed(claim.shows)
         guard !shows.isEmpty, shows.count <= StoryContentClaim.maximumLength else {
             throw ToolError("objectContents: say in at most \(StoryContentClaim.maximumLength) characters what \"\(claim.entityID)\" shows, or \"\(StoryEvidenceV2.Content.blank)\".")
         }
         if let quote = claim.userQuote.map(StoryContext.collapsed), !quote.isEmpty {
-            guard quote.count >= 3, ([story].compactMap { $0 } + others).contains(where: { StoryContext.isQuoted(quote, in: $0) }) else {
+            let texts = [story].compactMap { $0 } + others + chats.joined().map(\.text)
+            guard quote.count >= 3, texts.contains(where: { StoryContext.isQuoted(quote, in: $0) }) else {
                 throw ToolError("objectContents: the userQuote for \"\(claim.entityID)\" is not in the user's story, lyrics, Brief or messages word for word. Copy it exactly, or leave it out.")
             }
-            guard Self.says(quote, shows, about: claim.entityID) else {
-                throw ToolError("objectContents: the userQuote for \"\(claim.entityID)\" does not say that it shows \"\(shows)\". Use the user's own words in shows, or leave userQuote out.")
+            guard Self.says(quote, shows) else {
+                throw ToolError("objectContents: the userQuote for \"\(claim.entityID)\" does not say that it shows \"\(shows)\". Copy the user's own words from it into shows, or leave userQuote out.")
             }
-            return .init(entityID: claim.entityID, shows: shows, source: .user)
+            let answer = earlier.first { $0.key == StoryNameMatcher.normalized(claim.entityID) && $0.answeredAfter != nil }
+            if let answer, let last = answer.answeredAfter, !isWritten(quote, after: last) { return answer }
+            return .init(entityID: claim.entityID, shows: shows, source: .user, answeredAfter: answer?.answeredAfter)
         }
         return .init(entityID: claim.entityID, shows: shows, source: .agent)
     }
@@ -258,11 +271,17 @@ struct StoryUserTexts: Sendable {
         return story.map { text in known.contains { StoryNameMatcher.names($0, kind: .object, in: text) } } == true
     }
 
-    private static func says(_ quote: String, _ shows: String, about entityID: String) -> Bool {
+    private func isWritten(_ quote: String, after last: [UUID]) -> Bool {
+        chats.contains { chat in
+            let start = chat.lastIndex { last.contains($0.id) }.map { $0 + 1 } ?? 0
+            return chat[start...].contains { StoryContext.isQuoted(quote, in: $0.text) }
+        }
+    }
+
+    /// The user's own words, because a paraphrase can say something else.
+    private static func says(_ quote: String, _ shows: String) -> Bool {
         if StoryPictureSurface.isBlank(shows) { return StoryPictureSurface.namesBlank(quote) }
-        let own = Set(StoryNameMatcher.contentWords(entityID))
-        return StoryContext.isQuoted(shows, in: quote)
-            || StoryNameMatcher.contentWords(shows).contains { !own.contains($0) && StoryNameMatcher.contains(word: $0, in: quote) }
+        return StoryContext.isQuoted(shows.lowercased(), in: quote.lowercased())
     }
 }
 
