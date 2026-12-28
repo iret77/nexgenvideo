@@ -522,7 +522,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('verified_ui_run_ids', steps[gate]['env']['VERIFIED_UI_RUNS'])
         checkout = next(index for index, name in enumerate(names) if name.startswith('actions/checkout'))
         before = [name for name in names[checkout + 1:gate] if name != './.github/actions/setup-macos-source']
-        self.assertEqual(before, [])
+        self.assertEqual(before, ['Refuse to continue a candidate whose seal failed'])
         self.assertIn('--allow-running', steps[gate]['run'])
         sealing = workflow['jobs']['candidate-seal']['steps']
         names = [step.get('name', '') for step in sealing]
@@ -532,6 +532,20 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn('--allow-running', sealing[final]['run'])
         self.assertIn('--wait-minutes', sealing[final]['run'])
         self.assertFalse(any(step.get('continue-on-error') for step in sealing))
+
+    def test_a_candidate_with_a_failed_seal_is_never_continued(self):
+        steps = self.workflow()['jobs']['release-gate']['steps']
+        step = next(step for step in steps if step.get('name') == 'Refuse to continue a candidate whose seal failed')
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / 'gh'
+            fake.write_text('#!/bin/bash\necho "$SEAL"\n')
+            fake.chmod(0o755)
+            for seal, accepted in (('failure', False), ('success', True), ('skipped', True), ('', True)):
+                with self.subTest(seal=seal):
+                    result = subprocess.run(['bash', '-c', step['run']], capture_output=True, text=True, timeout=5,
+                        env={**os.environ, 'PATH': directory + ':' + os.environ['PATH'], 'SEAL': seal,
+                             'SOURCE_RUNS': ' 345', 'GITHUB_REPOSITORY': 'example/app'})
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
     def test_internal_test_producer_cannot_sign_or_publish(self):
         jobs = self.workflow()['jobs']

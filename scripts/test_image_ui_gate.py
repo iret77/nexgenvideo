@@ -376,6 +376,9 @@ class ImageGateTests(unittest.TestCase):
         self.github.add(8, 'f' * 40, {}, 8, status='in_progress', jobs=[])
         with self.assertRaisesRegex(ValueError, 'does not test the product sources'):
             gate.running([8], self.first, self.github, self.repository.root)
+        self.add(9, self.first, dict.fromkeys(SECTIONS, True), path='.github/workflows/ci-batch.yml')
+        with self.assertRaisesRegex(ValueError, 'not a dispatched Workspace UI Acceptance run'):
+            gate.running([9], self.first, self.github, self.repository.root)
 
     def test_the_seal_waits_for_running_runs_and_gives_up_after_its_limit(self):
         self.github.add(7, self.first, {}, 7, status='in_progress')

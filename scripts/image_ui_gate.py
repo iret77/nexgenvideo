@@ -190,6 +190,7 @@ def running(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT):
     for run_id in run_ids:
         run = github.run(run_id)
         if run.get('status') == 'completed':
+            built_run(github, run_id, states)
             continue
         head = run.get('head_sha', '')
         if (run.get('id') != run_id or run.get('repository', {}).get('full_name') != REPOSITORY
@@ -205,10 +206,11 @@ def running(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT):
 
 def wait_for(run_ids, minutes, github=None, sleep=time.sleep):
     github = github or GitHub()
-    for _ in range(minutes * 2):
+    for remaining in range(minutes * 2, -1, -1):
         if all(github.run(run_id).get('status') == 'completed' for run_id in run_ids):
             return
-        sleep(30)
+        if remaining:
+            sleep(30)
     raise ValueError(f'The named runs did not complete within {minutes} minutes')
 
 
