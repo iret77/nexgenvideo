@@ -145,13 +145,12 @@ struct ProductionSequenceReviewView: View {
                     musicCoverageEditor(snapshot)
                     if !findings.isEmpty { findingRows(snapshot) }
                     if addingFinding { findingEditor(snapshot) }
-                    HStack(spacing: AppTheme.Spacing.sm) {
+                    WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
                         if !addingFinding {
                             Button("Add finding…") { addingFinding = true }
                                 .buttonStyle(.capsule(.secondary, size: .regular)).disabled(busy || stale)
                                 .reviewAcceptanceProbe("sequence.finding.new", state: !busy && !stale)
                         }
-                        Spacer(minLength: AppTheme.Spacing.sm)
                         Button("Record film review") { save(snapshot) }
                             .buttonStyle(.capsule(.prominent, size: .regular))
                             .disabled(!available || stale || !whole || (!snapshot.cutFrames.isEmpty && !adjacent) || !coverageComplete(snapshot))
