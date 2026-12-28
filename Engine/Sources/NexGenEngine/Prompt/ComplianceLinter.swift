@@ -92,10 +92,7 @@ public enum ComplianceLinter {
            let heightVal, nonAerialHeights.contains(heightVal) {
             out.append(ComplianceFinding(
                 severity: "warn", code: "CAMERA_HEIGHT_MISMATCH", matched: m,
-                message: "Provider-Prompt enthaelt \(pythonRepr(m)), aber "
-                    + "die geplante Kamerahoehe ist \(pythonRepr(heightVal)). Aerial/"
-                    + "overhead-Tokens widersprechen einer eye-level/low-"
-                    + "Kamera. Prompt anpassen oder die Kamera in der Shot-Planung aendern."
+                message: heightMessage(m, heightVal)
             ))
         }
 
@@ -104,18 +101,14 @@ public enum ComplianceLinter {
            let heightVal, nonLowHeights.contains(heightVal) {
             out.append(ComplianceFinding(
                 severity: "warn", code: "CAMERA_LOW_HIGH_MISMATCH", matched: m,
-                message: "Provider-Prompt enthaelt \(pythonRepr(m)) (low angle), "
-                    + "aber die geplante Kamerahoehe ist \(pythonRepr(heightVal)). "
-                    + "Inkonsistent."
+                message: heightMessage(m, heightVal)
             ))
         }
         if let m = Rx.firstMatchGroup0(text, highAngleTokens),
            let heightVal, nonHighHeights.contains(heightVal) {
             out.append(ComplianceFinding(
                 severity: "warn", code: "CAMERA_LOW_HIGH_MISMATCH", matched: m,
-                message: "Provider-Prompt enthaelt \(pythonRepr(m)) (high angle), "
-                    + "aber die geplante Kamerahoehe ist \(pythonRepr(heightVal)). "
-                    + "Inkonsistent."
+                message: heightMessage(m, heightVal)
             ))
         }
 
@@ -124,10 +117,7 @@ public enum ComplianceLinter {
             if let m = Rx.firstMatchGroup0(text, closeUpTokens) {
                 out.append(ComplianceFinding(
                     severity: "warn", code: "FRAMING_MISMATCH", matched: m,
-                    message: "Provider-Prompt enthaelt \(pythonRepr(m)) "
-                        + "(Close-Up-Wortschatz), aber shot.framing = "
-                        + "\(pythonRepr(framingVal)) ist Wide-Familie. Entweder "
-                        + "Close-Up-Tokens raus oder framing anpassen."
+                    message: "\"\(m)\" does not fit the planned wide framing. Remove it, or change the planned framing."
                 ))
             }
         }
@@ -135,9 +125,7 @@ public enum ComplianceLinter {
             if let m = Rx.firstMatchGroup0(text, wideTokens) {
                 out.append(ComplianceFinding(
                     severity: "warn", code: "FRAMING_MISMATCH", matched: m,
-                    message: "Provider-Prompt enthaelt \(pythonRepr(m)) "
-                        + "(Wide-Wortschatz), aber shot.framing = "
-                        + "\(pythonRepr(framingVal)) ist Close-Familie."
+                    message: "\"\(m)\" does not fit the planned close framing. Remove it, or change the planned framing."
                 ))
             }
         }
@@ -163,13 +151,8 @@ public enum ComplianceLinter {
                     if !shared {
                         out.append(ComplianceFinding(
                             severity: "warn", code: "GAZE_MISMATCH", matched: gazeMatch,
-                            message: "Provider-Prompt enthaelt Blick-Phrase "
-                                + "\(pythonRepr(gazeMatch)), aber keiner "
-                                + "der geplanten Blickrichtungen "
-                                + "(\(pythonListRepr(specGazes))) teilt damit ein "
-                                + "thematisches Wort. Pruefen: ist der "
-                                + "Blick im Prompt der gleiche wie in der "
-                                + "Spec?"
+                            message: "\"\(gazeMatch)\" may not match the planned gaze: \(specGazes.joined(separator: ", ")). "
+                                + "Describe the planned gaze instead."
                         ))
                     }
                 }
@@ -181,18 +164,16 @@ public enum ComplianceLinter {
         if !settingEscape, let m = Rx.firstMatchGroup0(text, settingTokens) {
             out.append(ComplianceFinding(
                 severity: "warn", code: "SETTING_DRIFT", matched: m,
-                message: "Provider-Prompt enthaelt Zeit-/Lighting-Token "
-                    + "\(pythonRepr(m)). Setting ist fast immer eine bewusste "
-                    + "Story-Entscheidung — pruefen ob Section/Treatment "
-                    + "diese Stimmung verlangt. Wenn nein: aus dem "
-                    + "visual_prompt nehmen, sonst bekommt der Renderer "
-                    + "(und die Timeline-Animation bei einem Standbild) einen "
-                    + "Sonnenuntergang/Nacht-Block, den die Story nicht "
-                    + "vorgesehen hat."
+                message: "\"\(m)\" sets a time of day or a light. Remove it unless the story asks for it."
             ))
         }
 
         return out
+    }
+
+    private static func heightMessage(_ matched: String, _ height: String) -> String {
+        "\"\(matched)\" does not fit the planned camera height: \(height.replacingOccurrences(of: "_", with: " ")). "
+            + "Remove it, or change the camera in Shot Planning."
     }
 
     /// Port of `_normalize`: `" ".join(text.lower().split())`.
@@ -211,9 +192,7 @@ public enum ComplianceLinter {
             if !promptNorm.contains(normalize(directive)) {
                 out.append(ComplianceFinding(
                     severity: "error", code: "LOCKED_DIRECTIVE_MISSING", matched: directive,
-                    message: "Locked directive missing from the prompt: \(pythonRepr(directive)). "
-                        + "Compose the payload with the ledger directives "
-                        + "(render.prompt.ledger_directives.directives_for_shot)."
+                    message: "The locked detail \"\(directive)\" is missing. Add it to the prompt word for word."
                 ))
             }
         }

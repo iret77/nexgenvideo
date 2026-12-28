@@ -109,6 +109,21 @@ struct PromptLinterTests {
         #expect(findings.contains { $0.code == "CAMERA_HEIGHT_MISMATCH" })
     }
 
+    @Test("every mismatch with the shot names the passage and what to change", arguments: [
+        ("An aerial view of the roof.", "ms", "eye_level", "\"aerial view\" does not fit the planned camera height: eye level. Remove it"),
+        ("The roof from below.", "ms", "high", "\"from below\" does not fit the planned camera height: high. Remove it"),
+        ("The roof from above.", "ms", "low", "\"from above\" does not fit the planned camera height: low. Remove it"),
+        ("A close-up of the roof.", "wide", "eye_level", "\"close-up\" does not fit the planned wide framing. Remove it"),
+        ("A wide shot of the roof.", "cu", "eye_level", "\"wide shot\" does not fit the planned close framing. Remove it"),
+        ("She is looking at rooftops.", "ms", "eye_level", "\"looking at rooftops\" may not match the planned gaze: the harbour. Describe"),
+        ("The roof at dusk.", "ms", "eye_level", "\"dusk\" sets a time of day or a light. Remove it unless"),
+    ] as [(String, String, String, String)])
+    func mismatchesSayWhatToChange(prompt: String, framing: String, height: String, change: String) {
+        let shot = ComplianceLinter.ShotSpec(framing: framing, cameraHeight: height, blockingGazes: ["the harbour"], notes: "")
+        let messages = ComplianceLinter.lintPromptAgainstShot(prompt, shot).map(\.message)
+        #expect(messages.count == 1 && messages[0].contains(change), "\(messages)")
+    }
+
     // MARK: - ledger → prompt (test_ledger_prompt.py)
 
     /// Port of `test_ledger_prompt.py::_ledger()`.
@@ -184,5 +199,6 @@ struct PromptLinterTests {
         #expect(findings.count == 1)
         #expect(findings[0].severity == "error")
         #expect(findings[0].code == "LOCKED_DIRECTIVE_MISSING")
+        #expect(findings[0].message == "The locked detail \"Mara wears her faded red canvas jacket\" is missing. Add it to the prompt word for word.")
     }
 }
