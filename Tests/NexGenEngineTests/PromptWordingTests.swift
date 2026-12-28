@@ -168,6 +168,18 @@ struct PromptWordingTests {
         "A man in painted skeleton make-up leans in from the right.",
         "Draw the blinds to block the glare from the left.",
         "From behind, draw the heavy velvet curtains shut.",
+        "She starts by painting the fence from the left side.",
+        "Two men begin by painting the wall from above.",
+        "Start by painting the wall blue, then film her from behind.",
+        "Draw an arrow from over his shoulder.",
+        "Paint the wall blue, filmed from over her shoulder.",
+        "A satchel hangs from over her shoulder, painted flowers on it.",
+        "Paint the bar from behind the counter.",
+        "Draw a shot of whiskey from behind the bar.",
+        "Ein Drache ist seitlich auf den Van gemalt.",
+        "Male die Wand seitlich blau.",
+        "Zeig, wie du die Wand von oben malst.",
+        "Achte darauf, dass du das Licht von links zeichnest.",
     ]
 
     private static let alwaysRefused: [String] = [
@@ -219,5 +231,11 @@ struct PromptWordingTests {
         "Render the villain from a three-quarter back angle, cape settling around his boots.",
         "The cyclist should be rendered head-on, sweat flying.",
         "Male die Mutter und das Kind von hinten.",
+        "Stelle den Koch dar, indem du ihn von hinten am Herd malst.",
+        "Der Wanderer wird seitlich gezeichnet, klein vor dem Gletscher.",
+        "Paint a shot of the mechanic from underneath the car.",
+        "Start by painting the diver from below, silhouetted against the surface.",
+        "Paint him from over her shoulder as he reads the letter.",
+        "Draw him from over the driver's left shoulder.",
     ]
 }
