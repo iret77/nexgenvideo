@@ -492,10 +492,14 @@ struct GenerationView: View {
         }
     }
 
+    private var seededImageSize: (aspectRatio: String, resolution: String)? {
+        seededImageOptions.flatMap { GenerationPanelSeed.storedSize($0, model: imageModel) }
+    }
+
     private var currentAspectRatios: [String] {
         switch selectedType {
         case .video: selectedVideoCapabilities?.aspectRatios ?? []
-        case .image: imageModel.aspectRatios
+        case .image: GenerationPanelSeed.choices(imageModel.aspectRatios, adding: seededImageSize?.aspectRatio)
         case .audio: []
         }
     }
@@ -503,7 +507,7 @@ struct GenerationView: View {
     private var currentResolutions: [String]? {
         switch selectedType {
         case .video: selectedVideoCapabilities?.resolutions
-        case .image: imageModel.resolutions
+        case .image: imageModel.resolutions.map { GenerationPanelSeed.choices($0, adding: seededImageSize?.resolution) }
         case .audio: nil
         }
     }
@@ -653,6 +657,7 @@ struct GenerationView: View {
             reviewAttemptID = nil; reviewedGeneration = nil; reviewedDraft = nil; seedAttemptID = nil
             isLoadingSeed = false; seedError = nil; seedContext = nil; seededImageOptions = nil; seededTarget = nil
             seededChanges = .init()
+            if availableTypes.contains(selectedType) { resetSettings(resetAudio: false) }
             if isActiveWorkspace {
                 editor.pendingEditReplacementClipId = nil
                 editor.pendingEditTrimmedSource = nil
@@ -907,9 +912,10 @@ struct GenerationView: View {
             guard !isPopulatingPanel, !seededChanges.consume(.imageModel, value: String(value), currentValue: String(selectedImageModelIndex)) else { return }
             seededTarget = nil
             if selectedType == .image {
+                let hadStoredOptions = seededImageOptions != nil
+                seededImageOptions = nil
                 resetSettings()
-                if seededImageOptions != nil {
-                    seededImageOptions = nil
+                if hadStoredOptions {
                     flashDropError("The changed image model starts a new request without the prior mask and output options.")
                 }
                 if !imageModel.supportsImageReference, !imageReferences.isEmpty {
@@ -920,7 +926,9 @@ struct GenerationView: View {
         }
         .onChange(of: selectedAspectRatio) { _, value in
             guard !isPopulatingPanel, !seededChanges.consume(.aspect, value: value, currentValue: selectedAspectRatio), selectedType == .image else { return }
-            if let resolution = imageModel.matchingResolution(for: selectedAspectRatio) {
+            if let resolution = GenerationPanelSeed.resolution(
+                forPicked: selectedAspectRatio, stored: seededImageOptions, model: imageModel
+            ) {
                 selectedResolution = resolution
             }
         }
@@ -2500,6 +2508,7 @@ struct GenerationView: View {
         seedContext = nil
         seededTarget = nil
         seededImageOptions = nil
+        if availableTypes.contains(selectedType) { resetSettings(resetAudio: false) }
         editFolderId = nil
         if isActiveWorkspace {
             editor.pendingPanelSeed = nil

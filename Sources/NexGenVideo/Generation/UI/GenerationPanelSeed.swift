@@ -78,14 +78,44 @@ enum GenerationPanelSeed {
         return Restored(intent: intent.flatMap { $0.isEmpty ? nil : $0 } ?? input.prompt, sourceTrim: trim)
     }
 
+    /// The complete stored size, listed or custom, when the model accepts it.
+    static func storedSize(_ input: GenerationInput, model: ImageModelConfig) -> (aspectRatio: String, resolution: String)? {
+        guard !input.aspectRatio.isEmpty, let resolution = input.resolution, !resolution.isEmpty,
+              accepts(aspectRatio: input.aspectRatio, resolution: resolution, model: model) else { return nil }
+        return (aspectRatio: input.aspectRatio, resolution: resolution)
+    }
+
     /// The stored size, or the model's default for the aspect ratio in effect; never the panel's last resolution.
     static func imageSize(_ input: GenerationInput, model: ImageModelConfig,
                           panelAspect: String) -> (aspectRatio: String, resolution: String?) {
-        var aspect = input.aspectRatio
-        if aspect.isEmpty {
-            aspect = model.aspectRatios.contains(panelAspect) ? panelAspect : (model.aspectRatios.first ?? panelAspect)
+        if let stored = storedSize(input, model: model) {
+            return (aspectRatio: stored.aspectRatio, resolution: stored.resolution)
         }
-        return (aspectRatio: aspect, resolution: input.resolution ?? model.defaultResolution(for: aspect))
+        var aspect = input.aspectRatio.isEmpty ? panelAspect : input.aspectRatio
+        if !model.aspectRatios.contains(aspect), let first = model.aspectRatios.first { aspect = first }
+        if let resolution = input.resolution, accepts(aspectRatio: aspect, resolution: resolution, model: model) {
+            return (aspectRatio: aspect, resolution: resolution)
+        }
+        return (aspectRatio: aspect, resolution: model.defaultResolution(for: aspect))
+    }
+
+    /// The resolution that goes with a picked aspect ratio: a listed one, or the stored one for the stored custom ratio.
+    static func resolution(forPicked aspect: String, stored: GenerationInput?, model: ImageModelConfig) -> String? {
+        if let listed = model.matchingResolution(for: aspect) { return listed }
+        guard !model.aspectRatios.contains(aspect), let stored, let size = storedSize(stored, model: model),
+              size.aspectRatio == aspect else { return nil }
+        return size.resolution
+    }
+
+    /// A picker's choices, with the stored custom value among them.
+    static func choices(_ offered: [String], adding stored: String?) -> [String] {
+        guard let stored, !offered.isEmpty, !offered.contains(stored) else { return offered }
+        return offered + [stored]
+    }
+
+    private static func accepts(aspectRatio: String, resolution: String, model: ImageModelConfig) -> Bool {
+        model.validate(aspectRatio: aspectRatio, resolution: resolution, quality: nil,
+                       imageRefCount: model.minReferenceImages, numImages: 1) == nil
     }
 
     static func requireAudioOptions(_ input: GenerationInput, model: AudioModelConfig) throws {
