@@ -1,112 +1,204 @@
 import SwiftUI
 
-/// A running batch in the dock, or every batch of the project in the AI activity.
+/// A running batch in the dock.
 struct GenerationBatchProgressView: View {
     let editor: EditorViewModel
-    var batchID: String? = nil
-    @State private var expanded = false
-    @State private var openRows: Set<String> = []
+    let batchID: String
+    @State private var expanded = true
 
     var body: some View {
         let coordinator = editor.generationBatchCoordinator
-        let notices = coordinator.activityNotices(projectID: editor.projectId).filter { batchID == nil || $0.batchID == batchID }
+        let notices = coordinator.activityNotices(projectID: editor.projectId).filter { $0.batchID == batchID }
         if coordinator.pending == nil, let error = coordinator.error {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                Text(coordinator.activityError == nil ? "Previous generation message" : "Generation needs attention. Review the details below.")
-                DisclosureSection("Diagnostic details") { Text(error).textSelection(.enabled) }
-                if coordinator.activityError != nil {
-                    Button("Dismiss alert for this session") { coordinator.acknowledgeActivityError() }
-                        .buttonStyle(InlineActionButtonStyle())
-                        .help("Hide the alert until the project is reopened or a new error occurs. No request is retried or cancelled.")
-                }
-            }
-                .foregroundStyle(AppTheme.Text.secondaryColor)
+            GenerationBatchMessage(coordinator: coordinator, error: error)
                 .padding(.horizontal, AppTheme.Spacing.sm)
         }
-        let snapshots = coordinator.snapshots.filter {
-            $0.batch.payload.projectKey == editor.projectId && (batchID == nil || $0.batch.id == batchID)
-        }
-        if !snapshots.isEmpty {
-            Group {
-                if batchID != nil, let snapshot = snapshots.first {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
-                        DisclosureSection(isExpanded: $expanded) { EmptyView() } label: {
-                            GenerationBatchHeader(editor: editor, snapshot: snapshot)
-                        }
-                        if expanded {
-                            GenerationBatchContent(editor: editor, snapshot: snapshot, scrolls: true)
-                        }
-                    }
-                } else {
-                    history(snapshots)
+        if let snapshot = coordinator.snapshots.first(where: { $0.batch.payload.projectKey == editor.projectId && $0.batch.id == batchID }) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+                DisclosureSection(isExpanded: $expanded) { EmptyView() } label: {
+                    GenerationBatchHeader(id: batchID,
+                        presentation: GenerationBatchPresentation(snapshot: snapshot, facts: nil, progresses: true, library: []))
+                }
+                if expanded {
+                    GenerationBatchContent(editor: editor, snapshot: snapshot, scrolls: true)
                 }
             }
             .interfaceFont(size: AppTheme.Typography.ui)
             .padding(.horizontal, AppTheme.Spacing.sm)
-            .reviewAcceptanceProbe("generation-batch.history", text: expanded ? "open" : "closed")
-            .onAppear {
-                if batchID != nil || !notices.isEmpty { expanded = true }
-                openRows.formUnion(notices.map(\.batchID))
-            }
-            .onChange(of: notices) { old, value in
+            .onChange(of: notices) { _, value in
                 if !value.isEmpty { expanded = true }
-                openRows.formUnion(value.filter { !old.contains($0) }.map(\.batchID))
+            }
+        }
+    }
+}
+
+/// Every batch of the project, newest first, as a section of the scroll around it; `reveal` moves that scroll to a view's ID.
+struct GenerationBatchList: View {
+    let editor: EditorViewModel
+    let reveal: (String) -> Void
+    @State private var openRows: Set<String> = []
+    @State private var target: Target?
+
+    private static let messageID = "generation-batch.message"
+
+    private struct Target: Equatable {
+        let id: String
+        let turn = UUID()
+    }
+
+    private struct Attention: Equatable {
+        let notices: [GenerationBatchCoordinator.ActivityNotice]
+        let error: String?
+    }
+
+    static func hasContent(_ editor: EditorViewModel) -> Bool {
+        message(editor) != nil || !snapshots(editor).isEmpty
+    }
+
+    private static func snapshots(_ editor: EditorViewModel) -> [GenerationBatchStore.Snapshot] {
+        editor.generationBatchCoordinator.snapshots.filter { $0.batch.payload.projectKey == editor.projectId }
+    }
+
+    private static func message(_ editor: EditorViewModel) -> String? {
+        let coordinator = editor.generationBatchCoordinator
+        return coordinator.pending == nil ? coordinator.errorWithoutBatch : nil
+    }
+
+    var body: some View {
+        if Self.hasContent(editor) {
+            let coordinator = editor.generationBatchCoordinator
+            let message = Self.message(editor)
+            let attention = Attention(notices: coordinator.activityNotices(projectID: editor.projectId),
+                error: coordinator.activityError == nil ? nil : message)
+            let noticed = Set(attention.notices.map(\.batchID))
+            let opened = openRows
+            // Not lazy: an open row holds a lazy grid, and SwiftUI never settles the two lazy layouts in a very low, scrolled list.
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                InspectorSectionLabel(title: String(localized: "Generation batches"))
+                if let message {
+                    GenerationBatchMessage(coordinator: coordinator, error: message)
+                        .reviewAcceptanceProbe(Self.messageID, text: attention.error == nil ? "previous" : "new")
+                        .id(Self.messageID)
+                }
+                ForEach(Self.snapshots(editor).reversed(), id: \.batch.id) { snapshot in
+                    let id = snapshot.batch.id
+                    GenerationBatchRow(editor: editor, snapshot: snapshot,
+                        state: .init(snapshot.journal, hasNotice: noticed.contains(id), isActive: coordinator.activeBatchID == id),
+                        isExpanded: Binding(get: { opened.contains(id) }, set: { setOpen(id, $0) }))
+                        .id(id)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .interfaceFont(size: AppTheme.Typography.ui)
+            .onAppear { attend(to: attention, after: Attention(notices: [], error: nil)) }
+            .onChange(of: attention) { old, value in attend(to: value, after: old) }
+            // Runs after the update that opened the row, so the scroll meets its final height.
+            .task(id: target) {
+                if let target { reveal(target.id) }
             }
         }
     }
 
-    private func history(_ snapshots: [GenerationBatchStore.Snapshot]) -> some View {
-        let opened = openRows
-        return DisclosureSection(isExpanded: $expanded) {
-            ScrollView {
-                // Not lazy: an open row holds a lazy grid, and SwiftUI never settles the two lazy layouts in a very low, scrolled list.
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                    ForEach(snapshots.reversed(), id: \.batch.id) { snapshot in
-                        let id = snapshot.batch.id
-                        DisclosureSection(probe: "generation-batch.row." + id, isExpanded: Binding(
-                            get: { opened.contains(id) },
-                            set: { if $0 { openRows.insert(id) } else { openRows.remove(id) } })) {
-                            GenerationBatchHeader(editor: editor, snapshot: snapshot)
-                            GenerationBatchContent(editor: editor, snapshot: snapshot, scrolls: false)
-                        } label: {
-                            Text(GenerationBatchPresentation(snapshot: snapshot, facts: nil, progresses: true, library: []).title)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-            }
-            .modifier(GenerationBatchScrollLimit(contentHeight: nil))
-        } label: {
-            Text("Generation batches")
+    private func setOpen(_ id: String, _ open: Bool) {
+        if open { openRows.insert(id) } else { openRows.remove(id) }
+    }
+
+    private func attend(to value: Attention, after old: Attention) {
+        let known = Dictionary(old.notices.map { ($0.batchID, $0) }, uniquingKeysWith: { first, _ in first })
+        let fresh = value.notices.filter { $0.isNew(after: known[$0.batchID]) }.map(\.batchID)
+        openRows.formUnion(fresh)
+        if let newest = fresh.last {
+            target = Target(id: newest)
+        } else if value.error != nil, value.error != old.error {
+            target = Target(id: Self.messageID)
         }
+    }
+}
+
+/// The batches in a panel without a common scroll, in a bounded one of their own.
+struct GenerationBatchScrolledList: View {
+    let editor: EditorViewModel
+    @State private var contentHeight: CGFloat?
+
+    var body: some View {
+        if GenerationBatchList.hasContent(editor) {
+            ScrollViewReader { scroll in
+                ScrollView {
+                    GenerationBatchList(editor: editor) { scroll.scrollTo($0, anchor: .top) }
+                        .padding(.horizontal, AppTheme.Spacing.sm)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .modifier(GenerationBatchScrollLimit(contentHeight: contentHeight))
+            }
+        }
+    }
+}
+
+/// One batch of the list; closed, it reads only its title and state.
+private struct GenerationBatchRow: View {
+    let editor: EditorViewModel
+    let snapshot: GenerationBatchStore.Snapshot
+    let state: GenerationBatchRowState
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        let id = snapshot.batch.id, title = GenerationBatchPresentation.title(of: snapshot)
+        AgentActivityRow(probe: "generation-batch.row." + id, titleProbe: "generation-batch.title." + id, title: title,
+            glyph: state.glyph, accessibilityTitle: state.label + ", " + title, isExpanded: $isExpanded) {
+            GenerationBatchContent(editor: editor, snapshot: snapshot, scrolls: false)
+                .padding(.top, AppTheme.Spacing.sm)
+        }
+        .reviewAcceptanceProbe("generation-batch.row-state." + id, text: state.label)
+    }
+}
+
+/// The last message about generations, with its details closed.
+private struct GenerationBatchMessage: View {
+    let coordinator: GenerationBatchCoordinator
+    let error: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            Text(coordinator.activityError == nil ? "Previous generation message" : "Generation needs attention. Review the details below.")
+            DisclosureSection("Diagnostic details") { Text(error).textSelection(.enabled) }
+            if coordinator.activityError != nil {
+                Button("Dismiss alert for this session") { coordinator.acknowledgeActivityError() }
+                    .buttonStyle(InlineActionButtonStyle())
+                    .help("Hide the alert until the project is reopened or a new error occurs. No request is retried or cancelled.")
+            }
+        }
+        .foregroundStyle(AppTheme.Text.secondaryColor)
     }
 }
 
 /// "4 of 11 images" and, once for the whole batch, how it is made.
 private struct GenerationBatchHeader: View {
-    let editor: EditorViewModel
-    let snapshot: GenerationBatchStore.Snapshot
+    let id: String
+    let presentation: GenerationBatchPresentation
+    var showsProgress = true
 
     var body: some View {
-        let presentation = GenerationBatchPresentation(snapshot: snapshot, facts: nil, progresses: true, library: [])
         HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
-            Text(presentation.progress)
-                .foregroundStyle(AppTheme.Text.primaryColor)
-                .lineLimit(1)
-                .layoutPriority(1)
-                .reviewAcceptanceProbe("generation-batch.summary." + snapshot.batch.id, text: String(presentation.completed))
-            Spacer(minLength: AppTheme.Spacing.sm)
+            if showsProgress {
+                Text(presentation.progress)
+                    .foregroundStyle(AppTheme.Text.primaryColor)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                    .reviewAcceptanceProbe("generation-batch.summary." + id, text: String(presentation.completed))
+                Spacer(minLength: AppTheme.Spacing.sm)
+            }
             Text(presentation.route)
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.mutedColor)
                 .lineLimit(1)
                 .help(presentation.route)
-                .reviewAcceptanceProbe("generation-batch.route." + snapshot.batch.id, text: presentation.route)
+                .reviewAcceptanceProbe("generation-batch.route." + id, text: presentation.route)
         }
     }
 }
 
-/// Keeps a long list inside the dock and its first line visible while a decision competes for the height.
+/// Keeps a long list inside its panel and its first line visible while a decision competes for the height.
 private struct GenerationBatchScrollLimit: ViewModifier {
     @Environment(\.interfaceScale) private var interfaceScale
     let contentHeight: CGFloat?
@@ -122,7 +214,7 @@ private struct GenerationBatchScrollLimit: ViewModifier {
 struct GenerationBatchContent: View {
     let editor: EditorViewModel
     let snapshot: GenerationBatchStore.Snapshot
-    /// The dock scrolls the tiles itself; in the AI activity the list around the batches scrolls.
+    /// The dock scrolls the tiles itself below its own header; in the AI activity the list around the batches scrolls.
     let scrolls: Bool
     @State private var facts: GenerationBatchFacts?
     @State private var showsDetails = false
@@ -140,6 +232,10 @@ struct GenerationBatchContent: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             actions(presentation, library: library)
             scrolled($tilesHeight) { tiles(presentation, library: library) }
+            if !scrolls {
+                GenerationBatchHeader(id: id, presentation: presentation,
+                    showsProgress: GenerationBatchRowState(snapshot.journal, hasNotice: false, isActive: false) != .done)
+            }
             footer(presentation)
             if showsDetails, hasDetails(presentation) {
                 scrolled($detailsHeight) { details(presentation, library: library) }

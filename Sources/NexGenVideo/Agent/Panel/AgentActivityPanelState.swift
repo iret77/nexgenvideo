@@ -203,6 +203,10 @@ struct AgentActivityResults {
 /// The state glyph of a finished result. Its outcome shows only while the result still needs the user:
 /// a review while its decision is open, a block while no newer work runs. Otherwise the work moved on.
 enum AgentResultState {
+    static var notFinished: AgentResultGlyph {
+        AgentResultGlyph(symbol: "minus", color: AppTheme.Text.mutedColor, label: String(localized: "Not finished"))
+    }
+
     static func needsUser(outcome: AgentResultSummary.Outcome?, isNewest: Bool, decisionOpen: Bool, workRunning: Bool) -> Bool {
         guard isNewest else { return false }
         switch outcome {
@@ -220,7 +224,7 @@ enum AgentResultState {
             return outcome.glyph
         }
         return outcome == .blocked
-            ? AgentResultGlyph(symbol: "minus", color: AppTheme.Text.mutedColor, label: String(localized: "Not finished"))
+            ? notFinished
             : AgentResultSummary.Outcome.done.glyph
     }
 }
