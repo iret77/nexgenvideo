@@ -2,6 +2,28 @@
   "changelogURL": "https://github.com/iret77/nexgenvideo/releases",
   "entries": [
     {
+      "version": "0.8.1",
+      "date": "2026-12-28",
+      "sections": [
+        {
+          "heading": "Production",
+          "items": [
+            "Checks of a prompt say in plain English what to change, and catch more wordings that ask for a painted view.",
+            "References keeps an image open until it is assigned to its own element and view.",
+            "GPT Image offers only the sizes the chosen model accepts.",
+            "Correcting only the tempo in Audio Analysis saves the new tempo before the approval is asked again."
+          ]
+        },
+        {
+          "heading": "Music Video",
+          "items": [
+            "Music Video 0.7.7 requires NexGenVideo 0.8.1. Projects made with Music Video 0.7.4 or later open with their own pack version.",
+            "New Project offers Install Format Pack when the plugin library is unreachable or a download fails. A project installs only the pack version it needs, and an unsuitable pack is refused before the download."
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.8.0",
       "date": "2026-11-08",
       "sections": [
@@ -116,7 +138,7 @@
           "heading": "Music Video",
           "items": [
             "Songs without supplied lyrics use local speech recognition. Recognized text and timing remain explicitly unreviewed; supplied lyrics retain priority.",
-            "Music Video 0.7.6 requires NexGenVideo 0.8.0. Projects made with an earlier Music Video version cannot be opened and stay unchanged.",
+            "Music Video 0.7.6 requires NexGenVideo 0.8.0. Projects made with Music Video 0.7.4 or later open with their own pack version. Projects from earlier versions cannot be opened and stay unchanged.",
             "Choosing to develop a new story advances to optional character material. An interrupted new-story decision can be retried without replacing the confirmed story choice.",
             "Track, optional lyrics, setup and approved audio analysis precede optional existing story and identity material. Imported footage and generated shots share the production and editing workspaces.",
             "Audio Analysis plays the track with its own transport and scrubbing directly in the analysis lanes instead of a separate Play slider.",
