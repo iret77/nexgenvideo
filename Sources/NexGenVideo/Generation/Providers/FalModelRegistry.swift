@@ -149,7 +149,7 @@ enum FalModelRegistry {
         outputCount: Int,
         promptUTF8ByteCount: Int = 0
     ) -> Double? {
-        guard modelID.contains("gpt-image-2.5"),
+        guard GPTImageEndpoint(modelID)?.hasVerifiedPrices == true,
               modelID.hasSuffix("/text-to-image"),
               let resolution, let quality,
               let price = gptImage25GeneratePrices["\(resolution)|\(quality)"] else {

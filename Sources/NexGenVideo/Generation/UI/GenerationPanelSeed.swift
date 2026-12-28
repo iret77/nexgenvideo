@@ -78,6 +78,11 @@ enum GenerationPanelSeed {
         return Restored(intent: intent.flatMap { $0.isEmpty ? nil : $0 } ?? input.prompt, sourceTrim: trim)
     }
 
+    /// A request stored without a resolution gets the model's default for its aspect, not the panel's last choice.
+    static func resolution(_ input: GenerationInput, imageModel: ImageModelConfig?) -> String? {
+        input.resolution ?? imageModel?.defaultResolution(for: input.aspectRatio)
+    }
+
     static func requireAudioOptions(_ input: GenerationInput, model: AudioModelConfig) throws {
         var unavailable: [String] = []
         if let voice = input.voice, !voice.isEmpty, model.voices?.contains(voice) != true { unavailable.append("voice") }

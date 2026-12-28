@@ -54,6 +54,13 @@ enum FalImageSizeEncoding: Sendable, Equatable {
         case .dimensions: true
         }
     }
+
+    var acceptsAutomatic: Bool {
+        switch self {
+        case .presets(_, let automatic, _): automatic != nil
+        case .dimensions: false
+        }
+    }
 }
 
 enum FalAudioLengthUnit: Sendable, Equatable {
@@ -316,9 +323,14 @@ struct FalSchemaDialect: Sendable, Equatable {
             : (imageReference != nil ? 1 : 0)
         let referenceRequired = referenceImages?.isRequired == true || imageReference?.isRequired == true
         let gptImageSizes = offersGPTImageSizes
+        let offersAutomatic = imageSizeEncoding?.acceptsAutomatic == true
         return ImageCaps(
-            resolutions: gptImageSizes ? GPTImageEndpoint.resolutions : Self.nonEmpty(resolution?.property.enumValues),
-            aspectRatios: gptImageSizes ? GPTImageEndpoint.aspectRatios : surfacedAspectRatios,
+            resolutions: gptImageSizes
+                ? GPTImageEndpoint.resolutions.filter { offersAutomatic || $0 != "auto" }
+                : Self.nonEmpty(resolution?.property.enumValues),
+            aspectRatios: gptImageSizes
+                ? GPTImageEndpoint.aspectRatios.filter { offersAutomatic || $0 != "auto" }
+                : surfacedAspectRatios,
             qualities: Self.nonEmpty(quality?.property.enumValues),
             supportsImageReference: referenceMaximum > 0,
             requiresImageReference: referenceRequired,

@@ -48,6 +48,37 @@ struct GPTImageEndpointTests {
         }
     }
 
+    @Test func anEndpointWithNumericSizesOnlyIsNotOfferedAuto() throws {
+        var contract = try FalEndpointSchemaFixtures.contract(Self.generate)
+        contract.input.properties["image_size"]?.enumValues = []
+        let dialect = try FalSchemaDialect.make(contract: contract).get()
+        let entry = dialect.catalogEntry(displayName: "GPT Image")
+        guard case .image(let caps) = entry.uiCapabilities else { throw CapabilityError.notImage }
+        #expect(caps.resolutions == GPTImageEndpoint.resolutions.filter { $0 != "auto" })
+        #expect(caps.aspectRatios == GPTImageEndpoint.aspectRatios.filter { $0 != "auto" })
+        let config = ImageModelConfig(entry: entry, caps: caps)
+        for aspect in config.aspectRatios {
+            let params = ImageGenerationParams(
+                prompt: "a lighthouse", aspectRatio: aspect, resolution: config.matchingResolution(for: aspect),
+                quality: nil, imageURLs: [], numImages: 1
+            )
+            #expect(dialect.imageRequestViolation(params, count: 1) == nil)
+        }
+        #expect(try model(Self.generate).config.aspectRatios.contains("auto"))
+    }
+
+    @Test func onlyVersionTwoPointFiveUsesTheFixedPrices() {
+        func price(_ version: String) -> Double? {
+            FalModelRegistry.gptImage25VerifiedGenerationPriceUSD(
+                modelID: "openai/gpt-image-\(version)/flare/text-to-image",
+                resolution: "1024x1024", quality: "low", outputCount: 1
+            )
+        }
+        #expect(price("2.5") == 0.0060)
+        #expect(price("2.5.1") == nil)
+        #expect(GPTImageEndpoint("openai/gpt-image-2.5.1/flare/edit")?.hasVerifiedPrices == false)
+    }
+
     @Test func sendsSizeBackgroundAndCompression() throws {
         let dialect = try model(Self.generate).dialect
         let params = ImageGenerationParams(
@@ -72,7 +103,10 @@ struct GPTImageEndpointTests {
             aspectRatio: stored.aspectRatio, resolution: stored.resolution, quality: "high",
             imageRefCount: 0, numImages: 1
         ) == nil)
+        stored.resolution = nil
+        #expect(GenerationPanelSeed.resolution(stored, imageModel: config) == "1920x1088")
         stored.resolution = "2560x1440"
+        #expect(GenerationPanelSeed.resolution(stored, imageModel: config) == "2560x1440")
         #expect(EditSubmitter.withExplicitImageSize(stored, model: config).resolution == "2560x1440")
     }
 
