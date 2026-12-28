@@ -11,18 +11,17 @@ enum AgentDialogWording {
         #"(?i)\b(?:type|write|enter|reply|say)\s+["“„'‘][^"“”'‘’]{1,60}["“”'’]\s+(?:to\s+(?:get|see|have|receive)\b|for\s+(?:proposals|suggestions|options|ideas)\b)"#
     private static let questionCount =
         #"(?i)\b(?:(?:[2-9]|[1-9]\d|two|three|four|five|six|seven|eight|nine|ten)\s+(?:[\p{L}-]+\s+){0,3}(?:questions|choices|decisions|items|gaps|answers|details)|(?:1|one|a\s+single)\s+(?:[\p{L}-]+\s+){0,2}(?:question|choice|decision|(?:item|gap|answer|detail)\s+(?:is\s+)?(?:still|left|open|missing|needed|remains|remaining)))\b"#
-    /// "above the door" is a place in the film; "above" on its own points at a message or panel.
-    private static let noObject =
-        #"(?!\s+(?:(?:and|or)\s+(?:above|below)|the|an?|this|these|those|his|her|their|its|my|your|our|each|every|it|him|them)\b)"#
-    /// Where a message or card appears depends on the open panels, so the text cannot know it.
-    private static let positions: [String] = [
-        #"(?i)\b(?:above|below|beneath|beside|next\s+to|(?:left|right)\s+of)\s+this\s+(?:card|question|form|dialog|panel|message)\b"#,
-        #"(?i)(?<!\b(?:and|or)\s)\b(?:the|my|our|this)\s+(?:[\p{L}-]+\s+)?(?:message|chat|summary|reading)\s+(?:above|below)\b"# + noObject,
-        #"(?i)(?<!\b(?:be|we|you|they|to)\s)\b(?:see|as|described|shown|listed|written)\s+(?:above|below)\b"# + noObject,
-        #"(?i)(?<!\b(?:we|you|they|to)\s)\b(?:see|read|check|review|in|from)\s+(?:the|my)\s+(?:text|notes?|list)\s+(?:above|below)\b"# + noObject,
-        #"(?i)\b(?:über|unter|neben|oberhalb|unterhalb|links\s+von|rechts\s+von)\s+diese[rms]\s+(?:Karte|Frage|Dialogs?|Formulars?|Nachricht)\b"#,
-        #"(?i)\bsiehe\s+(?:oben|unten)\b|\b(?:oben|unten)\s+(?:beschrieben|genannt|erwähnt|aufgeführt)(?:e[mnrs]?)?\b|\b(?:obig|obenstehend|untenstehend|nachstehend)e[mnrs]?\b"#,
-        #"(?i)\b(?:in|aus|laut|lies|lesen\s+Sie|beachte|beachten\s+Sie)\s+(?:der|die|den|dem|meiner|meine)\s+(?:Nachricht|Zusammenfassung|Chat)\s+(?:oben|unten|darüber|darunter)\b"#,
+    /// Above and below are places in the film too, so only wording that can mean nothing but the chat is refused.
+    private static let backReferences: [String] = [
+        #"(?i)\b(?:(?:described|mentioned|explained|noted)|as\s+(?:shown|listed|written))\s+(?:above|below)(?=\s*(?:[.,;:!?)]|$))"#,
+        #"(?i)\bsiehe\s+(?:oben|unten)\b|\bwie\s+(?:oben|unten)\s+(?:beschrieben|genannt|erwähnt)\b|\b(?:oben|unten)\s+(?:beschrieben|genannt|erwähnt)e[mnrs]?\b|\bobige[mnrs]?\b"#,
+    ]
+    /// Sentences that send the user to the chat; an option such as "Use the text below" is a choice about the picture.
+    private static let chatPointers: [String] = [
+        #"(?i)(?<![\p{L}\p{N},]\s)\b(?:please\s+)?(?:see|read|use|check|review)\s+(?:(?:the|my)\s+(?:[\p{L}-]+\s+)?(?:message|chat|summary|reading|text|notes?|list)\s+)?(?:above|below)(?=\s*(?:[.,;:!)]|$)|\s+(?:before|first|then)\b)"#,
+        #"(?i)\bmy\s+[^.!?]{1,60}\s(?:is|are)\s+in\s+(?:the|my)\s+(?:message|chat|summary)\s+(?:above|below)(?:\s+this\s+(?:card|question|form|dialog))?(?=\s*(?:[.,;:!)]|$))"#,
+        #"(?i)\bfollows\s+(?:the|my)\s+summary\s+(?:above|below)(?=\s*(?:[.,;:!)]|$))"#,
+        #"(?i)(?<![\p{L}\p{N},]\s)\b(?:lies|lesen\s+Sie|beachte|beachten\s+Sie)\s+(?:die|den|meine|meinen)\s+(?:Nachricht|Zusammenfassung|Text|Chat)\s+(?:oben|unten)(?=\s*(?:[.,;:!)]|$))"#,
     ]
     private static let questionMark = #"[?？](?=[\s"“”'‘’)\]]|$)"#
     /// Quoted text, such as a song title or a line of dialogue, is not the card's own question.
@@ -48,10 +47,10 @@ enum AgentDialogWording {
         for text in questions where firstMatch(of: [typedPhrase], in: text) != nil {
             throw ToolError("show_dialog: the user never types a phrase to get something. Set offersProposals on the text section, or make it an option.")
         }
-        for text in questions + options {
-            if let place = firstMatch(of: positions, in: ownText(text)) {
-                throw ToolError("show_dialog: “\(place)” points to a place, but the card and your messages can appear in different panels. State in the intro, in one sentence, what the user is asked about.")
-            }
+        let places: [String] = questions.compactMap { firstMatch(of: backReferences + chatPointers, in: ownText($0)) }
+            + options.compactMap { firstMatch(of: backReferences, in: ownText($0)) }
+        if let place = places.first {
+            throw ToolError("show_dialog: “\(place)” points to a place, but the card and your messages can appear in different panels. State in the intro, in one sentence, what the user is asked about.")
         }
         guard dialog.intro.map({ questionMarks(in: ownText($0)) == 0 }) ?? true else {
             throw ToolError("show_dialog: the intro asks a question, but only a section has an answer control. Move the question into its own section.")
