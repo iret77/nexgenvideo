@@ -298,14 +298,14 @@ enum GenerationRecoveryOwnerAcceptance {
         let thirdStillCanceled = resumedStates.count == 3 && resumedStates[2] == .canceled
         let resumedSubmissions = GenerationRecoveryHTTP.requests.filter({ $0.method == "POST" }).count
         try await driver.click("generation-batch.open." + first.id, in: activity)
-        try await driver.wait("native completed-result selection") { editor.selectedMediaAssetIds == [first.id] }
-        let firstOpened = editor.selectedMediaAssetIds == [first.id]
-        // The selected media item may have taken the inspector from the activity.
+        try await driver.wait("native completed-result selection") { isShownInLibrary(first.id, editor: editor) }
+        let firstOpened = isShownInLibrary(first.id, editor: editor)
+        // Showing the first result left the workspace and closed its activity.
         let reopened = try await history(batchID: saved.batchID, parent: window, editor: editor, driver: driver)
         try await driver.reveal("generation-batch.open." + second.id, in: reopened)
         try await driver.click("generation-batch.open." + second.id, in: reopened)
-        try await driver.wait("native resumed-result selection") { editor.selectedMediaAssetIds == [second.id] }
-        let nativeHistoryResultsOpened = firstOpened && editor.selectedMediaAssetIds == [second.id]
+        try await driver.wait("native resumed-result selection") { isShownInLibrary(second.id, editor: editor) }
+        let nativeHistoryResultsOpened = firstOpened && isShownInLibrary(second.id, editor: editor)
         try driver.capture("restarted-history-and-results", target: reopened)
         try Data(contentsOf: second.url).write(to: driver.output.appendingPathComponent("second-output.wav"))
         try driver.record("actual process restart resumes only the recorded audio job", fields: ["previousProcessID": saved.processID,
@@ -358,7 +358,7 @@ enum GenerationRecoveryOwnerAcceptance {
         }
         try await requireVisibleStates([.complete, .running, .canceled], items: saved.itemIDs, window: activity, driver: driver)
         try await driver.click("generation-batch.open." + saved.firstOutputID, in: activity)
-        try await driver.wait("history-only completed output opens") { editor.selectedMediaAssetIds == [saved.firstOutputID] }
+        try await driver.wait("history-only completed output opens") { isShownInLibrary(saved.firstOutputID, editor: editor) }
         let shown = try await history(batchID: saved.batchID, parent: window, editor: editor, driver: driver)
         try await driver.reveal(warning, in: shown)
         try driver.capture("history-without-authority", target: shown)
@@ -383,6 +383,10 @@ enum GenerationRecoveryOwnerAcceptance {
             "authorityAvailable": snapshot.authorityAvailable, "warning": driver.text(warning, in: shown) ?? "",
             "providerRequests": GenerationRecoveryHTTP.requests.count, "firstOutputSHA256": try FileDigest.sha256(of: first.url),
             "acceptedRequestID": snapshot.journal.executions[1].providerRequestID ?? ""])
+    }
+
+    private static func isShownInLibrary(_ id: String, editor: EditorViewModel) -> Bool {
+        editor.workspaceFocus == .media && editor.mediaPanelTab == .assets && editor.selectedMediaAssetIds == [id]
     }
 
     private static func history(batchID: String, parent: NSWindow, editor: EditorViewModel,
