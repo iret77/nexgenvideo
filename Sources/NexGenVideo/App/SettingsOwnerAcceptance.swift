@@ -14,6 +14,7 @@ enum SettingsOwnerAcceptance {
             let projectSchema: String
             let minAppVersion: String
             let migratesFrom: [String]
+            let engineContract: Int
         }
         let id: String
         let displayName: String
@@ -26,7 +27,7 @@ enum SettingsOwnerAcceptance {
             let bytes = try Data(contentsOf: URL(fileURLWithPath: value.zipPath))
             return .init(id: id, displayName: displayName, tagline: "Local native acceptance artifact", version: value.version,
                 projectSchema: value.projectSchema, migratesFrom: value.migratesFrom, minAppVersion: value.minAppVersion,
-                url: URL(string: "https://native-acceptance.invalid/" + id + "/" + value.version + ".zip")!,
+                engineContract: value.engineContract, url: URL(string: "https://native-acceptance.invalid/" + id + "/" + value.version + ".zip")!,
                 sha256: FileDigest.sha256(of: bytes))
         }
     }

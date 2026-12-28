@@ -15,15 +15,22 @@ enum NewProjectFormat: Identifiable, Equatable {
     }
 
     static func options(
-        loaded: [InstalledPack], catalog: [PluginCatalog.Entry]?, appVersion: String?
+        loaded: [InstalledPack], catalog: [PluginCatalog.Entry], appVersion: String?
     ) -> [Self] {
-        // Only a failed fetch with no loaded packs goes straight to the Generic save panel.
-        guard catalog != nil || !loaded.isEmpty else { return [] }
         let loadedIDs = Set(loaded.map(\.name))
         let available = PluginManager.selectCompatiblePerPack(
-            catalog ?? [], appVersion: appVersion, includeUnavailable: false
+            catalog, appVersion: appVersion, includeUnavailable: false
         ).filter { !loadedIDs.contains($0.id) }.sorted { $0.id < $1.id }
         return [.generic] + loaded.map(Self.loaded) + available.map(Self.catalog)
+    }
+
+    /// Why formats are missing from the list, shown beside the local install. A nil `catalog` is a failed fetch.
+    static func missingPackReason(
+        loaded: [InstalledPack], catalog: [PluginCatalog.Entry]?, appVersion: String?
+    ) -> String? {
+        guard let catalog else { return "The plugin library is unreachable." }
+        let names = namesWithoutCompatiblePack(loaded: loaded, catalog: catalog, appVersion: appVersion)
+        return names.isEmpty ? nil : "No \(names.joined(separator: ", ")) pack fits this version of NexGenVideo."
     }
 
     /// Catalog formats without any version for this app, by display name.
@@ -43,7 +50,7 @@ struct NewProjectFormatSheet: View {
     @State private var options = NewProjectFormat.options(
         loaded: InstalledPack.all, catalog: [], appVersion: AppVersion.marketing
     )
-    @State private var withoutCompatiblePack: [String] = []
+    @State private var missingPackReason: String?
     @State private var loading = true
     @State private var finished = false
 
@@ -88,9 +95,9 @@ struct NewProjectFormatSheet: View {
                 maxHeight: AppTheme.ComponentSize.formatSheetCardListMaxHeight
             )
 
-            if !withoutCompatiblePack.isEmpty {
+            if let missingPackReason {
                 HStack(spacing: AppTheme.Spacing.md) {
-                    Text("No \(withoutCompatiblePack.joined(separator: ", ")) pack fits this version of NexGenVideo.")
+                    Text(missingPackReason)
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
@@ -122,16 +129,11 @@ struct NewProjectFormatSheet: View {
             let result = await PluginCatalogService.fetch()
             guard !Task.isCancelled, !finished else { return }
             let catalog = try? result.get().plugins
-            let choices = NewProjectFormat.options(
-                loaded: InstalledPack.all, catalog: catalog, appVersion: AppVersion.marketing
-            )
-            if choices.isEmpty {
-                finish(create: true)
-                return
-            }
-            options = choices
-            withoutCompatiblePack = NewProjectFormat.namesWithoutCompatiblePack(
+            options = NewProjectFormat.options(
                 loaded: InstalledPack.all, catalog: catalog ?? [], appVersion: AppVersion.marketing
+            )
+            missingPackReason = NewProjectFormat.missingPackReason(
+                loaded: InstalledPack.all, catalog: catalog, appVersion: AppVersion.marketing
             )
             loading = false
         }

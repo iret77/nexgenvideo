@@ -190,7 +190,8 @@ struct PipelinePanelView: View {
     private func dockLayout(for phase: String) -> PhaseDockLayout {
         let current = PhaseDockReadiness(phase: approvalPhase,
             mutation: nativeEdit.map(PhaseControlReadiness.busy) ?? mutationReadiness, approval: approvalReadiness, artifact: sharedReadiness.artifact)
-        return PhaseDockLayout.resolve(phase: phase, current: current, settled: settledReadiness, saving: gateWriting)
+        return PhaseDockLayout.resolve(phase: phase, current: current, settled: settledReadiness, saving: gateWriting,
+                                       documentMissing: sharedReadiness.documentMissing)
     }
 
     var body: some View {

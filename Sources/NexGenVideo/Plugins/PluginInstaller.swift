@@ -75,7 +75,7 @@ enum PluginInstaller {
         return try await task.value
     }
 
-    /// The staged install pipeline: https-guard → fetch → checksum → unpack → gate the
+    /// The staged install pipeline: https-guard → catalog gate → fetch → checksum → unpack → gate the
     /// STAGED copy → atomically swap into place → load (only when this id isn't already
     /// resident). `fetch` is injected so the checksum/gate/swap ordering is testable
     /// offline. Throws `InstallError` with a user-facing reason; on any failure the
@@ -86,12 +86,12 @@ enum PluginInstaller {
         appVersion: String?,
         fetch: @MainActor (URL) async throws -> Data
     ) async throws -> InstalledPluginRecord {
-        guard PluginPaths.isValidID(entry.id) else {
-            throw InstallError.unpack("the catalog id \"\(entry.id)\" is invalid")
-        }
         // Finding 5: reject non-https pack URLs before any network access.
         guard isHTTPS(entry.url) else {
             throw InstallError.insecureURL(entry.url.absoluteString)
+        }
+        if let reason = PluginManager.catalogIncompatibility(entry, appVersion: appVersion) {
+            throw InstallError.gate(reason)
         }
 
         let data = try await fetch(entry.url)

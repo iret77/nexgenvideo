@@ -55,12 +55,19 @@ enum AnthropicClientError: LocalizedError, Sendable {
         let reason = body.lowercased().replacingOccurrences(of: "_", with: " ")
         return reason.contains("tool search") || reason.contains("defer loading")
     }
+
+    /// False when the refusal is about a search step stored in this chat, which says nothing about the model.
+    var modelRejectsToolSearch: Bool {
+        guard rejectsToolSearch, case .httpError(_, let body) = self else { return false }
+        return !body.contains("tool_search_tool_result")
+            && body.range(of: #"messages\.\d"#, options: .regularExpression) == nil
+    }
 }
 
 // MARK: - Client protocol
 
 protocol AgentClient: Sendable {
-    /// Whether requests defer non-core tools behind server-side tool search.
+    /// Whether the model still accepts requests that defer non-core tools behind server-side tool search.
     var supportsToolSearch: Bool { get }
 
     /// Later requests for this model load every tool directly.
@@ -69,6 +76,7 @@ protocol AgentClient: Sendable {
     func stream(
         system: String,
         tools: [AnthropicToolSchema],
+        toolSearch: Bool,
         messages: [AnthropicMessage]
     ) -> AsyncThrowingStream<AnthropicStreamEvent, Error>
 }
@@ -235,11 +243,12 @@ enum AnthropicRequestBody {
         maxTokens: Int? = nil,
         system: String,
         tools: [AnthropicToolSchema],
+        toolSearch: Bool = false,
         messages: [AnthropicMessage]
     ) -> [String: Any] {
         let loaded = AnthropicToolSearch.loadedToolNames(
             tools.map(\.name),
-            enabled: model.supportsToolSearch,
+            enabled: toolSearch,
             pinned: Set(tools.filter(\.loadsUpFront).map(\.name))
         )
         var toolBlocks: [[String: Any]] = tools.map {

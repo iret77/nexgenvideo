@@ -21,6 +21,9 @@ struct GPTImageEndpoint: Sendable, Equatable {
         isEdit = operation == "edit"
     }
 
+    /// The fixed price table covers exactly this version; every other one is priced by fal.
+    var hasVerifiedPrices: Bool { version == [2, 5] }
+
     /// The curated Flare route has a verified price; once fal drops it, the newest standard route takes over.
     static func defaultModelID(edit: Bool, available: [String]) -> String? {
         let curated = "fal-ai/gpt-image-2.5/flare/" + (edit ? "edit" : "text-to-image")

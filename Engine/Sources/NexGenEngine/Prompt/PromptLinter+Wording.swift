@@ -92,6 +92,7 @@ extension PromptLinter {
         #"from\s+\#(viewDegree)(?:behind|above|below|beneath|underneath|overhead|afar)"#,
         #"from\s+\#(viewDegree)(?:the|its|his|her|their)\s+(?:(?:far|near|upper|lower)\s+)?(?:\#(sides))"#,
         #"from\s+an?\s+(?:distance|(?:[\w-]+\s+){0,2}angle)"#,
+        #"from\s+over\s+(?:[\w'’-]+\s+){1,3}shoulders?"#,
         #"(?:side|head)-on"#,
         #"(?:in|as)\s+(?:an?\s+|the\s+)?(?:\#(namedView)[ -]view|(?:(?:\#(namedView)|full|strict|pure|half)[ -]){0,2}profile)"#,
         #"(?:an?\s+|the\s+)?(?:rear|back)[ -]view\#(rearViewPart)"#,
@@ -103,7 +104,7 @@ extension PromptLinter {
         #"\b\#(depictWord)(\#(depictedClause))([\s(,–—-]+)(\#(depictedView))\b"#, caseInsensitive: true
     )
     /// Things that are drawn without a pencil, as the object or the subject of the sentence.
-    private static let pulled = "curtains?|blinds?|drapes|swords?|blades?|knife|knives|daggers?|guns?|pistols?|weapons?|bows?|cards?"
+    private static let pulled = "curtains?|blinds?|drapes|swords?|blades?|knife|knives|daggers?|guns?|pistols?|weapons?|bows?|arrows?|cards?"
         + "|breath|water"
     private static let notPulled = #"(?!draw\s+(?:[\w'’-]+\s+){0,4}(?:\#(pulled))\b)"#
     /// What follows an order to paint. "Paint buckets on a shelf" is none.
@@ -133,6 +134,13 @@ extension PromptLinter {
         caseInsensitive: true
     )
     private static let orderObjectRE = Rx.compile(#"^\s+\#(orderObject)"#, caseInsensitive: true)
+    /// "Start by painting the diver from below." In "She starts by painting" somebody paints.
+    private static let startedOrderRE = Rx.compile(
+        #"(?:^|[.;:!?\n])\s*(?:[-•*]\s+)?(?:(?:please|now|then|next|first|just|we|you)\s*,?\s+)*(?:start|begin|continue|finish)\s+(?:by|with)\s+$"#,
+        caseInsensitive: true)
+    /// "A shot of the mechanic from underneath the car": the place is where the camera is.
+    private static let shotOfRE = Rx.compile(
+        #"^\s+(?:\#(determiner))\s+(?:[\w'’-]+\s+){0,3}(?:shot|close-?up)\s+of\s+\#(orderObject)"#, caseInsensitive: true)
     /// After a comma these still speak of the same figure: "Paint the fox, small and red, from behind".
     private static let sameFigure = "alone|standing|sitting|kneeling|lying|leaning|walking|running|dancing|singing|playing|holding|wearing"
         + "|carrying|small|large|big|tall|slim|old|young|dark|pale|wet|tired|" + colour
@@ -211,10 +219,16 @@ extension PromptLinter {
         caseInsensitive: true)
     /// "und das Kind" goes on with the order, "und zeige sie" does not.
     private static let germanWord = #"(?!und\s+(?!de[rnm]\b|die\b|das\b|eine?n?\b|ihre?n?\b|seine?n?\b|(?-i:\p{Lu})))[\w'’-]+"#
+    private static let germanDepicted = "gemalt|gezeichnet|skizziert|illustriert|gerendert"
+    /// "Stelle den Koch dar, indem du ihn von hinten malst."
+    private static let germanAddressed = #"\b(?:indem|dass)\s+du\s+(?:[\w'’-]+\s+){0,5}\#(germanView)\s+(?:[\w'’-]+\s+){0,4}(?:malst|zeichnest|skizzierst|illustrierst|renderst)\b"#
+    /// "Seitlich" also names a place on a thing, so it counts only right before the participle of "wird".
+    private static let germanSideways = #"\b(?:wird|werden|soll|sollen)\s+(?:[\w'’-]+\s+){0,3}seitlich\s+(?:\#(germanDepicted))\b"#
     private static let germanPaintedViewRE = Rx.compile(
         #"\#(germanOrder)\s+(?:\#(germanWord)[\s(]+){0,6}(?:\#(germanWord)[\s(,–—-]+)?\#(germanView)\b(?!\s+(?:sieht|sehen|gesehen|zeigt|gezeigt|zu\s+sehen|sichtbar"#
             + #"|gefilmt|aufgenommen|fotografiert|blickt|schaut|kommt|kommen|tritt|treten|läuft|laufen|fällt|fallen|scheint|weht|zieht|leuchtet|strahlt|beleuchtet|angestrahlt))"#
-            + #"|\b\#(germanView)\s+(?:[\w'’-]+\s+){0,2}(?:gemalt|gezeichnet|skizziert|illustriert|gerendert)\w*"#,
+            + #"|\b\#(germanView)\s+(?:[\w'’-]+\s+){0,2}(?:\#(germanDepicted))\w*"#
+            + #"|\#(germanAddressed)|\#(germanSideways)"#,
         caseInsensitive: true
     )
     private static let germanViewNames: [(NSRegularExpression, String)] = [
@@ -260,7 +274,8 @@ extension PromptLinter {
         let lastPart = Rx.firstMatchGroup0(between, lastPartRE) ?? between
         let isAttributive = Rx.search(before, attributiveRE)
         // "Paint the fox from behind" is an order to paint. "Paint dripping from above" is the material.
-        let isOrder = depictCommand.split(separator: "|").contains(Substring(verb)) && !isAttributive
+        let isStarted = verb.isEmpty && Rx.search(before, startedOrderRE)
+        let isOrder = (isStarted || depictCommand.split(separator: "|").contains(Substring(verb))) && !isAttributive
             && !Rx.search(between, litRE) && !(verb == "paint" && Rx.search(between, movementFirstRE))
         let isPlain = !Rx.search(between, furtherPartRE)
         let isShotNoun = isOrder && isPlain && Rx.search(between, orderObjectRE) && Rx.search(between, shotNounRE)
@@ -283,8 +298,9 @@ extension PromptLinter {
         }
         let namesPlace = Rx.search(after, placeRE)
         if isOrder {
-            guard Rx.search(before, orderPlaceRE), verb != "paint" || Rx.search(between, orderObjectRE) else { return false }
-            return isPlain && !(isDirection && (namesPlace || Rx.search(between, isRear ? lampRE : equipmentRE)))
+            guard isStarted || Rx.search(before, orderPlaceRE), verb != "paint" || Rx.search(between, orderObjectRE) else { return false }
+            let isElsewhere = namesPlace && !Rx.search(between, shotOfRE)
+            return isPlain && !(isDirection && (isElsewhere || Rx.search(between, isRear ? lampRE : equipmentRE)))
         }
         let moves = Rx.search(between, movementRE)
         if namesPlace, isSetOff || lastPart != between { return nil }

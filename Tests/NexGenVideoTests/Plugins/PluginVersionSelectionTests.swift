@@ -65,4 +65,35 @@ struct PluginVersionSelectionTests {
         ]
         #expect(pick(catalog, app: "0.5.0") == ["mv": "1.1.0", "doc": "3.0.0"])
     }
+
+    @Test("an old entry without a project schema is outdated, not damaged")
+    func schemalessEntryIsOutdated() throws {
+        func schemaless(_ contract: String) throws -> PluginCatalog.Entry {
+            let catalog = try PluginCatalogService.decode(Data("""
+            {"plugins":[{"id":"mv","displayName":"MV","tagline":"t","version":"0.0.4","minAppVersion":"0.1.0",\(contract)
+            "url":"https://ex.com/mv-0.0.4.zip","sha256":"x"}]}
+            """.utf8))
+            return try #require(catalog.plugins.first)
+        }
+        let old = try schemaless("")
+        #expect(PluginManager.catalogIncompatibility(old, appVersion: "0.5.0")
+            == .requiresEngineContract(pack: 0, app: EngineContract.current))
+        let current = try schemaless("\"engineContract\":\(EngineContract.current),")
+        #expect(PluginManager.catalogIncompatibility(current, appVersion: "0.5.0") == .malformedMetadata("invalid catalog entry"))
+    }
+
+    @MainActor
+    @Test("a project pinned to a version gets that version or none")
+    func pinnedVersionNeverFallsBack() async {
+        let catalog = [
+            entry(id: "mv", version: "1.0.0", minApp: "0.1.0"),
+            entry(id: "mv", version: "1.2.0", minApp: "0.1.0"),
+        ]
+        let manager = PluginManager(services: .init(
+            installed: { [] }, reload: { [] }, versions: { [] }, fetch: { .success(.init(plugins: catalog)) },
+            install: { _ in }, uninstall: { _ in }, refreshAttention: {}, badge: { _ in nil }))
+        await manager.refresh()
+        #expect(AppState.entryToInstall(id: "mv", version: "1.0.0", upgrading: false, from: manager) == catalog[0])
+        #expect(AppState.entryToInstall(id: "mv", version: "1.1.0", upgrading: false, from: manager) == nil)
+    }
 }

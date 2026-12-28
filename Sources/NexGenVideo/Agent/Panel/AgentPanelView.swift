@@ -109,7 +109,7 @@ struct AgentPanelView: View {
                     if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
                         composerDock.layoutPriority(2)
                     }
-                    GenerationBatchProgressView(editor: editor)
+                    GenerationBatchScrolledList(editor: editor)
                 }
             }
         }
@@ -652,7 +652,7 @@ struct AgentPanelView: View {
         }
     }
 
-    // Cards keep their height above the scroll; the scroll holds the last result and the earlier ones.
+    // Cards keep their height above the scroll; the scroll holds the last result, the batches and the earlier results.
     @ViewBuilder private func activityTabContents(items: [AgentTranscriptItem]) -> some View {
         let layout = activityLayout
         let status = liveStatus
@@ -683,44 +683,47 @@ struct AgentPanelView: View {
                 onOpenPipeline: layout.showsOpenProduction ? { openProduction() } : nil
             )
         }
-        ScrollView {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
-                if !statusOwnerIsRunning, layout.live == .status {
-                    AgentLiveStatusDetailView(detail: status.detail)
-                }
-                PhaseSpendApprovalRunsView(editor: editor)
-                    .modifier(AgentStatusTextColumn())
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    if let current = results.current {
-                        AgentLastResultCard(result: current,
-                            glyph: AgentResultState.glyph(outcome: current.summary?.outcome, isNewest: true,
-                                decisionOpen: decisionOpen, workRunning: running),
-                            next: activityNextPhase?.state == .running || activityNextPhase?.state == .inProgress ? nil : activityNextPhase,
-                            accent: accent, toolResults: service.transcript.toolResults)
-                            .id(current.message.id)
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
+                    if !statusOwnerIsRunning, layout.live == .status {
+                        AgentLiveStatusDetailView(detail: status.detail)
                     }
-                    if !results.earlier.isEmpty {
-                        InspectorSectionLabel(title: String(localized: "Earlier"))
-                        ForEach(results.earlier, id: \.message.id) { entry in
-                            AgentEarlierResultRow(result: entry,
-                                glyph: AgentResultState.glyph(outcome: entry.summary?.outcome,
-                                    isNewest: entry.message.id == newestID, decisionOpen: decisionOpen, workRunning: running),
-                                toolResults: service.transcript.toolResults)
-                                .id(entry.message.id)
+                    PhaseSpendApprovalRunsView(editor: editor)
+                        .modifier(AgentStatusTextColumn())
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                        if let current = results.current {
+                            AgentLastResultCard(result: current,
+                                glyph: AgentResultState.glyph(outcome: current.summary?.outcome, isNewest: true,
+                                    decisionOpen: decisionOpen, workRunning: running),
+                                next: activityNextPhase?.state == .running || activityNextPhase?.state == .inProgress ? nil : activityNextPhase,
+                                accent: accent, toolResults: service.transcript.toolResults)
+                                .id(current.message.id)
                         }
+                        GenerationBatchList(editor: editor) { scroll.scrollTo($0, anchor: .top) }
+                        if !results.earlier.isEmpty {
+                            InspectorSectionLabel(title: String(localized: "Earlier"))
+                            ForEach(results.earlier, id: \.message.id) { entry in
+                                AgentEarlierResultRow(result: entry,
+                                    glyph: AgentResultState.glyph(outcome: entry.summary?.outcome,
+                                        isNewest: entry.message.id == newestID, decisionOpen: decisionOpen, workRunning: running),
+                                    toolResults: service.transcript.toolResults)
+                                    .id(entry.message.id)
+                            }
+                        }
+                        if results.current == nil, results.earlier.isEmpty, showsTaskChoices(hasItems: !items.isEmpty) { emptyState }
+                        ForEach(AgentActivityNotices.trailing(items)) { notice in
+                            Text(notice.text).textSelection(.enabled)
+                                .interfaceFont(size: AppTheme.Typography.ui)
+                                .foregroundStyle(AppTheme.Text.secondaryColor)
+                        }
+                        errorBanner
                     }
-                    if results.current == nil, results.earlier.isEmpty, showsTaskChoices(hasItems: !items.isEmpty) { emptyState }
-                    ForEach(AgentActivityNotices.trailing(items)) { notice in
-                        Text(notice.text).textSelection(.enabled)
-                            .interfaceFont(size: AppTheme.Typography.ui)
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                    }
-                    errorBanner
+                    .padding(AppTheme.ActivityPanel.cardInset)
                 }
-                .padding(AppTheme.ActivityPanel.cardInset)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
         switch AgentActivityComposer.resolve(dockOwner: surfaceState.dockOwner) {
         case .input:
             AppDivider()
@@ -731,7 +734,6 @@ struct AgentPanelView: View {
         case .none:
             EmptyView()
         }
-        GenerationBatchProgressView(editor: editor)
     }
 
     private var activityWorkIsRunning: Bool {
@@ -1128,7 +1130,6 @@ struct AgentPanelView: View {
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.capsule(.secondary, size: .small))
-        .fixedSize()
         .disabled(!isEnabled)
         .help(help)
     }

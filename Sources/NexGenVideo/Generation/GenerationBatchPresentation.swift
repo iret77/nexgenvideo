@@ -1,5 +1,33 @@
 import Foundation
 
+/// The state symbol of a batch in the AI activity, first match wins.
+enum GenerationBatchRowState {
+    case needsAttention, working, done, notFinished
+
+    init(_ journal: GenerationBatchJournal, hasNotice: Bool, isActive: Bool) {
+        let kept = journal.executions.filter { $0.state != .canceled }
+        if hasNotice {
+            self = .needsAttention
+        } else if isActive {
+            self = .working
+        } else {
+            self = !kept.isEmpty && kept.allSatisfy { $0.state == .complete } ? .done : .notFinished
+        }
+    }
+
+    /// nil while the batch is being worked on, which shows the working indicator.
+    var glyph: AgentResultGlyph? {
+        switch self {
+        case .needsAttention: AgentResultSummary.FactState.attention.glyph
+        case .working: nil
+        case .done: AgentResultSummary.Outcome.done.glyph
+        case .notFinished: AgentResultState.notFinished
+        }
+    }
+
+    var label: String { glyph?.label ?? String(localized: "In progress") }
+}
+
 /// Everything the batch view says, from the stored batch and what the project knows about it.
 @MainActor
 struct GenerationBatchPresentation {
@@ -25,6 +53,8 @@ struct GenerationBatchPresentation {
         let outputs: [String]
 
         var caption: String { outputs.count > 1 ? "\(outputs.count) × \(name)" : name }
+        /// "Palette · 2" for one of several outputs.
+        func outputName(_ index: Int) -> String { outputs.count > 1 ? "\(name) · \(index + 1)" : name }
         var help: String {
             ([picture == .notInLibrary ? GenerationBatchPresentation.notInLibrary : nil, place, purpose, route, stateLabel] as [String?])
                 .compactMap { $0 }.joined(separator: "\n")
@@ -57,8 +87,6 @@ struct GenerationBatchPresentation {
     let completed: Int
     /// "4 of 11 images"
     let progress: String
-    /// "References · 11 images"
-    let title: String
     /// "GPT Image · fal.ai · price unknown"
     let route: String
     let routesDiffer: Bool
@@ -75,10 +103,12 @@ struct GenerationBatchPresentation {
         let items = snapshot.batch.payload.items
         let executions = Dictionary(snapshot.journal.executions.map { ($0.itemID, $0) }, uniquingKeysWith: { first, _ in first })
         let subjectNames = Dictionary(grouping: items.compactMap(\.sheetSubject), by: \.name)
+        let routeLabels = GenerationBatchReviewProjection.routeLabels(items.map(\.package.payload.target)) {
+            modelName($0.modelId) + " · " + $0.provider.displayName
+        }
         var tiles: [Tile] = [], failedDownloads: [String] = [], undelivered: Set<String> = []
         for (index, item) in items.enumerated() {
             guard let execution = executions[item.id] else { continue }
-            let target = item.package.payload.target
             let outputs = execution.outputAssetIDs.filter(library.contains)
             let required = facts?.missing[item.id] != nil
             let failed = execution.state == .blocked ? execution.placeholders.map(\.id).filter { downloads[$0] == .failed } : []
@@ -102,27 +132,27 @@ struct GenerationBatchPresentation {
                 name: Self.name(item, index: index, repeated: item.sheetSubject.map { (subjectNames[$0.name]?.count ?? 0) > 1 } ?? false, place: place),
                 modality: item.package.payload.modality, state: execution.state, picture: picture,
                 stateLabel: label,
-                route: modelName(target.modelId) + " · " + target.provider.displayName, purpose: item.purpose,
+                route: routeLabels[GenerationBatchReviewProjection.routeID(item.package.payload.target)] ?? "", purpose: item.purpose,
                 place: place.flatMap { place in place.moment.map { String(localized: "Shot \(place.shot), moment \($0)") } },
                 detail: execution.detail, outputs: outputs))
         }
         self.tiles = tiles
         self.failedDownloads = failedDownloads
 
-        let counted = items.filter { executions[$0.id]?.state != .canceled }
         completed = tiles.count(where: { $0.state == .complete })
-        let shown = counted.isEmpty ? items : counted
-        let kind = shown.allSatisfy { $0.package.payload.outputCount == 1 } ? Self.uniform(shown.map(\.package.payload.modality)) : nil
-        progress = counted.isEmpty ? String(localized: "All requests canceled")
-            : String(localized: "\(completed) of \(Self.count(counted.count, kind: kind))")
-        let size = Self.count(shown.count, kind: kind)
-        title = snapshot.batch.resultSurfacePhase.map { PhaseDisplay.label($0) + " · " + size } ?? size
+        let shown = Self.counted(snapshot)
+        progress = snapshot.journal.executions.allSatisfy { $0.state == .canceled } ? String(localized: "All requests canceled")
+            : String(localized: "\(completed) of \(Self.size(shown))")
 
-        let models = Set(shown.map { modelName($0.package.payload.target.modelId) })
-        let providers = Set(shown.map(\.package.payload.target.provider.displayName))
-        routesDiffer = models.count > 1 || providers.count > 1
-        let shared = models.count > 1 ? String(localized: "\(models.count) models")
-            : (models.first ?? "") + " · " + (providers.count > 1 ? String(localized: "\(providers.count) providers") : providers.first ?? "")
+        let targets = shown.map(\.package.payload.target)
+        let models = Set(targets.map(\.modelId)), providers = Set(targets.map(\.provider.displayName))
+        let routes = Set(targets.map { GenerationBatchReviewProjection.routeID($0) })
+        routesDiffer = routes.count > 1
+        let model = targets.first.map { modelName($0.modelId) } ?? ""
+        let shared: String = if models.count > 1 { String(localized: "\(models.count) models") }
+            else if providers.count > 1 { model + " · " + String(localized: "\(providers.count) providers") }
+            else if routes.count > 1 { model + " · " + String(localized: "\(routes.count) routes") }
+            else { model + " · " + (providers.first ?? "") }
         let unpriced = shown.count(where: { $0.package.payload.estimate == nil })
         let price: String? = if unpriced == 0 { nil }
             else if unpriced == shown.count { String(localized: "price unknown") }
@@ -133,6 +163,24 @@ struct GenerationBatchPresentation {
         let open = tiles.count(where: { $0.picture == .paused })
         waiting = open == 0 ? nil : open == 1 ? String(localized: "1 request is waiting for its result.")
             : String(localized: "\(open) requests are waiting for their results.")
+    }
+
+    /// "References · 11 images"
+    static func title(of snapshot: GenerationBatchStore.Snapshot) -> String {
+        let amount = size(counted(snapshot))
+        return snapshot.batch.resultSurfacePhase.map { PhaseDisplay.label($0) + " · " + amount } ?? amount
+    }
+
+    /// The requests that were not canceled; all of them when none is left.
+    private static func counted(_ snapshot: GenerationBatchStore.Snapshot) -> [GenerationBatch.Item] {
+        let canceled = Set(snapshot.journal.executions.filter { $0.state == .canceled }.map(\.itemID))
+        let kept = snapshot.batch.payload.items.filter { !canceled.contains($0.id) }
+        return kept.isEmpty ? snapshot.batch.payload.items : kept
+    }
+
+    private static func size(_ items: [GenerationBatch.Item]) -> String {
+        let kind = items.allSatisfy { $0.package.payload.outputCount == 1 } ? uniform(items.map(\.package.payload.modality)) : nil
+        return count(items.count, kind: kind)
     }
 
     private static func name(_ item: GenerationBatch.Item, index: Int, repeated: Bool, place: GenerationBatchFacts.Place?) -> String {

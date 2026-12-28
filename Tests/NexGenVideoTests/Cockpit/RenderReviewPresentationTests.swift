@@ -179,6 +179,15 @@ struct RenderReviewLayoutTests {
         }
     }
 
+    @Test func aFindingKeepsItsControlsInsideANarrowPane() {
+        let width = CGFloat(243)
+        for scale in [AppTheme.Typography.standardScale, AppTheme.Typography.largestScale] {
+            let host = NSHostingController(rootView: row("The prop changes hands between these shots.")
+                .interfaceFont(size: AppTheme.Typography.ui).environment(\.interfaceScale, scale))
+            #expect(host.sizeThatFits(in: CGSize(width: width, height: 400)).width <= width + AppTheme.BorderWidth.thin, "scale=\(scale)")
+        }
+    }
+
     @Test func aTileKeepsItsSheetSizeForEveryPictureAndName() throws {
         let context = try #require(CGContext(data: nil, width: 540, height: 960, bitsPerComponent: 8, bytesPerRow: 540 * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

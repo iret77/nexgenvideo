@@ -40,7 +40,7 @@ struct BiblePanelView: View {
     @State private var loadToken = 0
     @State private var spatialLocation: BiblePanelSheetTarget?
     @State private var panoramaLocation: BiblePanelSheetTarget?
-    @State private var assignedImageHashes: Set<String> = []
+    @State private var assignedSheets: [GeneratedImageQuestion.AssignedSheet] = []
 
     private var sheetContext: BiblePanelSheetTarget.Context {
         .init(home: editor.workingRoot, projectID: editor.projectId, generation: editor.openWorkingCopyGeneration)
@@ -188,7 +188,7 @@ struct BiblePanelView: View {
         guard let question = editor.agentService.pendingDialog?.generatedImageQuestion ?? editor.generatedImageQuestion,
               question.projectKey == editor.projectId, question.outputs.allSatisfy({ $0.image.home == editor.workingRoot }),
               editor.projectState?.nextPhaseName == "bible" else { return [] }
-        return question.referenceOutputs.filter { !assignedImageHashes.contains($0.image.sha256 ?? "") }
+        return question.pendingReferenceOutputs(assigned: assignedSheets)
     }
 
     private func pendingOutputs(for section: Section) -> [GeneratedImageQuestion.Output] {
@@ -328,15 +328,15 @@ struct BiblePanelView: View {
         guard !Task.isCancelled, token == loadToken, context == sheetContext else { return }
         switch result {
         case .success(let bible):
-            let hashes = await Task.detached(priority: .utility) { () -> Set<String> in
-                guard let bible, let root = DataRootResolver.dataRoot(of: dir) else { return [] }
-                return Set(ProductionImage.bibleSheets(bible, home: dir, root: root).compactMap {
-                    guard let bytes = try? ProjectReferenceImageLoader.bytes(projectHome: dir, path: $0.path) else { return nil }
+            let assigned = await Task.detached(priority: .utility) { () -> [GeneratedImageQuestion.AssignedSheet] in
+                guard let bible else { return [] }
+                return GeneratedImageQuestion.AssignedSheet.all(in: bible) { path in
+                    guard let bytes = try? ProjectReferenceImageLoader.bytes(projectHome: dir, path: path) else { return nil }
                     return FileDigest.sha256(of: bytes)
-                })
+                }
             }.value
             guard !Task.isCancelled, token == loadToken, context == sheetContext else { return }
-            assignedImageHashes = hashes
+            assignedSheets = assigned
             state = .loaded(bible)
         case .failure(let error): state = .failed(error)
         }

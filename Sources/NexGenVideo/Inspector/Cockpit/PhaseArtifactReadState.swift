@@ -11,28 +11,7 @@ enum PhaseArtifactReadState: Sendable, Equatable {
 
     static func read(phase: String, dataRoot: URL) -> Self {
         do {
-            let paths: [String]
-            switch phase {
-            case "project_init": paths = [PipelineLayout.projectFile]
-            case "analysis":
-                guard let url = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: dataRoot) else { return .unknown }
-                paths = [String(url.path.dropFirst(dataRoot.path.count + 1))]
-            case "brief": paths = [PipelineLayout.briefFile]
-            case "production_design": paths = [PipelineLayout.productionDesignFile]
-            case "treatment":
-                paths = [PipelineLayout.treatmentCurrentFile] + (try TreatmentStore.checkedVersions(dataRoot: dataRoot)).suffix(1).map(PipelineLayout.treatmentVersionFile)
-            case "script": paths = [ScriptV1.currentPath]
-            case "storyboard": paths = [StoryboardV2.currentPath]
-            case "shot_planning": paths = [ShotPlanningDraftV1.currentPath]
-            case "bible": paths = [PipelineLayout.bibleFile]
-            case "shotlist":
-                paths = try versionPaths(directory: PipelineLayout.shotlistDir, suffix: ".v5.yaml", dataRoot: dataRoot)
-            case "sanity": paths = [PipelineLayout.sanityReportFile]
-            case "frames": paths = [PipelineLayout.framesManifestFile]
-            case "render_review": paths = [RenderReviewV1.currentPath]
-            case "render": paths = [PipelineLayout.renderManifestFile(phase: "final")]
-            default: return .unknown
-            }
+            guard let paths = try documentPaths(phase: phase, dataRoot: dataRoot) else { return .unknown }
             var found = false
             for path in paths {
                 guard try exists(path, dataRoot: dataRoot) else { continue }
@@ -50,6 +29,38 @@ enum PhaseArtifactReadState: Sendable, Equatable {
             }
             return found ? .readable : .missing
         } catch { return .unreadable(error.localizedDescription) }
+    }
+
+    /// Whether `read` will find no document, without opening one.
+    static func isMissing(phase: String, dataRoot: URL) -> Bool {
+        do {
+            guard let paths = try documentPaths(phase: phase, dataRoot: dataRoot) else { return false }
+            return try !paths.contains { try exists($0, dataRoot: dataRoot) }
+        } catch { return false }
+    }
+
+    private static func documentPaths(phase: String, dataRoot: URL) throws -> [String]? {
+        switch phase {
+        case "project_init": return [PipelineLayout.projectFile]
+        case "analysis":
+            guard let url = AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: dataRoot) else { return nil }
+            return [String(url.path.dropFirst(dataRoot.path.count + 1))]
+        case "brief": return [PipelineLayout.briefFile]
+        case "production_design": return [PipelineLayout.productionDesignFile]
+        case "treatment":
+            return [PipelineLayout.treatmentCurrentFile] + (try TreatmentStore.checkedVersions(dataRoot: dataRoot)).suffix(1).map(PipelineLayout.treatmentVersionFile)
+        case "script": return [ScriptV1.currentPath]
+        case "storyboard": return [StoryboardV2.currentPath]
+        case "shot_planning": return [ShotPlanningDraftV1.currentPath]
+        case "bible": return [PipelineLayout.bibleFile]
+        case "shotlist":
+            return try versionPaths(directory: PipelineLayout.shotlistDir, suffix: ".v5.yaml", dataRoot: dataRoot)
+        case "sanity": return [PipelineLayout.sanityReportFile]
+        case "frames": return [PipelineLayout.framesManifestFile]
+        case "render_review": return [RenderReviewV1.currentPath]
+        case "render": return [PipelineLayout.renderManifestFile(phase: "final")]
+        default: return nil
+        }
     }
 
     private static func checkDecoding(phase: String, bytes: Data, url: URL) throws {

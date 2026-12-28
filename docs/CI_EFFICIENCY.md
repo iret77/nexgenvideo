@@ -165,11 +165,16 @@ existing DMG without repeating compilation, signing or notarization.
 
 ### Internal image UI gate
 
-The native UI acceptance runs before the internal image, never after it. The order is: merge the
-candidate's last product change into the RC delivery branch, dispatch `workspace-ui-acceptance.yml`
-on that branch (it builds its own app), rerun only the red sections after a correction, then
-dispatch `release.yml` with `internal_image_only=true` and `verified_ui_run_ids` listing every
-UI run that holds the evidence (comma or space separated). There is no override input.
+The native UI acceptance runs on the exact head of the reviewed pull request (it builds its own app). After the
+merge, dispatch `release.yml` with `internal_image_only=true` and `verified_ui_run_ids` listing every UI run that
+holds the evidence (comma or space separated). The image may start while these runs are still going, as long as
+they test the same product and no job of them has failed. `candidate-seal` waits for them and then applies the full
+gate; a red or missing section means no seal, and a candidate whose seal failed cannot be continued. There is no
+override input.
+
+A green section of an earlier product carries over when `scripts/ui_section_scope.json`, reviewed for exactly the
+candidate's product fingerprint, names every changed product path and none of the entries for these paths names the
+section. For any other product the file has no effect, and every section must run again.
 
 The first steps of `release-gate`, before any build step, run
 `scripts/image_ui_gate.py`. It requires a green result for every section in

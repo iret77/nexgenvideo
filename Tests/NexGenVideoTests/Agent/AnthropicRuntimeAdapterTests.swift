@@ -11,6 +11,7 @@ private final class ScriptedAnthropicClient: AgentClient, @unchecked Sendable {
     struct Call: @unchecked Sendable {
         let system: String
         let tools: [AnthropicToolSchema]
+        let toolSearch: Bool
         let messages: [AnthropicMessage]
     }
 
@@ -45,10 +46,11 @@ private final class ScriptedAnthropicClient: AgentClient, @unchecked Sendable {
     func stream(
         system: String,
         tools: [AnthropicToolSchema],
+        toolSearch: Bool,
         messages: [AnthropicMessage]
     ) -> AsyncThrowingStream<AnthropicStreamEvent, Error> {
         lock.lock()
-        calls.append(.init(system: system, tools: tools, messages: messages))
+        calls.append(.init(system: system, tools: tools, toolSearch: toolSearch, messages: messages))
         let script = scripts.isEmpty ? [] : scripts.removeFirst()
         lock.unlock()
         return AsyncThrowingStream { continuation in
@@ -80,6 +82,7 @@ private final class ControlledAnthropicClient: AgentClient, @unchecked Sendable 
     func stream(
         system: String,
         tools: [AnthropicToolSchema],
+        toolSearch: Bool,
         messages: [AnthropicMessage]
     ) -> AsyncThrowingStream<AnthropicStreamEvent, Error> {
         AsyncThrowingStream { continuation in
@@ -539,7 +542,7 @@ struct AnthropicRuntimeAdapterTests {
         ))
         let first = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
         let firstEvents = await collectAnthropicEvents(try adapter.send(.init(
-            sessionID: sessionID, turnID: UUID(), messages: [first], currentMessage: first
+            sessionID: sessionID, turnID: UUID(), messages: [first], currentMessage: first, toolSearch: true
         )))
         #expect(firstEvents.map(\.event).contains(.serverTool(messageID: nil, block: use)))
         #expect(firstEvents.map(\.event).contains(.serverTool(messageID: nil, block: found)))
@@ -559,13 +562,14 @@ struct AnthropicRuntimeAdapterTests {
             second,
         ]
         _ = await collectAnthropicEvents(try adapter.send(.init(
-            sessionID: sessionID, turnID: UUID(), messages: history, currentMessage: second
+            sessionID: sessionID, turnID: UUID(), messages: history, currentMessage: second, toolSearch: true
         )))
 
         let model = AnthropicModelFixtures.info(AnthropicModelFixtures.opus55)
         let toolBytes = try client.recordedCalls.map { call -> Data in
             let body = AnthropicRequestBody.build(
-                model: model, system: call.system, tools: call.tools, messages: call.messages
+                model: model, system: call.system, tools: call.tools, toolSearch: call.toolSearch,
+                messages: call.messages
             )
             return try JSONSerialization.data(withJSONObject: try #require(body["tools"]), options: [.sortedKeys])
         }
@@ -594,7 +598,7 @@ struct AnthropicRuntimeAdapterTests {
         for messages in turns {
             let events = await collectAnthropicEvents(try adapter.send(.init(
                 sessionID: sessionID, turnID: UUID(), messages: messages,
-                currentMessage: try #require(messages.last), toolSearchPinnedTools: ["write_brief"]
+                currentMessage: try #require(messages.last), toolSearch: true, toolSearchPinnedTools: ["write_brief"]
             )))
             digests += events.compactMap { envelope -> String? in
                 guard case .providerRequest(let digest) = envelope.event else { return nil }
@@ -604,7 +608,9 @@ struct AnthropicRuntimeAdapterTests {
 
         let model = AnthropicModelFixtures.info(AnthropicModelFixtures.opus55)
         let bodies = client.recordedCalls.map {
-            AnthropicRequestBody.build(model: model, system: $0.system, tools: $0.tools, messages: $0.messages)
+            AnthropicRequestBody.build(
+                model: model, system: $0.system, tools: $0.tools, toolSearch: $0.toolSearch, messages: $0.messages
+            )
         }
         let toolLists = try bodies.map { try #require($0["tools"] as? [[String: Any]]) }
         #expect(toolLists.count == 2)
@@ -646,11 +652,11 @@ struct AnthropicRuntimeAdapterTests {
         let reply = AgentRuntimeMessage(role: .assistant, content: [.thinking(thinking), .serverTool(use), .text("Found.")])
         let current = AgentRuntimeMessage(role: .user, content: [.text("Again")])
         let events = await collectAnthropicEvents(try adapter.send(.init(
-            sessionID: sessionID, turnID: UUID(), messages: [first, reply, current], currentMessage: current
+            sessionID: sessionID, turnID: UUID(), messages: [first, reply, current], currentMessage: current, toolSearch: true
         )))
 
         #expect(anthropicTerminals(events) == [.completed(.endTurn)])
-        #expect(client.recordedCalls.count == 2)
+        #expect(client.recordedCalls.map(\.toolSearch) == [true, false])
         #expect(!client.supportsToolSearch)
         let retried = try #require(client.recordedCalls.last?.messages)
         #expect(retried.map(\.role) == [.user, .assistant, .user])
@@ -662,6 +668,57 @@ struct AnthropicRuntimeAdapterTests {
         #expect(digest == AnthropicPrefixDigest.of(
             system: hostContext.systemInstructions, tools: hostContext.toolSchemas, messages: [first, reply, current]
         ))
+    }
+
+    @Test("a refused stored search step drops search for this turn only", arguments: [
+        "messages.1.content.1.tool_search_tool_result.content: Field required",
+        "messages.1: tool_search_tool_regex call has no result",
+        "Unexpected tool_use_id in tool_search_tool_result blocks: srvtoolu_1",
+    ])
+    func refusedStoredSearchStepKeepsTheModel(reason: String) async throws {
+        let client = ScriptedAnthropicClient(scripts: [
+            [.failure(.httpError(status: 400, body: reason))],
+            [.event(.textDelta("Done.")), .event(.messageStop(stopReason: .endTurn))],
+        ], supportsToolSearch: true)
+        let adapter = AnthropicRuntimeAdapter(client: client)
+        let sessionID = UUID()
+        try adapter.start(testSessionRequest(
+            sessionID: sessionID,
+            hostContext: testHostContext(toolNames: ["get_project_state", "host_tool"])
+        ))
+        let current = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
+        let events = await collectAnthropicEvents(try adapter.send(.init(
+            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current, toolSearch: true
+        )))
+        #expect(anthropicTerminals(events) == [.completed(.endTurn)])
+        #expect(client.recordedCalls.map(\.toolSearch) == [true, false])
+        #expect(client.supportsToolSearch)
+    }
+
+    @Test("a rejection between preparing the history and sending it drops the thinking signed with search")
+    func rejectionBeforeTheFirstRequest() async throws {
+        let thinking = try AnthropicThinkingBlock(json: [
+            "type": "thinking", "thinking": "", "signature": "with-search==",
+        ])
+        let client = ScriptedAnthropicClient(scripts: [
+            [.event(.textDelta("Done.")), .event(.messageStop(stopReason: .endTurn))],
+        ])
+        let adapter = AnthropicRuntimeAdapter(client: client)
+        let sessionID = UUID()
+        try adapter.start(testSessionRequest(
+            sessionID: sessionID,
+            hostContext: testHostContext(toolNames: ["get_project_state", "host_tool"])
+        ))
+        let first = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
+        let reply = AgentRuntimeMessage(role: .assistant, content: [.thinking(thinking), .text("Found.")])
+        let current = AgentRuntimeMessage(role: .user, content: [.text("Again")])
+        _ = await collectAnthropicEvents(try adapter.send(.init(
+            sessionID: sessionID, turnID: UUID(), messages: [first, reply, current], currentMessage: current,
+            toolSearch: true
+        )))
+        let call = try #require(client.recordedCalls.first)
+        #expect(!call.toolSearch)
+        #expect(call.messages[1].content.compactMap { $0["type"] as? String } == ["text"])
     }
 
     @Test("a rejection found by another chat applies from the next request of a running turn")
@@ -689,7 +746,7 @@ struct AnthropicRuntimeAdapterTests {
         ))
         let current = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
         let events = await collectAnthropicEvents(try adapter.send(.init(
-            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current
+            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current, toolSearch: true
         )))
         #expect(anthropicTerminals(events) == [.completed(.endTurn)])
         let continued = try #require(client.recordedCalls.last?.messages)
@@ -710,7 +767,7 @@ struct AnthropicRuntimeAdapterTests {
         ))
         let current = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
         let events = await collectAnthropicEvents(try adapter.send(.init(
-            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current
+            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current, toolSearch: true
         )))
         #expect(anthropicTerminals(events) == [.failed])
         #expect(client.recordedCalls.count == 1)
@@ -735,7 +792,7 @@ struct AnthropicRuntimeAdapterTests {
         ))
         let current = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
         let events = await collectAnthropicEvents(try adapter.send(.init(
-            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current
+            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current, toolSearch: true
         )))
 
         #expect(anthropicTerminals(events) == [.completed(.endTurn)])
@@ -765,7 +822,7 @@ struct AnthropicRuntimeAdapterTests {
         ))
         let current = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
         let events = await collectAnthropicEvents(try adapter.send(.init(
-            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current
+            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current, toolSearch: true
         )))
 
         #expect(anthropicTerminals(events) == [.completed(.pauseTurn)])

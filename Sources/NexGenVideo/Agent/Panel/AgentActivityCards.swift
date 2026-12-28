@@ -214,6 +214,42 @@ struct AgentLiveThumbnailStrip: View {
     }
 }
 
+/// One line under a section label of the activity: state glyph and title, with the content behind the disclosure.
+struct AgentActivityRow<Content: View>: View {
+    let probe: String
+    let titleProbe: String
+    let title: String
+    /// nil while the work it names is running.
+    let glyph: AgentResultGlyph?
+    let accessibilityTitle: String
+    @Binding var isExpanded: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        DisclosureSection(probe: probe, isExpanded: $isExpanded, accessibilityTitle: Text(accessibilityTitle)) {
+            content
+        } label: {
+            HStack(spacing: AppTheme.Spacing.sm) {
+                if let glyph {
+                    Image(systemName: glyph.symbol)
+                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                        .foregroundStyle(glyph.color)
+                        .accessibilityLabel(glyph.label)
+                } else {
+                    PhaseWorkingIndicator()
+                }
+                Text(title)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(title)
+                    .reviewAcceptanceProbe(titleProbe, text: title)
+            }
+        }
+    }
+}
+
 /// A finished result under Earlier: one collapsed row with its state glyph; facts and message behind the disclosure.
 struct AgentEarlierResultRow: View {
     let result: AgentLastResult
@@ -223,8 +259,8 @@ struct AgentEarlierResultRow: View {
     @State private var width: CGFloat?
 
     var body: some View {
-        DisclosureSection(probe: "agent.earlier.\(result.message.id.uuidString)", isExpanded: $expanded,
-            accessibilityTitle: Text(result.headline)) {
+        AgentActivityRow(probe: "agent.earlier.\(result.message.id.uuidString)", titleProbe: "agent.earlier.title",
+            title: result.headline, glyph: glyph, accessibilityTitle: result.headline, isExpanded: $expanded) {
             if let summary = result.summary {
                 AgentResultFactList(facts: summary.facts, width: width, probePrefix: "agent.earlier.fact")
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -233,20 +269,6 @@ struct AgentEarlierResultRow: View {
                 }
             } else if let prose = result.prose {
                 AgentMessageView(message: prose, toolResults: toolResults)
-            }
-        } label: {
-            HStack(spacing: AppTheme.Spacing.sm) {
-                Image(systemName: glyph.symbol)
-                    .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                    .foregroundStyle(glyph.color)
-                    .accessibilityLabel(glyph.label)
-                Text(result.headline)
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.secondaryColor)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(result.headline)
-                    .reviewAcceptanceProbe("agent.earlier.title", text: result.headline)
             }
         }
         .modifier(GenerationBatchRuntimeProbe(identifier: "agent.result.\(result.message.id.uuidString)",
@@ -277,7 +299,7 @@ struct AgentDecisionCard: View {
     let isLiveStatus: Bool
     let onGoToDecision: () -> Void
     @Environment(\.interfaceScale) private var interfaceScale
-    @State private var expanded = false
+    @State var expanded = false
     @State private var width: CGFloat?
 
     private static let detailLines = 2
@@ -303,14 +325,15 @@ struct AgentDecisionCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .reviewAcceptanceProbe(isLiveStatus ? "agent.live.title" : "agent.decision.title", text: prompt.title)
                 HStack(alignment: .bottom, spacing: AppTheme.Spacing.sm) {
-                    Text(prompt.detail)
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                        .lineLimit(expanded ? nil : Self.detailLines)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .help(prompt.detail)
-                        .reviewAcceptanceProbe("agent.decision.detail", text: prompt.detail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if expanded {
+                        // The panel sets the height: a text longer than its share scrolls, so the button below stays in view.
+                        ViewThatFits(in: .vertical) {
+                            detailText(lines: nil)
+                            ScrollView { detailText(lines: nil) }
+                        }
+                    } else {
+                        detailText(lines: Self.detailLines)
+                    }
                     if detailIsLong {
                         DisclosureSection(probe: "agent.decision.more", isExpanded: $expanded,
                             accessibilityTitle: Text("More about this decision")) { EmptyView() } label: { Text("More") }
@@ -330,6 +353,17 @@ struct AgentDecisionCard: View {
         .onChange(of: prompt) { _, _ in expanded = false }
         .reviewAcceptanceProbe("agent.card.decision")
         .accessibilityElement(children: .contain)
+    }
+
+    private func detailText(lines: Int?) -> some View {
+        Text(prompt.detail)
+            .interfaceFont(size: AppTheme.Typography.ui)
+            .foregroundStyle(AppTheme.Text.secondaryColor)
+            .lineLimit(lines)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(prompt.detail)
+            .reviewAcceptanceProbe("agent.decision.detail", text: prompt.detail)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -93,11 +93,12 @@ struct GenerationBatchTilesTests {
         let stored = try await project()
         defer { cleanup(stored) }
         let items = (0..<count).map { item(stored.package, title: "Look \($0 + 1)") }
-        let value = presentation(try snapshot(items.enumerated().map { ($0.element, $0.offset == 0 ? Outcome.complete : .queued) }, phase: "bible"))
+        let batch = try snapshot(items.enumerated().map { ($0.element, $0.offset == 0 ? Outcome.complete : .queued) }, phase: "bible")
+        let value = presentation(batch)
         #expect(value.tiles.map(\.name) == (1...count).map { "Look \($0)" })
         #expect(value.tiles.map(\.id) == items.map(\.id))
         #expect(value.progress == (count == 1 ? "1 of 1 image" : "1 of \(count) images"))
-        #expect(value.title == "References · " + (count == 1 ? "1 image" : "\(count) images"))
+        #expect(GenerationBatchPresentation.title(of: batch) == "References · " + (count == 1 ? "1 image" : "\(count) images"))
         #expect(value.route == "Model fixture-image · fal.ai")
         #expect(value.problem == nil && value.waiting == nil)
     }
@@ -113,7 +114,8 @@ struct GenerationBatchTilesTests {
             item(try package(stored.package, modality: "video")), item(try package(stored.package, modality: "audio"))]
         var facts = GenerationBatchFacts()
         facts.places = [shot.id: .init(shot: 3), moment.id: .init(shot: 4, moment: 2)]
-        let value = presentation(try snapshot(items.map { ($0, .queued) }), facts: facts)
+        let batch = try snapshot(items.map { ($0, .queued) })
+        let value = presentation(batch, facts: facts)
         #expect(value.tiles.map(\.name) == ["Red lantern · front", "Red lantern · side", long, "Shot 3", "Shot 4 · 2", "Night palette",
             "Image 7", "Video 8", "Audio 9"])
         #expect(value.tiles.allSatisfy { $0.help.contains("A full description of the picture") && $0.help.contains("Queued")
@@ -121,7 +123,7 @@ struct GenerationBatchTilesTests {
         #expect(value.tiles[4].help.contains("Shot 4, moment 2"))
         // Mixed kinds and a batch without a phase.
         #expect(value.progress == "0 of 9 requests")
-        #expect(value.title == "9 requests")
+        #expect(GenerationBatchPresentation.title(of: batch) == "9 requests")
     }
 
     @Test func theHeaderLeavesCanceledRequestsOutAndNamesRouteAndUnknownPricesOnce() async throws {
@@ -140,6 +142,17 @@ struct GenerationBatchTilesTests {
         #expect(presentation(try snapshot([(item(try package(stored.package, outputs: 4)), .complete)])).progress == "1 of 1 request")
     }
 
+    @Test func routesWithTheSameNameStillCountAsDifferent() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let (_, other) = try await GenerationPackageFixture.prepare(editor: stored.editor, model: "fixture-second")
+        let value = try snapshot([(item(stored.package), .queued), (item(other), .queued)])
+        let shown = GenerationBatchPresentation(snapshot: value, facts: nil, progresses: true, library: [], modelName: { _ in "Fixture image" })
+        #expect(shown.routesDiffer)
+        #expect(shown.route.hasPrefix("2 models"))
+        #expect(shown.tiles.map(\.route) == [stored.package, other].map { "Fixture image · fal.ai · " + $0.payload.target.endpoint })
+    }
+
     @Test func severalOutputsAreCountedAndAMissingOneIsNotAnImage() async throws {
         let stored = try await project()
         defer { cleanup(stored) }
@@ -148,6 +161,8 @@ struct GenerationBatchTilesTests {
         let shown = presentation(value, library: ["\(several.id)-1", "\(several.id)-2"])
         #expect(shown.tiles[0].outputs == ["\(several.id)-1", "\(several.id)-2"])
         #expect(shown.tiles[0].caption == "2 × Palette")
+        #expect((0..<2).map { shown.tiles[0].outputName($0) } == ["Palette · 1", "Palette · 2"])
+        #expect(presentation(value).tiles[1].outputName(0) == "Gone")
         #expect(shown.tiles[1].picture == .notInLibrary)
         #expect(shown.tiles[1].help.hasPrefix("Not in the library"))
         #expect(shown.progress == "2 of 2 requests")
@@ -238,7 +253,9 @@ struct GenerationBatchTilesTests {
             shot("a", "red-lantern"), shot("b", "the Red Lantern, lit"), shot("c", "red lantern", required: false),
             shot("d", "red lanterns"), shot("e", "red lantern", kind: .look)])
         let subject = GenerationSheetSubject(kind: .prop, name: "Red lantern", view: "front")
-        #expect(GenerationBatchFacts.shots(needing: subject, shotlist: nil, bible: nil, draft: draft) == [1, 2])
+        #expect(GenerationBatchFacts.shots(needing: subject, shotlist: nil, bible: nil, draft: draft) == [1])
+        // Part of a planned name is another element.
+        #expect(GenerationBatchFacts.shots(needing: .init(kind: .prop, name: "Lantern", view: "front"), shotlist: nil, bible: nil, draft: draft).isEmpty)
     }
 
     @Test func onlyAnAvailableResultOfTheCurrentPlanHidesAMissingFrame() async throws {
@@ -346,13 +363,20 @@ struct GenerationBatchTilesTests {
         }
     }
 
+    /// The dock view of `batch`, or the complete AI activity panel.
     private func show(_ stored: Stored, batch: String?, size: NSSize, scale: Double = 1) -> NSWindow {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: VStack(spacing: 0) {
-            GenerationBatchProgressView(editor: stored.editor, batchID: batch)
-            Spacer(minLength: 0)
+        let host = NSHostingView(rootView: Group {
+            if let batch {
+                VStack(spacing: 0) {
+                    GenerationBatchProgressView(editor: stored.editor, batchID: batch)
+                    Spacer(minLength: 0)
+                }
+            } else {
+                AgentPanelView(presentation: .activity)
+            }
         }
             .environment(stored.editor).environment(\.pipelineAcceptanceProbes, true).environment(\.interfaceScale, scale))
         host.sizingOptions = []
@@ -472,20 +496,137 @@ struct GenerationBatchTilesTests {
         let coordinator = stored.editor.generationBatchCoordinator
         coordinator.record(older)
         coordinator.record(newer)
+        let earlier = AgentMessage(role: .assistant, blocks: [.text("The first look is ready.")])
+        stored.editor.agentService.messages = [earlier, AgentMessage(role: .user, blocks: [.text("Make a second one.")]),
+            AgentMessage(role: .assistant, blocks: [.text("The second look is ready.")])]
         let window = show(stored, batch: nil, size: .init(width: 360, height: 420))
         defer { window.close() }
         let rows = [newer, older].map { "generation-batch.row." + $0.batch.id }
-        try await settle(window) { rows.allSatisfy { !probes($0, in: window).isEmpty } }
-        #expect(rows.map { probes($0, in: window).first?.acceptanceText } == ["collapsed", "expanded"])
+        try await settle(window) { rows.map { probes($0, in: window).first?.acceptanceText } == ["collapsed", "expanded"] }
+        #expect(rows.map { probes($0.replacingOccurrences(of: ".row.", with: ".row-state."), in: window).first?.acceptanceText } == ["Done", "Needs attention"])
+        // One scroll: the last result, the batches, the earlier results.
+        let column = ["agent.result.title"] + rows + ["agent.earlier." + earlier.id.uuidString]
+        let found = column.compactMap { probes($0, in: window).first }
+        try #require(found.count == column.count)
+        let scroll = try #require(found[0].enclosingScrollView)
+        #expect(found.allSatisfy { $0.enclosingScrollView === scroll })
         let view = try #require(window.contentView)
-        let tops = rows.compactMap { probes($0, in: window).first.map { probe in
+        let tops = found.map { probe -> CGFloat in
             let frame = probe.convert(probe.bounds, to: view)
             return view.isFlipped ? frame.minY : view.bounds.height - frame.maxY
-        } }
-        #expect(tops.count == 2 && tops[0] < tops[1])
+        }
+        #expect(tops == tops.sorted() && Set(tops).count == tops.count, "\(tops)")
+    }
+
+    @Test func openingTheActivityScrollsToTheNewestBatchThatNeedsAttention() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let coordinator = stored.editor.generationBatchCoordinator
+        let failed = try snapshot([(item(stored.package, title: "First"), .failed)], phase: "bible")
+        coordinator.record(failed)
+        for index in 0..<30 { coordinator.record(try snapshot([(item(stored.package, title: "Look \(index)"), .complete)], phase: "bible")) }
+        let window = show(stored, batch: nil, size: .init(width: 360, height: 420))
+        defer { window.close() }
+        let row = "generation-batch.row." + failed.batch.id
+        try await settle(window) {
+            guard let probe = probes(row, in: window).first, let scroll = probe.enclosingScrollView else { return false }
+            return probe.acceptanceText == "expanded" && probe.convert(probe.bounds, to: scroll.contentView).intersects(scroll.contentView.bounds)
+        }
+    }
+
+    @Test func onlyAnOpenUnfinishedBatchRepeatsItsProgress() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let coordinator = stored.editor.generationBatchCoordinator
+        let finished = try snapshot([(item(stored.package, title: "First"), .complete)], phase: "bible")
+        let unfinished = try snapshot([(item(stored.package, title: "Second"), .complete), (item(stored.package, title: "Third"), .failed)], phase: "bible")
+        coordinator.record(finished)
+        coordinator.record(unfinished)
+        // A pause opens the finished batch's row as well.
+        coordinator.recordPause(batchID: finished.batch.id, reason: .hostBusy, detail: "Fixture", message: "Fixture")
+        let window = show(stored, batch: nil, size: .init(width: 360, height: 420))
+        defer { window.close() }
+        try await settle(window) {
+            [finished, unfinished].allSatisfy { !probes("generation-batch.route." + $0.batch.id, in: window).isEmpty }
+        }
+        #expect(probes("generation-batch.summary." + finished.batch.id, in: window).isEmpty)
+        #expect(probes("generation-batch.summary." + unfinished.batch.id, in: window).map(\.acceptanceText) == ["1"])
+        // The row explains its own pause; the section does not say it a second time.
+        #expect(probes("generation-batch.message", in: window).isEmpty)
+    }
+
+    @Test func anErrorWithoutABatchIsShownWithoutAnyBatchAndStaysAsThePreviousMessage() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let coordinator = stored.editor.generationBatchCoordinator
+        #expect(!GenerationBatchList.hasContent(stored.editor))
+        coordinator.continueBatch(batchID: "no such batch", editor: stored.editor)
+        #expect(GenerationBatchList.hasContent(stored.editor))
+        let window = show(stored, batch: nil, size: .init(width: 360, height: 420))
+        defer { window.close() }
+        try await settle(window) { probes("generation-batch.message", in: window).first?.acceptanceText == "new" }
+        coordinator.acknowledgeActivityError()
+        try await settle(window) { probes("generation-batch.message", in: window).first?.acceptanceText == "previous" }
+    }
+
+    // MARK: Row state
+
+    @Test func aRowShowsTheFirstStateThatAppliesAndDismissingAnAlertChangesOnlyTheAlert() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let coordinator = stored.editor.generationBatchCoordinator, projectID = stored.editor.projectId
+        let failed = try snapshot([(item(stored.package), .complete), (item(stored.package), .failed)])
+        let done = try snapshot([(item(stored.package), .complete), (item(stored.package), .queued)], cancelsRest: true)
+        let open = try snapshot([(item(stored.package), .complete), (item(stored.package), .queued)])
+        let canceled = try snapshot([(item(stored.package), .queued)], cancelsRest: true)
+        for value in [failed, done, open, canceled] { coordinator.record(value) }
+        func state(_ value: GenerationBatchStore.Snapshot, active: Bool = false) -> GenerationBatchRowState {
+            let noticed = coordinator.activityNotices(projectID: projectID).contains { $0.batchID == value.batch.id }
+            return GenerationBatchRowState(value.journal, hasNotice: noticed, isActive: active)
+        }
+        #expect(state(failed) == .needsAttention)
+        #expect(state(failed, active: true) == .needsAttention)
+        #expect(state(open, active: true) == .working)
+        #expect(state(done) == .done)
+        #expect(state(open) == .notFinished)
+        #expect(state(canceled) == .notFinished)
+        let notice = try #require(coordinator.activityNotices(projectID: projectID).first { $0.batchID == failed.batch.id })
+        coordinator.acknowledgeActivity(notice, projectID: projectID)
+        #expect(state(failed) == .notFinished)
+        #expect(state(failed, active: true) == .working)
+        #expect(state(done) == .done)
+    }
+
+    @Test func progressOnOtherRequestsIsNoNewNotice() {
+        func notice(_ revision: Int, pause: GenerationBatchCoordinator.Pause? = nil, problems: Set<String>) -> GenerationBatchCoordinator.ActivityNotice {
+            .init(batchID: "batch", revision: revision, pause: pause, needsAttention: pause != nil, failed: true, problems: problems)
+        }
+        let first = notice(1, problems: ["first"])
+        #expect(first.isNew(after: nil))
+        #expect(!notice(2, problems: ["first"]).isNew(after: first))
+        #expect(notice(3, problems: ["first", "second"]).isNew(after: first))
+        let pause = GenerationBatchCoordinator.Pause(reason: .hostBusy, detail: "Fixture")
+        #expect(notice(4, pause: pause, problems: ["first"]).isNew(after: first))
     }
 
     // MARK: Actions
+
+    @Test func aRunningBatchOffersToCancelItsRemainingRequests() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let coordinator = stored.editor.generationBatchCoordinator
+        let value = try snapshot([(item(stored.package), .running), (item(stored.package), .queued)])
+        coordinator.record(value)
+        // Holds the batch active without reaching a provider.
+        coordinator.catalogReadiness = { _ = try? await Task.sleep(for: .seconds(60)) }
+        coordinator.start(batchID: value.batch.id, editor: stored.editor)
+        defer { coordinator.cancelForClose() }
+        try #require(coordinator.activeBatchID == value.batch.id)
+        let window = show(stored, batch: value.batch.id, size: .init(width: 460, height: 300))
+        defer { window.close() }
+        try await settle(window) { probes("generation-batch.cancel-remaining." + value.batch.id, in: window).first?.acceptanceState == true }
+        #expect(probes("generation-batch.continue." + value.batch.id, in: window).isEmpty)
+    }
 
     @Test func aBlockedContinueNamesItsReason() async throws {
         let stored = try await project()

@@ -112,6 +112,14 @@ final class GenerationBatchCoordinator {
         let pause: Pause?
         let needsAttention: Bool
         let failed: Bool
+        /// The blocked and failed requests.
+        let problems: Set<String>
+
+        /// Progress on the other requests raises the revision without a new problem.
+        func isNew(after earlier: Self?) -> Bool {
+            guard let earlier else { return true }
+            return (pause != nil && pause != earlier.pause) || !problems.isSubset(of: earlier.problems)
+        }
     }
 
     private var acknowledgedActivity: [String: ActivityNotice] = [:]
@@ -119,15 +127,17 @@ final class GenerationBatchCoordinator {
     private var activityErrorBatchID: String?
 
     var activityError: String? { error == acknowledgedActivityError ? nil : error }
+    /// The message no paused batch explains itself.
+    var errorWithoutBatch: String? { activityErrorBatchID == nil ? error : nil }
 
     func activityNotices(projectID: String?) -> [ActivityNotice] {
         snapshots.filter { $0.batch.payload.projectKey == projectID }.compactMap { snapshot in
             let pause = pausedBatches[snapshot.batch.id]
-            let blocked = snapshot.journal.executions.contains { $0.state == .blocked }
-            let failed = snapshot.journal.executions.contains { $0.state == .failed }
-            guard pause != nil || blocked || failed else { return nil }
+            let problems = snapshot.journal.executions.filter { $0.state == .blocked || $0.state == .failed }
+            guard pause != nil || !problems.isEmpty else { return nil }
             let notice = ActivityNotice(batchID: snapshot.batch.id, revision: snapshot.journal.revision,
-                pause: pause, needsAttention: pause != nil || blocked, failed: failed)
+                pause: pause, needsAttention: pause != nil || problems.contains { $0.state == .blocked },
+                failed: problems.contains { $0.state == .failed }, problems: Set(problems.map(\.itemID)))
             return acknowledgedActivity[notice.batchID] == notice ? nil : notice
         }
     }

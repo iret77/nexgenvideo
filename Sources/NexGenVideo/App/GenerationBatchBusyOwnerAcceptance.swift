@@ -158,15 +158,16 @@ enum GenerationBatchBusyOwnerAcceptance {
         editor.generationBatchCoordinator.snapshots.filter { $0.batch.payload.projectKey == editor.projectId }.reversed()
     }
 
-    // Every probed row of that history in reading order; a closed or omitted row is never realized and is skipped.
+    // Every probed row of the activity's scroll in reading order: last result, batches, earlier results. A closed or omitted row is skipped.
     private static func historyRows(_ editor: EditorViewModel) -> [String] {
-        historySnapshots(editor).flatMap { snapshot -> [String] in
+        let batches = historySnapshots(editor).flatMap { snapshot -> [String] in
             let id = snapshot.batch.id
-            return ["generation-batch.row." + id, "generation-batch.summary." + id, "generation-batch.authority-missing." + id,
-                    "generation-batch.paused." + id, "generation-batch.continue." + id, "generation-batch.resume." + id,
-                    "generation-batch.cancel-remaining." + id]
-                + snapshot.batch.payload.items.map { "generation-batch.state." + $0.id }
+            let controls = ["row", "authority-missing", "paused", "continue", "resume", "cancel-remaining"].map { "generation-batch.\($0).\(id)" }
+            let states = snapshot.batch.payload.items.map { "generation-batch.state.\($0.id)" }
+            return controls + states + ["generation-batch.summary.\(id)"]
         }
+        let earlier = editor.agentService.transcript.finishedResults.map { "agent.earlier.\($0.message.id.uuidString)" }
+        return ["agent.result.title"] + batches + earlier
     }
 
     private static func awaitsToolResult(_ service: AgentService) -> Bool {

@@ -6,10 +6,10 @@
   "tagline": "Structured AI music video production with engine-enforced consistency.",
   "headline": "Turn a song into a finished video.",
   "benefit": "Reads your track and plans shots to the beat.",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "projectSchema": "musicvideo/3.0.0",
   "migratesFrom": [],
-  "minAppVersion": "0.8.0",
+  "minAppVersion": "0.8.1",
   "pipelineContractVersion": 1,
   "resourceRoot": "MusicvideoPack",
   "badge": "MusicvideoPack/badge.png"

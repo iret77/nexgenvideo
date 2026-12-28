@@ -202,6 +202,8 @@ struct AgentRuntimeTurnRequest: Sendable {
     let messages: [AgentRuntimeMessage]
     /// The current input, split out only for stateful providers that already own prior history.
     let currentMessage: AgentRuntimeMessage
+    /// The tool-search decision `messages` was prepared with.
+    var toolSearch = false
     /// Non-core tools this chat keeps loaded while tool search defers the rest.
     var toolSearchPinnedTools: Set<String> = []
 }

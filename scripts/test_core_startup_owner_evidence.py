@@ -77,6 +77,13 @@ class CoreStartupEvidenceTests(unittest.TestCase):
         self.assertRaises(ValueError, validate, self.directory, {}, 1)
         self.assertRaises(ValueError, validate, self.directory, self.owner, 1.25)
 
+    def test_the_project_starts_at_the_format_choice(self):
+        record = json.loads((self.directory / 'core-new-project-result.json').read_text())
+        record['interactions'] = [a for a in record['interactions'] if not a.get('id', '').startswith('home.format.')]
+        write_result(self.directory, record, 'core-new-project-result.json')
+        with self.assertRaisesRegex(ValueError, 'not actually created at Home'):
+            validate(self.directory, self.owner, 1)
+
     def test_actual_source_and_saved_binding_bytes_required(self):
         for name in ['core-before-enrollment-ngv.json', 'core-enrolled-ngv.json', 'core-start-artifact-6.json', 'core-start-artifact-8.json']:
             path = self.directory / name; original = path.read_bytes(); path.write_bytes(b'{}')

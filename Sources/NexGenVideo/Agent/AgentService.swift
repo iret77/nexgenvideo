@@ -4683,8 +4683,9 @@ final class AgentService {
             }
         }
         guard currentSessionId == sessionID else { return }
-        let pinnedTools = freezeToolSearchPinnedTools(sessionID: sessionID)
-        let runtimeMessages = await runtimeMessages(hostContext: hostContext)
+        let toolSearch = backend == .anthropicAPI && effectiveModel?.supportsToolSearch == true
+        let pinnedTools = freezeToolSearchPinnedTools(sessionID: sessionID, toolSearch: toolSearch)
+        let runtimeMessages = await runtimeMessages(hostContext: hostContext, toolSearch: toolSearch)
         guard !Task.isCancelled,
               currentSessionId == sessionID,
               let inputMessage = messages.last,
@@ -4726,6 +4727,7 @@ final class AgentService {
                 turnID: turnID,
                 messages: runtimeMessages,
                 currentMessage: currentMessage,
+                toolSearch: toolSearch,
                 toolSearchPinnedTools: pinnedTools
             ))
             var messageIDs: [String: UUID] = [:]
@@ -5062,7 +5064,10 @@ final class AgentService {
     }
 
     /// Rebuilds the provider history; with a host context, invalidated thinking is left out.
-    func runtimeMessages(hostContext: AgentRuntimeHostContext? = nil) async -> [AgentRuntimeMessage] {
+    func runtimeMessages(
+        hostContext: AgentRuntimeHostContext? = nil,
+        toolSearch: Bool = false
+    ) async -> [AgentRuntimeMessage] {
         var entries: [AnthropicReplay.Entry] = []
         for msg in messages {
             if msg.isIncompleteAPIResponse { continue }
@@ -5088,20 +5093,16 @@ final class AgentService {
             entries,
             system: hostContext.systemInstructions,
             tools: hostContext.toolSchemas,
-            toolSearch: usesToolSearch,
+            toolSearch: toolSearch,
             pinnedTools: Set(sessions.first { $0.id == currentSessionId }?.toolSearchPinnedTools ?? [])
         )
     }
 
-    private var usesToolSearch: Bool {
-        backend == .anthropicAPI && effectiveModel?.supportsToolSearch == true
-    }
-
     /// Grows only when the chat enters tool search with calls no search result surfaced.
-    private func freezeToolSearchPinnedTools(sessionID: UUID) -> Set<String> {
+    private func freezeToolSearchPinnedTools(sessionID: UUID, toolSearch: Bool) -> Set<String> {
         guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return [] }
         let stored = Set(sessions[index].toolSearchPinnedTools ?? [])
-        guard usesToolSearch else { return stored }
+        guard toolSearch else { return stored }
         let pinned = stored.union(AnthropicToolSearch.toolsUsedBeforeSurfacing(messages))
         if sessions[index].toolSearchPinnedTools == nil || pinned != stored {
             sessions[index].toolSearchPinnedTools = pinned.sorted()

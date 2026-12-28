@@ -30,7 +30,7 @@ def validate(directory, owner, scale):
     start = _record(directory, 'core-enrollment-result.json')
     actions = new['interactions']
     decisions = [a.get('id') for a in actions if a.get('kind') == 'pointer']
-    if decisions not in (['home.new'], ['home.new', 'home.format.generic', 'home.format.create']):
+    if decisions != ['home.new', 'home.format.generic', 'home.format.create']:
         raise ValueError('Core project was not actually created at Home')
     saves = [i for i, a in enumerate(actions) if a.get('kind') == 'save-panel']
     if len(saves) != 1 or saves[0] <= max(i for i, a in enumerate(actions) if a.get('kind') == 'pointer'):

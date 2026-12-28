@@ -53,19 +53,14 @@ public enum ContentBlockLinter {
         ("loaded weapon", "ready tactical implement"),
     ]
 
-    /// Port of `_REAL_NAMES_HINTS` (pattern, reason). Patterns applied
+    /// Port of `_REAL_NAMES_HINTS` patterns, applied
     /// case-insensitively against the original-case text.
-    static let realNamesHints: [(NSRegularExpression, String)] = [
-        (Rx.compile(#"\b(Donald\s+Trump|Joe\s+Biden|Barack\s+Obama|Kamala\s+Harris)\b"#, caseInsensitive: true),
-         "US-politische Person"),
-        (Rx.compile(#"\b(Vladimir\s+Putin|Volodymyr\s+Zelensky|Xi\s+Jinping)\b"#, caseInsensitive: true),
-         "geopolitische Person"),
-        (Rx.compile(#"\b(Taylor\s+Swift|Beyonc[eé]|Drake|Kanye\s+West)\b"#, caseInsensitive: true),
-         "Pop-Promi"),
-        (Rx.compile(#"\b(Elon\s+Musk|Mark\s+Zuckerberg|Jeff\s+Bezos)\b"#, caseInsensitive: true),
-         "Tech-CEO"),
-        (Rx.compile(#"\b(Lebron\s+James|Cristiano\s+Ronaldo|Lionel\s+Messi)\b"#, caseInsensitive: true),
-         "Sport-Promi"),
+    static let realNamesHints: [NSRegularExpression] = [
+        Rx.compile(#"\b(Donald\s+Trump|Joe\s+Biden|Barack\s+Obama|Kamala\s+Harris)\b"#, caseInsensitive: true),
+        Rx.compile(#"\b(Vladimir\s+Putin|Volodymyr\s+Zelensky|Xi\s+Jinping)\b"#, caseInsensitive: true),
+        Rx.compile(#"\b(Taylor\s+Swift|Beyonc[eé]|Drake|Kanye\s+West)\b"#, caseInsensitive: true),
+        Rx.compile(#"\b(Elon\s+Musk|Mark\s+Zuckerberg|Jeff\s+Bezos)\b"#, caseInsensitive: true),
+        Rx.compile(#"\b(Lebron\s+James|Cristiano\s+Ronaldo|Lionel\s+Messi)\b"#, caseInsensitive: true),
     ]
 
     /// Port of `_BRAND_TOKENS` (pattern, rewrite-suggestion).
@@ -119,26 +114,22 @@ public enum ContentBlockLinter {
                     code: "BLOCKING_RISK_VIOLENCE",
                     matched: kw,
                     suggestion: suggestion,
-                    message: "Gewalt-Token '\(kw)' im Prompt — Seedance-Prompt-"
-                        + "Filter blockt oder restringiert dieses Pattern. "
-                        + "Umschreib-Vorschlag: '\(suggestion)'."
+                    message: "Providers can refuse \"\(kw)\". Write for example \"\(suggestion)\" instead."
                 ))
                 seenViolence.insert(kw)
             }
         }
 
         // 2. Real names.
-        for (pattern, kind) in realNamesHints {
+        for pattern in realNamesHints {
             if let matched = Rx.firstMatchGroup0(text, pattern) {
                 out.append(BlockRiskFinding(
                     severity: .warn,
                     code: "BLOCKING_RISK_REAL_NAME",
                     matched: matched,
                     suggestion: "fictional figure described by attributes only",
-                    message: "Real-Personen-Token '\(matched)' (\(kind)) im "
-                        + "Prompt — Seedance blockt das fast immer. Lese: "
-                        + "fiktive Figur ueber Attribute beschreiben (Alter, "
-                        + "Statur, Kleidung) statt namentlich."
+                    message: "Providers refuse real people such as \"\(matched)\". Describe an invented figure by age, "
+                        + "build and clothes instead."
                 ))
             }
         }
@@ -151,9 +142,7 @@ public enum ContentBlockLinter {
                     code: "BLOCKING_RISK_BRAND",
                     matched: matched,
                     suggestion: suggestion,
-                    message: "Brand/IP-Token '\(matched)' im Prompt — "
-                        + "Output-Filter blockt typischerweise. Umschreib-"
-                        + "Vorschlag: '\(suggestion)'."
+                    message: "Providers can refuse the brand \"\(matched)\". Write for example \"\(suggestion)\" instead."
                 ))
             }
         }
@@ -176,11 +165,8 @@ public enum ContentBlockLinter {
                         matched: p,
                         suggestion: "AI-generated, illustrated, cel-shaded or 3D-rendered "
                             + "version of the same character",
-                        message: "Reference-Pfad \(p) enthaelt '\(hint)' — Face-"
-                            + "Upload-Filter blockt Real-Photo-Faces. Lese: "
-                            + "Bible-Sheet im illustrierten Stil rendern (Bible-"
-                            + "Style-Guide), echte Photos nur als private "
-                            + "Recherche-Quelle behalten."
+                        message: "Providers refuse photos of real people, and \(p) contains \"\(hint)\". "
+                            + "Use an illustrated or 3D version of the character instead."
                     ))
                     break
                 }

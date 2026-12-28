@@ -59,6 +59,28 @@ struct PromptLinterTests {
         }
     }
 
+    @Test("every finding names the passage and what to change", arguments: [
+        ("Style: noir. A fox in soft light. Style: comic.", "DOUBLE_STYLE_TAG", "\"Style:\" appears 2 times. Keep one style line"),
+        ("A fast red fox in soft light.", "HARD_BLOCK_TOKEN", "\"fast\" makes the motion jitter. Describe the movement"),
+        ("Please show a red fox in soft light.", "META_INSTRUCTION_SURVIVED", "\"Please\" is an instruction, not part of the picture. Remove it"),
+        ("1. CAMERA: a red fox in soft light.", "NUMBERED_LABEL_SURVIVED", "\"1. CAMERA:\" can split the picture into panels. Remove it"),
+        ("A cinematic fox in soft light.", "RESIDUAL_SLOP", "\"cinematic\" makes the picture generic. Name what is seen"),
+        ("A fox in soft light, 35mm.", "TECH_LINGO_SURVIVED", "\"35mm\". Describe the look"),
+        ("A red fox.", "MISSING_LIGHTING", "Add the light"),
+        ("A grid of foxes in soft light.", "GRID_TRIGGER_WITHOUT_SINGLE_OUTPUT_DIRECTIVE", "\"grid\" can split the picture into panels. Add"),
+        ("Image 1: a fox. Image 3: a hut.", "MULTIREF_WITHOUT_SINGLE_OUTPUT_DIRECTIVE", "2 reference images can end up side by side in one picture. Add"),
+        ("Image 1: a fox. Image 3: a hut.", "REF_HINT_INDEX_MISMATCH", "reference images 1, 3, but the request holds 1, 2. Use"),
+        ("A fox without a collar.", "PROMPT_CONTAINS_NEGATION", "Say what is there instead of using: without."),
+        ("A fox beside a gun.", "BLOCKING_RISK_VIOLENCE", "\"gun\". Write for example \"tactical sidearm\" instead."),
+        ("A fox beside a Lego tower.", "BLOCKING_RISK_BRAND", "\"Lego\". Write for example"),
+        ("A fox.", "BLOCKING_RISK_REAL_PHOTO_REFERENCE", "refs/selfie.png contains \"selfie\". Use an illustrated"),
+    ] as [(String, String, String)])
+    func findingsSayWhatToChange(prompt: String, code: String, change: String) throws {
+        let findings = PromptLinter.lintPrompt(prompt, multiRefHints: ["a fox", "a hut"], referencePaths: ["refs/selfie.png"])
+        let finding = try #require(findings.first { $0.code == code })
+        #expect(finding.message.contains(change), "\(finding.message)")
+    }
+
     @Test("lint_prompt is clean on a well-formed prompt")
     func lintCleanOnWellFormed() {
         let good = "a weathered detective standing in a doorway. a dim office, blinds "
@@ -85,6 +107,21 @@ struct PromptLinterTests {
         )
         let findings = ComplianceLinter.lintPromptAgainstShot("aerial view of the rooftop", shot)
         #expect(findings.contains { $0.code == "CAMERA_HEIGHT_MISMATCH" })
+    }
+
+    @Test("every mismatch with the shot names the passage and what to change", arguments: [
+        ("An aerial view of the roof.", "ms", "eye_level", "\"aerial view\" does not fit the planned camera height: eye level. Remove it"),
+        ("The roof from below.", "ms", "high", "\"from below\" does not fit the planned camera height: high. Remove it"),
+        ("The roof from above.", "ms", "low", "\"from above\" does not fit the planned camera height: low. Remove it"),
+        ("A close-up of the roof.", "wide", "eye_level", "\"close-up\" does not fit the planned wide framing. Remove it"),
+        ("A wide shot of the roof.", "cu", "eye_level", "\"wide shot\" does not fit the planned close framing. Remove it"),
+        ("She is looking at rooftops.", "ms", "eye_level", "\"looking at rooftops\" may not match the planned gaze: the harbour. Describe"),
+        ("The roof at dusk.", "ms", "eye_level", "\"dusk\" sets a time of day or a light. Remove it unless"),
+    ] as [(String, String, String, String)])
+    func mismatchesSayWhatToChange(prompt: String, framing: String, height: String, change: String) {
+        let shot = ComplianceLinter.ShotSpec(framing: framing, cameraHeight: height, blockingGazes: ["the harbour"], notes: "")
+        let messages = ComplianceLinter.lintPromptAgainstShot(prompt, shot).map(\.message)
+        #expect(messages.count == 1 && messages[0].contains(change), "\(messages)")
     }
 
     // MARK: - ledger → prompt (test_ledger_prompt.py)
@@ -162,5 +199,6 @@ struct PromptLinterTests {
         #expect(findings.count == 1)
         #expect(findings[0].severity == "error")
         #expect(findings[0].code == "LOCKED_DIRECTIVE_MISSING")
+        #expect(findings[0].message == "The locked detail \"Mara wears her faded red canvas jacket\" is missing. Add it to the prompt word for word.")
     }
 }

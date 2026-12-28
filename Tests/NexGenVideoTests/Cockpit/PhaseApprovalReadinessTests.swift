@@ -250,6 +250,24 @@ struct PhaseApprovalReadinessTests {
         #expect(model.verdict(phase: requested, rewind: false, editor: editor) == .checking)
     }
 
+    @Test("A starting check already knows whether the phase has a document")
+    func startingCheckKnowsWhetherADocumentExists() async throws {
+        let home = try scaffold()
+        let editor = EditorViewModel()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
+        await editor.refreshEngineState()
+        let model = editor.phaseApprovalReadiness
+
+        model.refresh(phase: "render_review", editor: editor)
+        #expect(model.mutation == .checking && model.documentMissing)
+        model.refresh(phase: "project_init", editor: editor)
+        #expect(model.mutation == .checking && !model.documentMissing)
+
+        model.reset()
+        try await settle(model)
+    }
+
     private func scaffold() throws -> URL {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("approval-readiness-\(UUID().uuidString).ngv")

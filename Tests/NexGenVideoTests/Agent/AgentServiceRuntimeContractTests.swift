@@ -676,6 +676,7 @@ struct AgentServiceRuntimeContractTests {
             #expect(service.send(text: "Next phase", mentions: []))
             await waitUntil { adapter.sendRequests.count == 1 }
             let first = try #require(adapter.sendRequests.first)
+            #expect(first.toolSearch)
             #expect(first.toolSearchPinnedTools == expected)
             let surfaced = try AnthropicServerToolBlock(json: [
                 "type": "tool_search_tool_result", "tool_use_id": "srvtoolu_1",

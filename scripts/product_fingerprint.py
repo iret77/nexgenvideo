@@ -82,6 +82,11 @@ def tree(commit, cwd=ROOT):
     return sorted(entries, key=lambda entry: entry[3].encode('utf-8', 'surrogateescape'))
 
 
+def changed_paths(first, second, cwd=ROOT):
+    """Every product path whose mode or bytes differ between two commits."""
+    return sorted({entry[3] for entry in set(tree(first, cwd)) ^ set(tree(second, cwd))})
+
+
 def fingerprint(commit, cwd=ROOT):
     value = hashlib.sha256()
     for mode, kind, obj, path in tree(commit, cwd):

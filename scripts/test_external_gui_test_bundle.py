@@ -860,8 +860,8 @@ class ExternalTestBundleTests(unittest.TestCase):
 
     def test_fresh_catalog_rejects_old_ambiguous_or_rebound_pack_entries(self):
         entry = {'id': 'musicvideo', 'displayName': 'Music Video', 'tagline': 'Music video production',
-                 'version': '0.7.6', 'minAppVersion': '0.8.0', 'projectSchema': 'musicvideo/3.0.0',
-                 'sha256': 'c' * 64, 'url': journey.CATALOG_URL.removesuffix('catalog.json') + 'musicvideo-0.7.6.ngvpack.zip'}
+                 'version': '0.7.7', 'minAppVersion': '0.8.1', 'projectSchema': 'musicvideo/3.0.0',
+                 'sha256': 'c' * 64, 'url': journey.CATALOG_URL.removesuffix('catalog.json') + 'musicvideo-0.7.7.ngvpack.zip'}
         def check(entries):
             raw = json.dumps({'schema': 'plugins/v2', 'plugins': entries}).encode()
             return journey.fresh_catalog(raw, hashlib.sha256(raw).hexdigest(), 'c' * 64)
@@ -885,13 +885,13 @@ class ExternalTestBundleTests(unittest.TestCase):
         stages[0]['installedEntries'] = 0
         stages[2].update(scaleLabel=journey.SCALES['1.5'], selectedValue=journey.SCALES['1.5'])
         for index in (4, 5):
-            stages[index].update(packID='musicvideo', version='0.7.6', schema='musicvideo/3.0.0')
+            stages[index].update(packID='musicvideo', version='0.7.7', schema='musicvideo/3.0.0')
         stages[-1].update(chooseEnabled=True, attachEnabled=False, trackUploaded=False)
         original = {'schema': 'nexgenvideo/external-fresh-musicvideo/1', 'stages': stages,
                     'actions': [{'target': 'native action ' + str(index)} for index in range(12)]}
         journey.write_json(self.root / 'profile-before-launch.json', {'installedEntries': 0})
         for name in ('bootstrap-binding.json', 'fresh-binding.json'):
-            journey.write_json(self.root / name, {'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.6',
+            journey.write_json(self.root / name, {'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.7',
                                                  'activePluginProjectSchema': 'musicvideo/3.0.0'})
         journey.write_json(self.root / 'journey.json', original)
         self.assertEqual(journey.validate_fresh_stages(self.root), original)
@@ -1015,7 +1015,7 @@ class ExternalTestBundleTests(unittest.TestCase):
 
     def test_local_dmg_case_keeps_the_old_catalog_case_distinct_and_binds_the_mounted_pack(self):
         raw = json.dumps({'schema': 'plugins/v2', 'plugins': [{'id': 'musicvideo', 'version': '0.7.3'}]}).encode()
-        newer = raw.replace(b'0.7.3', b'0.7.6')
+        newer = raw.replace(b'0.7.3', b'0.7.7')
         empty = json.dumps({'schema': 'plugins/v2', 'plugins': []}).encode()
         digest, pack = hashlib.sha256(raw).hexdigest(), '2' * 64
         mounted = {'packArchiveSHA256': pack}
@@ -1067,7 +1067,7 @@ class ExternalTestBundleTests(unittest.TestCase):
         stages[0]['installedEntries'] = 0
         stages[2].update(scaleLabel=journey.SCALES['1.5'], selectedValue=journey.SCALES['1.5'])
         stages[3].update(packOrigin='mounted-dmg', packFilename='musicvideo.ngvpack')
-        for index in (4, 5): stages[index].update(packID='musicvideo', version='0.7.6', schema='musicvideo/3.0.0')
+        for index in (4, 5): stages[index].update(packID='musicvideo', version='0.7.7', schema='musicvideo/3.0.0')
         identifier = '17EA4564-5386-4C2E-8C6F-040CEA7F0ECE'
         generation = self.root / 'track-working-generation.txt'
         generation.write_text('0DF51A37-E4B4-47C8-950C-62616FB7F261')
@@ -1083,7 +1083,7 @@ class ExternalTestBundleTests(unittest.TestCase):
         original = {'schema': 'nexgenvideo/external-local-musicvideo/1', 'stages': stages,
             'actions': [{'target': 'normal native action ' + str(index)} for index in range(12)]}
         journey.write_json(self.root / 'profile-before-launch.json', {'installedEntries': 0})
-        journey.write_json(self.root / 'fresh-binding.json', {'id': identifier, 'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.6',
+        journey.write_json(self.root / 'fresh-binding.json', {'id': identifier, 'activePlugin': 'musicvideo', 'activePluginVersion': '0.7.7',
             'activePluginProjectSchema': 'musicvideo/3.0.0'})
         journey.write_json(self.root / 'journey.json', original)
         self.assertEqual(journey.validate_local_stages(self.root), original)
