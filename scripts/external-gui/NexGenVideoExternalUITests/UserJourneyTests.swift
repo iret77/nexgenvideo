@@ -749,13 +749,10 @@ final class UserJourneyTests: XCTestCase {
     private func newGenericProject() throws {
         try menu("File", "New")
         let loading = app.descendants(matching: .any)["home.format.loading"]
-        try wait("format options or offline save panel", timeout: 30) {
-            self.windowButtons["Save"].exists ||
-                (self.app.staticTexts["Choose a format"].exists && !loading.exists && self.windowButtons["Create"].isHittable)
+        try wait("format options", timeout: 30) {
+            self.app.staticTexts["Choose a format"].exists && !loading.exists && self.windowButtons["Create"].isHittable
         }
-        if !windowButtons["Save"].exists {
-            try click(windowButtons["Create"], "Create default Generic project")
-        }
+        try click(windowButtons["Create"], "Create default Generic project")
     }
 
     private func savePanel(name: String, previous: String, directory: URL) throws {

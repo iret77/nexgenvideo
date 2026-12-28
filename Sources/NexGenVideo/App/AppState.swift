@@ -473,17 +473,27 @@ final class AppState {
                         notify(message: "Couldn't prepare the “\(format)” format", informative: reason)
                     case .noCompatibleVersion(let name):
                         progress.close()
-                        if confirm(
+                        offerLocalPack(
                             message: "No \(name) pack fits this version of NexGenVideo",
-                            informative: "Install a pack file made for this version, or try again later.",
-                            action: "Install Format Pack…"
-                        ) { LocalPackImport.presentPanel() }
+                            informative: "Install a pack file made for this version, or try again later."
+                        )
+                    case .installFailed(let name, let reason):
+                        progress.close()
+                        offerLocalPack(
+                            message: "Couldn't install the \(name) pack",
+                            informative: "\(reason) Install a pack file, or try again later."
+                        )
                     }
                     return nil
                 }
             } catch is CancellationError { }
             catch { self.notify(message: "Couldn't prepare the project", informative: error.localizedDescription) }
         }
+    }
+
+    private func offerLocalPack(message: String, informative: String) {
+        guard confirm(message: message, informative: informative, action: "Install Format Pack…") else { return }
+        LocalPackImport.presentPanel()
     }
 
     private func presentNewProjectPanel(binding: ProjectPackBinding?) {
