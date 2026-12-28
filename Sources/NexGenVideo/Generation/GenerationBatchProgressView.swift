@@ -25,8 +25,8 @@ struct GenerationBatchProgressView: View {
             }
             .interfaceFont(size: AppTheme.Typography.ui)
             .padding(.horizontal, AppTheme.Spacing.sm)
-            .onChange(of: notices) { _, value in
-                if !value.isEmpty { expanded = true }
+            .onChange(of: notices) { old, value in
+                if value.first?.isNew(after: old.first) == true { expanded = true }
             }
         }
     }
@@ -198,20 +198,17 @@ private struct GenerationBatchHeader: View {
     var showsProgress = true
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
+        // A narrow panel moves the route to its own lines, so model, provider and price stay readable.
+        WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: showsProgress) {
             if showsProgress {
                 Text(presentation.progress)
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .lineLimit(1)
-                    .layoutPriority(1)
                     .reviewAcceptanceProbe("generation-batch.summary." + id, text: String(presentation.completed))
-                Spacer(minLength: AppTheme.Spacing.sm)
             }
             Text(presentation.route)
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.mutedColor)
-                .lineLimit(1)
-                .help(presentation.route)
                 .reviewAcceptanceProbe("generation-batch.route." + id, text: presentation.route)
         }
     }
