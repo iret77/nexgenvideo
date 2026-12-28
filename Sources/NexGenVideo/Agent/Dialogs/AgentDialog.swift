@@ -757,7 +757,8 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             workflowDecision: workflowDecision,
             imageBatchID: imageBatchID
         )
-        try AgentDialogWording.validate(dialog)
+        let rawOptions: [[String: Any]] = rawSections.flatMap { ($0["options"] as? [[String: Any]]) ?? [] }
+        try AgentDialogWording.validate(dialog, shortLabels: (rawSections + rawOptions).compactMap { $0["shortLabel"] as? String })
         return dialog
     }
 

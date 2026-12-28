@@ -180,6 +180,44 @@ struct DecisionDockIdentityTests {
         #expect(document.bounds.insetBy(dx: -0.5, dy: -0.5).contains(actions), "The actions at \(actions) lie outside \(document.bounds).")
     }
 
+    /// A long cost note takes no room from the images the user chooses between.
+    @Test func aLongCostNoteLeavesTheImageChoiceInView() async throws {
+        let home = URL(fileURLWithPath: "/fixture/project")
+        let outputs: [GeneratedImageQuestion.Output] = (1...3).map { index in
+            .init(image: ProductionImage(id: "image-\(index)", home: home, root: home, path: "media/\(index).png",
+                title: "Harbor · view \(index)", group: "Location"), subject: nil)
+        }
+        var dialog = AgentDialog(id: "image-question", title: "Which images stay?", symbol: "photo", intro: nil,
+            costHint: String(repeating: "Regenerating an image asks for your approval first. ", count: 14),
+            confirmLabel: "Continue", textField: nil, sections: [], imageBatchID: "batch")
+        dialog.generatedImageQuestion = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: outputs)
+
+        let scale = AppTheme.Typography.largestScale
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        // About what the dock offers an image question in a window of this size.
+        let offered: CGFloat = 240
+        let host = NSHostingView(rootView: AgentDialogCard(dialog: dialog, onSubmit: { _ in }, onComplete: {}, onCancel: {})
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .environment(EditorViewModel())
+            .environment(\.generationDecisionMaximumHeight, offered)
+            .environment(\.interfaceScale, scale)
+            .environment(\.pipelineAcceptanceProbes, true))
+        window.contentView = host
+        window.orderFront(nil)
+        func images() -> NSView? { AgentActivityColumnAcceptance.shown(in: host, id: "agent.dialog.images").first }
+        for _ in 0..<500 where images() == nil {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let choice = try #require(images()?.enclosingScrollView, "The image choice never appeared.")
+        #expect(choice.frame.height >= AppTheme.ComponentSize.productionDecisionSummaryMinHeight * scale - 0.5,
+                "Only \(choice.frame.height) pt remain for the images.")
+    }
+
     private func openProduction(_ harness: ToolHarness, at home: URL) throws {
         _ = try harness.openProject(dataRoot: CurrentProductionProjectFixture.create(at: home, name: "demo"))
     }
