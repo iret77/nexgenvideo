@@ -71,7 +71,7 @@ for timing; do not describe the song's structure from "listening".
   summary (BPM, section labels, anomalies) and call
   `approve_gate(project_dir, "analysis", notes=...)` directly. Never ask first whether
   the interpretation is right: the approval card is that question, and its
-  Request changes answer covers other labels and a new analysis. The card
+  Request changes answer covers other labels, another tempo and a new analysis. The card
   writes only after the user taps Approve; you're requesting it, not granting
   it. On a decline, stay on this phase.
 
@@ -158,8 +158,11 @@ You are spawned fresh on every `/continue`. Before doing any work:
 - Did the user answer the approval card with changes?
   - Other labels → change only what they name and call
     `write_analysis_interpretation` with the complete revised interpretation and
-    the existing persisted `tempo_multiplier` unchanged. Do not reset or re-ask
-    the multiplier unless the user explicitly requests a tempo change.
+    the existing persisted `tempo_multiplier` unchanged.
+  - Another tempo → call `write_analysis_interpretation` with the `tempo_multiplier`
+    (0.5, 1 or 2) that gives the tempo they name and the existing persisted
+    interpretation unchanged. If no multiplier gives that tempo, or they name none, ask
+    with the `analysis_tempo` dialog below first. The measured analysis stays.
   - A new analysis → return to A1, run the analysis, then interpret its new
     measured result. Never silently replace measured evidence while editing labels.
   - Then request the approval again.
