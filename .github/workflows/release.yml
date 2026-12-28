@@ -201,7 +201,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERIFIED_UI_RUNS: ${{ inputs.verified_ui_run_ids }}
-        run: python3 scripts/image_ui_gate.py --runs "$VERIFIED_UI_RUNS" --candidate "$GITHUB_SHA" --output "$RUNNER_TEMP/image-ui-gate.json"
+        run: python3 scripts/image_ui_gate.py --runs "$VERIFIED_UI_RUNS" --candidate "$GITHUB_SHA" --allow-running --output "$RUNNER_TEMP/image-ui-gate.json"
       - uses: ./.github/actions/setup-xcode-27
         if: inputs.internal_release_tests_run_id != ''
       - name: Derive the expected build number from the source tree
@@ -1768,12 +1768,20 @@ jobs:
     needs: [release-gate, release-tests, release]
     if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.release.result == 'success' && (needs.release-tests.result == 'success' || (needs.release-tests.result == 'skipped' && (needs.release-gate.outputs.pipeline != 'parallel' || (inputs.internal_image_only && inputs.internal_release_tests_run_id != '' && needs.release-gate.outputs.test-proof != '')))) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 75
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Require green Workspace UI Acceptance sections on the candidate's product sources
+        if: inputs.internal_image_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_UI_RUNS: ${{ inputs.verified_ui_run_ids }}
+        run: python3 scripts/image_ui_gate.py --runs "$VERIFIED_UI_RUNS" --candidate "$GITHUB_SHA" --wait-minutes 60 --output "$RUNNER_TEMP/image-ui-gate.json"
       - name: Seal the signed product with its native Release tests
         env:
           INTERNAL_TEST_RUN: ${{ inputs.internal_release_tests_run_id }}

@@ -5,7 +5,8 @@ be a dispatch of workspace-ui-acceptance.yml in this repository on a reviewed st
 first-parent history or the exact head of a pull request merged into it). It either built its app from its own
 head commit, or it requalified such a run's evidence with its own validators; then the origin run's app and driver
 count, and the product may not differ between the two commits. The gate recomputes the product fingerprint from
-git and never accepts a recorded value alone."""
+git and never accepts a recorded value alone. Before the build, --allow-running lets the image start beside runs on
+the same product that are not red so far; the candidate seal waits for them and applies the full gate."""
 import argparse
 import json
 import os
@@ -14,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import zipfile
 
@@ -156,6 +158,35 @@ def built_run(github, run_id, states):
     return run, github.jobs(run_id), github.artifacts(run_id)
 
 
+def running(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT):
+    """The named runs that have not completed; each must test the candidate's product and have no failed job yet."""
+    github = github or GitHub()
+    states, candidate_print, found = merged_states(candidate, cwd), product_fingerprint.fingerprint(candidate, cwd), []
+    for run_id in run_ids:
+        run = github.run(run_id)
+        if run.get('status') == 'completed':
+            continue
+        head = run.get('head_sha', '')
+        if (run.get('id') != run_id or run.get('repository', {}).get('full_name') != REPOSITORY
+                or run.get('path') != WORKFLOW or run.get('event') != 'workflow_dispatch' or head not in states
+                or product_fingerprint.fingerprint(head, cwd) != candidate_print):
+            raise ValueError(f'Run {run_id} does not test the product sources of this candidate')
+        if any(job.get('run_attempt') == run['run_attempt'] and job.get('conclusion') in ('failure', 'cancelled', 'timed_out')
+               and not job.get('name', '').startswith('CI time budget') for job in github.jobs(run_id)):
+            raise ValueError(f'Run {run_id} already has a failed job')
+        found.append(run_id)
+    return found
+
+
+def wait_for(run_ids, minutes, github=None, sleep=time.sleep):
+    github = github or GitHub()
+    for _ in range(minutes * 2):
+        if all(github.run(run_id).get('status') == 'completed' for run_id in run_ids):
+            return
+        sleep(30)
+    raise ValueError(f'The named runs did not complete within {minutes} minutes')
+
+
 def bind_runtime(run, jobs, artifacts, identity):
     """The identity names the app this run built from its own head commit, bound to its build receipts."""
     run_id, head = run['id'], run['head_sha']
@@ -288,8 +319,17 @@ def main(argv=None):
     parser.add_argument('--runs', required=True, help='Workspace UI Acceptance run ids, comma or space separated')
     parser.add_argument('--candidate', required=True)
     parser.add_argument('--output', required=True, type=Path)
+    timing = parser.add_mutually_exclusive_group()
+    timing.add_argument('--allow-running', action='store_true')
+    timing.add_argument('--wait-minutes', type=int, default=0)
     arguments = parser.parse_args(argv)
-    report = evaluate(parse_runs(arguments.runs), arguments.candidate)
+    runs = parse_runs(arguments.runs)
+    if arguments.allow_running and (pending := running(runs, arguments.candidate)):
+        print('Image UI gate: the candidate seal decides once these runs complete: ' + ', '.join(map(str, pending)))
+        return 0
+    if arguments.wait_minutes:
+        wait_for(runs, arguments.wait_minutes)
+    report = evaluate(runs, arguments.candidate)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
     if target := os.environ.get('GITHUB_STEP_SUMMARY'):

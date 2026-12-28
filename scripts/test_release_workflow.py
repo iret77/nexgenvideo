@@ -523,6 +523,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
         checkout = next(index for index, name in enumerate(names) if name.startswith('actions/checkout'))
         before = [name for name in names[checkout + 1:gate] if name != './.github/actions/setup-macos-source']
         self.assertEqual(before, [])
+        self.assertIn('--allow-running', steps[gate]['run'])
+        sealing = workflow['jobs']['candidate-seal']['steps']
+        names = [step.get('name', '') for step in sealing]
+        final = names.index("Require green Workspace UI Acceptance sections on the candidate's product sources")
+        self.assertLess(final, names.index('Seal the signed product with its native Release tests'))
+        self.assertEqual(sealing[final]['if'], 'inputs.internal_image_only')
+        self.assertNotIn('--allow-running', sealing[final]['run'])
+        self.assertIn('--wait-minutes', sealing[final]['run'])
+        self.assertFalse(any(step.get('continue-on-error') for step in sealing))
 
     def test_internal_test_producer_cannot_sign_or_publish(self):
         jobs = self.workflow()['jobs']

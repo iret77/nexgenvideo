@@ -333,6 +333,30 @@ class ImageGateTests(unittest.TestCase):
         self.assertFalse(report['accepted'])
         self.assertIn('latest attempt 2', report['refusedRuns'][0]['reason'])
 
+    def test_a_running_run_on_the_same_product_may_start_the_image_but_never_seals_it(self):
+        self.github.add(7, self.first, {}, 7, status='in_progress', jobs=[
+            {'name': 'Native lane 1', 'conclusion': None, 'run_attempt': 1}])
+        self.assertEqual(gate.running([7], self.first, self.github, self.repository.root), [7])
+        self.assertFalse(gate.evaluate([7], self.first, self.github, self.repository.root, SECTIONS)['accepted'])
+        self.github.job_lists[7][0]['conclusion'] = 'failure'
+        with self.assertRaisesRegex(ValueError, 'already has a failed job'):
+            gate.running([7], self.first, self.github, self.repository.root)
+        self.github.add(8, 'f' * 40, {}, 8, status='in_progress', jobs=[])
+        with self.assertRaisesRegex(ValueError, 'does not test the product sources'):
+            gate.running([8], self.first, self.github, self.repository.root)
+
+    def test_the_seal_waits_for_running_runs_and_gives_up_after_its_limit(self):
+        self.github.add(7, self.first, {}, 7, status='in_progress')
+        naps = []
+        def finish(seconds):
+            naps.append(seconds)
+            self.github.runs[7]['status'] = 'completed'
+        gate.wait_for([7], 1, self.github, finish)
+        self.assertEqual(naps, [30])
+        self.github.runs[7]['status'] = 'in_progress'
+        with self.assertRaisesRegex(ValueError, 'did not complete within 1 minutes'):
+            gate.wait_for([7], 1, self.github, lambda seconds: None)
+
     def test_run_ids_are_validated(self):
         self.assertEqual(gate.parse_runs('51611634706, 51394702681'), [51611634706, 51394702681])
         for value in ('', 'abc', '1,1', '0'):
