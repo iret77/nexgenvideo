@@ -528,10 +528,47 @@ struct GenerationBatchTilesTests {
         let window = show(stored, batch: nil, size: .init(width: 360, height: 420))
         defer { window.close() }
         let row = "generation-batch.row." + failed.batch.id
-        try await settle(window) {
-            guard let probe = probes(row, in: window).first, let scroll = probe.enclosingScrollView else { return false }
-            return probe.acceptanceText == "expanded" && probe.convert(probe.bounds, to: scroll.contentView).intersects(scroll.contentView.bounds)
+        try await settle(window) { probes(row, in: window).first?.acceptanceText == "expanded" && isScrolledIntoView(row, in: window) }
+    }
+
+    private func isScrolledIntoView(_ id: String, in window: NSWindow) -> Bool {
+        guard let probe = probes(id, in: window).first, let scroll = probe.enclosingScrollView else { return false }
+        return probe.convert(probe.bounds, to: scroll.contentView).intersects(scroll.contentView.bounds)
+    }
+
+    @Test func returningToTheActivityKeepsItsRowsAndDoesNotScrollToAKnownProblem() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let coordinator = stored.editor.generationBatchCoordinator
+        let failed = item(stored.package, title: "First"), running = item(stored.package, title: "Second")
+        let value = try snapshot([(failed, .failed), (running, .running)], phase: "bible")
+        coordinator.record(value)
+        for index in 0..<30 { coordinator.record(try snapshot([(item(stored.package, title: "Look \(index)"), .complete)], phase: "bible")) }
+        let window = show(stored, batch: nil, size: .init(width: 360, height: 420))
+        defer { window.close() }
+        let row = "generation-batch.row." + value.batch.id
+        func leaveAndReturn() async throws {
+            stored.editor.agentConversationHistoryPresented = true
+            try await settle(window) { probes(row, in: window).isEmpty }
+            stored.editor.agentConversationHistoryPresented = false
+            try await settle(window) { !probes(row, in: window).isEmpty }
+            // A repeated scroll would follow the first layout.
+            try await Task.sleep(for: .milliseconds(300))
+            window.contentView?.layoutSubtreeIfNeeded()
         }
+        try await settle(window) { isScrolledIntoView(row, in: window) }
+        try await leaveAndReturn()
+        #expect(probes(row, in: window).first?.acceptanceText == "expanded")
+        #expect(!isScrolledIntoView(row, in: window))
+
+        let notice = try #require(coordinator.activityNotices(projectID: stored.editor.projectId).first)
+        coordinator.acknowledgeActivity(notice, projectID: stored.editor.projectId)
+        var journal = value.journal
+        try journal.finish(itemID: running.id, outputAssetIDs: value.journal.executions[1].placeholders.map(\.id), batch: value.batch)
+        coordinator.record(.init(batch: value.batch, journal: journal, authorityAvailable: true))
+        try await leaveAndReturn()
+        #expect(probes("generation-batch.row-state." + value.batch.id, in: window).first?.acceptanceText == "Not finished")
+        #expect(!isScrolledIntoView(row, in: window))
     }
 
     @Test func onlyAnOpenUnfinishedBatchRepeatsItsProgress() async throws {
@@ -629,6 +666,18 @@ struct GenerationBatchTilesTests {
         #expect(notice(3, problems: ["first", "second"]).isNew(after: first))
         let pause = GenerationBatchCoordinator.Pause(reason: .hostBusy, detail: "Fixture")
         #expect(notice(4, pause: pause, problems: ["first"]).isNew(after: first))
+
+        // A row the user closed stays closed, and the scroll moves once per problem.
+        var state = GenerationBatchListState()
+        state.attend(to: [first], error: nil, batchIDs: ["batch"])
+        #expect(state.openRows == ["batch"] && state.target?.id == "batch")
+        state.openRows = []
+        state.target = nil
+        state.attend(to: [notice(2, problems: ["first"])], error: nil, batchIDs: ["batch"])
+        #expect(state.openRows.isEmpty && state.target == nil)
+        state.attend(to: [], error: nil, batchIDs: ["batch"])
+        state.attend(to: [first], error: nil, batchIDs: ["batch"])
+        #expect(state.openRows == ["batch"] && state.target?.id == "batch")
     }
 
     // MARK: Actions

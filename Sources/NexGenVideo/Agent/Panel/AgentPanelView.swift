@@ -700,7 +700,7 @@ struct AgentPanelView: View {
                                 accent: accent, toolResults: service.transcript.toolResults)
                                 .id(current.message.id)
                         }
-                        GenerationBatchList(editor: editor) { scroll.scrollTo($0, anchor: .top) }
+                        GenerationBatchList(editor: editor, state: $batchListState) { scroll.scrollTo($0, anchor: .top) }
                         if !results.earlier.isEmpty {
                             InspectorSectionLabel(title: String(localized: "Earlier"))
                             ForEach(results.earlier, id: \.message.id) { entry in
@@ -993,6 +993,7 @@ struct AgentPanelView: View {
 
     @State private var showDecisionHistory = false
     @State private var activityTab: AgentActivityTab = .activity
+    @State private var batchListState = GenerationBatchListState()
     @State private var showDiagnostics = false
     @State private var statusRegionHeight: CGFloat?
     @State private var messageScrollPosition = ScrollPosition(idType: String.self)
