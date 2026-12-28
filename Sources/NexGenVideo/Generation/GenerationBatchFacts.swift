@@ -142,7 +142,7 @@ struct GenerationBatchFacts: Equatable, Sendable {
         }.map { $0 + 1 }
     }
 
-    private static func words(_ text: String) -> [String] {
+    static func words(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 

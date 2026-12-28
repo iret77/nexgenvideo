@@ -97,18 +97,16 @@ final class AnthropicRuntimeAdapter: AgentRuntimeAdapter {
                 loadsUpFront: pinned.contains($0.name)
             )
         }
-        var toolSearch = client.supportsToolSearch
-        var searchActive = AnthropicToolSearch.loadedToolNames(
-            tools.map(\.name), enabled: toolSearch, pinned: pinned
+        var toolSearch = AnthropicToolSearch.loadedToolNames(
+            tools.map(\.name), enabled: request.toolSearch, pinned: pinned
         ) != nil
         var toolSearchRejected = false
         var pauseContinuations = 0
         do {
             run: while !Task.isCancelled {
-                // Another chat may have hit the rejection while this turn was running.
-                if searchActive, toolSearchRejected || !client.supportsToolSearch {
+                // Another chat may have hit the rejection since this history was prepared.
+                if toolSearch, toolSearchRejected || !client.supportsToolSearch {
                     toolSearch = false
-                    searchActive = false
                     // Thinking is signed over the tool list that just changed.
                     messages = AnthropicReplay.strippingAllThinking(messages)
                 }
@@ -116,7 +114,7 @@ final class AnthropicRuntimeAdapter: AgentRuntimeAdapter {
                 var toolCalls: [(id: String, name: String, inputJSON: String)] = []
                 var stopReason: AgentRuntimeStopReason?
                 var responseMetadata: (messageID: String, modelID: String)?
-                let wire = AnthropicReplay.wireMessages(messages, keepingServerTools: searchActive)
+                let wire = AnthropicReplay.wireMessages(messages, keepingServerTools: toolSearch)
                 relay.yield(.providerRequest(prefixDigest: AnthropicPrefixDigest.of(
                     system: session.hostContext.systemInstructions,
                     tools: session.hostContext.toolSchemas,
@@ -127,6 +125,7 @@ final class AnthropicRuntimeAdapter: AgentRuntimeAdapter {
                 let stream = client.stream(
                     system: session.hostContext.systemInstructions,
                     tools: tools,
+                    toolSearch: toolSearch,
                     messages: wire.map(Self.anthropicMessage)
                 )
                 do {
@@ -163,8 +162,8 @@ final class AnthropicRuntimeAdapter: AgentRuntimeAdapter {
                             stopReason = Self.stopReason(reason)
                         }
                     }
-                } catch let error as AnthropicClientError where searchActive && error.rejectsToolSearch {
-                    client.disableToolSearch()
+                } catch let error as AnthropicClientError where toolSearch && error.rejectsToolSearch {
+                    if error.modelRejectsToolSearch { client.disableToolSearch() }
                     toolSearchRejected = true
                     continue run
                 }

@@ -244,7 +244,7 @@ enum LiveGenerationPricing {
     ) async throws -> GenerationMoney {
         switch (target.provider, target.transport) {
         case (.fal, .api):
-            if target.modelId.contains("gpt-image-2.5") {
+            if GPTImageEndpoint(target.modelId)?.hasVerifiedPrices == true {
                 guard let amount = FalModelRegistry.gptImage25VerifiedGenerationPriceUSD(
                     modelID: target.modelId,
                     resolution: input.resolution,

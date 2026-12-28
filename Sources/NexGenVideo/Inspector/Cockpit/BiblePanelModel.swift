@@ -255,6 +255,10 @@ struct BibleLocation: Decodable, Sendable, Equatable, Identifiable, BiblePanelEn
 }
 
 extension BibleData {
+    var entityGroups: [(BibleEntityKind, [any BiblePanelEntity])] {
+        [(.character, characters), (.ensemble, ensembles), (.prop, props), (.location, locations)]
+    }
+
     /// Resolve an object-graph entity reference to the concrete Bible entity.
     func entity(_ ref: BibleEntityRef) -> (any BiblePanelEntity)? {
         switch ref.kind {

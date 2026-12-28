@@ -2408,7 +2408,9 @@ struct GenerationView: View {
         prompt = restored.intent
         seededImageOptions = selectedType == .image ? stored : nil
         if !stored.aspectRatio.isEmpty { selectedAspectRatio = stored.aspectRatio }
-        if let r = stored.resolution { selectedResolution = r }
+        selectedResolution = GenerationPanelSeed.resolution(
+            stored, imageModel: selectedType == .image ? imageModel : nil
+        ) ?? ""
         if let q = stored.quality { selectedQuality = q }
         if stored.duration > 0 {
             selectedDuration = stored.videoDuration ?? .seconds(stored.duration)
