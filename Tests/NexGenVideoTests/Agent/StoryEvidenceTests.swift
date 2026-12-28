@@ -73,8 +73,9 @@ struct StoryEvidenceTests {
             cameraView: "eye level"), movement: .static), obligations: obligations)
     }
 
-    private func content(_ entityID: String, _ shows: String, _ source: StoryEvidenceV2.Content.Source = .agent) -> StoryEvidenceV2.Content {
-        .init(entityID: entityID, shows: shows, source: source)
+    private func content(_ entityID: String, _ shows: String, _ source: StoryEvidenceV2.Content.Source = .agent,
+                         after: [UUID]? = nil) -> StoryEvidenceV2.Content {
+        .init(entityID: entityID, shows: shows, source: source, answeredAfter: after)
     }
 
     private func check(_ obligations: [Obligation], shown: [Row] = [], names: [StoryEvidenceV2.Name] = [],
@@ -258,6 +259,7 @@ struct StoryEvidenceTests {
         #expect(try source("Goodbye, Rex", story: "Cleo reads the farewell letter.", quote: "Her letter says Goodbye, Rex") == .user)
         #expect(throws: ToolError.self) { try source("Goodbye, Rex", story: nil, quote: "The letter says Goodbye, Rex") }
         #expect(throws: ToolError.self) { try source("A map", story: nil, quote: "Her letter says Goodbye, Rex") }
+        #expect(try source("goodbye, rex", story: nil, quote: "Her letter says Goodbye, Rex") == .user)
         // One shared word does not make other words the user's.
         #expect(throws: ToolError.self) { try source("Goodbye, Alice", story: nil, quote: "Her letter says Goodbye, Rex") }
     }
@@ -265,8 +267,7 @@ struct StoryEvidenceTests {
     @Test func onlyWhatTheUserWritesAfterTheCardReplacesTheirAnswer() throws {
         func message(_ text: String) -> StoryUserTexts.Message { .init(id: UUID(), text: text) }
         let before = message("The letter says Dear Alice."), elsewhere = message("The letter says Dear Bob.")
-        var answer = content("letter", "Goodbye, Rex", .user)
-        answer.answeredAfter = [before.id, elsewhere.id]
+        let answer = content("letter", "Goodbye, Rex", .user, after: [before.id, elsewhere.id])
         func settled(_ shows: String, _ quote: String, _ chats: [[StoryUserTexts.Message]], earlier: StoryEvidenceV2.Content) throws -> StoryEvidenceV2.Content {
             var evidence = StoryEvidenceV2(projectID: "demo", contents: [earlier])
             let texts = StoryUserTexts(story: "The letter says Dear Cleo.", others: [], chats: chats)
@@ -282,9 +283,16 @@ struct StoryEvidenceTests {
         let later = message("Leave the letter blank.")
         for chats in [[[before, later], [elsewhere]], [[before], [elsewhere], [later]]] {
             let blank = try settled("blank", later.text, chats, earlier: answer)
-            #expect(blank.isBlank && blank.source == .user)
+            #expect(blank == content("letter", "blank", .user, after: [before.id, elsewhere.id, later.id]))
             #expect(try settled("Dear Alice", before.text, chats, earlier: blank) == blank)
         }
+        // A correction sent again does not undo the next one, and the answer itself is no later message.
+        let next = message("The letter says Farewell."), typed = StoryUserTexts.Message(id: UUID(), text: "Goodbye, Rex", isCardAnswer: true)
+        let all = [[before, typed, later, next], [elsewhere]]
+        let farewell = try settled("Farewell", next.text, all, earlier: settled("blank", later.text, all, earlier: answer))
+        #expect(farewell.shows == "Farewell")
+        #expect(try settled("blank", later.text, all, earlier: farewell) == farewell)
+        #expect(try settled("Rex", "Rex", all, earlier: answer) == answer)
         // Without an answer on the card the user's words decide wherever they stand.
         #expect(try settled("Dear Alice", before.text, chats, earlier: content("letter", "blank", .user)).shows == "Dear Alice")
     }
@@ -313,7 +321,8 @@ struct StoryEvidenceTests {
         #expect(sent == ["content-1": ["blank"]])
         #expect(!both.permitsSubmission(hasFiles: false, direction: "", isSubmitting: false, selections: sent))
         #expect(both.permitsSubmission(hasFiles: false, direction: "", isSubmitting: false, selections: sent, customValues: typed))
-        #expect(try plan.contents(selections: sent, customValues: typed, answeredAfter: []).map(\.shows) == ["Goodbye, Rex", "blank"])
+        #expect(try plan.contents(selections: sent, customValues: typed, answeredAfter: [])
+            == [content("farewell_letter", "Goodbye, Rex", .user, after: []), content("wall_map", "blank", .user, after: [])])
         #expect(throws: ToolError.self) { try plan.contents(selections: ["content-0": ["idea"]], customValues: [:], answeredAfter: []) }
     }
 
@@ -536,13 +545,17 @@ struct StoryEvidenceTests {
 
         let earlier = "The sealed letter says Dear Cleo."
         service.messages.append(AgentMessage(role: .user, blocks: [.text(earlier)]))
-        service.submitDialog(dialog, result: .init(selectedLabels: [:], toggles: [:], direction: "", customValues: ["content-0": "Goodbye, Rex"]))
+        let typed = AgentDialogResult(selectedLabels: [:], toggles: [:], direction: "", customValues: ["content-0": "Goodbye, Rex"])
+        service.submitDialog(dialog, result: typed)
         try await savedInTheBackground(service)
         #expect(service.dialogSubmissionError == nil)
         #expect(service.pendingDialog == nil)
+        let sent = AgentService.dialogResponse(from: dialog, result: typed)
+        service.messages.append(AgentMessage(role: .user, blocks: [.text(sent.agentText)], userPresentation: sent.presentation))
 
-        // Neither the agent's idea nor what the user wrote before replaces the answer or brings the question back.
-        for contents in [Self.contents, [["entityID": "Sealed letter", "shows": "Dear Cleo", "userQuote": earlier]]] {
+        // Neither the agent's idea nor what the user wrote before or a part of the answer replaces it or brings the question back.
+        for contents in [Self.contents, [["entityID": "Sealed letter", "shows": "Dear Cleo", "userQuote": earlier]],
+                         [["entityID": "Sealed letter", "shows": "Rex", "userQuote": "Goodbye, Rex"]]] {
             let again = try await writeDraft(without: ["Gramophone"], contents: contents, in: context)
             #expect(!again.isError && again.turnDisposition == .continueTurn, "\(ToolHarness.textOf(again))")
         }

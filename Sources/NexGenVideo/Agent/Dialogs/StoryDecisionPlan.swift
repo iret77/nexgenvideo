@@ -34,6 +34,11 @@ struct StoryDecisionPlan: Codable, Equatable, Sendable {
 
     static func sectionID(_ index: Int) -> String { "content-\(index)" }
 
+    private static let dialogID = "story-decision-"
+
+    /// True for what the chat keeps of an answer on this card.
+    static func isAnswer(_ selection: AgentChoiceRecord.Selection) -> Bool { selection.subject?.hasPrefix("dialog:" + dialogID) == true }
+
     var dialog: AgentDialog {
         func title(_ question: Question) -> String { String(localized: "What should “\(question.name)” show?") }
         func suggestion(_ question: Question) -> String {
@@ -46,7 +51,7 @@ struct StoryDecisionPlan: Codable, Equatable, Sendable {
                 shortLabel: question.name, kind: .choices(options: options.map { .init(id: $0.rawValue, label: $0.title) }, multiSelect: false),
                 allowsCustom: true, required: true)
         }
-        return AgentDialog(id: UUID().uuidString,
+        return AgentDialog(id: Self.dialogID + UUID().uuidString,
             title: isOne ? title(questions[0]) : String(localized: "What should these objects show?"), symbol: "text.magnifyingglass",
             intro: isOne ? String(localized: "The AI needs to know this for its reference image.")
                 : String(localized: "The AI needs to know this for its reference images."),

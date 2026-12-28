@@ -185,19 +185,22 @@ extension ToolExecutor {
     static func userChats(_ editor: EditorViewModel) -> [[StoryUserTexts.Message]] {
         let service = editor.agentService
         let stored = service.sessions.filter { $0.id != service.currentSessionId }.map(\.messages)
-        return (stored + [service.messages]).map { messages in
-            messages.filter { $0.role == .user }.flatMap { message in userTexts(message).map { StoryUserTexts.Message(id: message.id, text: $0) } }
-        }
+        return (stored + [service.messages]).map { messages in messages.filter { $0.role == .user }.flatMap { userTexts($0) } }
     }
 
-    private static func userTexts(_ message: AgentMessage) -> [String] {
+    private static func userTexts(_ message: AgentMessage) -> [StoryUserTexts.Message] {
         if let presentation = message.userPresentation {
-            return ([presentation.typedText] + (presentation.choiceRecord?.selections.map(\.userText) ?? [])).compactMap { $0 }
+            let answers = (presentation.choiceRecord?.selections ?? []).compactMap { selection in
+                selection.userText.map {
+                    StoryUserTexts.Message(id: message.id, text: $0, isCardAnswer: StoryDecisionPlan.isAnswer(selection))
+                }
+            }
+            return presentation.typedText.map { [StoryUserTexts.Message(id: message.id, text: $0)] + answers } ?? answers
         }
         guard !message.hidden else { return [] }
-        return message.blocks.compactMap { block -> String? in
+        return message.blocks.compactMap { block -> StoryUserTexts.Message? in
             guard case .text(let text) = block else { return nil }
-            return text
+            return .init(id: message.id, text: text)
         }
     }
 }

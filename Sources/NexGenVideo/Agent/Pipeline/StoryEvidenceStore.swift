@@ -26,7 +26,7 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
         let entityID: String
         let shows: String
         let source: Source
-        /// Set for an answer on the card: the last user message of each chat until then. Only what the user writes later replaces the answer.
+        /// Set once the user answered on the card: only what they write after these messages of their chats replaces the content.
         var answeredAfter: [UUID]? = nil
         var key: String { StoryNameMatcher.normalized(entityID) }
         var isBlank: Bool { StoryPictureSurface.isBlank(shows) }
@@ -231,6 +231,8 @@ struct StoryUserTexts: Sendable {
     struct Message: Sendable {
         let id: UUID
         let text: String
+        /// Typed on the card about an object, so it is already that object's content.
+        var isCardAnswer = false
     }
 
     /// The user's own story; nil when the AI develops it.
@@ -259,9 +261,11 @@ struct StoryUserTexts: Sendable {
             guard Self.says(quote, shows) else {
                 throw ToolError("objectContents: the userQuote for \"\(claim.entityID)\" does not say that it shows \"\(shows)\". Copy the user's own words from it into shows, or leave userQuote out.")
             }
-            let answer = earlier.first { $0.key == StoryNameMatcher.normalized(claim.entityID) && $0.answeredAfter != nil }
-            if let answer, let last = answer.answeredAfter, !isWritten(quote, after: last) { return answer }
-            return .init(entityID: claim.entityID, shows: shows, source: .user, answeredAfter: answer?.answeredAfter)
+            guard let answer = earlier.first(where: { $0.key == StoryNameMatcher.normalized(claim.entityID) }), let last = answer.answeredAfter else {
+                return .init(entityID: claim.entityID, shows: shows, source: .user)
+            }
+            let later = messages(with: quote, after: last)
+            return later.isEmpty ? answer : .init(entityID: claim.entityID, shows: shows, source: .user, answeredAfter: last + later)
         }
         return .init(entityID: claim.entityID, shows: shows, source: .agent)
     }
@@ -271,10 +275,11 @@ struct StoryUserTexts: Sendable {
         return story.map { text in known.contains { StoryNameMatcher.names($0, kind: .object, in: text) } } == true
     }
 
-    private func isWritten(_ quote: String, after last: [UUID]) -> Bool {
-        chats.contains { chat in
+    /// The newest message of each chat with this quote that the user wrote after the given ones.
+    private func messages(with quote: String, after last: [UUID]) -> [UUID] {
+        chats.compactMap { chat in
             let start = chat.lastIndex { last.contains($0.id) }.map { $0 + 1 } ?? 0
-            return chat[start...].contains { StoryContext.isQuoted(quote, in: $0.text) }
+            return chat[start...].last { !$0.isCardAnswer && StoryContext.isQuoted(quote, in: $0.text) }?.id
         }
     }
 
