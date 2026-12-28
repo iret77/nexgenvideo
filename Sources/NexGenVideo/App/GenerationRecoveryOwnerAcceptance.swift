@@ -379,11 +379,8 @@ enum GenerationRecoveryOwnerAcceptance {
     }
 
     private static func history(batchID: String, parent: NSWindow, driver: ProductionVisualSourcesDriver) async throws -> NSWindow {
-        let window = try await activityWindow(parent: parent, driver: driver, identifier: "generation-batch.history")
-        if driver.text("generation-batch.history", in: window) == "closed" {
-            try await driver.click("generation-batch.history", in: window)
-        }
         let row = "generation-batch.row." + batchID
+        let window = try await activityWindow(parent: parent, driver: driver, identifier: row)
         try await driver.reveal(row, in: window)
         if driver.text(row, in: window) == "collapsed" { try await driver.click(row, in: window) }
         try await driver.wait("the batch's row is open") { driver.text(row, in: window) == "expanded" }

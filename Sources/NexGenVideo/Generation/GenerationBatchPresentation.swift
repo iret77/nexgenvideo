@@ -1,5 +1,33 @@
 import Foundation
 
+/// The state symbol of a batch in the AI activity, first match wins.
+enum GenerationBatchRowState {
+    case needsAttention, working, done, notFinished
+
+    init(_ journal: GenerationBatchJournal, hasNotice: Bool, isActive: Bool) {
+        let kept = journal.executions.filter { $0.state != .canceled }
+        if hasNotice {
+            self = .needsAttention
+        } else if isActive {
+            self = .working
+        } else {
+            self = !kept.isEmpty && kept.allSatisfy { $0.state == .complete } ? .done : .notFinished
+        }
+    }
+
+    /// nil while the batch is being worked on, which shows the working indicator.
+    var glyph: AgentResultGlyph? {
+        switch self {
+        case .needsAttention: AgentResultSummary.FactState.attention.glyph
+        case .working: nil
+        case .done: AgentResultSummary.Outcome.done.glyph
+        case .notFinished: AgentResultState.notFinished
+        }
+    }
+
+    var label: String { glyph?.label ?? String(localized: "In progress") }
+}
+
 /// Everything the batch view says, from the stored batch and what the project knows about it.
 @MainActor
 struct GenerationBatchPresentation {
@@ -57,8 +85,6 @@ struct GenerationBatchPresentation {
     let completed: Int
     /// "4 of 11 images"
     let progress: String
-    /// "References · 11 images"
-    let title: String
     /// "GPT Image · fal.ai · price unknown"
     let route: String
     let routesDiffer: Bool
@@ -109,14 +135,10 @@ struct GenerationBatchPresentation {
         self.tiles = tiles
         self.failedDownloads = failedDownloads
 
-        let counted = items.filter { executions[$0.id]?.state != .canceled }
         completed = tiles.count(where: { $0.state == .complete })
-        let shown = counted.isEmpty ? items : counted
-        let kind = shown.allSatisfy { $0.package.payload.outputCount == 1 } ? Self.uniform(shown.map(\.package.payload.modality)) : nil
-        progress = counted.isEmpty ? String(localized: "All requests canceled")
-            : String(localized: "\(completed) of \(Self.count(counted.count, kind: kind))")
-        let size = Self.count(shown.count, kind: kind)
-        title = snapshot.batch.resultSurfacePhase.map { PhaseDisplay.label($0) + " · " + size } ?? size
+        let shown = Self.counted(snapshot)
+        progress = snapshot.journal.executions.allSatisfy { $0.state == .canceled } ? String(localized: "All requests canceled")
+            : String(localized: "\(completed) of \(Self.size(shown))")
 
         let models = Set(shown.map { modelName($0.package.payload.target.modelId) })
         let providers = Set(shown.map(\.package.payload.target.provider.displayName))
@@ -133,6 +155,24 @@ struct GenerationBatchPresentation {
         let open = tiles.count(where: { $0.picture == .paused })
         waiting = open == 0 ? nil : open == 1 ? String(localized: "1 request is waiting for its result.")
             : String(localized: "\(open) requests are waiting for their results.")
+    }
+
+    /// "References · 11 images"
+    static func title(of snapshot: GenerationBatchStore.Snapshot) -> String {
+        let amount = size(counted(snapshot))
+        return snapshot.batch.resultSurfacePhase.map { PhaseDisplay.label($0) + " · " + amount } ?? amount
+    }
+
+    /// The requests that were not canceled; all of them when none is left.
+    private static func counted(_ snapshot: GenerationBatchStore.Snapshot) -> [GenerationBatch.Item] {
+        let canceled = Set(snapshot.journal.executions.filter { $0.state == .canceled }.map(\.itemID))
+        let kept = snapshot.batch.payload.items.filter { !canceled.contains($0.id) }
+        return kept.isEmpty ? snapshot.batch.payload.items : kept
+    }
+
+    private static func size(_ items: [GenerationBatch.Item]) -> String {
+        let kind = items.allSatisfy { $0.package.payload.outputCount == 1 } ? uniform(items.map(\.package.payload.modality)) : nil
+        return count(items.count, kind: kind)
     }
 
     private static func name(_ item: GenerationBatch.Item, index: Int, repeated: Bool, place: GenerationBatchFacts.Place?) -> String {
