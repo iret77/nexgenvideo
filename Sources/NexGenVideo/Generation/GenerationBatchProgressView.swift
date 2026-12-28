@@ -25,26 +25,49 @@ struct GenerationBatchProgressView: View {
             }
             .interfaceFont(size: AppTheme.Typography.ui)
             .padding(.horizontal, AppTheme.Spacing.sm)
-            .onChange(of: notices) { _, value in
-                if !value.isEmpty { expanded = true }
+            .onChange(of: notices) { old, value in
+                if value.first?.isNew(after: old.first) == true { expanded = true }
             }
         }
+    }
+}
+
+/// What the batch list has already shown; the panel keeps it while another tab replaces the list.
+struct GenerationBatchListState {
+    struct Target: Equatable {
+        let id: String
+        let turn = UUID()
+    }
+
+    static let messageID = "generation-batch.message"
+
+    var openRows: Set<String> = []
+    /// Where the scroll still has to move, once.
+    var target: Target?
+    /// By batch ID, so another project's batches keep theirs.
+    private(set) var presented: [String: GenerationBatchCoordinator.ActivityNotice] = [:]
+    private(set) var presentedError: String?
+
+    /// Opens the rows with a new problem and aims at the newest; `batchIDs` are all batches the list shows.
+    mutating func attend(to notices: [GenerationBatchCoordinator.ActivityNotice], error: String?, batchIDs: [String]) {
+        let fresh = notices.filter { $0.isNew(after: presented[$0.batchID]) }.map(\.batchID)
+        for id in batchIDs { presented[id] = nil }
+        for notice in notices { presented[notice.batchID] = notice }
+        openRows.formUnion(fresh)
+        if let newest = fresh.last {
+            target = Target(id: newest)
+        } else if error != nil, error != presentedError {
+            target = Target(id: Self.messageID)
+        }
+        presentedError = error
     }
 }
 
 /// Every batch of the project, newest first, as a section of the scroll around it; `reveal` moves that scroll to a view's ID.
 struct GenerationBatchList: View {
     let editor: EditorViewModel
+    @Binding var state: GenerationBatchListState
     let reveal: (String) -> Void
-    @State private var openRows: Set<String> = []
-    @State private var target: Target?
-
-    private static let messageID = "generation-batch.message"
-
-    private struct Target: Equatable {
-        let id: String
-        let turn = UUID()
-    }
 
     private struct Attention: Equatable {
         let notices: [GenerationBatchCoordinator.ActivityNotice]
@@ -71,14 +94,14 @@ struct GenerationBatchList: View {
             let attention = Attention(notices: coordinator.activityNotices(projectID: editor.projectId),
                 error: coordinator.activityError == nil ? nil : message)
             let noticed = Set(attention.notices.map(\.batchID))
-            let opened = openRows
+            let opened = state.openRows
             // Not lazy: an open row holds a lazy grid, and SwiftUI never settles the two lazy layouts in a very low, scrolled list.
             VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                 InspectorSectionLabel(title: String(localized: "Generation batches"))
                 if let message {
                     GenerationBatchMessage(coordinator: coordinator, error: message)
-                        .reviewAcceptanceProbe(Self.messageID, text: attention.error == nil ? "previous" : "new")
-                        .id(Self.messageID)
+                        .reviewAcceptanceProbe(GenerationBatchListState.messageID, text: attention.error == nil ? "previous" : "new")
+                        .id(GenerationBatchListState.messageID)
                 }
                 ForEach(Self.snapshots(editor).reversed(), id: \.batch.id) { snapshot in
                     let id = snapshot.batch.id
@@ -90,41 +113,37 @@ struct GenerationBatchList: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .interfaceFont(size: AppTheme.Typography.ui)
-            .onAppear { attend(to: attention, after: Attention(notices: [], error: nil)) }
-            .onChange(of: attention) { old, value in attend(to: value, after: old) }
+            .onAppear { attend(to: attention) }
+            .onChange(of: attention) { _, value in attend(to: value) }
             // Runs after the update that opened the row, so the scroll meets its final height.
-            .task(id: target) {
-                if let target { reveal(target.id) }
+            .task(id: state.target) {
+                guard let target = state.target else { return }
+                reveal(target.id)
+                state.target = nil
             }
         }
     }
 
     private func setOpen(_ id: String, _ open: Bool) {
-        if open { openRows.insert(id) } else { openRows.remove(id) }
+        if open { state.openRows.insert(id) } else { state.openRows.remove(id) }
     }
 
-    private func attend(to value: Attention, after old: Attention) {
-        let known = Dictionary(old.notices.map { ($0.batchID, $0) }, uniquingKeysWith: { first, _ in first })
-        let fresh = value.notices.filter { $0.isNew(after: known[$0.batchID]) }.map(\.batchID)
-        openRows.formUnion(fresh)
-        if let newest = fresh.last {
-            target = Target(id: newest)
-        } else if value.error != nil, value.error != old.error {
-            target = Target(id: Self.messageID)
-        }
+    private func attend(to value: Attention) {
+        state.attend(to: value.notices, error: value.error, batchIDs: Self.snapshots(editor).map(\.batch.id))
     }
 }
 
 /// The batches in a panel without a common scroll, in a bounded one of their own.
 struct GenerationBatchScrolledList: View {
     let editor: EditorViewModel
+    @State private var state = GenerationBatchListState()
     @State private var contentHeight: CGFloat?
 
     var body: some View {
         if GenerationBatchList.hasContent(editor) {
             ScrollViewReader { scroll in
                 ScrollView {
-                    GenerationBatchList(editor: editor) { scroll.scrollTo($0, anchor: .top) }
+                    GenerationBatchList(editor: editor, state: $state) { scroll.scrollTo($0, anchor: .top) }
                         .padding(.horizontal, AppTheme.Spacing.sm)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 }
@@ -179,20 +198,17 @@ private struct GenerationBatchHeader: View {
     var showsProgress = true
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
+        // A narrow panel moves the route to its own lines, so model, provider and price stay readable.
+        WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: showsProgress) {
             if showsProgress {
                 Text(presentation.progress)
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .lineLimit(1)
-                    .layoutPriority(1)
                     .reviewAcceptanceProbe("generation-batch.summary." + id, text: String(presentation.completed))
-                Spacer(minLength: AppTheme.Spacing.sm)
             }
             Text(presentation.route)
                 .interfaceFont(size: AppTheme.Typography.metadata)
                 .foregroundStyle(AppTheme.Text.mutedColor)
-                .lineLimit(1)
-                .help(presentation.route)
                 .reviewAcceptanceProbe("generation-batch.route." + id, text: presentation.route)
         }
     }
