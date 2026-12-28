@@ -2,7 +2,7 @@ import Foundation
 
 /// Pre-call linter for built provider prompts. Port of
 /// `render/prompt/linter.py`. All 13 numbered checks with the same finding
-/// codes, severities, and messages.
+/// codes and severities. A message names the passage and what to change.
 public enum PromptLinter {
     public enum Severity: String, Sendable, Equatable { case error, warn, info }
 
@@ -111,9 +111,7 @@ public enum PromptLinter {
         if styleCount > 1 {
             out.append(LintFinding(
                 severity: .error, code: "DOUBLE_STYLE_TAG",
-                message: "'Style:' kommt \(styleCount)x im Prompt vor. Builder muss "
-                    + "Style-Slot ueberspringen, wenn Subject bereits Style nennt. "
-                    + "Style-Drift im Output sehr wahrscheinlich."
+                message: "\"Style:\" appears \(styleCount) times. Keep one style line and remove the others."
             ))
         }
 
@@ -123,9 +121,7 @@ public enum PromptLinter {
             if Rx.search(pLow, pat) {
                 out.append(LintFinding(
                     severity: .warn, code: "RESIDUAL_SLOP",
-                    message: "Slop-Token '\(tok)' ist im finalen Prompt — Strip hat "
-                        + "es uebersehen. Output wird Richtung Generic-Stockfoto "
-                        + "gezogen."
+                    message: "\"\(tok)\" makes the picture generic. Name what is seen instead, such as light, color or material."
                 ))
                 break
             }
@@ -137,8 +133,7 @@ public enum PromptLinter {
             if Rx.search(pLow, pat) {
                 out.append(LintFinding(
                     severity: .error, code: "HARD_BLOCK_TOKEN",
-                    message: "Hard-Block-Token '\(tok)' ist im finalen Prompt — "
-                        + "Apiyi-Guide: erzeugt reproduzierbar Jitter."
+                    message: "\"\(tok)\" makes the motion jitter. Describe the movement instead, for example \"she sprints\"."
                 ))
                 break
             }
@@ -146,11 +141,10 @@ public enum PromptLinter {
 
         // 5. Meta-instructions survived.
         for pat in metaPatterns {
-            if Rx.search(p, pat) {
+            if let m = Rx.firstMatchGroup0(p, pat) {
                 out.append(LintFinding(
                     severity: .error, code: "META_INSTRUCTION_SURVIVED",
-                    message: "Meta-Anweisung matched Pattern \(pythonRepr(pat.pattern)) — Strip hat "
-                        + "es nicht erwischt. Modell wird verwirrt."
+                    message: "\"\(m)\" is an instruction, not part of the picture. Remove it and describe what is seen."
                 ))
                 break
             }
@@ -160,9 +154,8 @@ public enum PromptLinter {
         if let m = Rx.firstMatchGroup0(p, numberedLabelRE) {
             out.append(LintFinding(
                 severity: .error, code: "NUMBERED_LABEL_SURVIVED",
-                message: "Numeriertes Storyboard-Label \(pythonRepr(m)) im finalen "
-                    + "Prompt — Strip hat versagt. Modell sieht Storyboard-"
-                    + "Vokabular, neigt zu Multi-Panel-Output."
+                message: "\"\(m.trimmingCharacters(in: .whitespacesAndNewlines))\" can split the picture into panels. "
+                    + "Remove it and keep the description after it."
             ))
         }
 
@@ -170,8 +163,7 @@ public enum PromptLinter {
         if let m = Rx.firstMatchGroup0(p, techLingoRE) {
             out.append(LintFinding(
                 severity: .warn, code: "TECH_LINGO_SURVIVED",
-                message: "Technisches Lingo \(pythonRepr(m)) im finalen Prompt — "
-                    + "Modell parst das nicht. Strip uebersehen."
+                message: "The model does not read \"\(m)\". Describe the look instead, for example \"close view, soft background\"."
             ))
         }
 
@@ -179,22 +171,19 @@ public enum PromptLinter {
         if !lightMarkers.contains(where: { pLow.contains($0) }) {
             out.append(LintFinding(
                 severity: .warn, code: "MISSING_LIGHTING",
-                message: "Kein Lighting-Marker im finalen Prompt. Apiyi: hoechster "
-                    + "Quality-Hebel — ohne Lighting wird Output generisch."
+                message: "The prompt does not say how the scene is lit. Add the light, for example \"soft morning light from the left\"."
             ))
         }
 
         // 9. Grid trigger without single-output directive.
-        let hasGridTrigger = gridTriggers.contains { t in
+        let gridTrigger = gridTriggers.first { t in
             Rx.search(pLow, Rx.compile("\\b\(Rx.escape(t))\\b"))
         }
         let hasSingleOutput = singleOutputPatterns.contains { Rx.search(pLow, $0) }
-        if hasGridTrigger && !hasSingleOutput {
+        if let gridTrigger, !hasSingleOutput {
             out.append(LintFinding(
                 severity: .warn, code: "GRID_TRIGGER_WITHOUT_SINGLE_OUTPUT_DIRECTIVE",
-                message: "Prompt enthaelt grid-/panel-/sheet-Trigger, aber keine "
-                    + "Single-Output-Direktive ('single full-frame image', 'not a "
-                    + "triptych'). Triptychon-Risiko."
+                message: "\"\(gridTrigger)\" can split the picture into panels. Add \"single full-frame image\"."
             ))
         }
 
@@ -202,10 +191,8 @@ public enum PromptLinter {
         if let multiRefHints, multiRefHints.count >= 2, !hasSingleOutput {
             out.append(LintFinding(
                 severity: .error, code: "MULTIREF_WITHOUT_SINGLE_OUTPUT_DIRECTIVE",
-                message: "\(multiRefHints.count) References im Call, aber keine "
-                    + "Single-Output-Direktive im Prompt. Gemini 3 Pro Image "
-                    + "neigt empirisch zu Composite/Collage bei 2+ Refs ohne "
-                    + "explizite Anti-Grid-Klausel."
+                message: "\(multiRefHints.count) reference images can end up side by side in one picture. "
+                    + "Add \"single full-frame image\"."
             ))
         }
 
@@ -214,10 +201,8 @@ public enum PromptLinter {
         if !negHits.isEmpty {
             out.append(LintFinding(
                 severity: .warn, code: "PROMPT_CONTAINS_NEGATION",
-                message: "Final prompt enthaelt Negation(en): \(pythonListRepr(negHits)). Image-/"
-                    + "Videomodelle ignorieren oder verstaerken Negationen — "
-                    + "stattdessen den ERWUENSCHTEN Zustand positiv beschreiben "
-                    + "(siehe builder._positive_phrasing-Tabelle)."
+                message: "Models often show what a negation names. Say what is there instead of using: "
+                    + negHits.joined(separator: ", ") + "."
             ))
         }
 
@@ -234,9 +219,8 @@ public enum PromptLinter {
             if !imageN.isEmpty && imageN != expected {
                 out.append(LintFinding(
                     severity: .warn, code: "REF_HINT_INDEX_MISMATCH",
-                    message: "Image-Indices im Prompt=\(pythonIntListRepr(imageN)), "
-                        + "erwartet=\(pythonIntListRepr(expected)). "
-                        + "Builder-Bug oder Reihenfolge wurde manipuliert."
+                    message: "The prompt describes reference images \(numbers(imageN)), but the request holds \(numbers(expected)). "
+                        + "Use the numbers of the request."
                 ))
             }
         }
@@ -245,19 +229,23 @@ public enum PromptLinter {
         for br in ContentBlockLinter.lintProviderPrompt(p) {
             out.append(LintFinding(
                 severity: mapSeverity(br.severity), code: br.code,
-                message: br.message + " (Umschreib-Vorschlag: '\(br.suggestion)')"
+                message: br.message
             ))
         }
         if let referencePaths {
             for br in ContentBlockLinter.lintReferencePaths(referencePaths) {
                 out.append(LintFinding(
                     severity: mapSeverity(br.severity), code: br.code,
-                    message: br.message + " (Umschreib-Vorschlag: '\(br.suggestion)')"
+                    message: br.message
                 ))
             }
         }
 
         return out
+    }
+
+    private static func numbers(_ values: [Int]) -> String {
+        values.map(String.init).joined(separator: ", ")
     }
 
     private static func mapSeverity(_ s: ContentBlockLinter.Severity) -> Severity {
@@ -281,7 +269,7 @@ extension Rx {
 }
 
 /// Python `repr(str)` for a single string: wraps in single quotes and escapes.
-/// Used to reproduce the linter's `{x!r}` message interpolations byte-for-byte.
+/// Used to reproduce the compliance linter's `{x!r}` message interpolations byte-for-byte.
 func pythonRepr(_ s: String) -> String {
     var body = ""
     for ch in s {
@@ -300,9 +288,4 @@ func pythonRepr(_ s: String) -> String {
 /// Python `repr(list[str])`: `['a', 'b']`.
 func pythonListRepr(_ items: [String]) -> String {
     "[" + items.map { pythonRepr($0) }.joined(separator: ", ") + "]"
-}
-
-/// Python `repr(list[int])`: `[1, 2, 3]`.
-func pythonIntListRepr(_ items: [Int]) -> String {
-    "[" + items.map(String.init).joined(separator: ", ") + "]"
 }
