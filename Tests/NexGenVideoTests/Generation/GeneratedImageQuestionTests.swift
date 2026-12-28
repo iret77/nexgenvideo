@@ -82,6 +82,23 @@ struct GeneratedImageQuestionTests {
         #expect(BiblePanelView.Section.allCases.filter { !pending(made, in: $0).isEmpty } == [.locations])
     }
 
+    @Test func equalBytesInAnotherPlaceDoNotCountAsAssigned() throws {
+        let home = URL(fileURLWithPath: "/fixture/project"), bytes = String(repeating: "a", count: 64)
+        let made: [(id: String, name: String, view: String)] = [("wide", "Harbour", "wide"), ("reverse", "Harbour", "reverse"), ("office", "Office", "wide")]
+        let question = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: made.map {
+            .init(image: .init(id: $0.id, home: home, root: home, path: "media/\($0.id).png", title: $0.id, group: $0.name, sha256: bytes),
+                subject: .init(kind: .location, name: $0.name, view: $0.view))
+        })
+        func pending(_ locations: String, sha256: String) throws -> [String] {
+            let bible = try JSONDecoder().decode(BibleData.self, from: Data(#"{"locations":\#(locations)}"#.utf8))
+            return question.pendingReferenceOutputs(assigned: GeneratedImageQuestion.AssignedSheet.all(in: bible) { _ in sha256 }).map(\.id)
+        }
+        let harbour = #"[{"id":"harbour","name":"Harbour","sheets":{"wide":"bible/wide.png"}}]"#
+        #expect(try pending("[]", sha256: bytes) == ["wide", "reverse", "office"])
+        #expect(try pending(harbour, sha256: bytes) == ["reverse", "office"])
+        #expect(try pending(harbour, sha256: String(repeating: "b", count: 64)) == ["wide", "reverse", "office"])
+    }
+
     @Test func aLookImageKeepsItsShortTitleAndNeverItsDescription() throws {
         let home = URL(fileURLWithPath: "/fixture/project")
         let description = "A quiet harbour at dusk with wet cobblestones and warm window light."

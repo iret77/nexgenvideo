@@ -47,6 +47,43 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
     /// The images made for References; an image of another step never belongs there.
     var referenceOutputs: [Output] { phase == "bible" ? outputs : [] }
 
+    /// A sheet the References hold: the element and view it stands for, and its bytes.
+    struct AssignedSheet: Sendable {
+        let kind: BibleEntityKind
+        let entityID: String
+        let name: String
+        let view: String
+        let sha256: String
+
+        static func all(in bible: BibleData, sha256: (String) -> String?) -> [Self] {
+            var sheets: [Self] = []
+            for (kind, entities) in bible.entityGroups {
+                for entity in entities {
+                    for sheet in entity.sheets {
+                        guard let digest = sha256(sheet.path) else { continue }
+                        sheets.append(.init(kind: kind, entityID: entity.id, name: entity.name, view: sheet.key, sha256: digest))
+                    }
+                }
+            }
+            return sheets
+        }
+
+        /// Two images can have the same bytes and serve different elements or views.
+        func holds(_ output: Output) -> Bool {
+            guard sha256 == output.image.sha256 else { return false }
+            guard let subject = output.subject else { return true }
+            let element = GenerationBatchFacts.words(subject.name)
+            return kind.rawValue == subject.kind.rawValue
+                && GenerationBatchFacts.words(view) == GenerationBatchFacts.words(subject.view)
+                && (GenerationBatchFacts.words(name) == element || GenerationBatchFacts.words(entityID) == element)
+        }
+    }
+
+    /// The images for References that are not in their place yet.
+    func pendingReferenceOutputs(assigned: [AssignedSheet]) -> [Output] {
+        referenceOutputs.filter { output in !assigned.contains { $0.holds(output) } }
+    }
+
     /// Mismatching images start selected for Regenerate, once: after an answer the user's own choice stands.
     var preselected: Set<String> {
         Set(outputs.filter {

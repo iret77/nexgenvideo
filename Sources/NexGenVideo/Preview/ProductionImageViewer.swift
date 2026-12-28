@@ -483,9 +483,7 @@ extension ProductionImage {
     }
 
     static func bibleSheets(_ bible: BibleData, home: URL, root: URL) -> [Self] {
-        let groups: [(BibleEntityKind, [any BiblePanelEntity])] = [(.character, bible.characters),
-            (.ensemble, bible.ensembles), (.prop, bible.props), (.location, bible.locations)]
-        return groups.flatMap { kind, entities in
+        bible.entityGroups.flatMap { kind, entities in
             entities.flatMap { entity in
                 entity.sheets.map { bibleSheet($0, entity: entity, reference: .init(kind: kind, id: entity.id), home: home, root: root) }
             }
