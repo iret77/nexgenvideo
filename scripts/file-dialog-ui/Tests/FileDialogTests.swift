@@ -341,7 +341,8 @@ final class FileDialogTests: XCTestCase {
                 try wait("The Go to Folder editor did not close") {
                     if presses > 0, sheets.count == 0 { return true }
                     guard presses < 4, ProcessInfo.processInfo.systemUptime >= nextPress,
-                          (try? field.snapshot())?.value as? String == path else { return false }
+                          (try? field.snapshot())?.value as? String == path, field.isHittable else { return false }
+                    try activeTarget()
                     field.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
                     presses += 1
                     nextPress = ProcessInfo.processInfo.systemUptime + 4
