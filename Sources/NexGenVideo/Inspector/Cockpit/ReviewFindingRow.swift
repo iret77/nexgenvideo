@@ -1,7 +1,7 @@
 import NexGenEngine
 import SwiftUI
 
-/// A finding on one line beside its picture, in the look of `RenderReviewFindingRow`; everything else is in its details.
+/// A finding on one line, beside its picture if it has one; everything else is in its details.
 struct ReviewFindingRow<Picture: View, Action: View, Details: View>: View {
     let line: String
     /// Where the finding is, e.g. "0:12 · Shot 4".

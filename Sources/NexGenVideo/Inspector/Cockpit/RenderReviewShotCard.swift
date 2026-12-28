@@ -244,7 +244,6 @@ struct RenderReviewFindingRow: View {
     let writable: Bool
     let keep: () -> Void
     let remove: () -> Void
-    @State private var expanded = false
 
     private var meaning: String {
         let kind = RenderReviewPresentation.label(row.finding.kind)
@@ -256,41 +255,25 @@ struct RenderReviewFindingRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            HStack(spacing: AppTheme.Spacing.sm) {
-                RenderReviewGlyph(weight: row.weight, description: meaning)
-                Text(row.finding.message.replacingOccurrences(of: "\n", with: " "))
-                    .truncationMode(.tail)
-                    .help(row.finding.message)
-                Spacer(minLength: AppTheme.Spacing.none)
-                if row.origin == .earlier {
-                    Text("Earlier review").foregroundStyle(AppTheme.Text.mutedColor).fixedSize()
-                }
-                DisclosureSection(isExpanded: $expanded, accessibilityTitle: Text("Details of \(row.finding.message)")) { EmptyView() } label: {
-                    Text("Details")
-                }
-                .fixedSize()
-                if row.canKeep {
-                    Button("Keep intentionally…", action: keep)
-                        .buttonStyle(.capsule(.secondary, size: .regular)).disabled(!writable).fixedSize()
-                } else if row.origin == .unsaved {
-                    Button("Remove", action: remove).buttonStyle(InlineActionButtonStyle()).disabled(!writable).fixedSize()
-                }
+        ReviewFindingRow(line: row.finding.message, weight: row.weight, meaning: meaning) {
+            EmptyView()
+        } action: {
+            if row.canKeep {
+                Button("Keep intentionally…", action: keep)
+                    .buttonStyle(.capsule(.secondary, size: .regular)).disabled(!writable).fixedSize()
+            } else if row.origin == .unsaved {
+                Button("Remove", action: remove).buttonStyle(InlineActionButtonStyle()).disabled(!writable).fixedSize()
             }
-            .lineLimit(1)
-            if expanded {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                    Text(row.finding.message).foregroundStyle(AppTheme.Text.primaryColor)
-                    Text("\(meaning) · \(RenderReviewPresentation.label(row.finding.category))")
-                    if !shots.isEmpty { Text(shots) }
-                    if let reason = row.finding.acceptanceReason { Text("Accepted: \(reason)") }
-                    if row.origin == .unsaved { Text("Not recorded yet") }
-                }
-                .foregroundStyle(AppTheme.Text.secondaryColor)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, AppTheme.Spacing.lg)
+            if row.origin == .earlier {
+                Text("Earlier review").foregroundStyle(AppTheme.Text.mutedColor).fixedSize()
             }
+        } details: {
+            Text("\(meaning) · \(RenderReviewPresentation.label(row.finding.category))")
+            if !shots.isEmpty { Text(shots) }
+            if let reason = row.finding.acceptanceReason {
+                Text("Accepted: \(reason)").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            if row.origin == .unsaved { Text("Not recorded yet") }
         }
     }
 }

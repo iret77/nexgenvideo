@@ -94,8 +94,11 @@ struct ProjectCockpitView: View {
             ? AppTheme.Layout.productionDockImageViewerFraction : AppTheme.Layout.productionDockMaximumFraction)
         let needsDecisionHeight = (dockOwner == .dialog && !reviewsImages) || dockOwner == .gateApproval
             || (!hostDecisionPending && (noteOpen || showsPhasePlaceholder))
+        // A question is answered by looking at the step's content, so that keeps more than its title.
+        let surfaceMinimumHeight = dockOwner == .dialog
+            ? AppTheme.ComponentSize.productionArtifactMinHeight : AppTheme.Layout.productionSurfaceMinimumHeight
         let dockMaximumHeight = needsDecisionHeight
-            ? max(sharedDockHeight, contentHeight - AppTheme.Layout.productionSurfaceMinimumHeight * interfaceScale)
+            ? max(sharedDockHeight, contentHeight - surfaceMinimumHeight * interfaceScale)
             : sharedDockHeight
         // Image review shares the pane with the viewer and has no separate status row.
         let dockInsets = AppTheme.Spacing.md * 2 + AppTheme.Spacing.xs
@@ -175,7 +178,7 @@ struct ProjectCockpitView: View {
                     case .storyboard:
                         StoryboardPlanningView(session: editor.openWorkingCopyGeneration).id(editor.openWorkingCopyGeneration)
                     case .shotPlanning: ShotPlanningView()
-                    case .renderReview: ProductionRenderReviewView(draft: editor.renderReviewDraft, starting: shownStatus == .notStarted)
+                    case .renderReview: ProductionRenderReviewView(draft: editor.renderReviewDraft)
                     case .bible: BiblePanelView()
                     case .pipeline:
                         if production {

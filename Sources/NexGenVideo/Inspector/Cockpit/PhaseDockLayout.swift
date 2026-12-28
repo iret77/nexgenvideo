@@ -30,20 +30,23 @@ struct PhaseDockLayout: Equatable {
     let checking: Bool
     let waiting: Bool
     let settling: Bool
+    /// The first check will end in the Start question, so its placeholder takes that question's size.
+    let expectsStart: Bool
     let placeholderMessages: [String]
 
     static func resolve(phase: String, current: PhaseDockReadiness, settled: PhaseDockReadiness?,
-                        saving: Bool) -> Self {
+                        saving: Bool, documentMissing: Bool = false) -> Self {
         let stale = current.phase != phase
         let checking = stale || current.mutation == .checking
         let waiting = !stale && current.mutation.isBusy
         let settling = checking || waiting || saving
         let stable = settling ? settled.flatMap { $0.phase == phase ? $0 : nil } : current
         let shown = stale ? PhaseDockReadiness(phase: phase, mutation: .checking, approval: .ready) : current
+        let expectsStart = !stale && stable == nil && documentMissing
         return Self(message: saving ? PhaseDockReadiness.savingMessage : shown.message, stable: stable,
-                    checking: checking, waiting: waiting, settling: settling,
-                    placeholderMessages: [PhaseDockReadiness.readyMessage,
-                                          PipelineReadinessPresentation.message(for: .artifact, phase: phase)])
+                    checking: checking, waiting: waiting, settling: settling, expectsStart: expectsStart,
+                    placeholderMessages: expectsStart ? [PhaseStartPresentation.message(phase)]
+                        : [PhaseDockReadiness.readyMessage, PipelineReadinessPresentation.message(for: .artifact, phase: phase)])
     }
 
     func reservedMessages(showing text: String, settledMessage: String? = nil) -> [String] {
@@ -93,6 +96,7 @@ struct PhaseDockCurrentPhaseView: View {
 
     private var label: String { PhaseDisplay.label(phase) }
     private var continueTitle: String { "Continue \(label)?" }
+    private var startTitle: String { "Start \(label)?" }
     private var approves: Bool { layout.stable?.approves == true }
 
     private var settledMessage: String? {
@@ -119,7 +123,7 @@ struct PhaseDockCurrentPhaseView: View {
         let reserved = layout.reservedMessages(showing: text, settledMessage: settledMessage)
         DecisionBar(systemImage: !showsActions ? "sparkles" : layout.stable?.artifact.diagnostic != nil ? "exclamationmark.triangle" : approves ? "person.crop.circle.badge.checkmark" : "arrow.forward.circle",
                     tint: showsActions && layout.stable?.artifact.diagnostic != nil ? AppTheme.Status.errorColor : showsActions && approves ? AppTheme.Status.warningColor : palette.accent,
-                    title: title, reservedTitles: showsActions && layout.stable == nil ? [continueTitle] : []) {
+                    title: title, reservedTitles: showsActions && layout.stable == nil ? [layout.expectsStart ? startTitle : continueTitle] : []) {
             if showsLine {
                 PhaseDockMessage(text: text, reserved: showsActions ? reserved : [])
                     .background { PipelineAcceptanceProbe(part: "dock.line", text: text) }
@@ -140,7 +144,7 @@ struct PhaseDockCurrentPhaseView: View {
     private var title: String {
         guard showsActions else { return String(localized: "AI is working") }
         guard let stable = layout.stable else { return String(localized: "Checking…") }
-        if stable.artifact == .missing { return "Start \(label)?" }
+        if stable.artifact == .missing { return startTitle }
         if stable.artifact.diagnostic != nil { return "\(label) can't be read" }
         return stable.approves ? "\(versionedLabel ?? label) is ready" : continueTitle
     }
@@ -163,7 +167,7 @@ struct PhaseDockCurrentPhaseView: View {
                 .reviewAcceptanceProbe(stable.artifact == .missing || stable.artifact.diagnostic != nil ? "production.direction" : "production.changes", state: !layout.settling && controlsReady && sendBlockReason == nil)
         } else {
             // No result yet: keep the actions' space without offering one.
-            Button("Request changes…") {}.disabled(true).hidden()
+            Button(layout.expectsStart ? "Add direction…" : "Request changes…") {}.disabled(true).hidden()
         }
     }
 

@@ -92,12 +92,24 @@ struct AgentDialogQuestionTests {
 
     @Test("the card never says where a message is")
     func placesAreRefused() throws {
-        for intro in ["My reading of the song is in the message above this card.", "See above.", "This follows the summary below."] {
+        for intro in ["My reading of the song is in the message above this card.", "See above.", "This follows the summary below.",
+                      "Read the message above before choosing", "Lies die Nachricht oben, bevor du wählst.", "Siehe oben."] {
             #expect(throws: ToolError.self, "\(intro)") { try AgentDialog.parse(card(intro: intro, [written("How does it end?")])) }
         }
         #expect(throws: ToolError.self) { try AgentDialog.parse(card([pick("Is it as described above?")])) }
-        for label in ["What does the message above the door say?", "Who lives below this apartment?"] {
+        for label in ["What does the message above the door say?", "Who lives below this apartment?",
+                      "Should the portrait go on top and the text below?", "Should the logo float above this cardboard box?",
+                      "Should the title be shown below?", "Should the sign read “See below”?", "Soll der Text unten stehen?"] {
             #expect(throws: Never.self, "\(label)") { try AgentDialog.parse(card([written(label)])) }
+        }
+        func offering(_ option: String) -> [String: Any] {
+            card([pick("Which look fits?", ["options": [["id": "a", "label": option], ["id": "b", "label": "A new look"]]])])
+        }
+        for option in ["The look described above", "Wie oben beschrieben"] {
+            #expect(throws: ToolError.self, "\(option)") { try AgentDialog.parse(offering(option)) }
+        }
+        for option in ["Text below", "Message above the door"] {
+            #expect(throws: Never.self, "\(option)") { try AgentDialog.parse(offering(option)) }
         }
     }
 

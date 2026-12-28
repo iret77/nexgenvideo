@@ -299,7 +299,7 @@ struct AgentDecisionCard: View {
     let isLiveStatus: Bool
     let onGoToDecision: () -> Void
     @Environment(\.interfaceScale) private var interfaceScale
-    @State private var expanded = false
+    @State var expanded = false
     @State private var width: CGFloat?
 
     private static let detailLines = 2
@@ -325,14 +325,15 @@ struct AgentDecisionCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .reviewAcceptanceProbe(isLiveStatus ? "agent.live.title" : "agent.decision.title", text: prompt.title)
                 HStack(alignment: .bottom, spacing: AppTheme.Spacing.sm) {
-                    Text(prompt.detail)
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                        .lineLimit(expanded ? nil : Self.detailLines)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .help(prompt.detail)
-                        .reviewAcceptanceProbe("agent.decision.detail", text: prompt.detail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if expanded {
+                        // The panel sets the height: a text longer than its share scrolls, so the button below stays in view.
+                        ViewThatFits(in: .vertical) {
+                            detailText(lines: nil)
+                            ScrollView { detailText(lines: nil) }
+                        }
+                    } else {
+                        detailText(lines: Self.detailLines)
+                    }
                     if detailIsLong {
                         DisclosureSection(probe: "agent.decision.more", isExpanded: $expanded,
                             accessibilityTitle: Text("More about this decision")) { EmptyView() } label: { Text("More") }
@@ -352,6 +353,17 @@ struct AgentDecisionCard: View {
         .onChange(of: prompt) { _, _ in expanded = false }
         .reviewAcceptanceProbe("agent.card.decision")
         .accessibilityElement(children: .contain)
+    }
+
+    private func detailText(lines: Int?) -> some View {
+        Text(prompt.detail)
+            .interfaceFont(size: AppTheme.Typography.ui)
+            .foregroundStyle(AppTheme.Text.secondaryColor)
+            .lineLimit(lines)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(prompt.detail)
+            .reviewAcceptanceProbe("agent.decision.detail", text: prompt.detail)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -134,6 +134,52 @@ struct DecisionDockIdentityTests {
         #expect(isWhole(AgentActivityColumnAcceptance.shown(in: host, id: Self.missing).first))
     }
 
+    /// At the largest text size the content being judged keeps its height, and long hints take no room from the answers.
+    @Test func aLongQuestionLeavesRoomForTheContentAndItsAnswersAtTheLargestTextSize() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("decision-dock-\(UUID().uuidString)", isDirectory: true)
+        let harness = ToolHarness()
+        defer {
+            harness.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try openProduction(harness, at: directory.appendingPathComponent("proj", isDirectory: true))
+        try harness.editor.agentService.presentDialog(AgentDialog(id: "long-question", title: "How does the courier's evening end?", symbol: "book",
+            intro: nil, costHint: String(repeating: "The answer changes the scenes that follow. ", count: 14), confirmLabel: "Continue",
+            textField: nil, sections: [
+                AgentDialog.Section(id: "ending", label: "How does the courier's evening end?",
+                    kind: .text(multiline: false, offersProposals: true), required: true)
+            ]))
+
+        let scale = AppTheme.Typography.largestScale
+        let height: CGFloat = 600
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: ProjectCockpitView(production: true)
+            .environment(harness.editor).environment(\.interfaceScale, scale).environment(\.pipelineAcceptanceProbes, true))
+        window.contentView = host
+        window.orderFront(nil)
+        func shown(_ id: String) -> NSView? { AgentActivityColumnAcceptance.shown(in: host, id: id).first }
+        for _ in 0..<500 where shown(Self.missing) == nil || shown("agent.dialog.custom.ending") == nil {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        host.layoutSubtreeIfNeeded()
+
+        let hint = try #require(shown(Self.missing), "The question never appeared.")
+        let dock = try #require(hint.enclosingScrollView)
+        let content = height - AppTheme.Layout.workspaceHeaderHeight * scale - AppTheme.BorderWidth.thin - dock.frame.height
+        #expect(content >= AppTheme.ComponentSize.productionArtifactMinHeight * scale - 0.5, "Only \(content) pt remain for the content.")
+        let answers = try #require(shown("agent.dialog.custom.ending")?.enclosingScrollView, "The hints left no room for the answer.")
+        #expect(answers !== dock)
+        #expect(answers.frame.height >= AppTheme.ComponentSize.productionDecisionSummaryMinHeight * scale - 0.5,
+                "Only \(answers.frame.height) pt remain for the answer.")
+        let document = try #require(dock.documentView)
+        let actions = hint.convert(hint.bounds, to: document)
+        #expect(document.bounds.insetBy(dx: -0.5, dy: -0.5).contains(actions), "The actions at \(actions) lie outside \(document.bounds).")
+    }
+
     private func openProduction(_ harness: ToolHarness, at home: URL) throws {
         _ = try harness.openProject(dataRoot: CurrentProductionProjectFixture.create(at: home, name: "demo"))
     }

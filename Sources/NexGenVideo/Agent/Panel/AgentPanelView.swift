@@ -1130,7 +1130,6 @@ struct AgentPanelView: View {
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.capsule(.secondary, size: .small))
-        .fixedSize()
         .disabled(!isEnabled)
         .help(help)
     }
