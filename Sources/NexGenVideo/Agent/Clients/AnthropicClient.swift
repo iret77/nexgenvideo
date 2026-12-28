@@ -49,12 +49,16 @@ struct AnthropicClient: AgentClient {
     func stream(
         system: String,
         tools: [AnthropicToolSchema],
+        toolSearch: Bool,
         messages: [AnthropicMessage]
     ) -> AsyncThrowingStream<AnthropicStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    try await run(system: system, tools: tools, messages: messages, continuation: continuation)
+                    try await run(
+                        system: system, tools: tools, toolSearch: toolSearch, messages: messages,
+                        continuation: continuation
+                    )
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -68,6 +72,7 @@ struct AnthropicClient: AgentClient {
     private func run(
         system: String,
         tools: [AnthropicToolSchema],
+        toolSearch: Bool,
         messages: [AnthropicMessage],
         continuation: AsyncThrowingStream<AnthropicStreamEvent, Error>.Continuation
     ) async throws {
@@ -82,7 +87,7 @@ struct AnthropicClient: AgentClient {
         request.httpBody = try JSONSerialization.data(
             withJSONObject: AnthropicRequestBody.build(
                 model: model, maxTokens: maxTokens,
-                system: system, tools: tools, messages: messages
+                system: system, tools: tools, toolSearch: toolSearch, messages: messages
             ),
             options: [.sortedKeys]
         )

@@ -27,7 +27,7 @@ struct AnthropicToolSearchTests {
         let model = AnthropicModelFixtures.info(AnthropicModelFixtures.opus55)
         #expect(model.supportsToolSearch)
         let blocks = try toolBlocks(AnthropicRequestBody.build(
-            model: model, system: "Edit.", tools: tools, messages: [userTurn]
+            model: model, system: "Edit.", tools: tools, toolSearch: true, messages: [userTurn]
         ))
 
         #expect(blocks.count == tools.count + 1)
@@ -91,7 +91,7 @@ struct AnthropicToolSearchTests {
         }
         let blocks = try toolBlocks(AnthropicRequestBody.build(
             model: AnthropicModelFixtures.info(AnthropicModelFixtures.opus55), system: "Edit.", tools: tools,
-            messages: [userTurn]
+            toolSearch: true, messages: [userTurn]
         ))
         #expect(blocks.filter(isDeferred).compactMap { $0["name"] as? String } == ["write_treatment"])
     }
@@ -116,7 +116,8 @@ struct AnthropicToolSearchTests {
         for model in [rejected, .unlisted("claude-sonnet-4-20250514")] {
             #expect(!model.supportsToolSearch)
             let blocks = try toolBlocks(AnthropicRequestBody.build(
-                model: model, system: "Edit.", tools: tools, messages: [userTurn]
+                model: model, system: "Edit.", tools: tools, toolSearch: model.supportsToolSearch,
+                messages: [userTurn]
             ))
             #expect(blocks.compactMap { $0["name"] as? String } == tools.map(\.name))
             #expect(!blocks.contains { $0.keys.contains("type") })
@@ -126,6 +127,17 @@ struct AnthropicToolSearchTests {
         }
     }
 
+    @Test("a rejection found after a request was prepared does not change that request")
+    func preparedRequestKeepsItsDecision() throws {
+        let model = AnthropicModelInfo.unlisted("claude-rejected-while-preparing-9")
+        AnthropicToolSearch.recordRejection(modelID: model.id)
+        let blocks = try toolBlocks(AnthropicRequestBody.build(
+            model: model, system: "Edit.", tools: hostTools, toolSearch: true, messages: [userTurn]
+        ))
+        #expect(blocks.first?["name"] as? String == AnthropicToolSearch.toolName)
+        #expect(blocks.contains(where: isDeferred))
+    }
+
     @Test("without a core tool or anything to defer, no search tool is added")
     func noSearchWithoutCoreOrDeferredTools() throws {
         let model = AnthropicModelFixtures.info(AnthropicModelFixtures.opus55)
@@ -133,7 +145,9 @@ struct AnthropicToolSearchTests {
         let onlyOther = [AnthropicToolSchema(name: "host_tool", description: "Host", inputSchema: schema)]
         let onlyCore = [AnthropicToolSchema(name: "get_project_state", description: "State", inputSchema: schema)]
         for tools in [onlyOther, onlyCore, []] {
-            let body = AnthropicRequestBody.build(model: model, system: "Edit.", tools: tools, messages: [userTurn])
+            let body = AnthropicRequestBody.build(
+                model: model, system: "Edit.", tools: tools, toolSearch: true, messages: [userTurn]
+            )
             let blocks = body["tools"] as? [[String: Any]] ?? []
             #expect(blocks.count == tools.count)
             #expect(!blocks.contains(where: isDeferred))
@@ -151,7 +165,9 @@ struct AnthropicToolSearchTests {
             .init(role: .user, content: [["type": "text", "text": "Tighten the outro."]]),
         ]
         let encoded = try [[userTurn], later, later].map { messages -> Data in
-            let body = AnthropicRequestBody.build(model: model, system: "Edit.", tools: hostTools, messages: messages)
+            let body = AnthropicRequestBody.build(
+                model: model, system: "Edit.", tools: hostTools, toolSearch: true, messages: messages
+            )
             return try JSONSerialization.data(withJSONObject: try toolBlocks(body), options: [.sortedKeys])
         }
         #expect(Set(encoded).count == 1)
@@ -195,6 +211,7 @@ struct AnthropicToolSearchTests {
 
         let body = AnthropicRequestBody.build(
             model: AnthropicModelFixtures.info(AnthropicModelFixtures.opus55), system: "Edit.", tools: hostTools,
+            toolSearch: true,
             messages: [
                 userTurn,
                 .init(role: .assistant, content: restored.blocks
