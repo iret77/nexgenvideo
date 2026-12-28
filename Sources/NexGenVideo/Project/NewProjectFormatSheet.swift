@@ -28,7 +28,7 @@ enum NewProjectFormat: Identifiable, Equatable {
     static func missingPackReason(
         loaded: [InstalledPack], catalog: [PluginCatalog.Entry]?, appVersion: String?
     ) -> String? {
-        guard let catalog else { return loaded.isEmpty ? "The plugin library is unreachable." : nil }
+        guard let catalog else { return "The plugin library is unreachable." }
         let names = namesWithoutCompatiblePack(loaded: loaded, catalog: catalog, appVersion: appVersion)
         return names.isEmpty ? nil : "No \(names.joined(separator: ", ")) pack fits this version of NexGenVideo."
     }

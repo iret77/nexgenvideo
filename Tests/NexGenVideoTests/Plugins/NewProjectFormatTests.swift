@@ -108,13 +108,14 @@ struct NewProjectFormatTests {
         #expect(choices == [.generic])
     }
 
-    @Test func offlineKeepsLoadedPacksAndOffersTheLocalInstallWithoutOne() {
+    @Test func offlineKeepsLoadedPacksAndOffersTheLocalInstall() {
         let loaded = InstalledPack(MusicvideoPack())
         #expect(NewProjectFormat.options(loaded: [loaded], catalog: [], appVersion: "0.8.0") == [.generic, .loaded(loaded)])
-        #expect(NewProjectFormat.missingPackReason(loaded: [loaded], catalog: nil, appVersion: "0.8.0") == nil)
         #expect(NewProjectFormat.options(loaded: [], catalog: [], appVersion: "0.8.0") == [.generic])
-        #expect(NewProjectFormat.missingPackReason(loaded: [], catalog: nil, appVersion: "0.8.0")
-            == "The plugin library is unreachable.")
+        for packs in [[loaded], []] {
+            #expect(NewProjectFormat.missingPackReason(loaded: packs, catalog: nil, appVersion: "0.8.0")
+                == "The plugin library is unreachable.")
+        }
     }
 
     @MainActor
