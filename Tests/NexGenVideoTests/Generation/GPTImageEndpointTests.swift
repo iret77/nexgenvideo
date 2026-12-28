@@ -104,10 +104,24 @@ struct GPTImageEndpointTests {
             imageRefCount: 0, numImages: 1
         ) == nil)
         stored.resolution = nil
-        #expect(GenerationPanelSeed.resolution(stored, imageModel: config) == "1920x1088")
+        #expect(GenerationPanelSeed.imageSize(stored, model: config, panelAspect: "1:1").resolution == "1920x1088")
         stored.resolution = "2560x1440"
-        #expect(GenerationPanelSeed.resolution(stored, imageModel: config) == "2560x1440")
+        #expect(GenerationPanelSeed.imageSize(stored, model: config, panelAspect: "1:1").resolution == "2560x1440")
         #expect(EditSubmitter.withExplicitImageSize(stored, model: config).resolution == "2560x1440")
+    }
+
+    @MainActor
+    @Test func anEditWithoutAStoredSizeOpensWithAPairTheModelAccepts() throws {
+        let config = try model(Self.edit).config
+        let seed = GenerationInput(prompt: "", model: config.id, duration: 0, aspectRatio: "", resolution: nil)
+        for (panel, aspect, resolution) in [("16:9", "16:9", "1920x1088"), ("21:9", "1:1", "1024x1024"), ("auto", "auto", "auto")] {
+            let size = GenerationPanelSeed.imageSize(seed, model: config, panelAspect: panel)
+            #expect(size.aspectRatio == aspect)
+            #expect(size.resolution == resolution)
+            #expect(config.validate(
+                aspectRatio: size.aspectRatio, resolution: size.resolution, quality: "high", imageRefCount: 1, numImages: 1
+            ) == nil)
+        }
     }
 
     @Test func fallbackPrefersThePricedRouteThenTheNewestStandardRoute() {

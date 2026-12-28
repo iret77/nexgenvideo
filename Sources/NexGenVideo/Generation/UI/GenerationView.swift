@@ -2407,10 +2407,14 @@ struct GenerationView: View {
 
         prompt = restored.intent
         seededImageOptions = selectedType == .image ? stored : nil
-        if !stored.aspectRatio.isEmpty { selectedAspectRatio = stored.aspectRatio }
-        selectedResolution = GenerationPanelSeed.resolution(
-            stored, imageModel: selectedType == .image ? imageModel : nil
-        ) ?? ""
+        if selectedType == .image {
+            let size = GenerationPanelSeed.imageSize(stored, model: imageModel, panelAspect: selectedAspectRatio)
+            selectedAspectRatio = size.aspectRatio
+            selectedResolution = size.resolution ?? ""
+        } else {
+            if !stored.aspectRatio.isEmpty { selectedAspectRatio = stored.aspectRatio }
+            selectedResolution = stored.resolution ?? ""
+        }
         if let q = stored.quality { selectedQuality = q }
         if stored.duration > 0 {
             selectedDuration = stored.videoDuration ?? .seconds(stored.duration)

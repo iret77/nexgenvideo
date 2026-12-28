@@ -78,9 +78,14 @@ enum GenerationPanelSeed {
         return Restored(intent: intent.flatMap { $0.isEmpty ? nil : $0 } ?? input.prompt, sourceTrim: trim)
     }
 
-    /// A request stored without a resolution gets the model's default for its aspect, not the panel's last choice.
-    static func resolution(_ input: GenerationInput, imageModel: ImageModelConfig?) -> String? {
-        input.resolution ?? imageModel?.defaultResolution(for: input.aspectRatio)
+    /// The stored size, or the model's default for the aspect ratio in effect; never the panel's last resolution.
+    static func imageSize(_ input: GenerationInput, model: ImageModelConfig,
+                          panelAspect: String) -> (aspectRatio: String, resolution: String?) {
+        var aspect = input.aspectRatio
+        if aspect.isEmpty {
+            aspect = model.aspectRatios.contains(panelAspect) ? panelAspect : (model.aspectRatios.first ?? panelAspect)
+        }
+        return (aspectRatio: aspect, resolution: input.resolution ?? model.defaultResolution(for: aspect))
     }
 
     static func requireAudioOptions(_ input: GenerationInput, model: AudioModelConfig) throws {
