@@ -374,8 +374,7 @@ final class ToolExecutor {
         var mutationLease: (root: URL, id: UUID)?
         var ledgerTransaction: PipelineLedgerWriter.ToolTransaction?
         var artifactBefore: HostArtifactSnapshot?
-        // Shot Planning's writer also asks the user about the current draft, which writes no draft.
-        let writesArtifact = tool.isCanonicalArtifactWriter && !(tool == .writeShotPlanningDraft && args["shots"] == nil)
+        let writesArtifact = tool.isCanonicalArtifactWriter
         var writerEntered = false
         var writerReturnedSuccess = false
         var phaseRecordFailed = false
@@ -567,9 +566,10 @@ final class ToolExecutor {
                 hostTurnReference: hostTurnReference,
                 ledgerTransaction: ledgerTransaction
             )
+            // Shot Planning's writer can write and then ask what is on an object.
             writerReturnedSuccess = writesArtifact
                 && !result.isError
-                && result.turnDisposition == .continueTurn
+                && (result.turnDisposition == .continueTurn || tool == .writeShotPlanningDraft)
             if let transaction = ledgerTransaction {
                 if let lease = mutationLease {
                     editor.pipelinePhaseRunCoordinator.endMutation(projectRoot: lease.root, id: lease.id)
@@ -616,7 +616,7 @@ final class ToolExecutor {
                 }
             }
             if ProductionWorkflowV2.newWriterNames.contains(tool.rawValue), !result.isError,
-               result.turnDisposition == .continueTurn {
+               result.turnDisposition == .continueTurn || writerReturnedSuccess {
                 // These writers record their own phase change; the visible project state still has to follow it.
                 await editor.refreshEngineState()
             }
@@ -671,7 +671,7 @@ final class ToolExecutor {
         // document edited so ⌘S persists it and the user is warned before closing without saving.
         if (!result.isError || writerReturnedSuccess
             || state?.state == .persistedPhaseRecordFailed),
-           result.turnDisposition == .continueTurn,
+           result.turnDisposition == .continueTurn || writerReturnedSuccess,
            tool.isDurableWrite {
             editor.onPipelineChanged?()
         }
@@ -1051,8 +1051,11 @@ final class ToolExecutor {
             }
         case .importMedia:   return try await importMedia(editor, args)
         case .listModels:
-            return listModels(args, preferences: editor.projectModelPreferences)
-        case .proposeModel: return try proposeModel(editor, args, origin: origin)
+            try await awaitModelIndex()
+            return try listModels(args, preferences: editor.projectModelPreferences)
+        case .proposeModel:
+            try await awaitModelIndex()
+            return try proposeModel(editor, args, origin: origin)
         case .proposeMediaOrganization: return try proposeMediaOrganization(editor, args, origin: origin)
         case .proposeCaptionRevision: return try await proposeCaptionRevision(editor, args, origin: origin)
         case .listFolders:   return listFolders(editor)
@@ -1075,8 +1078,8 @@ final class ToolExecutor {
         case .writeProductionDesign: return try writeProductionDesignTool(editor, args)
         case .writeTreatment:       return try writeTreatmentTool(editor, args)
         case .writeScript: return try writeScriptTool(editor, args)
-        case .writeStoryboardBundle: return try writeStoryboardBundleTool(editor, args)
-        case .writeShotPlanningDraft: return try writeShotPlanningDraftTool(editor, args, origin: origin)
+        case .writeStoryboardBundle: return try await writeStoryboardBundleTool(editor, args)
+        case .writeShotPlanningDraft: return try await writeShotPlanningDraftTool(editor, args, origin: origin)
         case .prepareProductionAssets: return try await prepareProductionAssetsTool(editor, args)
         case .getRenderReviewInputs:
             return try await renderReviewInputsTool(editor, args, origin: origin, toolUseID: toolUseID)

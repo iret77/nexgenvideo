@@ -171,14 +171,14 @@ enum CatalogDiscovery {
     private static var lastCompletedAt: Date?
     private static var observer: NSObjectProtocol?
     private static var detailCache: [DetailCacheKey: DetailCacheValue] = [:]
-    private static var detailCacheGeneration: UInt64 = 0
+    private(set) static var detailCacheGeneration: UInt64 = 0
     private(set) static var directCredentialGeneration: UInt64 = 0
     /// Bound the enumeration so a misbehaving or huge provider catalog can't loop or balloon memory.
-    private static let maxPagesPerModality = 12
-    private static let maxModelsPerProvider = 400
-    private static let maxConcurrentDetailRequests = 4
+    nonisolated private static let maxPagesPerModality = 12
+    nonisolated private static let maxModelsPerProvider = 400
+    nonisolated private static let maxConcurrentDetailRequests = 4
     /// Endpoint ids the user enabled or selected; fal discovery looks them up even when unlisted.
-    static var pinnedFalEndpointIDs: @MainActor () -> [String] = { [] }
+    static var pinnedFalEndpointIDs: @MainActor () async -> [String] = { [] }
     private static var publishedFalRevision: UInt64 = 0
     /// A fal or ElevenLabs listing this recent satisfies `ensureCurrent` without another provider pass.
     static let runtimeListingFreshness: TimeInterval = 60 * 60
@@ -322,9 +322,10 @@ enum CatalogDiscovery {
         catalog.setRuntimeCatalogDiscoveryState(.idle, for: .elevenlabs)
     }
 
-    /// A key-bound provider's result from a pass that began before a key change is dropped.
+    /// A result bound to a key or an account from a pass that began before a key change is dropped.
     static func acceptsResult(for provider: GenerationProvider, passGeneration: UInt64) -> Bool {
         let credentialBound = DirectImageDiscovery.providers.contains(provider) || provider == .elevenlabs
+            || provider.mcpCapability?.auth == .oauth
         return !credentialBound || passGeneration == directCredentialGeneration
     }
 
@@ -826,7 +827,8 @@ enum CatalogDiscovery {
         }
     }
 
-    private static func discoverResult(_ provider: GenerationProvider) async -> MCPDiscoveryResult {
+    nonisolated private static func discoverResult(_ provider: GenerationProvider) async -> MCPDiscoveryResult {
+        let cacheGeneration = await detailCacheGeneration
         guard let client = await ProviderMCP.client(for: provider) else {
             return MCPDiscoveryResult(
                 entries: [],
@@ -835,10 +837,10 @@ enum CatalogDiscovery {
                 modelDiagnostics: []
             )
         }
-        return await discoverResult(provider, client: client)
+        return await discoverResult(provider, client: client, cacheGeneration: cacheGeneration)
     }
 
-    static func discover(
+    nonisolated static func discover(
         _ provider: GenerationProvider,
         client: any MCPCatalogClient,
         capabilityResolver: ModelCapabilityResolver? = CatalogCapabilityRuntime.resolver
@@ -850,10 +852,13 @@ enum CatalogDiscovery {
         ).entries
     }
 
-    static func discoverResult(
+    /// Reads the provider's tool and model lists off the main actor. `cacheGeneration` is the one the client was
+    /// created in; a client from before a key change neither reads nor fills the detail cache.
+    nonisolated static func discoverResult(
         _ provider: GenerationProvider,
         client: any MCPCatalogClient,
-        capabilityResolver: ModelCapabilityResolver? = CatalogCapabilityRuntime.resolver
+        capabilityResolver: ModelCapabilityResolver? = CatalogCapabilityRuntime.resolver,
+        cacheGeneration: UInt64? = nil
     ) async -> MCPDiscoveryResult {
         do {
             let tools = try await client.discoverTools()
@@ -903,7 +908,8 @@ enum CatalogDiscovery {
                         enumeration.models,
                         provider: provider,
                         client: client,
-                        hint: hint
+                        hint: hint,
+                        cacheGeneration: cacheGeneration
                     )
                 } else {
                     enrichment = EnrichmentResult(
@@ -999,7 +1005,7 @@ enum CatalogDiscovery {
         }
     }
 
-    private static func catalogEmptyReason(
+    nonisolated private static func catalogEmptyReason(
         provider: GenerationProvider,
         models: [MCPModelDiscovery.ModelItem],
         diagnostics: [MCPModelDiscovery.ModelDiagnostic],
@@ -1030,7 +1036,7 @@ enum CatalogDiscovery {
         return "None of the \(models.count) models \(name) listed can run in NexGenVideo."
     }
 
-    private static func argumentShapeReason(
+    nonisolated private static func argumentShapeReason(
         provider: GenerationProvider,
         tool: String,
         failure: String
@@ -1041,7 +1047,7 @@ enum CatalogDiscovery {
     /// Page the provider's model-catalog tool, once per modality that has a generate tool (upscale is
     /// excluded — it has no catalog `type` and stays a REST/workflow op). Stops at the page/model caps
     /// or the first failing page.
-    private static func enumerate(
+    nonisolated private static func enumerate(
         provider: GenerationProvider,
         client: any MCPCatalogClient,
         hint: MCPModelCatalog,
@@ -1170,23 +1176,25 @@ enum CatalogDiscovery {
         )
     }
 
-    private static func enrichMediaContracts(
+    nonisolated private static func enrichMediaContracts(
         _ models: [MCPModelDiscovery.ModelItem],
         provider: GenerationProvider,
         client: any MCPCatalogClient,
-        hint: MCPModelCatalog
+        hint: MCPModelCatalog,
+        cacheGeneration: UInt64?
     ) async -> EnrichmentResult {
         guard let detailArgs = hint.detailArgs,
               let detailModelArg = hint.detailModelArg else {
             return EnrichmentResult(models: models, isComplete: true)
         }
+        let cache = await cachedDetails(for: cacheGeneration)
         var enriched = models
         var pending: [DetailRequest] = []
         for (index, model) in enriched.enumerated() {
             guard let modality = MCPModelDiscovery.modalityOf(model),
                   modality == .image || modality == .video else { continue }
             let key = DetailCacheKey(provider: provider, modelID: model.id)
-            if let cached = detailCache[key], cached.listedModel == model {
+            if let cached = cache.details[key], cached.listedModel == model {
                 enriched[index] = cached.details.reduce(model) {
                     $0.merging($1, resolvingMediaDetails: true)
                 }
@@ -1197,10 +1205,10 @@ enum CatalogDiscovery {
             pending.append(DetailRequest(
                 index: index,
                 key: key,
-                cacheGeneration: detailCacheGeneration,
+                cacheGeneration: cache.generation,
                 model: model,
                 arguments: args,
-                staleDetails: detailCache[key]?.details ?? []
+                staleDetails: cache.details[key]?.details ?? []
             ))
         }
         var isComplete = true
@@ -1227,12 +1235,7 @@ enum CatalogDiscovery {
             for response in responses {
                 switch response {
                 case .success(let request, let details) where !details.isEmpty:
-                    if request.cacheGeneration == detailCacheGeneration {
-                        detailCache[request.key] = DetailCacheValue(
-                            listedModel: request.model,
-                            details: details
-                        )
-                    }
+                    await cacheDetails(details, for: request)
                     enriched[request.index] = details.reduce(request.model) {
                         $0.merging($1, resolvingMediaDetails: true)
                     }
@@ -1258,7 +1261,20 @@ enum CatalogDiscovery {
         return EnrichmentResult(models: enriched, isComplete: isComplete)
     }
 
-    private static func fetchDetail(
+    private static func cachedDetails(
+        for generation: UInt64?
+    ) -> (details: [DetailCacheKey: DetailCacheValue], generation: UInt64) {
+        let generation = generation ?? detailCacheGeneration
+        return (generation == detailCacheGeneration ? detailCache : [:], generation)
+    }
+
+    /// Details fetched before the cache was invalidated are not stored.
+    private static func cacheDetails(_ details: [MCPModelDiscovery.ModelItem], for request: DetailRequest) {
+        guard request.cacheGeneration == detailCacheGeneration else { return }
+        detailCache[request.key] = DetailCacheValue(listedModel: request.model, details: details)
+    }
+
+    nonisolated private static func fetchDetail(
         _ request: DetailRequest,
         tool: String,
         client: any MCPCatalogClient

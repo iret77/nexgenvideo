@@ -70,6 +70,43 @@ struct GeneratedImageQuestionTests {
         #expect(try JSONDecoder().decode(AgentChoiceRecord.self, from: legacy).generatedImageDecision == nil)
     }
 
+    private func pending(_ question: GeneratedImageQuestion, in section: BiblePanelView.Section) -> [GeneratedImageQuestion.Output] {
+        question.referenceOutputs.filter(section.holds)
+    }
+
+    @Test func imagesOfAnotherStepNeverAppearInReferences() {
+        let made = question()
+        let earlier = GeneratedImageQuestion(batchID: made.batchID, projectKey: made.projectKey, phase: "production_design", outputs: made.outputs)
+        #expect(BiblePanelView.Section.allCases.allSatisfy { pending(earlier, in: $0).isEmpty })
+        #expect(pending(made, in: .locations).map(\.id) == ["image-1", "image-2", "image-3"])
+        #expect(BiblePanelView.Section.allCases.filter { !pending(made, in: $0).isEmpty } == [.locations])
+    }
+
+    @Test func aLookImageKeepsItsShortTitleAndNeverItsDescription() throws {
+        let home = URL(fileURLWithPath: "/fixture/project")
+        let description = "A quiet harbour at dusk with wet cobblestones and warm window light."
+        let image = ProductionImage(id: "look", home: home, root: home, path: "media/look.png", title: "look.png",
+            group: description, sha256: nil)
+        let titled = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible",
+            outputs: [.init(image: image, subject: nil, title: "Harbour dusk")])
+        #expect(BiblePanelView.Section.allCases.filter { !pending(titled, in: $0).isEmpty } == [.look])
+        let stored = try JSONDecoder().decode(GeneratedImageQuestion.self, from: JSONEncoder().encode(titled))
+        #expect(stored.rebased(to: home).outputs.map(\.elementName) == ["Harbour dusk"])
+        #expect(GeneratedImageQuestion.Output(image: image, subject: nil).elementName == "Look")
+    }
+
+    @Test func aLookImageIsListedUnderTheNameItWasRequestedWith() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("look-title-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try StoryEvidenceStore.save(.init(expected: "A quiet harbour at dusk.", name: "Harbour dusk"), id: "reference", dataRoot: root)
+        try StoryEvidenceStore.save(.init(expected: "A wet street under lamps.", look: "Night street light"), id: "design", dataRoot: root)
+        let titles = ["reference", "design", "unnamed"].map { item in
+            GeneratedImageQuestion.lookTitle(.init(batchID: "batch", itemID: item), packageID: "package", dataRoot: root)
+        }
+        #expect(titles == ["Harbour dusk", "Night street light", nil])
+    }
+
     private func judgedQuestion() -> GeneratedImageQuestion {
         let plain = question()
         let verdicts: [GeneratedImageQuestion.Verdict] = [.match, .mismatch(line: "The scar is on the wrong side.", answered: false),

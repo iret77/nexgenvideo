@@ -18,6 +18,7 @@ final class ModelAvailabilityGate {
 
     private struct Waiter {
         let isUsable: @MainActor () -> Bool
+        let endsWithPass: Bool
         let continuation: CheckedContinuation<Outcome, Never>
     }
 
@@ -51,6 +52,18 @@ final class ModelAvailabilityGate {
         passDeadline = deadline
         let remaining = deadline.timeIntervalSince(now)
         guard remaining > 0 else { return .stillLoading }
+        return await wait(remaining, endsWithPass: true, isUsable)
+    }
+
+    /// A model index is built with or without a running pass, and a pass that ends does not finish it.
+    func waitForIndex(_ isFinished: @escaping @MainActor () -> Bool) async {
+        guard !isFinished() else { return }
+        _ = await wait(maxWait, endsWithPass: false, isFinished)
+    }
+
+    private func wait(
+        _ remaining: TimeInterval, endsWithPass: Bool, _ isUsable: @escaping @MainActor () -> Bool
+    ) async -> Outcome {
         let id = UUID()
         let timeout = Task { @MainActor in
             do { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) } catch { return }
@@ -60,7 +73,7 @@ final class ModelAvailabilityGate {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { continuation.resume(returning: .stillLoading); return }
-                self.waiters[id] = Waiter(isUsable: isUsable, continuation: continuation)
+                self.waiters[id] = Waiter(isUsable: isUsable, endsWithPass: endsWithPass, continuation: continuation)
             }
         } onCancel: {
             Task { @MainActor in self.resume(id, otherwise: .stillLoading) }
@@ -70,7 +83,7 @@ final class ModelAvailabilityGate {
     /// The running pass finished; its waiters proceed and the next pass gets a fresh wait.
     func passEnded() {
         passDeadline = nil
-        for id in Array(waiters.keys) { resume(id, otherwise: .settled) }
+        for id in waiters.filter({ $0.value.endsWithPass }).keys { resume(id, otherwise: .settled) }
     }
 
     private func catalogChanged() {

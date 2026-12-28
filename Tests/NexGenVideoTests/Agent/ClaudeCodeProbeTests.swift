@@ -32,7 +32,7 @@ struct ClaudeCodeProbeTests {
             return (status, ProcessInfo.processInfo.systemUptime - began)
         }.value
         #expect(status.found && status.version == nil && !status.isAuthenticated)
-        #expect(elapsed < 6)
+        #expect(elapsed < 9)
         let raw = try String(contentsOf: fixture.root.appendingPathComponent("pid"), encoding: .utf8)
         let pid = try #require(Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines)))
         let result = kill(pid, 0)

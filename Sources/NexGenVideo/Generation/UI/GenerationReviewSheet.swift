@@ -27,7 +27,7 @@ enum GenerationReviewSheet {
             try generation.scope?.requireCurrent(editor: editor)
             try generation.replacementTarget?.requireCurrent(editor: editor)
             try await generation.references?.requireUnchanged()
-            guard services.isCurrent(generation.target) else {
+            guard try services.isCurrent(generation.target) else {
                 throw GenerationRequestError.gate("The reviewed provider or model is unavailable. Prepare the request again.")
             }
         }

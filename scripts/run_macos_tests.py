@@ -2,26 +2,40 @@
 import argparse
 import codecs
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import resource
 import selectors
 import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
 from verify_swift_test_output import ANSI, assess_output
-from isolated_test_home import process_environment
+from isolated_test_home import environment as isolated_environment, process_environment
 
 
 NO_MATCH = "warning: No matching test cases were run"
 XCTEST_START = re.compile(r"^Test Case '.+' started\.$")
+APP_TEST_SOURCES = Path(__file__).resolve().parents[1] / "Tests/NexGenVideoTests"
+# Only one app can be active and receive system input, so every suite whose source uses the screen shares a process.
+SCREEN_USE = re.compile(r"\bNSApp\b|NSApplication\.shared|NSWindow\(|NSPanel\(|orderFront|makeKey|showWindow|"
+                        r"HomeWindowController|ProductionVisualSourcesDriver")
+# Balance only: a missing or outdated entry costs time, never coverage.
+LONG_SUITE_SECONDS = {
+    "OwnerFlowDataTests": 301, "PipelineRenderReviewSnapshotCheckTests": 97, "PipelineProductionPlanWriterTests": 95,
+    "NativePointerInteractionTests": 90, "ProductionAssemblyCheckpointTests": 55, "ProductionRuntimeContextTests": 39,
+    "PipelineProductionSequenceReviewStoreTests": 30, "WorkflowToolsTests": 29, "ProductionReferenceRoleTests": 25,
+    "RenderReviewPreparationCancellationTests": 25}
+SECONDS_PER_TEST = 0.11
 
 
 class VerificationError(Exception):
@@ -36,7 +50,7 @@ def write_json(path, value):
     temporary.replace(path)
 
 
-def swift_events(path, module):
+def native_records(path):
     records = []
     with path.open(encoding="utf-8") as stream:
         for line in stream:
@@ -50,6 +64,10 @@ def swift_events(path, module):
             if records and version != records[0]["version"]:
                 raise VerificationError("Native event stream changes schema version")
             records.append(record)
+    return records
+
+
+def native_tests(records):
     tests = {}
     for record in records:
         if record.get("kind") != "test":
@@ -61,6 +79,12 @@ def swift_events(path, module):
         if not isinstance(identity, str) or not identity or identity in tests:
             raise VerificationError("Missing or duplicate native discovery identity")
         tests[identity] = test
+    return tests
+
+
+def swift_events(path, module):
+    records = native_records(path)
+    tests = native_tests(records)
     active = Counter()
     cases = Counter()
     started = Counter()
@@ -142,6 +166,50 @@ def swift_events(path, module):
             "skippedSelection": bool(functions) and executions == 0 and bool(skipped)}
 
 
+def app_process_count():
+    """Half the cores and 3 GiB for each process, at most three: another job can run on the same Mac."""
+    query = subprocess.run(["sysctl", "-n", "hw.memsize", "hw.logicalcpu"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, text=True, timeout=60, check=True)
+    memory, cores = map(int, query.stdout.split())
+    return max(1, min(3, cores // 2, memory // (3 * 1024 ** 3)))
+
+
+def app_process_suites(tests, count):
+    """Assign every discovered top-level suite to exactly one process, the longest first."""
+    on_screen = {path.name: bool(SCREEN_USE.search(path.read_text())) for path in APP_TEST_SOURCES.rglob("*.swift")}
+    sizes, screen = Counter(), set()
+    for identity, test in tests.items():
+        if test["kind"] == "function":
+            suite = identity.partition("/")[0]
+            sizes[suite] += 1
+            if on_screen.get(test["sourceLocation"]["fileID"].rpartition("/")[2], True):
+                screen.add(suite)
+    units = [[suite] for suite in sizes if suite not in screen] + ([sorted(screen)] if screen else [])
+    seconds = [(sum(LONG_SUITE_SECONDS.get(suite.rpartition(".")[2], sizes[suite] * SECONDS_PER_TEST)
+                    for suite in unit), unit) for unit in units]
+    processes = [[0, []] for _ in range(min(count, len(units)))]
+    for cost, unit in sorted(seconds, key=lambda item: (-item[0], item[1])):
+        shortest = min(processes, key=lambda process: process[0])
+        shortest[0] += cost
+        shortest[1] += unit
+    return [sorted(suites) for _, suites in processes]
+
+
+def merged_app_events(discovered, streams):
+    """Combine the processes' results; every discovered test must have run or been skipped in exactly one of them."""
+    merged = {key: sorted(identity for events in streams for identity in events[key])
+              for key in ("startedFunctionIDs", "endedFunctionIDs", "skippedFunctionIDs")}
+    merged |= {key: sum(events[key] for events in streams)
+               for key in ("recordCount", "functionExecutions", "runStarted", "runEnded")}
+    ended, expected = merged["endedFunctionIDs"], Counter(discovered)
+    seen = Counter(ended + merged["skippedFunctionIDs"])
+    if (seen != expected or max(expected.values(), default=0) != 1 or merged["startedFunctionIDs"] != ended
+            or merged["functionExecutions"] != len(ended)):
+        raise VerificationError("App tests did not each run in exactly one process: " + json.dumps({
+            "missing": sorted((expected - seen).elements()), "unexpectedOrRepeated": sorted((seen - expected).elements())}))
+    return dict(merged, discoveredFunctionIDs=sorted(discovered), emptySelection=False, skippedSelection=False)
+
+
 def host_receipt(path, events, *, pid, bundle, host, source_sha):
     receipt = json.loads(path.read_text())
     if (not isinstance(receipt, dict) or type(receipt.get("schema")) is not int
@@ -180,7 +248,7 @@ def empty_swift_output(path):
     return {"status": "empty-selection", "originalAssessment": result}
 
 
-def run_process(command, path, environment, observation=None):
+def run_process(command, path, environment, observation=None, echo=True):
     missing = [name for name in ("waitid", "P_PID", "WEXITED", "WNOHANG", "WNOWAIT",
                                "CLD_EXITED", "CLD_KILLED", "CLD_DUMPED") if not hasattr(os, name)]
     if missing:
@@ -221,11 +289,11 @@ def run_process(command, path, environment, observation=None):
                         log.write(block)
                         log.flush()
                         decoded = decoder.decode(block)
-                        if decoded:
+                        if decoded and echo:
                             print(decoded, end="", flush=True)
                             last_text = decoded
                 tail = decoder.decode(b"", final=True)
-                if tail:
+                if tail and echo:
                     print(tail, end="", flush=True)
                     last_text = tail
             if last_text and not last_text.endswith("\n"):
@@ -274,8 +342,8 @@ WATCHDOG_REPORT_BYTES = 1024 * 1024
 WATCHDOG_TOTAL_BYTES = 32 * 1024 * 1024
 
 
-def watchdog_report_directory():
-    return Path.home() / "Library/Logs/NexGenVideo"
+def watchdog_report_directory(home=None):
+    return Path(home or Path.home()) / "Library/Logs/NexGenVideo"
 
 
 def watchdog_identity(info):
@@ -404,9 +472,9 @@ def report_candidates(directories, name):
     return result, errors
 
 
-def prepare_post_mortem(host):
+def prepare_post_mortem(host, home=None):
     context = {"parentPID": os.getpid(), "directories": [str(path) for path in report_directories()]}
-    directory = watchdog_report_directory()
+    directory = watchdog_report_directory(home)
     context["watchdogDirectory"] = str(directory)
     try:
         context["watchdogBaseline"] = watchdog_candidates(directory)
@@ -600,6 +668,89 @@ def app_environment(environment, binary_root, bundle, folder):
     return environment
 
 
+def run_app_host(command, folder, environment, record, echo=True):
+    """Run one App test host and retain its original exit, watchdog reports and crash report."""
+    log = folder / "console.log"
+    record.update(command=command, status="running", log=str(log))
+    environment = dict(environment, NGV_APPKIT_TEST_EVENTS=str((folder / "events.jsonl").resolve()),
+                       NGV_APPKIT_TEST_RECEIPT=str((folder / "host-receipt.json").resolve()),
+                       NGV_APPKIT_EXCEPTION_EVIDENCE=str((folder / "exception.jsonl").absolute()))
+    observation = prepare_post_mortem(Path(command[0]), environment.get("CFFIXED_USER_HOME"))
+    observation["launchEarliest"] = time.time()
+    code, pid = run_process(command, log, environment, observation, echo)
+    record.update(exitCode=code, pid=pid)
+    original_code = observation.get("outputCapture", {}).get("originalExitCode", code)
+    if "outputCapture" in observation:
+        record["outputCapture"] = observation["outputCapture"]
+    captures = [("watchdogReports", capture_watchdog_reports, "watchdog")]
+    if original_code < 0:
+        captures.append(("postMortem", capture_post_mortem, "post-mortem"))
+    for key, capture, name in captures:
+        try:
+            record[key] = capture(folder / name, observation, original_code)
+        except Exception as error:
+            record[key] = {"status": "diagnostic-unavailable", "error": str(error), "originalExitCode": original_code}
+    return code
+
+
+def run_app_processes(host, folder, environment, phase, receipt, save):
+    """List every App test, then run all suites in parallel processes that are serialized inside."""
+    base = [str(host), "--event-stream-version", "0"]
+
+    def publish(record):
+        log = Path(record["log"])
+        text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+        text += "" if text.endswith("\n") else "\n"
+        with (folder / "console.log").open("a") as console:
+            console.write(text)
+        print(text, end="", flush=True)
+
+    listing, discovery = folder / "discovery", {"name": "discovery"}
+    listing.mkdir()
+    phase.update(discovery=discovery, processes=[])
+    code = run_app_host([*base, "--list-tests"], listing, environment, discovery, echo=False)
+    if code:
+        publish(discovery)
+        return code
+    records = native_records(listing / "events.jsonl")
+    tests = native_tests(records)
+    if any(record.get("kind") == "event" and record["payload"].get("kind") in ("testStarted", "testCaseStarted")
+           for record in records):
+        raise VerificationError("App test discovery executed tests instead of only listing them")
+    discovery.update(originalHostReceipt=receipt(listing, {"recordCount": len(records)}, discovery["pid"]),
+                     recordCount=len(records), status="verified-discovery")
+    jobs = {}
+    plan = app_process_suites(tests, app_process_count())
+    with ThreadPoolExecutor(len(plan)) as pool:
+        for index, suites in enumerate(plan, 1):
+            record, outcome = {"name": "process-" + str(index), "status": "running"}, {}
+            phase["processes"].append(record)
+            (folder / record["name"]).mkdir()
+            home = tempfile.mkdtemp(prefix="nexgenvideo-test-home-", dir=environment.get("RUNNER_TEMP"))
+            command = [*base, "--filter", "^(?:" + "|".join(map(re.escape, suites)) + ")(?:/|$)", "--no-parallel"]
+            jobs[pool.submit(run_app_host, command, folder / record["name"], isolated_environment(environment, home),
+                             outcome, echo=False)] = record, outcome
+        save()
+        for job in as_completed(jobs):
+            record, outcome = jobs[job]
+            record.update(outcome, status="finished" if outcome.get("exitCode") == 0 else "failed")
+            save()
+            publish(record)
+    phase["largestChildPeakBytes"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    failed = [code for code in [job.result() for job in jobs] if code]
+    for record in phase["processes"]:
+        if record["exitCode"]:
+            continue
+        events = swift_events(folder / record["name"] / "events.jsonl", "NexGenVideoTests")
+        record.update(events=events, originalHostReceipt=receipt(folder / record["name"], events, record["pid"]),
+                      framework=framework_output(record["log"], 1, 0), status="verified-execution")
+    if failed:
+        return failed[0]
+    phase["events"] = merged_app_events([identity for identity, test in tests.items() if test["kind"] == "function"],
+                                        [record["events"] for record in phase["processes"]])
+    return 0
+
+
 def run(args):
     source_sha = os.environ.get("GITHUB_SHA", "")
     if not re.fullmatch(r"[a-f0-9]{40}", source_sha):
@@ -656,6 +807,11 @@ def run(args):
             selected = phase_filters(selection)
             phases = [name for name in phases if name in selected]
             result.update(scope="internal-selection", filter=selected, selection=selection)
+
+        def receipt(folder, events, pid):
+            return host_receipt(folder / "host-receipt.json", events, pid=pid, bundle=bundle, host=host,
+                                source_sha=source_sha)
+
         executions = 0
         combined = args.evidence / "combined.log"
         combined.write_text("")
@@ -666,8 +822,8 @@ def run(args):
             folder.mkdir()
             log = folder / "console.log"
             events_path = folder / "events.jsonl"
-            receipt_path = folder / "host-receipt.json"
             environment = dict(os.environ)
+            split_app = name == "app-swift-testing" and getattr(args, "serialize_app_tests", False) and selection is None
             if name == "xctest":
                 command = ["swift", "test", *common, "--skip-build", "--disable-swift-testing", *filters]
             elif name == "engine-swift-testing":
@@ -679,33 +835,23 @@ def run(args):
                 if serial_app:
                     command.append("--no-parallel")
                 environment = app_environment(environment, binary_root, bundle, folder)
-                environment.update(NGV_APPKIT_TEST_BUNDLE=str(bundle.resolve()),
-                                   NGV_APPKIT_TEST_EVENTS=str(events_path.resolve()),
-                                   NGV_APPKIT_TEST_RECEIPT=str(receipt_path.resolve()),
-                                   NGV_APPKIT_EXCEPTION_EVIDENCE=str((folder / "exception.jsonl").absolute()))
-            phase = {"name": name, "command": command, "status": "running", "log": str(log)}
+                environment["NGV_APPKIT_TEST_BUNDLE"] = str(bundle.resolve())
+            phase = {"name": name, "status": "running", "log": str(log)}
+            if not split_app:
+                phase["command"] = command
             result["phases"].append(phase)
             write_json(result_path, result)
-            observation = prepare_post_mortem(host) if name == "app-swift-testing" else {}
-            if observation is not None:
-                observation["launchEarliest"] = time.time()
-            code, pid = run_process(command, log, environment, observation)
-            phase.update(exitCode=code, pid=pid)
-            original_code = observation.get("outputCapture", {}).get("originalExitCode", code)
-            if observation is not None and "outputCapture" in observation:
-                phase["outputCapture"] = observation["outputCapture"]
-            if name == "app-swift-testing":
-                try:
-                    phase["watchdogReports"] = capture_watchdog_reports(folder / "watchdog", observation, original_code)
-                except Exception as error:
-                    phase["watchdogReports"] = {"status": "diagnostic-unavailable", "error": str(error),
-                                                "originalExitCode": original_code}
-            if name == "app-swift-testing" and original_code < 0:
-                try:
-                    phase["postMortem"] = capture_post_mortem(folder / "post-mortem", observation, original_code)
-                except Exception as error:
-                    phase["postMortem"] = {"status": "diagnostic-unavailable", "error": str(error),
-                                           "originalExitCode": original_code}
+            if split_app:
+                code = phase["exitCode"] = run_app_processes(host, folder, environment, phase, receipt,
+                                                             lambda: write_json(result_path, result))
+            elif name == "app-swift-testing":
+                code = run_app_host(command, folder, environment, phase)
+            else:
+                observation = {}
+                code, pid = run_process(command, log, environment, observation)
+                phase.update(exitCode=code, pid=pid)
+                if "outputCapture" in observation:
+                    phase["outputCapture"] = observation["outputCapture"]
             with combined.open("a") as destination:
                 text = log.read_text(encoding="utf-8", errors="replace")
                 destination.write(text)
@@ -728,17 +874,16 @@ def run(args):
                 executions += count
             else:
                 module = "NexGenEngineTests" if name == "engine-swift-testing" else "NexGenVideoTests"
-                events = swift_events(events_path, module)
+                events = phase["events"] if split_app else swift_events(events_path, module)
                 phase["events"] = events
-                if name == "app-swift-testing":
-                    phase["originalHostReceipt"] = host_receipt(
-                        receipt_path, events, pid=pid, bundle=bundle, host=host, source_sha=source_sha)
+                if name == "app-swift-testing" and not split_app:
+                    phase["originalHostReceipt"] = receipt(folder, events, phase["pid"])
                 if args.filter and (events["emptySelection"] or events["skippedSelection"]):
                     original = assess_output(log, swift_testing_runs=1, xctest_runs=0)
                     phase.update(status="empty-selection" if events["emptySelection"] else "skipped-selection",
                                  framework=original if original["passed"] else empty_swift_output(log))
                     continue
-                phase["framework"] = framework_output(log, 1, 0)
+                phase["framework"] = framework_output(log, events["runStarted"], 0)
                 if not events["functionExecutions"]:
                     raise VerificationError(name + " executed no selected test function")
                 executions += events["functionExecutions"]
@@ -752,8 +897,8 @@ def run(args):
             result["reusedTestExecutions"] = sum(len(p["retain"]) for p in selection["phases"].values())
             verify_selected(dict(result, completed=True, testExecutions=executions), selection["inputs"])
         elif not args.filter:
-            result["combinedFrameworks"] = framework_output(combined, 2 if args.scope == "all" else 1,
-                                                             2 if args.scope == "all" else 0)
+            runs = sum(phase["events"]["runStarted"] for phase in result["phases"] if "events" in phase)
+            result["combinedFrameworks"] = framework_output(combined, runs, 2 if args.scope == "all" else 0)
         result["testExecutions"] = executions
         result["completed"] = True
         write_json(result_path, result)

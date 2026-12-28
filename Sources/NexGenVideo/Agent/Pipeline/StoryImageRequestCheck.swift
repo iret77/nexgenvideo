@@ -15,7 +15,6 @@ struct StoryImageRequestInput: Sendable, Equatable {
     let name: String?
     let view: String?
     let stateID: String?
-    let depicts: String?
     let look: String?
     /// The project images the request sends along.
     let referencePaths: [String]
@@ -26,7 +25,7 @@ struct StoryImageRequestInput: Sendable, Equatable {
             return value?.isEmpty == false ? value : nil
         }
         guard let expected = text("expected", in: args) else {
-            throw ToolError("expected: say in one sentence what the image shows: the object, the picture on it if it carries one, and from where it is seen.")
+            throw ToolError("expected: say in one sentence what the image shows: the object, what is on it if it has writing or a picture, and from where it is seen.")
         }
         guard expected.count <= maximumExpectedLength else {
             throw ToolError("expected: use one sentence of at most \(maximumExpectedLength) characters.")
@@ -34,7 +33,7 @@ struct StoryImageRequestInput: Sendable, Equatable {
         let subject = args["referenceSubject"] as? [String: Any] ?? [:]
         return Self(expected: expected, shotID: text("referenceShotID", in: args), obligationID: text("obligationID", in: args),
             kind: text("kind", in: subject).flatMap(Kind.init(rawValue:)), name: text("name", in: subject), view: text("view", in: subject),
-            stateID: text("stateID", in: subject), depicts: text("depicts", in: args), look: text("look", in: args),
+            stateID: text("stateID", in: subject), look: text("look", in: args),
             referencePaths: args["referenceProjectPaths"] as? [String] ?? [])
     }
 }
@@ -44,22 +43,14 @@ extension StoryImageRequestInput {
     init(_ request: StoryImageRequestV1) {
         self.init(expected: request.expected, shotID: request.referenceShotID, obligationID: request.obligationID,
             kind: request.kind.flatMap(Kind.init(rawValue:)), name: request.name, view: request.view, stateID: request.stateID,
-            depicts: request.depicts, look: request.look, referencePaths: [request.designReference].compactMap { $0 })
+            look: request.look, referencePaths: [request.designReference].compactMap { $0 })
     }
 }
 
 struct StoryImageRequestCheck: Sendable {
-    typealias Decision = StoryEvidenceV1.Decision
-
     let context: StoryContext
-    let decisions: [Decision]
     let designPaths: Set<String>
     let skipped: Set<String>
-
-    struct Outcome: Sendable {
-        let request: StoryImageRequestV1
-        let questions: [StoryDecisionPlan.Question]
-    }
 
     static func load(workflow: HostWorkflowKey, dataRoot: URL) throws -> Self {
         let gates = try YAMLArtifactStore(dataRoot: dataRoot).load(Gates.self, at: PipelineLayout.gatesFile)
@@ -71,7 +62,7 @@ struct StoryImageRequestCheck: Sendable {
             requirement: PhaseContractRuntime.gateRequirement(workflow: workflow, phase: "shot_planning", registry: registry), workflow: workflow)
         let context = try StoryContext.load(dataRoot: dataRoot)
         let design = try YAMLArtifactStore(dataRoot: dataRoot).load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
-        return Self(context: context, decisions: try StoryEvidenceStore.load(projectID: context.projectID, dataRoot: dataRoot)?.decisions ?? [],
+        return Self(context: context,
             designPaths: Set(design.refs.map(\.path) + [design.lightingAnchor].filter { !$0.isEmpty }),
             skipped: skippedObligations(workflow: workflow, dataRoot: dataRoot))
     }
@@ -88,7 +79,7 @@ struct StoryImageRequestCheck: Sendable {
 
     // MARK: - Agent request
 
-    func resolve(_ input: StoryImageRequestInput) throws -> Outcome {
+    func resolve(_ input: StoryImageRequestInput) throws -> StoryImageRequestV1 {
         guard let kind = input.kind, let name = input.name, let view = input.view else {
             throw ToolError("referenceSubject: name the kind, the subject and the view of this reference image.")
         }
@@ -97,8 +88,7 @@ struct StoryImageRequestCheck: Sendable {
                 throw ToolError("A look image needs the shot and look obligation it fulfils (referenceShotID, obligationID), or the exact path of an "
                     + "approved Production Design image in referenceProjectPaths.")
             }
-            return .init(request: .init(expected: input.expected, name: name, kind: kind.rawValue, view: view, designReference: path),
-                questions: [])
+            return .init(expected: input.expected, name: name, kind: kind.rawValue, view: view, designReference: path)
         }
         guard let shotID = input.shotID, let obligationID = input.obligationID else {
             throw ToolError("Every image in References names the approved Shot Planning obligation it fulfils: referenceShotID and obligationID. "
@@ -106,36 +96,30 @@ struct StoryImageRequestCheck: Sendable {
         }
         let obligation = try self.obligation(shotID: shotID, id: obligationID)
         try requireMatch(kind, input: input, obligation: obligation)
-        let matcher = context.matcherKind(of: obligation)
-        let names = context.element(of: obligation).names
-        guard kind == .look || StoryNameMatcher.names(name, kind: matcher, in: input.expected)
-                || names.contains(where: { StoryNameMatcher.names($0, kind: matcher, in: input.expected) }) else {
-            throw ToolError("expected does not name \"\(name)\". Name the subject the image shows, in the same words as referenceSubject.name.")
+        let element = context.element(of: obligation)
+        if let element {
+            let known = element.names + context.evidence.words(for: element)
+            guard known.contains(where: { StoryNameMatcher.isSame($0, name, kind: element.kind) }) else {
+                throw ToolError("The plan calls this subject \"\(element.subject)\", not \"\(name)\". Use the planned name in referenceSubject.name.")
+            }
+            guard ([name] + known).contains(where: { StoryNameMatcher.names($0, kind: element.kind, in: input.expected) }) else {
+                throw ToolError("expected does not name \"\(name)\". Name the subject the image shows, in the same words as referenceSubject.name.")
+            }
         }
         if let wanted = Viewpoint.stated(in: view), let said = Viewpoint.stated(in: input.expected), wanted != said {
             throw ToolError("referenceSubject.view says \"\(view)\", but expected describes another view. Use one view in both.")
         }
-        if kind == .prop, let wanted = Viewpoint.stated(in: view), let demanded = Viewpoint.stated(in: obligation.requirement), wanted != demanded {
+        if kind == .prop, let wanted = Viewpoint.stated(in: view),
+           let demanded = Viewpoint.stated(in: StoryEvidenceV2.ownRequirement(obligation.requirement)), wanted != demanded {
             throw ToolError("Obligation \(obligationID) asks for another view: \"\(obligation.requirement)\"")
         }
-
-        let open = StoryContext.Open(shotID: shotID, obligationID: obligationID, subject: obligation.subject)
-        var questions: [StoryDecisionPlan.Question] = []
-        if kind != .look, !isKnownName(name, names: names, kind: matcher, open: open) {
-            let key = StoryNameMatcher.normalized(name)
-            switch answer(.name, open: open, valueKey: key) {
-            case .keep: break
-            case .leaveOut: throw ToolError("The user said that \"\(name)\" is not \"\(obligation.subject)\". Request the planned subject under its own name.")
-            case nil: questions.append(.init(topic: .name, open: open, value: name, valueKey: key))
-            }
+        let depicts = element.flatMap { context.evidence.content(for: $0) }?.text
+        if depicts == nil, let element, element.carriesContent || element.kind == .object && StoryPictureSurface.isCarried(by: input.expected) {
+            throw ToolError("Nothing says what is on \"\(name)\". Say it once in depicts of compile_prompt, or that it is blank, then request the image.")
         }
-        if kind != .look, let depicts = try picture(input, name: name, obligation: obligation, open: open) {
-            questions.append(.init(topic: .picture, open: open, value: depicts, valueKey: Self.pictureKey(depicts)))
-        }
-        return .init(request: .init(expected: input.expected, referenceShotID: shotID, obligationID: obligationID,
+        return .init(expected: input.expected, referenceShotID: shotID, obligationID: obligationID,
             obligationSHA256: try Self.digest(obligation), subject: obligation.subject, name: name, kind: kind.rawValue,
-            stateID: input.stateID ?? (obligation.kind == .stateVariant ? obligation.subject : nil), view: view, depicts: input.depicts),
-            questions: questions)
+            stateID: input.stateID ?? (obligation.kind == .stateVariant ? obligation.subject : nil), view: view, depicts: depicts)
     }
 
     static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {
@@ -167,7 +151,7 @@ struct StoryImageRequestCheck: Sendable {
         case .prop: [.prop]
         case .look: [.look]
         case .stateVariant:
-            switch context.element(of: obligation).kind {
+            switch context.element(of: obligation)?.rowKind {
             case .character, .ensemble: [.character, .ensemble]
             case .location: [.location]
             case .prop: [.prop]
@@ -186,127 +170,6 @@ struct StoryImageRequestCheck: Sendable {
         if isDerivedState, input.stateID == nil {
             throw ToolError("Obligation \(obligation.id) asks for one state. Set referenceSubject.stateID to \"\(obligation.subject)\" and show that state.")
         }
-    }
-
-    // MARK: - Names and pictures
-
-    private func isKnownName(_ name: String, names: [String], kind: StoryNameMatcher.Kind, open: StoryContext.Open) -> Bool {
-        if names.contains(where: { StoryNameMatcher.isSame($0, name, kind: kind) }) { return true }
-        return StoryContext.decision(for: open, in: decisions)?.quote.map { StoryNameMatcher.names(name, kind: kind, in: $0.text) } == true
-    }
-
-    private func answer(_ topic: Decision.Topic, open: StoryContext.Open, valueKey: String) -> Decision.Answer? {
-        decisions.last { $0.topic == topic && $0.subjectKey == open.key && $0.valueKey == valueKey }?.answer
-    }
-
-    /// What the image must show on its canvas, poster or photo when no approved fact says so; nil needs no question.
-    private func picture(_ input: StoryImageRequestInput, name: String, obligation: ShotPlanningDraftV1.Obligation,
-                         open: StoryContext.Open) throws -> String? {
-        guard let depicts = input.depicts else {
-            guard StoryPictureSurface.isCarried(by: name) || StoryPictureSurface.isCarried(by: obligation.subject)
-                    || input.kind == .prop && StoryPictureSurface.isCarried(by: input.expected) else { return nil }
-            throw ToolError("depicts: say what the picture on this object shows, or \"blank\". Name it in expected as well.")
-        }
-        let key = Self.pictureKey(depicts), present = Self.present(in: depicts).joined(separator: ", ")
-        let words = StoryNameMatcher.contentWords(present.isEmpty ? depicts : present)
-        let said = userWords(open, unlessRefusedLater: key)
-        if StoryPictureSurface.isBlank(depicts) {
-            guard StoryPictureSurface.describesPicture(obligation.requirement), !StoryPictureSurface.isBlank(obligation.requirement) else { return nil }
-            if said.contains(where: StoryPictureSurface.isBlank) { return nil }
-        } else {
-            guard words.contains(where: { StoryNameMatcher.contains(word: $0, in: input.expected) }) else {
-                throw ToolError("expected does not say what the picture shows. depicts is \"\(depicts)\"; name it in expected.")
-            }
-            if Self.addsNothing(words, of: present, to: facts(for: open) + said) { return nil }
-        }
-        switch answer(.picture, open: open, valueKey: key) {
-        case .keep: return nil
-        case .leaveOut: throw ToolError("The user refused \"\(depicts)\" as the picture on \"\(obligation.subject)\". Ask what it shows instead.")
-        case nil:
-            let isApproved = isApprovedInAnotherWay(key, open: open) && Self.keepsView(words, of: present, in: facts(for: open) + said)
-            return isApproved ? nil : depicts
-        }
-    }
-
-    /// The user approved the same content, and only one of the two texts says from where it is seen.
-    private func isApprovedInAnotherWay(_ key: String, open: StoryContext.Open) -> Bool {
-        func parts(_ key: String) -> (content: Set<String>, hasDirection: Bool) {
-            let words = key.split(separator: " ").map(String.init)
-            return (Set(words.filter { !StoryNameMatcher.isDirection($0) }), words.contains(where: StoryNameMatcher.isDirection))
-        }
-        let wanted = parts(key)
-        return decisions.contains { decision in
-            guard decision.topic == .picture, decision.subjectKey == open.key, decision.answer == .keep,
-                  let approved = decision.valueKey.map(parts) else { return false }
-            return approved.content == wanted.content && !(approved.hasDirection && wanted.hasDirection)
-        }
-    }
-
-    /// The picture names only what the texts already name. A count, a posture the texts leave open or the same view is nothing new.
-    private static func addsNothing(_ words: [String], of depicts: String, to texts: [String]) -> Bool {
-        func isNamed(_ word: String) -> Bool { texts.contains { StoryNameMatcher.contains(word: word, in: $0) } }
-        guard figures(in: words).allSatisfy(isNamed) else { return false }
-        let statements = Self.statements(about: words, in: texts)
-        let isNewPosture = words.contains { word in
-            StoryNameMatcher.isPosture(word) && !statements.contains { StoryNameMatcher.statesPosture(word, in: $0) }
-        }
-        if isNewPosture, statements.contains(where: StoryNameMatcher.statesAction) { return false }
-        return keepsView(words, of: depicts, in: texts)
-    }
-
-    /// No text states only another view of what the picture shows.
-    private static func keepsView(_ words: [String], of depicts: String, in texts: [String]) -> Bool {
-        guard let view = Viewpoint.pictured(in: depicts) else { return true }
-        let planned = statements(about: words, in: texts).compactMap(Viewpoint.pictured)
-        return planned.isEmpty || planned.contains(view)
-    }
-
-    private static func figures(in words: [String]) -> [String] {
-        words.filter { !StoryPictureSurface.isCarried(by: $0) && !StoryNameMatcher.isPosture($0) }
-    }
-
-    /// What each sentence says about the figures of a picture.
-    private static func statements(about words: [String], in texts: [String]) -> [String] {
-        let figures = Self.figures(in: words)
-        return texts.flatMap { $0.components(separatedBy: CharacterSet(charactersIn: ".;!?\n")) }
-            .compactMap { StoryNameMatcher.statement(in: $0, about: figures) }
-    }
-
-    /// What the user last chose or wrote about the picture on this subject, without what they ruled out in that answer.
-    private func userWords(_ open: StoryContext.Open, unlessRefusedLater key: String) -> [String] {
-        let own = decisions.filter { $0.topic == .picture && $0.subjectKey == open.key }
-        guard let index = own.lastIndex(where: { $0.valueKey == nil && $0.answer == .keep }), let text = own[index].value,
-              !own[index...].contains(where: { $0.valueKey == key && $0.answer == .leaveOut }) else { return [] }
-        return Self.present(in: text)
-    }
-
-    /// The clauses that say what is there: "a red moon, without any text" says "a red moon", "its face not visible" says nothing.
-    private static func present(in text: String) -> [String] {
-        let absent = "\\b(not|nicht) (visible|seen|shown|sichtbar|zu sehen)\\b"
-        return text.replacingOccurrences(of: "\\b(but|aber|sondern)\\b", with: ",", options: [.regularExpression, .caseInsensitive])
-            .components(separatedBy: CharacterSet(charactersIn: ",.;:!?()\n"))
-            .filter { $0.range(of: absent, options: [.regularExpression, .caseInsensitive]) == nil }
-            .map {
-                $0.replacingOccurrences(of: "\\b(no|not|never|without|except|instead of|don['’]t|kein\\w*|nicht|nie|ohne|statt)\\b.*$", with: "",
-                    options: [.regularExpression, .caseInsensitive])
-            }
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-    }
-
-    /// The approved texts of every shot that needs this subject.
-    private func facts(for open: StoryContext.Open) -> [String] {
-        let shots = context.draft.shots.filter { shot in shot.obligations.contains { StoryNameMatcher.normalized($0.subject) == open.key } }
-        let ids = Set(shots.map(\.shotID))
-        return shots.flatMap(\.obligations).filter { StoryNameMatcher.normalized($0.subject) == open.key }.map(\.requirement)
-            + context.passages.filter { $0.source.shotID.map(ids.contains) == true }.map(\.text)
-    }
-
-    /// The view belongs to the picture. With several directions the order says which figure each one belongs to.
-    private static func pictureKey(_ depicts: String) -> String {
-        let words = StoryNameMatcher.pictureWords(present(in: depicts).joined(separator: ", "))
-        guard !words.isEmpty else { return StoryNameMatcher.normalized(depicts) }
-        let hasSeveralDirections = Set(words.filter(StoryNameMatcher.isDirection)).count > 1
-        return (hasSeveralDirections ? words : Set(words).sorted()).joined(separator: " ")
     }
 
     // MARK: - Before submission
@@ -335,7 +198,7 @@ struct StoryImageRequestCheck: Sendable {
 
     /// The approved facts this request was checked against still give the same result.
     func requireCurrent(_ request: StoryImageRequestV1) throws {
-        guard let outcome = try? resolve(.init(request)), outcome.questions.isEmpty, outcome.request == request else {
+        guard (try? resolve(.init(request))) == request else {
             throw GateBlocked("The approved plan no longer asks for \"\(request.subject ?? request.expected)\" as it was requested. "
                 + "Remove this image and request it again.")
         }
@@ -349,12 +212,6 @@ struct StoryImageRequestCheck: Sendable {
             let words = view.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "-" }.map(String.init)
             let own = words.filter { !["a", "the", "view", "seen", "from", "von", "gesehen"].contains($0) }
             return own.count == 1 ? stated(in: words.joined(separator: " ")) : nil
-        }
-
-        /// The view of a figure in a picture, where "from behind" says nothing about the light.
-        static func pictured(in text: String) -> Self? {
-            stated(in: text.lowercased().replacingOccurrences(of: "\\bfrom (behind|the back)\\b", with: "seen from behind", options: .regularExpression)
-                .replacingOccurrences(of: "von hinten", with: "von hinten gesehen"))
         }
 
         /// The one viewpoint a text states; nil when it states none or several. "Lit from above" says nothing about it.

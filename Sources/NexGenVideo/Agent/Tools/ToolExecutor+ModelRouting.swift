@@ -2,8 +2,8 @@ import Foundation
 
 extension ToolExecutor {
     /// The runnable project preference for the task, else the setup's first runnable model.
-    func routedModelID(for task: GenerationTask, editor: EditorViewModel) -> String? {
-        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+    func routedModelID(for task: GenerationTask, editor: EditorViewModel) throws -> String? {
+        let index = try modelIndex()
         let state = ModelSetupState(index: index, choices: modelSetupChoices(), protectedIDs: [])
         return ProjectModelRouting.route(
             for: task, preferences: editor.projectModelPreferences, state: state, isEnabled: { self.isModelEnabled($0) }
@@ -26,15 +26,15 @@ extension ToolExecutor {
         origin: ToolCallOrigin,
         available: [String],
         fallback: String?
-    ) -> GenerationModel? {
+    ) throws -> GenerationModel? {
         let oneTime = task.flatMap { reserveOneTimeModelID(for: $0, editor: editor, origin: origin) }
-        let offered = [oneTime, task.flatMap { routedModelID(for: $0, editor: editor) }].compactMap { $0 }
+        let offered = [oneTime, try task.flatMap { try routedModelID(for: $0, editor: editor) }].compactMap { $0 }
         guard let id = requested ?? offered.first(where: available.contains) ?? fallback else { return nil }
         let preferences = editor.projectModelPreferences
         guard let task, let chosen = oneTime ?? (preferences.isUnreadable ? nil : preferences.modelID(for: task)) else {
             return GenerationModel(id: id, replacedChoice: nil)
         }
-        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        let index = try modelIndex()
         guard !PipelineStoryboardSketchModel.isSameModel(id, chosen, index: index) else {
             return GenerationModel(id: id, replacedChoice: nil)
         }
@@ -85,21 +85,21 @@ extension ToolExecutor {
     }
 
     /// The model's main use case, for a request whose inputs don't name one.
-    func primaryTask(of modelID: String) -> GenerationTask? {
-        ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation()).listing(modelID)?.tasks.first
+    func primaryTask(of modelID: String) throws -> GenerationTask? {
+        try modelIndex().listing(modelID)?.tasks.first
     }
 
     /// The use cases of the model the call's valid compile token was made for.
-    func compiledModelTasks(_ args: [String: Any]) -> [GenerationTask] {
+    func compiledModelTasks(_ args: [String: Any]) throws -> [GenerationTask] {
         guard let token = args.string("compileToken"), let prompt = args.string("prompt"),
               let modelID = PromptCompiler.rememberedModelID(token: token, text: prompt) else { return [] }
-        return ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation()).listing(modelID)?.tasks ?? []
+        return try modelIndex().listing(modelID)?.tasks ?? []
     }
 
     /// The use case of a generate_video call. Its inputs can't tell extending a source video from editing it,
     /// so the model its prompt was compiled for decides.
-    func videoRequestTask(compiled args: [String: Any]) -> GenerationTask {
-        Self.videoRequestTask(
+    func videoRequestTask(compiled args: [String: Any]) throws -> GenerationTask {
+        try Self.videoRequestTask(
             args, compiledTasks: args.string("sourceVideoMediaRef") == nil ? [] : compiledModelTasks(args)
         )
     }

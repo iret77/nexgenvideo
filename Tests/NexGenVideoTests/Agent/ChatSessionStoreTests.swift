@@ -32,12 +32,15 @@ struct ChatSessionStoreTests {
         #expect(session.decision == nil)
     }
 
-    @Test("A pending technique menu from an earlier build retires without losing the chat")
-    func retiresLegacyTechniqueMenu() throws {
+    @Test("A saved question this version cannot read goes without losing the chat", arguments: [
+        #"{"workflowDecision":"production_technique"}"#,
+        #"{"title":"What should “Letter” show?","storyDecision":{"questions":[{"entityID":"letter"}]}}"#,
+    ])
+    func dropsAnUnreadableQuestion(dialog: String) throws {
         let json = """
         {"id":"\(UUID().uuidString)","title":"Treatment","updatedAt":"2026-01-01T00:00:00Z",
          "messages":[{"id":"\(UUID().uuidString)","role":"assistant","blocks":[]}],
-         "decision":{"dialog":{"workflowDecision":"production_technique"}}}
+         "decision":{"dialog":\(dialog)}}
         """
         let session = try decoder.decode(ChatSession.self, from: Data(json.utf8))
         #expect(session.decision == nil)

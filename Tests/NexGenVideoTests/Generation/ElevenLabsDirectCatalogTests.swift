@@ -118,7 +118,7 @@ struct ElevenLabsDirectCatalogTests {
     }
 
     @MainActor
-    @Test("A key change removes the direct ElevenLabs models and drops a late result for the old key")
+    @Test("A key change removes the direct ElevenLabs models and drops a late result for the old key or account")
     func keyChangeRemovesDirectModels() {
         let catalog = ModelCatalog()
         let model = ElevenLabsClient.Model(
@@ -132,6 +132,7 @@ struct ElevenLabsDirectCatalogTests {
 
         #expect(catalog.discoveredModelCount(for: .elevenlabs) == 0)
         #expect(!CatalogDiscovery.acceptsResult(for: .elevenlabs, passGeneration: passGeneration))
-        #expect(CatalogDiscovery.acceptsResult(for: .higgsfield, passGeneration: passGeneration))
+        #expect(!CatalogDiscovery.acceptsResult(for: .higgsfield, passGeneration: passGeneration))
+        #expect(CatalogDiscovery.acceptsResult(for: .ace, passGeneration: passGeneration), "a local app has no key or account")
     }
 }

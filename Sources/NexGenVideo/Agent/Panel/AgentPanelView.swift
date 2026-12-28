@@ -91,7 +91,7 @@ struct AgentPanelView: View {
     }
 
     private var panelContents: some View {
-        let items = taskItems
+        let items = service.transcript.taskItems
         return VStack(spacing: AppTheme.Spacing.none) {
             if presentation == .activity {
                 taskHeader
@@ -186,8 +186,7 @@ struct AgentPanelView: View {
     }
 
     private var surfaceState: AgentSurfaceState {
-        AgentSurfaceState.resolve(.current(editor: editor,
-            hasTranscriptActivity: runningTranscriptActivity != nil))
+        AgentSurfaceState.resolve(.current(editor: editor))
     }
 
     private var outdatedApprovalPhases: [String] {
@@ -494,17 +493,6 @@ struct AgentPanelView: View {
         }
     }
 
-    private var runningTranscriptActivity: AgentActivity? {
-        transcriptTurns
-            .flatMap(\.items)
-            .compactMap { item -> AgentActivity? in
-                guard case .activity(let activity) = item,
-                      activity.isRunning else { return nil }
-                return activity
-            }
-            .last
-    }
-
     private var taskHeader: some View {
         HStack {
             Text(presentation == .activity ? "AI activity" : "Tasks")
@@ -672,9 +660,7 @@ struct AgentPanelView: View {
         let running = activityWorkIsRunning
         let decisionOpen = WorkbenchActivityState.hasUsableDecision(.current(editor: editor))
         let results = AgentActivityResults(
-            results: AgentTranscriptProjection.finishedResults(messages: service.messages, isStreaming: service.isStreaming,
-                openApprovalID: service.pendingGateApproval?.id),
-            workRunning: running)
+            results: service.transcript.finishedResults, workRunning: running)
         let newestID = results.current?.message.id ?? results.earlier.last?.message.id
         PhaseSpendApprovalIndicator(editor: editor)
         let showsDecisionCard = layout.showsDecisionCard && !editor.productionDecisionDockVisible
@@ -710,7 +696,7 @@ struct AgentPanelView: View {
                             glyph: AgentResultState.glyph(outcome: current.summary?.outcome, isNewest: true,
                                 decisionOpen: decisionOpen, workRunning: running),
                             next: activityNextPhase?.state == .running || activityNextPhase?.state == .inProgress ? nil : activityNextPhase,
-                            accent: accent, toolResults: toolResults)
+                            accent: accent, toolResults: service.transcript.toolResults)
                             .id(current.message.id)
                     }
                     if !results.earlier.isEmpty {
@@ -719,7 +705,7 @@ struct AgentPanelView: View {
                             AgentEarlierResultRow(result: entry,
                                 glyph: AgentResultState.glyph(outcome: entry.summary?.outcome,
                                     isNewest: entry.message.id == newestID, decisionOpen: decisionOpen, workRunning: running),
-                                toolResults: toolResults)
+                                toolResults: service.transcript.toolResults)
                                 .id(entry.message.id)
                         }
                     }
@@ -907,8 +893,8 @@ struct AgentPanelView: View {
                     }
                     .buttonStyle(.inlineAction())
                     .reviewAcceptanceProbe("agent.diagnostics.copy")
-                    ForEach(transcriptTurns) { turn in
-                        AgentTranscriptTurnView(turn: turn, toolResults: toolResults)
+                    ForEach(service.transcript.turns) { turn in
+                        AgentTranscriptTurnView(turn: turn, toolResults: service.transcript.toolResults)
                     }
                     .reviewAcceptanceProbe("agent.diagnostics.transcript")
                 }
@@ -1166,36 +1152,12 @@ struct AgentPanelView: View {
         return service.isDiscoveringModels ? "Loading Models…" : "No Models"
     }
 
-    private var toolResults: [String: ToolRunResult] {
-        var out: [String: ToolRunResult] = [:]
-        for msg in service.messages where msg.role == .user {
-            for block in msg.blocks {
-                if case let .toolResult(id, content, isError) = block {
-                    out[id] = ToolRunResult(content: content, isError: isError)
-                }
-            }
-        }
-        return out
-    }
-
-    private var transcriptTurns: [AgentTranscriptTurn] {
-        AgentTranscriptProjection.turns(
-            messages: service.messages,
-            isStreaming: service.isStreaming
-        )
-    }
-
     private var showsAuthenticationError: Bool {
         if case .authenticationRequired? = service.streamError { return true }
         return false
     }
 
-    private var taskItems: [AgentTranscriptItem] {
-        AgentTranscriptProjection.taskItems(messages: service.messages, isStreaming: service.isStreaming,
-            openApprovalID: service.pendingGateApproval?.id)
-    }
-
-    private var showsTaskChoices: Bool { showsTaskChoices(hasItems: !taskItems.isEmpty) }
+    private var showsTaskChoices: Bool { showsTaskChoices(hasItems: !service.transcript.taskItems.isEmpty) }
 
     private func showsTaskChoices(hasItems: Bool) -> Bool {
         !hasItems && !service.isStreaming && !service.isComposerBlocked
@@ -1238,7 +1200,7 @@ struct AgentPanelView: View {
                                                 .foregroundStyle(AppTheme.Text.tertiaryColor)
                                                 .accessibilityAddTraits(.isHeader)
                                         }
-                                        AgentMessageView(message: message, toolResults: toolResults)
+                                        AgentMessageView(message: message, toolResults: service.transcript.toolResults)
                                             .modifier(GenerationBatchRuntimeProbe(
                                                 identifier: "agent.result.\(message.id.uuidString)",
                                                 enabled: WorkspaceUIAcceptance.isRequested
@@ -1321,8 +1283,8 @@ struct AgentPanelView: View {
     var diagnosticReplayTranscript: some View {
         ScrollView {
             AgentTranscriptLayout(spacing: AppTheme.Spacing.xl) {
-                ForEach(transcriptTurns) { turn in
-                    AgentTranscriptTurnView(turn: turn, toolResults: toolResults)
+                ForEach(service.transcript.turns) { turn in
+                    AgentTranscriptTurnView(turn: turn, toolResults: service.transcript.toolResults)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

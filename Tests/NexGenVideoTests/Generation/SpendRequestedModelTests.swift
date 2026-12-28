@@ -37,6 +37,7 @@ struct SpendRequestedModelTests {
         #expect(!CostGuard.needsApproval(estimate: package.payload.estimate,
             limitCents: CostGuard.autoApproveLimitCents(defaults: defaults)))
         var dispatches = 0
+        try await executor.awaitModelIndex()
         let result = try await executor.withSpendApproval(editor,
             currentModelId: "requested-model", currentModelName: "Requested model",
             actionLabel: "Generate image", selectionScope: .image, pipelineTool: .generateImage,

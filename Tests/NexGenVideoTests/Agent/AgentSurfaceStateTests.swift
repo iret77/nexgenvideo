@@ -42,24 +42,9 @@ struct AgentSurfaceStateTests {
         #expect(AgentSurfaceState.resolve(.init(hasBatchRun: true)).statusOwner == .batchRun)
         #expect(AgentSurfaceState.resolve(.init(hasSpendRun: true, hasBatchRun: true)).statusOwner == .spendRun)
         #expect(AgentSurfaceState.resolve(.init(phaseHasFailed: true)).statusOwner == .phaseFailure)
+        #expect(AgentSurfaceState.resolve(.init(phaseIsRunning: true, isStreaming: true)).statusOwner == .phaseRun)
         #expect(AgentSurfaceState.resolve(.init(isStreaming: true)).statusOwner == .stream)
         #expect(AgentSurfaceState.resolve(.init()).statusOwner == .ready)
-    }
-
-    @Test func transcriptActivityKeepsTheLandmarkWithoutADuplicateSpinner() {
-        let phase = AgentSurfaceState.resolve(.init(
-            phaseIsRunning: true,
-            phaseHasTranscriptActivity: true
-        ))
-        #expect(phase.statusOwner == .phaseRun)
-        #expect(phase.statusHasTranscriptActivity)
-
-        let stream = AgentSurfaceState.resolve(.init(
-            isStreaming: true,
-            streamHasTranscriptActivity: true
-        ))
-        #expect(stream.statusOwner == .stream)
-        #expect(stream.statusHasTranscriptActivity)
     }
 
     @Test func everyCoexistingStateUsesOneDeterministicPrecedenceChain() {

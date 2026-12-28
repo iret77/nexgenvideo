@@ -63,6 +63,7 @@ enum ModelChoiceOwnerAcceptance {
                 guard let dialog = service.pendingDialog else { throw GateBlocked("propose_model did not present its actual dialog.") }
                 return dialog
             }
+            try await executor.awaitModelIndex()
             let dialog = try propose(recommended)
             try await driver.wait("native model shortlist") { driver.text("agent.model.row." + recommended, in: window) != nil }
             guard let content = window.contentView else { throw GateBlocked("The model choice has no document content.") }

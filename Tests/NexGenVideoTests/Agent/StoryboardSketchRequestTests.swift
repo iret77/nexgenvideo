@@ -359,12 +359,12 @@ struct StoryboardSketchRequestTests {
         return catalog
     }
 
-    private func index(_ catalog: ModelCatalog) -> ModelCatalogIndex {
-        ModelCatalogOverview.index(catalog: catalog, activation: ProviderActivation(active: [.init(provider: .fal, transport: .api)]))
+    private func index(_ catalog: ModelCatalog) async -> ModelCatalogIndex {
+        await catalog.currentIndex(activation: ProviderActivation(active: [.init(provider: .fal, transport: .api)]))
     }
 
-    @Test func referencesUseTheReferenceEndpointOfTheChosenModelOnly() throws {
-        let catalog = try catalog(), index = index(catalog)
+    @Test func referencesUseTheReferenceEndpointOfTheChosenModelOnly() async throws {
+        let catalog = try catalog(), index = await index(catalog)
         let variant = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2", references: true, index: index, catalog: catalog, isEnabled: { _ in true })
         #expect(variant?.id == "fal-ai/nano-banana-2/edit")
         let back = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2/edit", references: false, index: index, catalog: catalog, isEnabled: { _ in true })
@@ -374,18 +374,18 @@ struct StoryboardSketchRequestTests {
         #expect(!PipelineStoryboardSketchModel.isSameModel("fal-ai/nano-banana-pro/edit", "fal-ai/nano-banana-2", index: index))
     }
 
-    @Test func aDisabledReferenceEndpointIsNotChosenForTheSketch() throws {
-        let catalog = try catalog(), index = index(catalog)
+    @Test func aDisabledReferenceEndpointIsNotChosenForTheSketch() async throws {
+        let catalog = try catalog(), index = await index(catalog)
         let variant = PipelineStoryboardSketchModel.variant(of: "fal-ai/nano-banana-2", references: true, index: index, catalog: catalog,
             isEnabled: { $0 != "fal-ai/nano-banana-2/edit" })
         #expect(variant?.id == "fal-ai/nano-banana-2")
     }
 
-    @Test func withoutAnEditingModelTheChoiceOffersTextToImageModels() throws {
+    @Test func withoutAnEditingModelTheChoiceOffersTextToImageModels() async throws {
         let catalog = ModelCatalog()
         catalog.load(entries: [try #require(FalModelRegistry.model(for: "fal-ai/flux/schnell")?.entry)])
         catalog.applyDiscovered(FalModelRegistry.liveEntries(availableModelIds: Set(catalog.image.map(\.id))), for: .fal)
-        let state = ModelSetupState(index: index(catalog), choices: ModelSetupChoices(), protectedIDs: [])
+        let state = ModelSetupState(index: await index(catalog), choices: ModelSetupChoices(), protectedIDs: [])
         let offered = PipelineStoryboardSketchModel.offeredChoices(references: true, state: state)
         #expect(offered?.task == .imageConcept)
         #expect(offered?.choices.contains("fal-ai/flux/schnell") == true)

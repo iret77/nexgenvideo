@@ -304,10 +304,7 @@ enum PipelineContinuityStore {
                     derived.append(.init(id: id, kind: obligationKind(item), subject: item.shownEntityID, requirement: obligationText(item), required: true))
                 }
             }
-            guard own + derived != shot.obligations else { return shot }
-            return .init(shotID: shot.shotID, sourceMode: shot.sourceMode, source: shot.source, sourceObligationID: shot.sourceObligationID,
-                camera: shot.camera, obligations: own + derived, chainKind: shot.chainKind, predecessorShotID: shot.predecessorShotID,
-                narrativeBeat: shot.narrativeBeat, sourceInputRange: shot.sourceInputRange)
+            return shot.replacing(own + derived)
         }
     }
 
@@ -409,5 +406,13 @@ enum PipelineContinuityStore {
 
     private static func changed() -> GateBlocked {
         GateBlocked("The continuity rows changed. Reload the current plan before generating.")
+    }
+}
+
+extension ShotPlanningDraftV1.ShotIntent {
+    func replacing(_ obligations: [ShotPlanningDraftV1.Obligation]) -> Self {
+        .init(shotID: shotID, sourceMode: sourceMode, source: source, sourceObligationID: sourceObligationID,
+            camera: camera, obligations: obligations, chainKind: chainKind, predecessorShotID: predecessorShotID,
+            narrativeBeat: narrativeBeat, sourceInputRange: sourceInputRange)
     }
 }

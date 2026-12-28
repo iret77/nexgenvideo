@@ -12,40 +12,53 @@ extension ToolExecutor {
             "path": ScriptV1.versionPath(script.header.revision), "current": ScriptV1.currentPath])
     }
 
-    func writeStoryboardBundleTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
+    func writeStoryboardBundleTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "storyboard")
         let proposal = try Self.decodePlanningArgument(PipelineStoryboardBundleWriter.Proposal.self, value: args["proposal"], field: "proposal")
         try FinishedPromptGate.requirePlanningText(Self.planningTexts(proposal))
-        let snapshot = try PipelineStoryboardBundleWriter.write(proposal, origin: planningOrigin(args), access: access)
+        let origin = try planningOrigin(args)
+        let (snapshot, deficits, gaps) = try await Task.detached(priority: .userInitiated) {
+            let snapshot = try PipelineStoryboardBundleWriter.write(proposal, origin: origin, access: access)
+            return (snapshot, try ToolExecutor.continuityDeficits(.storyboard, board: snapshot, access: access),
+                try StoryEvidenceStore.load(projectID: snapshot.storyboard.header.projectID, dataRoot: access.dataRoot).gaps(.storyboard))
+        }.value
         return try jsonResult(["written": true, "revision": snapshot.storyboard.header.revision,
             "path": StoryboardV2.versionPath(snapshot.storyboard.header.revision), "current": StoryboardV2.currentPath,
             "planned_shot_ids": snapshot.timing.shots.map(\.id), "fingerprint": snapshot.fingerprint,
-            "continuity_deficits": try continuityDeficits(.storyboard, board: snapshot, access: access)])
+            "continuity_deficits": deficits, "story_gaps": Self.storyGaps(gaps)])
     }
 
-    func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) throws -> ToolResult {
-        let access = try planningAccess(editor, args, phase: "shot_planning")
-        let claims = try args["storyEvidence"].map { try Self.decodePlanningArgument([StoryEvidenceClaim].self, value: $0, field: "storyEvidence") } ?? []
-        guard args["shots"] != nil else {
-            guard !claims.isEmpty else { throw ToolError("shots: send every planned shot, or storyEvidence alone to ask the user about the current draft.") }
-            return try askAboutShotPlanningStory(claims: claims, access: access, editor: editor, origin: origin)
+    func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {
+        guard editor.agentService.pendingDialog?.purpose != .storyDecision else {
+            throw ToolError("The user is answering in the app what is on objects of this draft, so it cannot be changed now. Wait for the answer; the app saves it in the draft.")
         }
-        guard claims.isEmpty else { throw ToolError("storyEvidence: write the shots first, then send storyEvidence without shots.") }
+        let access = try planningAccess(editor, args, phase: "shot_planning"), draftOrigin = try planningOrigin(args)
         let shots = try Self.decodePlanningArgument([ShotPlanningDraftV1.ShotIntent].self, value: args["shots"], field: "shots")
         try FinishedPromptGate.requirePlanningText(shots.flatMap(Self.planningTexts))
         try FinishedPromptGate.requirePlanningText(shots.flatMap(Self.pictureTexts), checks: [.paintedView])
         let continuity = try args["continuity"].map { try Self.decodePlanningArgument([ContinuityRowV1].self, value: $0, field: "continuity") }
-        let draft = try PipelineShotPlanningWriter.write(shots: shots, continuity: continuity, origin: planningOrigin(args), access: access)
-        let story = try recordShotPlanningStory(access: access)
-        return try jsonResult(["written": true, "revision": draft.header.revision,
+        let names = try args["scriptNames"].map { try Self.decodePlanningArgument([StoryEvidenceV2.Name].self, value: $0, field: "scriptNames") } ?? []
+        let claims = try args["objectContents"].map {
+            try Self.decodePlanningArgument([StoryContentClaim].self, value: $0, field: "objectContents")
+        } ?? []
+        try FinishedPromptGate.requirePlanningText(claims.map { .init(label: "objectContents, \($0.entityID)", text: $0.shows) }, checks: [.paintedView])
+        let chat = Self.userTexts(editor)
+        let (draft, deficits, evidence) = try await Task.detached(priority: .userInitiated) {
+            let root = access.dataRoot, board = try PlanningWriterIO.storyboard(dataRoot: root)
+            let projectID = board.storyboard.header.projectID
+            let texts = try StoryUserTexts.load(dataRoot: root, chat: chat)
+            let draft = try PipelineShotPlanningWriter.write(shots: shots, continuity: continuity, scriptNames: names,
+                contents: claims.map { try texts.content($0) }, origin: draftOrigin, access: access)
+            return (draft, try ToolExecutor.continuityDeficits(.shotPlanning, board: board, access: access),
+                try StoryEvidenceStore.load(projectID: projectID, dataRoot: root))
+        }.value
+        return try shotPlanningResult(["written": true, "revision": draft.header.revision,
             "path": ShotPlanningDraftV1.versionPath(draft.header.revision), "current": ShotPlanningDraftV1.currentPath,
-            "continuity_deficits": try continuityDeficits(.shotPlanning,
-                board: PlanningWriterIO.storyboard(dataRoot: access.dataRoot), access: access),
-            "story_gaps": story.gaps, "story_left_out": story.leftOut])
+            "continuity_deficits": deficits], evidence: evidence, isComplete: deficits.isEmpty, dataRoot: access.dataRoot, editor: editor, origin: origin)
     }
 
-    private func continuityDeficits(_ scope: ContinuityLedgerV1.Scope, board: StoryboardBundleSnapshot,
-                                    access: PipelinePlanningWriteAccess) throws -> [String] {
+    nonisolated private static func continuityDeficits(_ scope: ContinuityLedgerV1.Scope, board: StoryboardBundleSnapshot,
+                                                       access: PipelinePlanningWriteAccess) throws -> [String] {
         try PipelineContinuityStore.plannedDeficits(scope, board: board, dataRoot: access.dataRoot).map(\.detail)
     }
 
@@ -83,7 +96,7 @@ extension ToolExecutor {
             momentID: args.requireString("moment_id"), expectedFingerprint: args.requireString("expected_fingerprint"),
             pronounCharacters: args["pronoun_characters"] as? [String: String] ?? [:], editor: editor)
         let usesReferences = plan.references.contains { !$0.path.isEmpty }
-        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        let index = try modelIndex()
         guard let choice = PipelineStoryboardSketchModel.choice(editor: editor, sessionID: origin.chatSessionID, dataRoot: root,
             references: usesReferences, catalog: modelCatalog, isRunnable: { index.isRunnable($0) }) else {
             return try presentSketchModelChoice(editor, dataRoot: root, references: usesReferences, index: index, origin: origin,
@@ -127,7 +140,7 @@ extension ToolExecutor {
             PipelineStoryboardSketchModel.variant(of: $0, references: references, index: index, catalog: modelCatalog,
                 isEnabled: isModelEnabled)?.id
         }
-        guard let proposed = [briefModel, routedModelID(for: task, editor: editor), choices.first].compactMap({ $0 })
+        guard let proposed = [briefModel, try routedModelID(for: task, editor: editor), choices.first].compactMap({ $0 })
             .first(where: { choices.contains($0) }) else {
             throw ToolError("No usable image model serves Storyboard sketches. Ask the user to activate a provider in Settings → Providers.")
         }

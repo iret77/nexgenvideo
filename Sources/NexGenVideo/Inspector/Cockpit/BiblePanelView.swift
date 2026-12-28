@@ -13,6 +13,18 @@ struct BiblePanelView: View {
         case locations = "Locations"
         case look = "Look"
         case references = "Shot references"
+
+        /// A look image has no subject.
+        func holds(_ output: GeneratedImageQuestion.Output) -> Bool {
+            switch self {
+            case .characters: output.subject?.kind == .character
+            case .ensembles: output.subject?.kind == .ensemble
+            case .props: output.subject?.kind == .prop
+            case .locations: output.subject?.kind == .location
+            case .look: output.subject == nil
+            case .references: false
+            }
+        }
     }
 
     private enum LoadState: Equatable {
@@ -112,7 +124,9 @@ struct BiblePanelView: View {
                                    startProduction: { editor.startProduction() },
                                    isStarting: editor.productionStarting, hasProduction: editor.hasProductionPipeline) { Task { await load() } }
         case .loaded(nil):
-            if !pendingOutputs.isEmpty {
+            if !pendingOutputs.isEmpty, pendingOutputs(for: section).isEmpty {
+                emptySection
+            } else if !pendingOutputs.isEmpty {
                 ScrollView { pendingSheets.padding(AppTheme.Spacing.lg) }
             } else if let work = editor.phaseWork(for: "bible") {
                 PhaseWorkingView(work: work)
@@ -174,19 +188,11 @@ struct BiblePanelView: View {
         guard let question = editor.agentService.pendingDialog?.generatedImageQuestion ?? editor.generatedImageQuestion,
               question.projectKey == editor.projectId, question.outputs.allSatisfy({ $0.image.home == editor.workingRoot }),
               editor.projectState?.nextPhaseName == "bible" else { return [] }
-        return question.outputs.filter { !assignedImageHashes.contains($0.image.sha256 ?? "") }
+        return question.referenceOutputs.filter { !assignedImageHashes.contains($0.image.sha256 ?? "") }
     }
 
     private func pendingOutputs(for section: Section) -> [GeneratedImageQuestion.Output] {
-        let kind: GenerationSheetSubject.Kind?
-        switch section {
-        case .characters: kind = .character
-        case .ensembles: kind = .ensemble
-        case .props: kind = .prop
-        case .locations: kind = .location
-        default: return []
-        }
-        return pendingOutputs.filter { $0.subject?.kind == kind || $0.subject == nil }
+        pendingOutputs.filter(section.holds)
     }
 
     private var pendingSheets: some View {
@@ -199,11 +205,7 @@ struct BiblePanelView: View {
     @ViewBuilder
     private func entityList<Entity: BiblePanelEntity & Identifiable>(_ entities: [Entity], kind: BibleEntityKind) -> some View {
         if entities.isEmpty, pendingOutputs(for: section).isEmpty {
-            emptyState(
-                icon: "tray",
-                title: "None yet",
-                message: "No \(section.rawValue.lowercased()) in References."
-            )
+            emptySection
         } else {
             ForEach(entities) { entity in
                 let ref = BibleEntityRef(kind: kind, id: entity.id)
@@ -245,11 +247,13 @@ struct BiblePanelView: View {
     @ViewBuilder
     private func lookContent(_ look: BibleLook) -> some View {
         if look.isEmpty {
-            emptyState(
-                icon: "paintpalette",
-                title: "No look defined",
-                message: "References has no look guide yet."
-            )
+            if pendingOutputs(for: .look).isEmpty {
+                emptyState(
+                    icon: "paintpalette",
+                    title: "No look defined",
+                    message: "References has no look guide yet."
+                )
+            }
         } else {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
                 ForEach(look.fields, id: \.label) { field in
@@ -296,6 +300,10 @@ struct BiblePanelView: View {
     }
 
     // MARK: - States
+
+    private var emptySection: some View {
+        emptyState(icon: "tray", title: "None yet", message: "No \(section.rawValue.lowercased()) in References.")
+    }
 
     private func emptyState(icon: String, title: String, message: String) -> some View {
         WorkspaceStateView(title: title, message: message, systemImage: icon) {}

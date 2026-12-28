@@ -897,7 +897,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for fragment in ('python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH"',
                          '-c release --scratch-path "$RUNNER_TEMP/release-tests" --swiftc-flag=-enable-testing',
                          '--serialize-app-tests', '--evidence "$RUNNER_TEMP/release-test-evidence" 2>&1 | tee release-test.log',
-                         'scripts/verify_swift_test_output.py --log release-test.log --swift-testing-runs 2 --xctest-runs 2'):
+                         'scripts/verify_swift_test_output.py --log release-test.log --xctest-runs 2',
+                         '--suite "$RUNNER_TEMP/release-test-evidence/suite.json"'):
             self.assertIn(fragment, parallel_test)
         self.assertIn("name: release-tests-result", tests["Retain the Release test result for the candidate seal"])
         for name, command in (("Build and sign app", "scripts/bundle.sh release --sign"),
@@ -942,9 +943,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(arguments, expected + ["-c", config])
 
     def test_native_products_survive_staging_and_execution_failures(self):
-        steps = self.workflow()['jobs']['release-tests']['steps']
+        job = self.workflow()['jobs']['release-tests']
+        steps = job['steps']
         names = [step.get('name') for step in steps]
         by_name = {step.get('name'): step for step in steps}
+        # A hang must end in this step, so that the uploads after it still run.
+        self.assertLess(by_name['Test the exact release configuration']['timeout-minutes'], job['timeout-minutes'] / 2)
+        self.assertEqual(by_name['Upload release test evidence']['if'], 'always()')
         ordered = ['Record native test product paths before compilation',
                    'Build the exact release test configuration',
                    'Checkpoint successful native compiler products before staging',
@@ -1007,7 +1012,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(len(calls), 1 if status else 2)
                 if not status:
                     self.assertEqual(calls[1], ["scripts/verify_swift_test_output.py", "--log", "release-test.log",
-                                               "--swift-testing-runs", "2", "--xctest-runs", "2"])
+                                               "--xctest-runs", "2", "--suite", expected[-1] + "/suite.json"])
 
     def test_all_notary_submissions_use_the_retrying_helper(self):
         workflow = WORKFLOW.read_text()

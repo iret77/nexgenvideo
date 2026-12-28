@@ -254,8 +254,7 @@ enum AgentInstructions {
           seen; then say who paints, or where the picture is. Left and right are the sides of the picture \
           ("on the left of the frame"), never a figure's own; when the camera turns, work out where each thing then \
           stands instead of mirroring the scene. Put the style in its own sentence, and say \
-          what any picture, poster, screen or mirror in the scene shows. When only the user can say what the \
-          picture on a planned object shows, name that object's obligation in the show_dialog question. \
+          what any picture, poster, screen or mirror in the scene shows. \
           Give exact counts instead of "some" or "several", and sizes as a relation to an object in the frame. \
           Then call compile_prompt \
           and pass its compiledPrompt + compileToken + shotId to the generate tool unchanged. compile_prompt \

@@ -23,6 +23,8 @@ enum PipelineStoryboardBundleWriter {
         var continuity: [ContinuityRowV1]? = nil
         /// One reason per Script event no step uses. Omitted reasons keep those of the current Storyboard.
         var unusedEvents: [StoryboardUnusedEventsV1.Entry]? = nil
+        /// Words given before stay valid.
+        var scriptNames: [StoryEvidenceV2.Name]? = nil
     }
 
     struct ShotProposal: Codable, Sendable {
@@ -193,7 +195,13 @@ enum PipelineStoryboardBundleWriter {
                 throw GateBlocked("Native sketch reassignment receipts are immutable.")
             }
         }
-        let files = bundleFiles + reassignmentFiles + [continuity.file]
+        var evidence = try StoryEvidenceStore.load(projectID: header.projectID, dataRoot: root)
+        let storyScript = StoryScript(script)
+        try evidence.add(proposal.scriptNames ?? [], script: storyScript)
+        evidence.check(.storyboard, elements: continuity.rows.flatMap { $0.shows + $0.ends }.map { StoryElement($0) }, script: storyScript,
+            sha256: FileDigest.sha256(of: timingBytes), readable: (try? ProductionReferenceNames.bible(dataRoot: root)) ?? .init())
+        let evidenceFile = try StoryEvidenceStore.file(evidence)
+        let files = bundleFiles + reassignmentFiles + [continuity.file, evidenceFile]
             + (unusedEvents.map { [$0.file] } ?? [])
         guard Set(files.map { $0.0 }).count == files.count else { throw GateBlocked("Storyboard publication paths must be unique.") }
         try access.publish(files) {

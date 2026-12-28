@@ -11,7 +11,7 @@ extension ToolExecutor {
         let reason = try args.requireString("reason").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reason.isEmpty else { throw ToolError("reason: say in one sentence why this model fits.") }
 
-        let index = ModelCatalogOverview.index(catalog: modelCatalog, activation: providerActivation())
+        let index = try modelIndex()
         let state = ModelSetupState(index: index, choices: modelSetupChoices(), protectedIDs: [])
         let choices = ProjectModelRouting.choices(for: task, state: state)
         let modelID = modelCatalog.internalId(forLogical: requested)

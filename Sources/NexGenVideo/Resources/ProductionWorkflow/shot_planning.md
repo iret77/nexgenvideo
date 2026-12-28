@@ -8,7 +8,9 @@ In a narrative or hybrid production, set narrativeBeat on every shot, imported s
 
 When Production Design has an approved lighting image, declare it as a required look obligation for every generated shot, with the same subject everywhere, so that all frames share the light.
 
-Plan only what the film shows. The host looks for every character, place, prop and state in the Script, the Storyboard, its approved continuity rows and the user's confirmed references, and lists what it does not find in story_gaps. For those call write_shot_planning_draft again with only origin and storyEvidence: quote the exact passage you mean, for example when it uses another word or language, or send no quote. The user then decides once whether to leave them out. Remove everything listed in story_left_out from the obligations and the continuity rows.
+Plan only what the approved Script names. The host lists every element it does not find there in story_gaps; a gap blocks the approval. When the Script uses another word or language, give the exact Script passage and the word in it that names the element in scriptNames. When the Script has no such word, remove the element from the obligations and the continuity rows. An element that is already in the approved Storyboard has to go back there. Never ask the user about this.
+
+Say in objectContents, once per object with writing or a picture on it, what is shown or that it is blank. The host writes it into every obligation of that object, and every image uses it. Words of the user about it always win: copy them into userQuote. Decide everything else yourself. When the user's imported story names the object and leaves its content open, the host asks the user once after the draft is written; do not ask with show_dialog.
 
 ## Source and camera
 

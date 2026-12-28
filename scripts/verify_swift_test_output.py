@@ -59,12 +59,17 @@ def assess_output(path, *, swift_testing_runs, xctest_runs, xctest_filtered=Fals
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--log", required=True, type=Path)
-    parser.add_argument("--swift-testing-runs", required=True, type=int)
+    runs = parser.add_mutually_exclusive_group(required=True)
+    runs.add_argument("--swift-testing-runs", type=int)
+    runs.add_argument("--suite", type=Path, help="suite.json of a complete run: Engine plus one run per App process")
     parser.add_argument("--xctest-runs", required=True, type=int)
     args = parser.parse_args()
-    if min(args.swift_testing_runs, args.xctest_runs) < 1:
+    swift_testing_runs = args.swift_testing_runs
+    if args.suite:
+        swift_testing_runs = 1 + len(json.loads(args.suite.read_bytes())["phases"][-1]["processes"])
+    if min(swift_testing_runs, args.xctest_runs) < 1:
         parser.error("Both selected framework run counts must be positive")
-    result = assess_output(args.log, swift_testing_runs=args.swift_testing_runs, xctest_runs=args.xctest_runs)
+    result = assess_output(args.log, swift_testing_runs=swift_testing_runs, xctest_runs=args.xctest_runs)
     print("Swift test output completion: " + json.dumps(result, sort_keys=True))
     return 0 if result["passed"] else 1
 

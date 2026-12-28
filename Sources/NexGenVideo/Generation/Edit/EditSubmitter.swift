@@ -20,6 +20,7 @@ enum EditSubmitter {
         onComplete: (@MainActor (MediaAsset) -> Void)? = nil,
         onFailure: (@MainActor () -> Void)? = nil
     ) async -> String? {
+        await services.awaitModelIndex()
         do {
             return try await submitReviewedUpscale(asset: asset, model: model, targetResolution: targetResolution,
                 editor: editor, trimmedSource: trimmedSource, origin: origin, target: target,
@@ -53,7 +54,7 @@ enum EditSubmitter {
             let generation = try await GenerationController.prepare(request, editor: editor, preflight: {
                 do {
                     try replacementTarget?.requireCurrent(editor: editor)
-                    guard services.isCurrent(selectedTarget) else { return "The selected upscaler or provider is unavailable." }
+                    guard try services.isCurrent(selectedTarget) else { return "The selected upscaler or provider is unavailable." }
                     return nil
                 }
                 catch { return error.localizedDescription }
@@ -204,6 +205,7 @@ enum EditSubmitter {
         replacementTarget: GenerationClipReplacement.Snapshot? = nil,
         services: GenerationPanelServices = .live
     ) async throws -> String? {
+        await services.awaitModelIndex()
         guard let stored = asset.generationInput else { throw RerunError.notGenerated }
         var gen = stored
         gen.createdAt = nil

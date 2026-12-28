@@ -4,9 +4,17 @@ import Foundation
 enum StoryNameMatcher {
     enum Kind: Sendable, Equatable { case character, location, object }
 
+    /// A text split into words once, to look up many subjects in it.
+    struct Text: Sendable {
+        fileprivate let words: [Word]
+        init(_ text: String) { words = StoryNameMatcher.rawWords(text) }
+    }
+
+    static func names(_ subject: String, kind: Kind, in text: String) -> Bool { names(subject, kind: kind, in: Text(text)) }
+
     /// True when every element the subject names occurs in the text.
-    static func names(_ subject: String, kind: Kind, in text: String) -> Bool {
-        let words = occurrences(in: text)
+    static func names(_ subject: String, kind: Kind, in text: Text) -> Bool {
+        let words = text.words
         let groups = keys(of: subject, kind: kind)
         guard !words.isEmpty, !groups.isEmpty else { return false }
         return groups.allSatisfy { keys in keys.contains { key in words.indices.contains { matches(key, words, at: $0) } } }
@@ -47,45 +55,19 @@ enum StoryNameMatcher {
         }
     }
 
-    /// What tells one picture from another: its content words and, under one word each, the directions it names.
-    static func pictureWords(_ text: String) -> [String] {
-        rawWords(text).map(\.folded).flatMap { word -> [String] in
-            if let direction = directions[word] { return [direction] }
-            return contentWords(word).map(normalized).filter { !$0.isEmpty }
-        }
+    /// Words that name something, not only articles, pronouns, prepositions or properties.
+    static func namesThing(_ text: String) -> Bool {
+        rawWords(text).contains { !articles.contains($0.folded) && !fillers.contains($0.folded) && !descriptors.contains($0.folded) }
     }
 
-    /// "Back" or "above", as `pictureWords` writes it.
-    static func isDirection(_ word: String) -> Bool { directions.values.contains(word) }
-
-    /// "Sitting" or "standing": says something only next to another posture or action.
-    static func isPosture(_ word: String) -> Bool { postures.contains(word) }
-    static func statesPosture(_ word: String, in text: String) -> Bool {
-        [seated, upright].contains { $0.contains(word) && containsAny(of: $0, in: text) }
-    }
-    static func statesAction(_ text: String) -> Bool { containsAny(of: postures.union(actions), in: text) }
-
-    /// What the text says about the first of these subjects it names, with an activity right before it ("a running fox") and
-    /// everything a picture's description says ahead of it; nil when it names none of them.
-    static func statement(in text: String, about subjects: [String]) -> String? {
-        let words = occurrences(in: text)
-        let keys = subjects.map { Key(tokens: [$0], needsCapital: false) }
-        guard let first = words.indices.first(where: { index in keys.contains { matches($0, words, at: index) } }) else { return nil }
-        var start = first
-        while start > 0, !words[start].followsLetter, isAttribute(words[start - 1].folded) { start -= 1 }
-        if let described = StoryPictureSurface.descriptionStart(in: words[..<first].map(\.folded)) { start = min(start, described) }
-        return words[start...].map(\.folded).joined(separator: " ")
-    }
-
-    /// Stands between an article and its noun: "small", "running". "Runs" does not.
-    private static func isAttribute(_ word: String) -> Bool {
-        if descriptors.contains(word) || word == "and" || word == "und" { return true }
-        return statesAction(word) && ["ing", "ed", "end", "ende", "ender", "endes", "enden", "endem"].contains(where: word.hasSuffix)
+    /// True when the subject itself, not a thing it only mentions, is one of these: a "farewell letter" is a letter, a "letter opener" is not.
+    static func isOne(of vocabulary: Set<String>, _ subject: String) -> Bool {
+        keys(of: subject, kind: .object).compactMap { $0.first?.tokens.first }.contains { head in vocabulary.contains { isSameWord($0, head) } }
     }
 
     static func contains(word: String, in text: String) -> Bool {
         let key = Key(tokens: [word], needsCapital: false)
-        let words = occurrences(in: text)
+        let words = rawWords(text)
         return words.indices.contains { matches(key, words, at: $0) }
     }
 
@@ -101,11 +83,9 @@ enum StoryNameMatcher {
         let needsCapital: Bool
     }
 
-    private struct Word {
+    fileprivate struct Word: Sendable {
         let folded: String
         let isCapitalized: Bool
-        /// A single letter, such as the article "a", stands right before it.
-        let followsLetter: Bool
     }
 
     private static func keys(of subject: String, kind: Kind) -> [[Key]] {
@@ -151,7 +131,7 @@ enum StoryNameMatcher {
         return String(text[range.upperBound...])
     }
 
-    private static func isIdentifier(_ text: String) -> Bool {
+    static func isIdentifier(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return !trimmed.contains(where: \.isWhitespace) && trimmed.contains { "_-.".contains($0) || $0.isNumber }
     }
@@ -161,14 +141,12 @@ enum StoryNameMatcher {
     private static func rawWords(_ text: String) -> [Word] {
         var words: [Word] = []
         var current = ""
-        var followsLetter = false
         func flush() {
             defer { current = "" }
             guard let first = current.first else { return }
             let folded = fold(current)
-            guard folded.count > 1 || folded.first?.isNumber == true else { followsLetter = true; return }
-            words.append(.init(folded: folded, isCapitalized: first.isUppercase, followsLetter: followsLetter))
-            followsLetter = false
+            guard folded.count > 1 || first.isNumber || first.unicodeScalars.first?.properties.isIdeographic == true else { return }
+            words.append(.init(folded: folded, isCapitalized: first.isUppercase))
         }
         var previous: Character?
         for character in text {
@@ -181,8 +159,6 @@ enum StoryNameMatcher {
         flush()
         return words
     }
-
-    private static func occurrences(in text: String) -> [Word] { rawWords(text) }
 
     private static func fold(_ text: String) -> String {
         text.lowercased().replacingOccurrences(of: "ß", with: "ss")
@@ -257,17 +233,6 @@ enum StoryNameMatcher {
     /// Only for picture contents: in a name, "One" tells two things apart.
     private static let presentations: Set<String> = ["one", "single", "seen", "visible", "einzeln", "einzelne", "einzelner", "einzelnes",
         "gesehen", "sichtbar"]
-    private static let directions: [String: String] = ["front": "front", "vor": "front", "vorn": "front", "vorne": "front",
-        "behind": "back", "back": "back", "rear": "back", "hinter": "back", "hinten": "back", "side": "side", "profile": "side", "seite": "side",
-        "above": "above", "over": "above", "uber": "above", "oben": "above", "below": "below", "under": "below", "unter": "below", "unten": "below"]
-    private static let seated: Set<String> = ["sitting", "sits", "seated", "sitzt", "sitzend", "sitzende", "sitzender"]
-    private static let upright: Set<String> = ["standing", "stands", "steht", "stehend", "stehende", "stehender"]
-    private static let postures = seated.union(upright)
-    private static let actions: Set<String> = ["lying", "lies", "kneeling", "kneels", "crouching", "crouches", "sleeping", "sleeps",
-        "running", "runs", "walking", "walks", "jumping", "jumps", "leaping", "leaps", "climbing", "climbs", "flying", "flies",
-        "swimming", "swims", "dancing", "dances", "riding", "rides", "liegt", "kniet", "schlaft", "rennt", "lauft", "geht", "springt",
-        "klettert", "fliegt", "schwimmt", "tanzt", "reitet", "liegende", "kniende", "schlafende", "rennende", "laufende", "gehende",
-        "springende", "kletternde", "fliegende", "schwimmende", "tanzende", "reitende"]
     private static let descriptors: Set<String> = ["old", "young", "new", "small", "little", "big", "large", "tall", "short", "long", "main",
         "red", "blue", "green", "yellow", "black", "white", "grey", "gray", "brown", "golden", "gold", "silver", "orange", "purple", "pink",
         "dark", "bright", "pale", "warm", "cold", "wooden", "wood", "metal", "glass", "leather", "broken", "torn", "open", "closed", "empty",
@@ -281,30 +246,23 @@ enum StoryNameMatcher {
         "zerbrochen", "zerbrochene", "brennend", "brennende", "nass", "nasse", "innen", "aussen", "fertig", "fertige", "unfertig", "unfertige"]
 }
 
-/// Objects that carry a picture of their own.
+/// Objects that carry writing or a picture.
 enum StoryPictureSurface {
-    static func isCarried(by name: String) -> Bool { StoryNameMatcher.containsAny(of: surfaces, in: name) }
+    static func isCarried(by name: String) -> Bool { StoryNameMatcher.isOne(of: surfaces, name) }
 
-    /// "Blank canvas" says that the object shows no picture.
+    /// "Blank canvas" says that nothing is shown on the object.
     static func isBlank(_ text: String) -> Bool {
-        StoryNameMatcher.containsAny(of: blanks, in: text) && StoryNameMatcher.contentWords(text).allSatisfy {
+        namesBlank(text) && StoryNameMatcher.contentWords(text).allSatisfy {
             StoryNameMatcher.containsAny(of: blanks.union(surfaces), in: $0)
         }
     }
 
-    static func describesPicture(_ text: String) -> Bool { StoryNameMatcher.containsAny(of: depictions, in: text) }
+    static func namesBlank(_ text: String) -> Bool { StoryNameMatcher.containsAny(of: blanks, in: text) }
 
-    /// Where the words begin to say what a picture shows: after "the painting shows" or "a painting of".
-    static func descriptionStart(in words: [String]) -> Int? {
-        words.indices.last { index in
-            if index > 0, ["of", "with", "von", "vom", "mit"].contains(words[index]) { return isCarried(by: words[index - 1]) }
-            return (words[index] == "shows" || describesPicture(words[index])) && words[..<index].contains(where: isCarried)
-        }.map { $0 + 1 }
-    }
-
-    private static let surfaces: Set<String> = ["canvas", "easel", "painting", "poster", "photo", "photograph", "portrait", "mural", "billboard",
-        "leinwand", "staffelei", "gemalde", "plakat", "foto", "wandbild", "werbetafel"]
+    private static let surfaces: Set<String> = ["canvas", "easel", "painting", "picture", "drawing", "poster", "photo", "photograph", "portrait",
+        "mural", "billboard", "letter", "note", "sign", "newspaper", "postcard", "diary", "certificate", "document", "map", "flyer", "banner", "label",
+        "leinwand", "staffelei", "gemalde", "bild", "zeichnung", "plakat", "foto", "wandbild", "werbetafel", "brief", "notiz", "zettel", "schild",
+        "zeitung", "postkarte", "tagebuch", "urkunde", "dokument", "landkarte", "flugblatt", "etikett"]
     private static let blanks: Set<String> = ["blank", "empty", "bare", "none", "nothing", "unpainted", "leer", "leere", "leeren", "leerer",
         "leeres", "nichts", "unbemalt", "unbemalte"]
-    private static let depictions: Set<String> = ["showing", "depicting", "depicts", "portraying", "zeigt", "darstellt", "zeigend"]
 }

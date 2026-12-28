@@ -128,16 +128,18 @@ struct SpendOption: Identifiable, Equatable, Sendable, Codable {
 
     @MainActor
     var isCurrentlyAvailable: Bool {
-        isAvailable(activation: .current())
+        get throws { try isAvailable(activation: .current()) }
     }
 
     @MainActor
-    func isAvailable(activation: @autoclosure () -> ProviderActivation, catalog: ModelCatalog = .shared) -> Bool {
+    func isAvailable(activation: @autoclosure () -> ProviderActivation, catalog: ModelCatalog = .shared) throws -> Bool {
         guard requiresCatalogAvailability else { return true }
+        let active = activation()
+        try catalog.requireIndex(activation: active)
         guard catalog.byId[modelId] != nil,
               ModelPreferences.shared.isEnabled(modelId),
               let binding = target.binding else { return false }
-        return activation().isActive(binding.provider, binding.transport)
+        return active.isActive(binding.provider, binding.transport)
             && ProviderManifest.bindings(forModelId: modelId, catalog: catalog).contains(binding)
     }
 }
