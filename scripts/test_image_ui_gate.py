@@ -196,31 +196,37 @@ class ImageGateTests(unittest.TestCase):
                                            'Sources/NexGenVideo/Frames.swift': 'let frames = 1\n'}, 'product change')
         scopes = [{'paths': ['Sources/NexGenVideo/App/main.swift'], 'sections': []},
                   {'paths': ['Sources/NexGenVideo/Frames*'], 'sections': ['frames.*']}]
-        def judge(scopes, runs=(1,)):
-            return gate.evaluate(runs, candidate, self.github, self.repository.root, SECTIONS, scopes)
+        first, last = (gate.product_fingerprint.fingerprint(commit, self.repository.root) for commit in (self.first, candidate))
+        def judge(scopes, runs=(1,), pair=(first, last)):
+            return gate.evaluate(runs, candidate, self.github, self.repository.root, SECTIONS,
+                                 {'from': pair[0], 'to': pair[1], 'scopes': scopes})
         report = judge(scopes)
         self.assertFalse(report['accepted'])
         self.assertEqual(self.states(report), {'planning.script-100': 'carried', 'frames.sketches-100': 'mismatch',
                                                'performance-100': 'carried'})
         self.assertEqual(set(self.states(judge(scopes[:1])).values()), {'mismatch'})
+        for pair in ((first, 'b' * 64), ('b' * 64, last), ('', '')):
+            self.assertEqual(set(self.states(judge(scopes, pair=pair)).values()), {'mismatch'})
         self.add(2, candidate, {'frames.sketches-100': True})
         self.assertTrue(judge(scopes, (1, 2))['accepted'])
         self.add(3, self.first, {'planning.script-100': False})
         self.assertEqual(self.states(judge(scopes, (1, 2, 3)))['planning.script-100'], 'red')
 
-    def test_a_scope_reviewed_for_another_product_carries_nothing(self):
+    def test_a_malformed_scope_is_refused(self):
         path = self.repository.root / 'scope.json'
-        scopes = [{'paths': ['Sources/*'], 'sections': []}]
-        path.write_text(json.dumps({'schema': 'nexgenvideo/ui-section-scope/1', 'fingerprint': 'a' * 64, 'scopes': scopes}))
-        self.assertEqual(gate.load_scopes('a' * 64, path), scopes)
-        self.assertEqual(gate.load_scopes('b' * 64, path), [])
-        path.write_text(json.dumps({'schema': 'nexgenvideo/ui-section-scope/1', 'fingerprint': 'a' * 64,
-                                    'scopes': [{'paths': [], 'sections': []}]}))
-        with self.assertRaises(ValueError):
-            gate.load_scopes('a' * 64, path)
+        def load(paths, sections, **changes):
+            path.write_text(json.dumps({'schema': 'nexgenvideo/ui-section-scope/1', 'from': 'a' * 64, 'to': 'b' * 64,
+                                        'scopes': [{'paths': paths, 'sections': sections}], **changes}))
+            return gate.load_scopes(path, SECTIONS)
+        self.assertEqual(load(['Sources/*'], ['frames.*'])['scopes'], [{'paths': ['Sources/*'], 'sections': ['frames.*']}])
+        for paths, sections, changes in (([], [], {}), ('Sources/*', [], {}), (['Sources/*'], 'frames.sketches-100', {}),
+                                         (['Sources/*'], ['film.*'], {}), (['Sources/*'], [], {'to': None}),
+                                         (['Sources/*'], [], {'fingerprint': 'a' * 64})):
+            with self.subTest(paths=paths, sections=sections, changes=changes), self.assertRaises(ValueError):
+                load(paths, sections, **changes)
 
     def test_the_repository_scope_is_valid(self):
-        gate.load_scopes('')
+        gate.load_scopes()
 
     def test_an_acceptance_only_difference_keeps_green_sections_valid(self):
         self.add(1, self.first, dict.fromkeys(SECTIONS, True))
@@ -376,6 +382,17 @@ class ImageGateTests(unittest.TestCase):
         self.github.add(8, 'f' * 40, {}, 8, status='in_progress', jobs=[])
         with self.assertRaisesRegex(ValueError, 'does not test the product sources'):
             gate.running([8], self.first, self.github, self.repository.root)
+        candidate = self.repository.write({'Sources/NexGenVideo/App/main.swift': 'print(3)\n'}, 'product change')
+        first, last = (gate.product_fingerprint.fingerprint(commit, self.repository.root) for commit in (self.first, candidate))
+        self.github.job_lists[7][0]['conclusion'] = None
+        for pair, accepted in (((first, last), True), ((first, 'b' * 64), False), (('b' * 64, last), False)):
+            review = {'from': pair[0], 'to': pair[1], 'scopes': []}
+            with self.subTest(pair=pair):
+                if accepted:
+                    self.assertEqual(gate.running([7], candidate, self.github, self.repository.root, review), [7])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'does not test the product sources'):
+                        gate.running([7], candidate, self.github, self.repository.root, review)
         self.add(9, self.first, dict.fromkeys(SECTIONS, True), path='.github/workflows/ci-batch.yml')
         with self.assertRaisesRegex(ValueError, 'not a dispatched Workspace UI Acceptance run'):
             gate.running([9], self.first, self.github, self.repository.root)

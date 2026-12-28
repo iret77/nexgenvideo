@@ -204,11 +204,11 @@ jobs:
         run: |
           set -euo pipefail
           for run in $SOURCE_RUNS; do
-            seal=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[]|select(.name=="candidate-seal")|.conclusion]|join(",")')
-            if [ "$seal" = failure ]; then
-              echo "::error::The candidate of run $run failed its seal; rerun that job instead of continuing it"
-              exit 1
-            fi
+            seal=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[]|select(.name=="candidate-seal")|.conclusion // "unfinished"]|join(",")')
+            case "$seal" in
+              ''|success|skipped) ;;
+              *) echo "::error::The seal of run $run ended as $seal; build a new candidate instead of continuing it"; exit 1 ;;
+            esac
           done
       - name: Require green Workspace UI Acceptance sections on the candidate's product sources
         if: inputs.internal_image_only

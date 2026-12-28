@@ -540,7 +540,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             fake = Path(directory) / 'gh'
             fake.write_text('#!/bin/bash\necho "$SEAL"\n')
             fake.chmod(0o755)
-            for seal, accepted in (('failure', False), ('success', True), ('skipped', True), ('', True)):
+            for seal, accepted in (('failure', False), ('cancelled', False), ('timed_out', False), ('unfinished', False), ('success', True), ('skipped', True), ('', True)):
                 with self.subTest(seal=seal):
                     result = subprocess.run(['bash', '-c', step['run']], capture_output=True, text=True, timeout=5,
                         env={**os.environ, 'PATH': directory + ':' + os.environ['PATH'], 'SEAL': seal,

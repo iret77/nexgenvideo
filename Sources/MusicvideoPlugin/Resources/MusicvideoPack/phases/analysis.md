@@ -163,6 +163,8 @@ You are spawned fresh on every `/continue`. Before doing any work:
     (0.5, 1 or 2) that gives the tempo they name and the existing persisted
     interpretation unchanged. If no multiplier gives that tempo, or they name none, ask
     with the `analysis_tempo` dialog below first. The measured analysis stays.
+  - The file stores each label's `index` and `confidence` and each anomaly's `time` as
+    text. Hand them back to `write_analysis_interpretation` as numbers.
   - A new analysis → return to A1, run the analysis, then interpret its new
     measured result. Never silently replace measured evidence while editing labels.
   - Then request the approval again.

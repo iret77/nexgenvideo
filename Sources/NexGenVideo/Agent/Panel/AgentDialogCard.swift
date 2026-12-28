@@ -99,8 +99,7 @@ struct AgentDialogCard: View {
             maximumHeight: max(AppTheme.Spacing.none,
                 (availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale)
                     - AppTheme.Spacing.md - AppTheme.Spacing.md),
-            minimumBodyHeight: dialog.generatedImageQuestion == nil
-                ? AppTheme.ComponentSize.productionDecisionSummaryMinHeight * interfaceScale : AppTheme.Spacing.none,
+            minimumBodyHeight: AppTheme.ComponentSize.productionDecisionSummaryMinHeight * interfaceScale,
             spacing: AppTheme.Spacing.smMd,
             fillsMaximumHeight: availableHeight == nil,
             hasExplicitHeightLimit: availableHeight == nil

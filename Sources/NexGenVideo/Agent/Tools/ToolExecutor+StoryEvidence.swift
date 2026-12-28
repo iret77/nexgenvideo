@@ -152,7 +152,8 @@ extension ToolExecutor {
 
     func applyStoryDecision(_ plan: StoryDecisionPlan, selections: [String: Set<String>], customValues: [String: String],
                             editor: EditorViewModel) async throws -> String {
-        let contents = try plan.contents(selections: selections, customValues: customValues)
+        let last = Self.userChats(editor).compactMap { $0.last?.id }
+        let contents = try plan.contents(selections: selections, customValues: customValues, answeredAfter: last)
         for content in contents { try FinishedPromptGate.requireShownView(edited: content.shows) }
         let key = editor.openWorkingCopyKey
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }), key != nil || editor.projectURL == nil else {
@@ -180,19 +181,26 @@ extension ToolExecutor {
             + (gaps.isEmpty ? "Request approval when nothing else is open." : gaps.map(\.detail).joined(separator: " "))
     }
 
-    /// What the user wrote in this project's chats, without anything the host or the agent composed.
-    static func userTexts(_ editor: EditorViewModel) -> [String] {
+    /// What the user wrote in each of this project's chats, without anything the host or the agent composed.
+    static func userChats(_ editor: EditorViewModel) -> [[StoryUserTexts.Message]] {
         let service = editor.agentService
-        let stored = service.sessions.filter { $0.id != service.currentSessionId }.flatMap(\.messages)
-        return (stored + service.messages).filter { $0.role == .user }.flatMap { message -> [String] in
-            if let presentation = message.userPresentation {
-                return ([presentation.typedText] + (presentation.choiceRecord?.selections.map(\.userText) ?? [])).compactMap { $0 }
+        let stored = service.sessions.filter { $0.id != service.currentSessionId }.map(\.messages)
+        return (stored + [service.messages]).map { messages in messages.filter { $0.role == .user }.flatMap { userTexts($0) } }
+    }
+
+    private static func userTexts(_ message: AgentMessage) -> [StoryUserTexts.Message] {
+        if let presentation = message.userPresentation {
+            let answers = (presentation.choiceRecord?.selections ?? []).compactMap { selection in
+                selection.userText.map {
+                    StoryUserTexts.Message(id: message.id, text: $0, isCardAnswer: StoryDecisionPlan.isAnswer(selection))
+                }
             }
-            guard !message.hidden else { return [] }
-            return message.blocks.compactMap { block -> String? in
-                guard case .text(let text) = block else { return nil }
-                return text
-            }
+            return presentation.typedText.map { [StoryUserTexts.Message(id: message.id, text: $0)] + answers } ?? answers
+        }
+        guard !message.hidden else { return [] }
+        return message.blocks.compactMap { block -> StoryUserTexts.Message? in
+            guard case .text(let text) = block else { return nil }
+            return .init(id: message.id, text: text)
         }
     }
 }

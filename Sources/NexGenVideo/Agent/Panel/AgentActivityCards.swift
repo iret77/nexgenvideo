@@ -216,6 +216,7 @@ struct AgentLiveThumbnailStrip: View {
 
 /// One line under a section label of the activity: state glyph and title, with the content behind the disclosure.
 struct AgentActivityRow<Content: View>: View {
+    @Environment(\.interfaceScale) private var interfaceScale
     let probe: String
     let titleProbe: String
     let title: String
@@ -230,14 +231,17 @@ struct AgentActivityRow<Content: View>: View {
             content
         } label: {
             HStack(spacing: AppTheme.Spacing.sm) {
-                if let glyph {
-                    Image(systemName: glyph.symbol)
-                        .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(glyph.color)
-                        .accessibilityLabel(glyph.label)
-                } else {
-                    PhaseWorkingIndicator()
+                Group {
+                    if let glyph {
+                        Image(systemName: glyph.symbol)
+                            .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                            .foregroundStyle(glyph.color)
+                            .accessibilityLabel(glyph.label)
+                    } else {
+                        PhaseWorkingIndicator()
+                    }
                 }
+                .frame(width: AppTheme.ActivityPanel.factStateWidth * interfaceScale)
                 Text(title)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.secondaryColor)

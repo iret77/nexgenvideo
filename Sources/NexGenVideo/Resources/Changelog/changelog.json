@@ -11,8 +11,10 @@
             "Checks of a prompt say in plain English what to change, and catch more wordings that ask for a painted view.",
             "References keeps an image open until it is assigned to its own element and view.",
             "GPT Image offers only the sizes the chosen model accepts.",
+            "Editing or repeating an image keeps its size, including custom formats, and opens with settings the model accepts.",
             "Correcting only the tempo in Audio Analysis saves the new tempo before the approval is asked again.",
             "Generation batches in the AI activity sit between the last result and the earlier ones, show their state at a glance and scroll with the list. Remaining requests can be canceled while a batch runs.",
+            "What is written or pictured on an object is kept in your own words, and your answer about it changes only when you write something new.",
             "Buttons and questions stay fully reachable in narrow panels and at large text sizes, and Render Review no longer jumps when its check ends."
           ]
         },

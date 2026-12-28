@@ -129,13 +129,14 @@ enum ProductionPlanningToolContract {
 
     private static var objectContents: [String: Any] {
         let shows: [String: Any] = ["type": "string", "minLength": 1, "maxLength": StoryContentClaim.maximumLength,
-            "description": "What is written or pictured on it, or \"\(StoryEvidenceV2.Content.blank)\"."]
+            "description": "What is written or pictured on it, or \"\(StoryEvidenceV2.Content.blank)\". With userQuote, the user's own words from that quote."]
         let quote: [String: Any] = ["type": "string", "minLength": 1,
             "description": "The user's own words about it, copied word for word from the imported story, the lyrics, the Brief or a message of the user. Omit when there are none."]
         var rows = array(object(["entityID": text, "shows": shows, "userQuote": quote], required: ["entityID", "shows"]))
         rows["description"] = "One entry per object with writing or a picture on it (letter, poster, painting, photo, sign), by its base entityID. It holds for every state, "
-            + "shot and image of the object; the host adds it to its obligations, so do not repeat it there. Entries given before stay. When the user's imported "
-            + "story names the object and leaves its content open, the host shows your entry to the user as an idea and asks once."
+            + "shot and image of the object; the host adds it to its obligations, so do not repeat it there. Entries given before stay, and an answer the user "
+            + "gave in the app changes only with what they write later. When the user's imported story names the object and leaves its content open, the host "
+            + "shows your entry to the user as an idea and asks once."
         return rows
     }
 

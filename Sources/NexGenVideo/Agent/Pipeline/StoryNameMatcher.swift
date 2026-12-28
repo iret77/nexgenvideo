@@ -65,12 +65,6 @@ enum StoryNameMatcher {
         keys(of: subject, kind: .object).compactMap { $0.first?.tokens.first }.contains { head in vocabulary.contains { isSameWord($0, head) } }
     }
 
-    static func contains(word: String, in text: String) -> Bool {
-        let key = Key(tokens: [word], needsCapital: false)
-        let words = rawWords(text)
-        return words.indices.contains { matches(key, words, at: $0) }
-    }
-
     static func containsAny(of vocabulary: Set<String>, in text: String) -> Bool {
         rawWords(text).contains { word in vocabulary.contains { !stems(word.folded).isDisjoint(with: stems($0)) } }
     }

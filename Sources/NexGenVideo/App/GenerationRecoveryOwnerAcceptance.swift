@@ -202,17 +202,24 @@ enum GenerationRecoveryOwnerAcceptance {
         try editor.generationBatchCoordinator.present(batch, recoveries: Dictionary(uniqueKeysWithValues: items.map { item in
             (item.id, GenerationBatchRecovery(options: []) { _, _ in item.package })
         }))
-        let activity = try await activityWindow(parent: window, driver: driver, identifier: "generation-batch.approve")
-        try await driver.wait("native batch approval ready") { driver.state("generation-batch.approve", in: activity) == true }
+        // In Production the dock of the document window owns the approval.
+        let review: NSWindow
+        if editor.workspaceFocus == .production {
+            window.makeKeyAndOrderFront(nil)
+            review = window
+        } else {
+            review = try await activityWindow(parent: window, editor: editor, driver: driver, identifier: "generation-batch.approve")
+        }
+        try await driver.wait("native batch approval ready") { driver.state("generation-batch.approve", in: review) == true }
         guard GenerationRecoveryHTTP.requests.isEmpty, editor.generationLog.spendEvents.isEmpty else { throw GateBlocked("Preparing the batch already submitted a paid request.") }
-        try driver.capture("review-before-one-approval", target: activity)
-        try await driver.click("generation-batch.approve", in: activity)
+        try driver.capture("review-before-one-approval", target: review)
+        try await driver.click("generation-batch.approve", in: review)
         try await driver.wait("one output complete and a second real job accepted", seconds: 60) {
             let states = editor.generationBatchCoordinator.snapshots.first { $0.batch.id == batch.id }?.journal.executions
             return states?.map(\.state) == [.complete, .running, .queued]
                 && states?[1].providerRequestID == "native-recovery-job-2"
         }
-        let runningActivity = try await activityWindow(parent: window, driver: driver, identifier: "agent.stop")
+        let runningActivity = try await activityWindow(parent: window, editor: editor, driver: driver, identifier: "agent.stop")
         guard driver.text("agent.stop", in: runningActivity) == "Stop remaining requests" else {
             throw GateBlocked("The native batch control does not explain that accepted jobs continue.")
         }
@@ -220,7 +227,7 @@ enum GenerationRecoveryOwnerAcceptance {
         try await driver.wait("native remaining-request stop persisted") {
             editor.generationBatchCoordinator.snapshots.first { $0.batch.id == batch.id }?.journal.executions.map(\.state) == [.complete, .running, .canceled]
         }
-        let stoppedActivity = try await history(batchID: batch.id, parent: window, driver: driver)
+        let stoppedActivity = try await history(batchID: batch.id, parent: window, editor: editor, driver: driver)
         try await requireVisibleStates([.complete, .running, .canceled], items: items.map(\.id), window: stoppedActivity, driver: driver)
         try driver.capture("remaining-canceled-known-job-retained", target: stoppedActivity)
         guard let home = editor.workingRoot else { throw GateBlocked("The recovery project closed during its batch.") }
@@ -272,7 +279,7 @@ enum GenerationRecoveryOwnerAcceptance {
         try await driver.wait("the accepted audio job completes after actual restart", seconds: 60) {
             editor.generationBatchCoordinator.snapshots.first { $0.batch.id == saved.batchID }?.journal.executions.map(\.state) == [.complete, .complete, .canceled]
         }
-        let activity = try await history(batchID: saved.batchID, parent: window, driver: driver)
+        let activity = try await history(batchID: saved.batchID, parent: window, editor: editor, driver: driver)
         try await requireVisibleStates([.complete, .complete, .canceled], items: saved.itemIDs, window: activity, driver: driver)
         let snapshot = try GenerationBatchStore.load(id: saved.batchID, home: require(editor.workingRoot))
         guard snapshot.authorityAvailable, snapshot.journal.executions[1].providerRequestID == saved.acceptedRequestID,
@@ -291,13 +298,15 @@ enum GenerationRecoveryOwnerAcceptance {
         let thirdStillCanceled = resumedStates.count == 3 && resumedStates[2] == .canceled
         let resumedSubmissions = GenerationRecoveryHTTP.requests.filter({ $0.method == "POST" }).count
         try await driver.click("generation-batch.open." + first.id, in: activity)
-        try await driver.wait("native completed-result selection") { editor.selectedMediaAssetIds == [first.id] }
-        let firstOpened = editor.selectedMediaAssetIds == [first.id]
-        let history = try await activityWindow(parent: window, driver: driver, identifier: "generation-batch.open." + second.id)
-        try await driver.click("generation-batch.open." + second.id, in: history)
-        try await driver.wait("native resumed-result selection") { editor.selectedMediaAssetIds == [second.id] }
-        let nativeHistoryResultsOpened = firstOpened && editor.selectedMediaAssetIds == [second.id]
-        try driver.capture("restarted-history-and-results", target: history)
+        try await driver.wait("native completed-result selection") { isShownInLibrary(first.id, editor: editor) }
+        let firstOpened = isShownInLibrary(first.id, editor: editor)
+        // Showing the first result left the workspace and closed its activity.
+        let reopened = try await history(batchID: saved.batchID, parent: window, editor: editor, driver: driver)
+        try await driver.reveal("generation-batch.open." + second.id, in: reopened)
+        try await driver.click("generation-batch.open." + second.id, in: reopened)
+        try await driver.wait("native resumed-result selection") { isShownInLibrary(second.id, editor: editor) }
+        let nativeHistoryResultsOpened = firstOpened && isShownInLibrary(second.id, editor: editor)
+        try driver.capture("restarted-history-and-results", target: reopened)
         try Data(contentsOf: second.url).write(to: driver.output.appendingPathComponent("second-output.wav"))
         try driver.record("actual process restart resumes only the recorded audio job", fields: ["previousProcessID": saved.processID,
             "acceptedRequestID": saved.acceptedRequestID, "providerSubmissions": resumedSubmissions,
@@ -337,7 +346,7 @@ enum GenerationRecoveryOwnerAcceptance {
         try await driver.wait("saved batch is history only on a host without authority") {
             editor.generationBatchCoordinator.snapshots.first { $0.batch.id == saved.batchID }?.authorityAvailable == false
         }
-        let activity = try await history(batchID: saved.batchID, parent: window, driver: driver)
+        let activity = try await history(batchID: saved.batchID, parent: window, editor: editor, driver: driver)
         let warning = "generation-batch.authority-missing." + saved.batchID
         try await driver.reveal(warning, in: activity)
         try driver.visible([warning], in: activity)
@@ -349,10 +358,8 @@ enum GenerationRecoveryOwnerAcceptance {
         }
         try await requireVisibleStates([.complete, .running, .canceled], items: saved.itemIDs, window: activity, driver: driver)
         try await driver.click("generation-batch.open." + saved.firstOutputID, in: activity)
-        try await driver.wait("history-only completed output opens") { editor.selectedMediaAssetIds == [saved.firstOutputID] }
-        let shown: NSWindow
-        if activity.isVisible { shown = activity; shown.makeKeyAndOrderFront(nil) }
-        else { shown = try await history(batchID: saved.batchID, parent: window, driver: driver) }
+        try await driver.wait("history-only completed output opens") { isShownInLibrary(saved.firstOutputID, editor: editor) }
+        let shown = try await history(batchID: saved.batchID, parent: window, editor: editor, driver: driver)
         try await driver.reveal(warning, in: shown)
         try driver.capture("history-without-authority", target: shown)
         let snapshot = try GenerationBatchStore.load(id: saved.batchID, home: require(editor.workingRoot))
@@ -378,9 +385,14 @@ enum GenerationRecoveryOwnerAcceptance {
             "acceptedRequestID": snapshot.journal.executions[1].providerRequestID ?? ""])
     }
 
-    private static func history(batchID: String, parent: NSWindow, driver: ProductionVisualSourcesDriver) async throws -> NSWindow {
+    private static func isShownInLibrary(_ id: String, editor: EditorViewModel) -> Bool {
+        editor.workspaceFocus == .media && editor.mediaPanelTab == .assets && editor.selectedMediaAssetIds == [id]
+    }
+
+    private static func history(batchID: String, parent: NSWindow, editor: EditorViewModel,
+                                driver: ProductionVisualSourcesDriver) async throws -> NSWindow {
         let row = "generation-batch.row." + batchID
-        let window = try await activityWindow(parent: parent, driver: driver, identifier: row)
+        let window = try await activityWindow(parent: parent, editor: editor, driver: driver, identifier: row)
         try await driver.reveal(row, in: window)
         if driver.text(row, in: window) == "collapsed" { try await driver.click(row, in: window) }
         try await driver.wait("the batch's row is open") { driver.text(row, in: window) == "expanded" }
@@ -402,7 +414,17 @@ enum GenerationRecoveryOwnerAcceptance {
         guard let value else { throw GateBlocked("The recovery project is no longer open.") }; return value
     }
 
-    private static func activityWindow(parent: NSWindow, driver: ProductionVisualSourcesDriver, identifier: String) async throws -> NSWindow {
+    /// In Production the activity is the document window's inspector; elsewhere it is a popover.
+    private static func activityWindow(parent: NSWindow, editor: EditorViewModel, driver: ProductionVisualSourcesDriver,
+                                       identifier: String) async throws -> NSWindow {
+        if editor.workspaceFocus == .production {
+            parent.makeKeyAndOrderFront(nil)
+            if !editor.productionActivityVisible { try await driver.click("production.ai", in: parent) }
+            try await driver.wait("actual AI activity inspector") {
+                editor.productionActivityVisible && WorkspaceUIAcceptance.probeFrame(identifier: identifier, in: parent) != nil
+            }
+            return parent
+        }
         if let open = NSApp.windows.first(where: { $0.isVisible && $0 !== parent && WorkspaceUIAcceptance.probeFrame(identifier: identifier, in: $0) != nil }) {
             open.makeKeyAndOrderFront(nil); return open
         }
