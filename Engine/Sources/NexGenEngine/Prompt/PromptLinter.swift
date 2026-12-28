@@ -267,25 +267,3 @@ extension Rx {
         pattern.matches(in: text, range: fullRange(text))
     }
 }
-
-/// Python `repr(str)` for a single string: wraps in single quotes and escapes.
-/// Used to reproduce the compliance linter's `{x!r}` message interpolations byte-for-byte.
-func pythonRepr(_ s: String) -> String {
-    var body = ""
-    for ch in s {
-        switch ch {
-        case "\\": body += "\\\\"
-        case "'": body += "\\'"
-        case "\n": body += "\\n"
-        case "\r": body += "\\r"
-        case "\t": body += "\\t"
-        default: body.append(ch)
-        }
-    }
-    return "'\(body)'"
-}
-
-/// Python `repr(list[str])`: `['a', 'b']`.
-func pythonListRepr(_ items: [String]) -> String {
-    "[" + items.map { pythonRepr($0) }.joined(separator: ", ") + "]"
-}
