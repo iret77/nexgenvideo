@@ -6,10 +6,10 @@ first-parent history or the exact head of a pull request merged into it). It eit
 head commit, or it requalified such a run's evidence with its own validators; then the origin run's app and driver
 count, and the product may not differ between the two commits. The gate recomputes the product fingerprint from
 git and never accepts a recorded value alone. Before the build, --allow-running lets the image start beside runs on
-the same product that are not red so far; the candidate seal waits for them and applies the full gate.
+products the full gate can accept that are not red so far; the candidate seal waits for them and applies that gate.
 
-A green section stays valid on a later product when ui_section_scope.json, reviewed for exactly that product, names
-every changed product path and none of the entries for these paths names the section."""
+A green section of an earlier product stays valid when ui_section_scope.json, reviewed for exactly this pair of
+products, names every changed product path and none of the entries for these paths names the section."""
 import argparse
 import fnmatch
 import json
@@ -59,14 +59,22 @@ def required_sections(module=None):
 SCOPE_FILE = Path(__file__).with_name('ui_section_scope.json')
 
 
-def load_scopes(candidate_print, path=SCOPE_FILE):
-    """The reviewed reach of each changed path; empty, so nothing carries over, for any other product."""
+def load_scopes(path=SCOPE_FILE, sections=None):
+    """The reviewed reach of each path changed between two products, given by their fingerprints."""
     value = json.loads(path.read_text())
-    if value.get('schema') != 'nexgenvideo/ui-section-scope/1' or not isinstance(value.get('scopes'), list) or not all(
-            set(item) == {'paths', 'sections'} and item['paths'] and all(
-                isinstance(name, str) and name for name in item['paths'] + item['sections']) for item in value['scopes']):
+    sections = sections or required_sections()
+
+    def names(item, key):
+        return isinstance(item.get(key), list) and all(isinstance(name, str) and name for name in item[key])
+
+    if (set(value) != {'schema', 'from', 'to', 'scopes'} or value['schema'] != 'nexgenvideo/ui-section-scope/1'
+            or not isinstance(value['from'], str) or not isinstance(value['to'], str) or not isinstance(value['scopes'], list)
+            or not all(isinstance(item, dict) and set(item) == {'paths', 'sections'} and names(item, 'paths')
+                       and names(item, 'sections') and item['paths'] for item in value['scopes'])):
         raise ValueError('ui_section_scope.json is malformed')
-    return value['scopes'] if value.get('fingerprint') == candidate_print else []
+    if unknown := [name for item in value['scopes'] for name in item['sections'] if not fnmatch.filter(sections, name)]:
+        raise ValueError('ui_section_scope.json names no required section with ' + ', '.join(unknown))
+    return value
 
 
 def carries_over(section, changed, scopes):
@@ -183,10 +191,13 @@ def built_run(github, run_id, states):
     return run, github.jobs(run_id), github.artifacts(run_id)
 
 
-def running(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT):
-    """The named runs that have not completed; each must test the candidate's product and have no failed job yet."""
+def running(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, review=None):
+    """The named runs that have not completed; each must test the candidate's product, or the one a review relates to
+    it, and have no failed job yet."""
     github = github or GitHub()
     states, candidate_print, found = merged_states(candidate, cwd), product_fingerprint.fingerprint(candidate, cwd), []
+    review = review or load_scopes()
+    products = {candidate_print, review['from']} if review['to'] == candidate_print else {candidate_print}
     for run_id in run_ids:
         run = github.run(run_id)
         if run.get('status') == 'completed':
@@ -195,7 +206,7 @@ def running(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT):
         head = run.get('head_sha', '')
         if (run.get('id') != run_id or run.get('repository', {}).get('full_name') != REPOSITORY
                 or run.get('path') != WORKFLOW or run.get('event') != 'workflow_dispatch' or head not in states
-                or product_fingerprint.fingerprint(head, cwd) != candidate_print):
+                or product_fingerprint.fingerprint(head, cwd) not in products):
             raise ValueError(f'Run {run_id} does not test the product sources of this candidate')
         if any(job.get('run_attempt') == run['run_attempt'] and job.get('conclusion') in ('failure', 'cancelled', 'timed_out')
                and not job.get('name', '').startswith('CI time budget') for job in github.jobs(run_id)):
@@ -293,11 +304,11 @@ def qualify_run(github, run_id, states, workspace, cwd):
             'validatorCommit': head, 'originRunID': origin, 'fingerprint': computed, 'sections': rows}
 
 
-def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sections=None, scopes=None):
+def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sections=None, review=None):
     github = github or GitHub()
     sections = sections or required_sections()
     candidate_print = product_fingerprint.fingerprint(candidate, cwd)
-    scopes = load_scopes(candidate_print) if scopes is None else scopes
+    review = review or load_scopes()
     states = merged_states(candidate, cwd)
     runs, refused = [], []
     with tempfile.TemporaryDirectory(prefix='image-ui-gate-') as workspace:
@@ -318,7 +329,8 @@ def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sect
         elif not decider['sections'][section]:
             verdicts.append({'section': section, 'state': 'red', 'runID': decider['runID'], 'attempt': decider['attempt']})
         elif decider['fingerprint'] != candidate_print:
-            state = 'carried' if carries_over(section, changed[decider['commit']], scopes) else 'mismatch'
+            reviewed = (review['from'], review['to']) == (decider['fingerprint'], candidate_print)
+            state = 'carried' if reviewed and carries_over(section, changed[decider['commit']], review['scopes']) else 'mismatch'
             verdicts.append({'section': section, 'state': state, 'runID': decider['runID'],
                              'attempt': decider['attempt'], 'commit': decider['commit']})
         else:
