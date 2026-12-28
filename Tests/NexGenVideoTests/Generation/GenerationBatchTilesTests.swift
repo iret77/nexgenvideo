@@ -597,6 +597,28 @@ struct GenerationBatchTilesTests {
         #expect(state(done) == .done)
     }
 
+    @Test func anAcknowledgedProblemReturnsOnlyWithANewProblem() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let coordinator = stored.editor.generationBatchCoordinator, projectID = stored.editor.projectId
+        let failed = item(stored.package), running = item(stored.package), resumable = item(stored.package)
+        let value = try snapshot([(failed, .failed), (running, .running), (resumable, .resumable)])
+        coordinator.record(value)
+        let notice = try #require(coordinator.activityNotices(projectID: projectID).first)
+        coordinator.acknowledgeActivity(notice, projectID: projectID)
+        var journal = value.journal
+        try journal.finish(itemID: running.id, outputAssetIDs: value.journal.executions[1].placeholders.map(\.id), batch: value.batch)
+        coordinator.record(.init(batch: value.batch, journal: journal, authorityAvailable: true))
+        #expect(coordinator.activityNotices(projectID: projectID).isEmpty)
+        // The same request runs again and fails again.
+        try journal.resumeRecordedJob(itemID: resumable.id)
+        coordinator.record(.init(batch: value.batch, journal: journal, authorityAvailable: true))
+        #expect(coordinator.activityNotices(projectID: projectID).isEmpty)
+        try journal.stop(itemID: resumable.id, state: .blocked, detail: "The status could not be read.")
+        coordinator.record(.init(batch: value.batch, journal: journal, authorityAvailable: true))
+        #expect(coordinator.activityNotices(projectID: projectID).map(\.problems) == [[failed.id, resumable.id]])
+    }
+
     @Test func progressOnOtherRequestsIsNoNewNotice() {
         func notice(_ revision: Int, pause: GenerationBatchCoordinator.Pause? = nil, problems: Set<String>) -> GenerationBatchCoordinator.ActivityNotice {
             .init(batchID: "batch", revision: revision, pause: pause, needsAttention: pause != nil, failed: true, problems: problems)

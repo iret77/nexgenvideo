@@ -113,7 +113,7 @@ final class GenerationBatchCoordinator {
         let needsAttention: Bool
         let failed: Bool
         /// The blocked and failed requests.
-        let problems: Set<String>
+        var problems: Set<String>
 
         /// Progress on the other requests raises the revision without a new problem.
         func isNew(after earlier: Self?) -> Bool {
@@ -138,7 +138,7 @@ final class GenerationBatchCoordinator {
             let notice = ActivityNotice(batchID: snapshot.batch.id, revision: snapshot.journal.revision,
                 pause: pause, needsAttention: pause != nil || problems.contains { $0.state == .blocked },
                 failed: problems.contains { $0.state == .failed }, problems: Set(problems.map(\.itemID)))
-            return acknowledgedActivity[notice.batchID] == notice ? nil : notice
+            return notice.isNew(after: acknowledgedActivity[notice.batchID]) ? notice : nil
         }
     }
 
@@ -234,6 +234,9 @@ final class GenerationBatchCoordinator {
         readID = UUID()
         if let index = snapshots.firstIndex(where: { $0.batch.id == snapshot.batch.id }) { snapshots[index] = snapshot }
         else { snapshots.append(snapshot) }
+        // A request that ran again and failed again is a new problem.
+        let problems = snapshot.journal.executions.filter { $0.state == .blocked || $0.state == .failed }.map(\.itemID)
+        acknowledgedActivity[snapshot.batch.id]?.problems.formIntersection(problems)
     }
 
     func remove(itemID: String, editor: EditorViewModel) {
