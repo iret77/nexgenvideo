@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 import Testing
 
 @testable import NexGenVideo
@@ -99,9 +100,11 @@ struct PluginInstallSecurityTests {
     }
 
     /// Build a catalog entry via JSON decode (robust against later optional fields).
-    private func entry(id: String = "ngvtest", url: String, sha256: String = String(repeating: "0", count: 64)) throws -> PluginCatalog.Entry {
+    private func entry(id: String = "ngvtest", url: String, sha256: String = String(repeating: "0", count: 64),
+                       contract: Int? = EngineContract.current) throws -> PluginCatalog.Entry {
+        let stated = contract.map { "\"engineContract\":\($0)," } ?? ""
         let json = """
-        {"id":"\(id)","displayName":"Test","tagline":"t","version":"0.0.1","projectSchema":"\(id)/1.0.0","minAppVersion":"0.1.0","url":"\(url)","sha256":"\(sha256)"}
+        {"id":"\(id)","displayName":"Test","tagline":"t","version":"0.0.1","projectSchema":"\(id)/1.0.0","minAppVersion":"0.1.0",\(stated)"url":"\(url)","sha256":"\(sha256)"}
         """.data(using: .utf8)!
         return try JSONDecoder().decode(PluginCatalog.Entry.self, from: json)
     }
@@ -132,6 +135,26 @@ struct PluginInstallSecurityTests {
             }
         }
         #expect(!fetched)  // the guard fires before any download
+    }
+
+    @MainActor
+    @Test func installNamesAnUnfitContractBeforeDownloading() async throws {
+        for contract in [EngineContract.minimumCompatible - 1, nil] as [Int?] {
+            let e = try entry(url: "https://ngvtest.invalid/contract.ngvpack.zip", contract: contract)
+            var fetched = false
+            do {
+                _ = try await PluginInstaller.install(e, appVersion: nil, fetch: { _ in
+                    fetched = true
+                    return Data()
+                })
+                Issue.record("a pack for another engine contract was installed")
+            } catch let error as PluginInstaller.InstallError {
+                guard case .gate(.requiresEngineContract(pack: _, app: _)) = error else {
+                    Issue.record("expected the contract reason, got \(error)"); continue
+                }
+            }
+            #expect(!fetched)
+        }
     }
 
     @Test func catalogFetchRejectsNonHTTPS() async {

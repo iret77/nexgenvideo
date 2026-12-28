@@ -48,6 +48,8 @@ struct NewProjectFormatTests {
         #expect(NewProjectFormat.options(loaded: [], catalog: catalog, appVersion: "0.8.0") == [.generic])
         #expect(NewProjectFormat.namesWithoutCompatiblePack(loaded: [], catalog: catalog, appVersion: "0.8.0")
             == ["Catalog musicvideo"])
+        #expect(NewProjectFormat.missingPackReason(loaded: [], catalog: catalog, appVersion: "0.8.0")
+            == "No Catalog musicvideo pack fits this version of NexGenVideo.")
         if case .unavailable(let reason) = PluginManager.catalogStatus(entry: catalog[1], appVersion: "0.8.0") {
             #expect(reason == "No version fits this version of NexGenVideo yet.")
         } else { Issue.record("a pack without a stated contract must not be offered") }
@@ -106,9 +108,29 @@ struct NewProjectFormatTests {
         #expect(choices == [.generic])
     }
 
-    @Test func offlineKeepsLoadedPacksAndSkipsAnEmptyChooser() {
+    @Test func offlineKeepsLoadedPacksAndOffersTheLocalInstallWithoutOne() {
         let loaded = InstalledPack(MusicvideoPack())
-        #expect(NewProjectFormat.options(loaded: [loaded], catalog: nil, appVersion: "0.8.0") == [.generic, .loaded(loaded)])
-        #expect(NewProjectFormat.options(loaded: [], catalog: nil, appVersion: "0.8.0").isEmpty)
+        #expect(NewProjectFormat.options(loaded: [loaded], catalog: [], appVersion: "0.8.0") == [.generic, .loaded(loaded)])
+        #expect(NewProjectFormat.missingPackReason(loaded: [loaded], catalog: nil, appVersion: "0.8.0") == nil)
+        #expect(NewProjectFormat.options(loaded: [], catalog: [], appVersion: "0.8.0") == [.generic])
+        #expect(NewProjectFormat.missingPackReason(loaded: [], catalog: nil, appVersion: "0.8.0")
+            == "The plugin library is unreachable.")
+    }
+
+    @MainActor
+    @Test func aPackTheLibraryCannotDeliverOffersTheLocalInstall() async {
+        struct Refused: LocalizedError { var errorDescription: String? { "Download failed — HTTP 503." } }
+        let offered = entry("undelivered-format")
+        let failed = await PluginUpdateCenter().prepareNewProject(
+            packID: offered.id, appVersion: "0.8.0", fetch: { .success(.init(plugins: [offered])) },
+            install: { _ in throw Refused() })
+        guard case .installFailed(name: "Catalog undelivered-format", reason: "Download failed — HTTP 503.") = failed else {
+            Issue.record("a failed download must offer the local install, got \(failed)"); return
+        }
+        let unreachable = await PluginUpdateCenter().prepareNewProject(
+            packID: offered.id, appVersion: "0.8.0", fetch: { .failure(Refused()) }, install: { _ in })
+        guard case .installFailed(name: "undelivered-format", reason: "The plugin library is unreachable.") = unreachable else {
+            Issue.record("an unreachable library must offer the local install, got \(unreachable)"); return
+        }
     }
 }

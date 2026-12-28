@@ -335,8 +335,19 @@ final class FileDialogTests: XCTestCase {
                 receipt["typed"] = try XCTUnwrap(editor.value as? String)
                 receipt["pathField"] = editor.identifier
                 receipt["pathInput"] = "commandV"
-                field.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-                try wait("The Go to Folder editor did not close") { sheets.count == 0 }
+                // The sheet can ignore Return right after the paste; a repeat must never reach the panel behind it.
+                var presses = 0
+                var nextPress = ProcessInfo.processInfo.systemUptime
+                try wait("The Go to Folder editor did not close") {
+                    if presses > 0, sheets.count == 0 { return true }
+                    guard presses < 4, ProcessInfo.processInfo.systemUptime >= nextPress,
+                          (try? field.snapshot())?.value as? String == path else { return false }
+                    field.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+                    presses += 1
+                    nextPress = ProcessInfo.processInfo.systemUptime + 4
+                    return false
+                }
+                receipt["returnPresses"] = presses
             }
             try JSONSerialization.data(withJSONObject: receipt).write(to: file("input.json"), options: .atomic)
             try wait("The app did not observe the expected selection", poll: 0.02) { FileManager.default.fileExists(atPath: file("observed").path) }

@@ -17,6 +17,8 @@ final class PluginUpdateCenter {
         case restartRequired(ProjectPackBinding)
         case unavailable(String)
         case noCompatibleVersion(name: String)
+        /// The library could not deliver the pack; a pack file still can.
+        case installFailed(name: String, reason: String)
     }
 
     enum ActivationRequirement: Equatable {
@@ -207,19 +209,22 @@ final class PluginUpdateCenter {
         refreshInstalledAttention()
     }
 
-    func prepareNewProject(packID: String) async -> Preparation {
+    func prepareNewProject(
+        packID: String,
+        appVersion: String? = AppVersion.marketing,
+        fetch: @MainActor () async -> Result<PluginCatalog, Error> = { await PluginCatalogService.fetch() },
+        install: @MainActor (PluginCatalog.Entry) async throws -> Void = { _ = try await PluginInstaller.install($0) }
+    ) async -> Preparation {
         if isChecking {
             await withCheckedContinuation { continuation in
                 checkWaiters.append(continuation)
             }
         }
-        guard case .success(let catalog) = await PluginCatalogService.fetch() else {
+        guard case .success(let catalog) = await fetch() else {
             guard let live = PluginLoader.liveBinding(id: packID) else {
-                return .unavailable(
-                    "The plugin library is unreachable and no live version of this pack is available."
-                )
+                return .installFailed(name: packID, reason: "The plugin library is unreachable.")
             }
-            if let newest = PluginLoader.newestUsableInstalledInfo(id: packID),
+            if let newest = PluginLoader.newestUsableInstalledInfo(id: packID, appVersion: appVersion),
                newest.info.version != live.version,
                let binding = ProjectPackBinding(
                    id: packID,
@@ -240,9 +245,9 @@ final class PluginUpdateCenter {
 
         let candidates = PluginManager.selectCompatiblePerPack(
             catalog.plugins.filter { $0.id == packID },
-            appVersion: AppVersion.marketing, includeUnavailable: false
+            appVersion: appVersion, includeUnavailable: false
         )
-        let newest = PluginLoader.newestUsableInstalledInfo(id: packID)
+        let newest = PluginLoader.newestUsableInstalledInfo(id: packID, appVersion: appVersion)
         let installed: (info: PluginBundleInfo, url: URL)
         if let newest, Self.prefersInstalledVersion(newest.info.version, catalogVersion: candidates.first?.version) {
             installed = newest
@@ -252,9 +257,9 @@ final class PluginUpdateCenter {
             }
             if PluginPaths.installedBundle(id: packID, version: entry.version) == nil {
                 do {
-                    _ = try await PluginInstaller.install(entry)
+                    try await install(entry)
                 } catch {
-                    return .unavailable((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                    return .installFailed(name: entry.displayName, reason: error.localizedDescription)
                 }
             }
             guard let selected = PluginLoader.installedInfo(id: packID, version: entry.version),
@@ -273,7 +278,7 @@ final class PluginUpdateCenter {
         }
         if let reason = PluginGate.evaluate(
             info: installed.info,
-            appVersion: AppVersion.marketing
+            appVersion: appVersion
         ) {
             return .unavailable(reason.reason)
         }

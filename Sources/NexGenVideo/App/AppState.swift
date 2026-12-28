@@ -473,17 +473,27 @@ final class AppState {
                         notify(message: "Couldn't prepare the “\(format)” format", informative: reason)
                     case .noCompatibleVersion(let name):
                         progress.close()
-                        if confirm(
+                        offerLocalPack(
                             message: "No \(name) pack fits this version of NexGenVideo",
-                            informative: "Install a pack file made for this version, or try again later.",
-                            action: "Install Format Pack…"
-                        ) { LocalPackImport.presentPanel() }
+                            informative: "Install a pack file made for this version, or try again later."
+                        )
+                    case .installFailed(let name, let reason):
+                        progress.close()
+                        offerLocalPack(
+                            message: "Couldn't install the \(name) pack",
+                            informative: "\(reason) Install a pack file, or try again later."
+                        )
                     }
                     return nil
                 }
             } catch is CancellationError { }
             catch { self.notify(message: "Couldn't prepare the project", informative: error.localizedDescription) }
         }
+    }
+
+    private func offerLocalPack(message: String, informative: String) {
+        guard confirm(message: message, informative: informative, action: "Install Format Pack…") else { return }
+        LocalPackImport.presentPanel()
     }
 
     private func presentNewProjectPanel(binding: ProjectPackBinding?) {
@@ -933,22 +943,13 @@ final class AppState {
         let manager = PluginManager()
         await manager.refresh()
 
-        let entry = version.flatMap { requiredVersion in
-            manager.catalog.first {
-                $0.id == id && $0.version == requiredVersion
-            }
-        } ?? source.flatMap { _ in
-            PluginManager.selectCompatiblePerPack(
-                manager.catalog,
-                appVersion: AppVersion.marketing
-            ).first { $0.id == id }
-        } ?? Self.catalogEntry(id: id, rows: manager.rows(activePluginName: nil))
-        guard let entry else {
+        guard let entry = Self.entryToInstall(id: id, version: version, upgrading: source != nil, from: manager) else {
             progress.close()
             notify(message: "Couldn't install the “\(id)” format pack",
                    informative: manager.catalogState == .offline
                        ? "The plugin library is unreachable. Reconnect, then open the project again."
-                       : "It isn't in the plugin library for this version of NexGenVideo.")
+                       : version.map { "This project needs version \($0), which isn't in the plugin library." }
+                           ?? "It isn't in the plugin library for this version of NexGenVideo.")
             return false
         }
         let upgradeTarget = source.flatMap { _ in
@@ -1039,10 +1040,17 @@ final class AppState {
         }
     }
 
-    /// The catalog entry to install for `id`, reusing the picker's merged rows (version selection,
-    /// app-version gate, update detection) instead of re-deriving any of it.
-    private static func catalogEntry(id: String, rows: [PluginRow]) -> PluginCatalog.Entry? {
-        guard let status = rows.first(where: { $0.id == id })?.status else { return nil }
+    /// The catalog entry to install for `id`. A pinned `version` never falls back to another one; without a pin,
+    /// the picker's merged rows decide (version selection, app-version gate, update detection).
+    static func entryToInstall(
+        id: String, version: String?, upgrading: Bool, from manager: PluginManager
+    ) -> PluginCatalog.Entry? {
+        if let version { return manager.catalog.first { $0.id == id && $0.version == version } }
+        if upgrading {
+            return PluginManager.selectCompatiblePerPack(manager.catalog, appVersion: AppVersion.marketing)
+                .first { $0.id == id }
+        }
+        guard let status = manager.rows(activePluginName: nil).first(where: { $0.id == id })?.status else { return nil }
         switch status {
         case .available(let entry): return entry
         case .incompatible(_, let reinstall): return reinstall

@@ -65,4 +65,19 @@ struct PluginVersionSelectionTests {
         ]
         #expect(pick(catalog, app: "0.5.0") == ["mv": "1.1.0", "doc": "3.0.0"])
     }
+
+    @MainActor
+    @Test("a project pinned to a version gets that version or none")
+    func pinnedVersionNeverFallsBack() async {
+        let catalog = [
+            entry(id: "mv", version: "1.0.0", minApp: "0.1.0"),
+            entry(id: "mv", version: "1.2.0", minApp: "0.1.0"),
+        ]
+        let manager = PluginManager(services: .init(
+            installed: { [] }, reload: { [] }, versions: { [] }, fetch: { .success(.init(plugins: catalog)) },
+            install: { _ in }, uninstall: { _ in }, refreshAttention: {}, badge: { _ in nil }))
+        await manager.refresh()
+        #expect(AppState.entryToInstall(id: "mv", version: "1.0.0", upgrading: false, from: manager) == catalog[0])
+        #expect(AppState.entryToInstall(id: "mv", version: "1.1.0", upgrading: false, from: manager) == nil)
+    }
 }
