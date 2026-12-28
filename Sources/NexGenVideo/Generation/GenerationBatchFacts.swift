@@ -92,7 +92,9 @@ struct GenerationBatchFacts: Equatable, Sendable {
             var shots: [Int] = []
             if let subject = item.sheetSubject {
                 if !request.covered.contains(subjectKey(subject)) {
-                    shots = Self.shots(needing: subject, shotlist: request.shotlist, bible: request.bible, draft: draft)
+                    let record = try? StoryEvidenceStore.imageRequest(packageID: item.package.id,
+                        batch: .init(batchID: batch.id, itemID: item.id), dataRoot: root)
+                    shots = Self.shots(needing: subject, record: record, shotlist: request.shotlist, bible: request.bible, draft: draft)
                 }
             } else if let moment = moments[item.id], let place = facts.places[item.id] {
                 let recorded = board?.timing.shots.flatMap(\.moments).first { $0.id == moment }
@@ -110,17 +112,19 @@ struct GenerationBatchFacts: Equatable, Sendable {
     }
 
     /// Numbers of the planned shots that show this element while the References hold no picture of it.
-    static func shots(needing subject: GenerationSheetSubject, shotlist: ShotlistData?, bible: BibleData?,
-                      draft: ShotPlanningDraftV1?) -> [Int] {
+    static func shots(needing subject: GenerationSheetSubject, record: StoryImageRequestV1? = nil, shotlist: ShotlistData?,
+                      bible: BibleData?, draft: ShotPlanningDraftV1?) -> [Int] {
         let name = words(subject.name)
         guard !name.isEmpty else { return [] }
+        // The plan's own name for it, which may say more than the picture's.
+        let known = [name] + (record?.subject.map { [words($0)] } ?? [])
         let entities: [any BiblePanelEntity] = switch subject.kind {
         case .character: bible?.characters ?? []
         case .ensemble: bible?.ensembles ?? []
         case .prop: bible?.props ?? []
         case .location: bible?.locations ?? []
         }
-        let entity = entities.first { words($0.name) == name || words($0.id) == name }
+        let entity = entities.first { known.contains(words($0.name)) || known.contains(words($0.id)) }
         if let entity, !entity.sheets.isEmpty || !entity.referenceImages.isEmpty { return [] }
         if let entity, let shots = shotlist?.shots, !shots.isEmpty {
             return shots.indices.filter { index in
@@ -132,8 +136,15 @@ struct GenerationBatchFacts: Equatable, Sendable {
         case .prop: [.prop, .stateVariant]
         case .location: [.locationAppearance]
         }
-        let names = [name] + (entity.map { [words($0.id)] } ?? [])
         let shots = draft?.shots ?? []
+        if let record, let id = record.obligationID {
+            return shots.indices.filter { index in
+                shots[index].shotID == record.referenceShotID && shots[index].obligations.contains {
+                    $0.id == id && $0.required && (try? StoryImageRequestCheck.digest($0)) == record.obligationSHA256
+                }
+            }.map { $0 + 1 }
+        }
+        let names = [name] + (entity.map { [words($0.id)] } ?? [])
         return shots.indices.filter { index in
             shots[index].obligations.contains { obligation in
                 obligation.required && kinds.contains(obligation.kind)

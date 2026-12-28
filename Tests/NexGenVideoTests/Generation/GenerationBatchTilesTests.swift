@@ -258,6 +258,38 @@ struct GenerationBatchTilesTests {
         #expect(GenerationBatchFacts.shots(needing: .init(kind: .prop, name: "Lantern", view: "front"), shotlist: nil, bible: nil, draft: draft).isEmpty)
     }
 
+    @Test func theRecordedObligationDecidesWhichShotLacksAnElement() async throws {
+        let fixture = try await ProductionFramesFixture.make()
+        defer { fixture.context.document.close() }
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let planned = try PlanningWriterIO.read(ShotPlanningDraftV1.self, at: ShotPlanningDraftV1.currentPath, dataRoot: fixture.root)
+        try #require(planned.shots.count == 2)
+        // The plan says "The Red Lantern", the request "Red Lantern".
+        let need = ShotPlanningDraftV1.Obligation(id: "need-lantern", kind: .prop, subject: "The Red Lantern", requirement: "Visible", required: true)
+        let draft = ShotPlanningDraftV1(header: planned.header, storyboardRevision: planned.storyboardRevision, shots: planned.shots.enumerated().map { index, shot in
+            .init(shotID: shot.shotID, sourceMode: .generated, camera: shot.camera, obligations: index == 1 ? [need] : [])
+        })
+        try PlanningWriterIO.json(draft).write(to: fixture.root.appendingPathComponent(ShotPlanningDraftV1.currentPath))
+        let lantern = item(stored.package, subject: "Red Lantern")
+        let value = try snapshot([(lantern, .failed)])
+        func missing() -> [String: [Int]] {
+            GenerationBatchFacts.load(.init(home: stored.home, dataRoot: fixture.root, stateRevision: 0, snapshot: value, shotlist: nil, bible: nil,
+                covered: [], coveredSketches: [], available: [], undelivered: [])).missing
+        }
+        func record(_ digest: String) throws {
+            try StoryEvidenceStore.save(.init(expected: "A red lantern from the front.", referenceShotID: planned.shots[1].shotID,
+                obligationID: need.id, obligationSHA256: digest, subject: need.subject, name: "Red Lantern", kind: "prop"),
+                id: lantern.id, dataRoot: fixture.root)
+        }
+        #expect(missing().isEmpty)
+        try record(StoryImageRequestCheck.digest(need))
+        #expect(missing() == [lantern.id: [2]])
+        // The plan changed since the request.
+        try record(String(repeating: "0", count: 64))
+        #expect(missing().isEmpty)
+    }
+
     @Test func onlyAnAvailableResultOfTheCurrentPlanHidesAMissingFrame() async throws {
         let fixture = try await ProductionFramesFixture.make()
         defer { fixture.context.document.close() }

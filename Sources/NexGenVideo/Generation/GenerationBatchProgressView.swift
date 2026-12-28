@@ -382,7 +382,7 @@ struct GenerationBatchContent: View {
         if tile.picture == .output, let first = assets.first {
             Group {
                 if first.type != .image {
-                    GenerationBatchMediaTile(tile: tile, asset: first) { editor.selectMediaAsset(first) }
+                    GenerationBatchMediaTile(tile: tile, asset: first) { editor.revealAssetInMedia(first) }
                 } else if facts?.checked.contains(first.id) == true {
                     let images = gallery(tile, assets: assets)
                     if let image = images.first {
@@ -412,7 +412,7 @@ struct GenerationBatchContent: View {
     private func libraryActions(_ tile: GenerationBatchPresentation.Tile, assets: [MediaAsset]) -> some View {
         ForEach(Array(assets.enumerated()), id: \.offset) { index, asset in
             Button(assets.count == 1 ? String(localized: "Show in Media Library")
-                : String(localized: "Show \(tile.outputName(index)) in Media Library")) { editor.selectMediaAsset(asset) }
+                : String(localized: "Show \(tile.outputName(index)) in Media Library")) { editor.revealAssetInMedia(asset) }
         }
     }
 
@@ -504,7 +504,7 @@ struct GenerationBatchContent: View {
                         WrapLayout(spacing: AppTheme.Spacing.md) {
                             ForEach(Array(tile.outputs.enumerated()), id: \.element) { index, output in
                                 if let asset = library[output] {
-                                    Button("Show \(tile.outputName(index)) in Media Library") { editor.selectMediaAsset(asset) }
+                                    Button("Show \(tile.outputName(index)) in Media Library") { editor.revealAssetInMedia(asset) }
                                         .buttonStyle(InlineActionButtonStyle())
                                         .reviewAcceptanceProbe("generation-batch.library." + output)
                                 }
