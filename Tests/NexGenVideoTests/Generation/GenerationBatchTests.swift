@@ -317,6 +317,136 @@ struct GenerationBatchTests {
         #expect(editor.generationLog.spendEvents.isEmpty)
     }
 
+    private func texts(_ result: ToolResult) -> String {
+        result.content.compactMap { if case .text(let text) = $0 { return text }; return nil }.joined()
+    }
+
+    private func refuse(_ batch: GenerationBatch, editor: EditorViewModel) async throws {
+        let coordinator = editor.generationBatchCoordinator
+        coordinator.catalogReadiness = {}
+        coordinator.providerActivation = { ProviderActivation() }
+        coordinator.start(batchID: batch.id, editor: editor)
+        try #require(await waitUntil { coordinator.activeBatchID == nil && coordinator.pausedBatches[batch.id]?.reason == .requestRefused })
+    }
+
+    @Test func aRefusedBatchStaysPausedAfterReopeningUntilTheUserContinues() async throws {
+        let (root, editor, batch) = try await fixture(budget: 100)
+        defer { cleanup(root) }
+        let home = try #require(editor.workingRoot)
+        let approved = try await GenerationBatchStore.approve(batch, editor: editor)
+        try await refuse(batch, editor: editor)
+        let detail = try #require(editor.generationBatchCoordinator.pausedBatches[batch.id]?.detail)
+
+        let reopened = GenerationBatchCoordinator()
+        reopened.catalogReadiness = {}
+        reopened.providerActivation = { ProviderActivation() }
+        let restore = try #require(reopened.resume(editor: editor))
+        await restore.value
+        #expect(reopened.activeBatchID == nil)
+        #expect(reopened.pausedBatches[batch.id] == GenerationBatchCoordinator.Pause(reason: .requestRefused, detail: detail))
+        #expect(try GenerationBatchStore.load(id: batch.id, home: home) == approved)
+        #expect(editor.generationLog.spendEvents.isEmpty)
+
+        let authority = try GenerationExecutionAuthorityStore.live()
+        reopened.continueBatch(batchID: batch.id, editor: editor)
+        #expect(reopened.activeBatchID == batch.id && reopened.pausedBatches[batch.id] == nil)
+        #expect(try authority.refusal(projectKey: batch.payload.projectKey, batchID: batch.id) == nil)
+        try #require(await waitUntil { reopened.activeBatchID == nil })
+        reopened.cancelRemaining(batchID: batch.id, editor: editor)
+        #expect(try authority.refusal(projectKey: batch.payload.projectKey, batchID: batch.id) == nil)
+    }
+
+    @Test func anUnreadableRefusalStillHoldsTheBatch() async throws {
+        let (root, editor, batch) = try await fixture()
+        defer { cleanup(root) }
+        _ = try await GenerationBatchStore.approve(batch, editor: editor)
+        let authority = try GenerationExecutionAuthorityStore.live()
+        let refusal = GenerationExecutionAuthorityStore.Refusal(detail: "Refused.", needsNewRequests: true)
+        try authority.recordRefusal(refusal, projectKey: batch.payload.projectKey, batchID: batch.id)
+        #expect(try authority.refusal(projectKey: batch.payload.projectKey, batchID: batch.id) == refusal)
+        let file = try #require(regularFiles(in: authority.root).first {
+            $0.lastPathComponent == "refusal.json" && $0.deletingLastPathComponent().lastPathComponent == batch.id
+        })
+        try Data("{".utf8).write(to: file)
+        #expect(try authority.refusal(projectKey: batch.payload.projectKey, batchID: batch.id) != nil)
+    }
+
+    @Test func requestsTheProjectHasOutgrownAreOfferedForPreparationAgain() async throws {
+        let (root, editor, batch) = try await fixture(budget: 100)
+        defer { cleanup(root) }
+        let home = try #require(editor.workingRoot)
+        _ = try await GenerationBatchStore.approve(batch, editor: editor)
+        let brief = try #require(DataRootResolver.dataRoot(of: home)).appendingPathComponent(PipelineLayout.briefFile)
+        try (Data(contentsOf: brief) + Data("\n# Changed after approval\n".utf8)).write(to: brief)
+        try await refuse(batch, editor: editor)
+        let coordinator = editor.generationBatchCoordinator
+        #expect(coordinator.pausedBatches[batch.id]?.needsNewRequests == true)
+        coordinator.prepareAgain(batchID: batch.id, editor: editor)
+        #expect(coordinator.pausedBatches[batch.id] == nil)
+        #expect(try GenerationBatchStore.load(id: batch.id, home: home).journal.executions.allSatisfy { $0.state == .canceled })
+    }
+
+    @Test func thePausedBatchReachesTheAgentAndTheOpenProblems() async throws {
+        let (root, editor, batch) = try await fixture(budget: 100)
+        defer { cleanup(root) }
+        let service = editor.agentService
+        service.newChat()
+        service.isStreaming = true
+        let origin = ToolCallOrigin.embeddedRuntime(chatSessionID: try #require(service.currentSessionId), runtimeGenerationID: UUID())
+        let recoveries = Dictionary(uniqueKeysWithValues: batch.payload.items.map { item in
+            (item.id, GenerationBatchRecovery(options: []) { _, _ in item.package })
+        })
+        let marker = texts(try service.presentGenerationBatch(batch, recoveries: recoveries, origin: origin, editor: editor))
+        service.messages = [AgentMessage(role: .user, blocks: [.toolResult(toolUseId: "paused", content: [.text(marker)], isError: false)])]
+        let coordinator = editor.generationBatchCoordinator
+        _ = try await GenerationBatchStore.approve(batch, editor: editor)
+        #expect(coordinator.openProblems(projectID: editor.projectId).isEmpty)
+        try await refuse(batch, editor: editor)
+        let pause = try #require(coordinator.pausedBatches[batch.id])
+
+        let chat = service.messages.flatMap(\.blocks).compactMap { block -> String? in
+            guard case .toolResult(_, let content, _) = block, case .text(let text)? = content.first else { return nil }
+            return text
+        }
+        #expect(chat.count == 1 && chat[0].contains(pause.detail) && !chat[0].contains("waiting for native approval"))
+        let reason = try #require(service.toolCallBlockReason(tool: .getTimeline, args: [:], origin: origin))
+        #expect(reason.contains(pause.detail) && reason.contains("do not suggest a new chat or a restart"))
+        #expect(service.toolCallBlockReason(tool: .getGenerationBatches, args: [:], origin: origin) == nil)
+
+        let executor = ToolExecutor(editor: editor)
+        let one = texts(try await executor.getGenerationBatches(editor, ["batchID": batch.id]))
+        let every = texts(try await executor.getGenerationBatches(editor, [:]))
+        let single = try #require(JSONSerialization.jsonObject(with: Data(one.utf8)) as? [String: Any])
+        #expect(single["batch"] != nil && single["journal"] != nil)
+        let all = try #require(JSONSerialization.jsonObject(with: Data(every.utf8)) as? [[String: Any]])
+        let listed = try #require(all.first { $0["id"] as? String == batch.id })
+        for value in [single, listed] {
+            let paused = try #require(value["paused"] as? [String: Any])
+            #expect(paused["reason"] as? String == "requestRefused" && paused["detail"] as? String == pause.detail)
+        }
+
+        let problem = try #require(coordinator.openProblems(projectID: editor.projectId).first)
+        #expect(problem.isOpen && problem.detail.contains(pause.detail))
+    }
+
+    @Test(arguments: [GenerationBatchCoordinator.Pause.Reason.hostBusy, .requestRefused])
+    func aPausedBatchIsFoundByItsPhaseWithAReadableReason(_ reason: GenerationBatchCoordinator.Pause.Reason) async throws {
+        let (root, editor, base) = try await fixture()
+        defer { cleanup(root) }
+        let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: base.payload.projectKey, phase: "bible", items: base.payload.items))
+        let coordinator = editor.generationBatchCoordinator, projectID = base.payload.projectKey
+        coordinator.record(.init(batch: batch, journal: try .init(approving: batch, authorityID: "fixture"), authorityAvailable: true))
+        #expect(coordinator.pausedBatch(phase: "bible", projectID: projectID) == nil)
+        coordinator.recordPause(batchID: batch.id, reason: reason, detail: "The light is wrong", message: "Fixture")
+        let paused = try #require(coordinator.pausedBatch(phase: "bible", projectID: projectID))
+        #expect(paused.snapshot.batch.id == batch.id && !paused.pause.explanation.isEmpty)
+        #expect(paused.pause.explanation.contains("The light is wrong.") == (reason == .requestRefused))
+        #expect(coordinator.pausedBatch(phase: "brief", projectID: projectID) == nil)
+        #expect(!coordinator.hasResults(phase: "bible", projectID: projectID))
+        coordinator.clearPause(batchID: batch.id)
+        #expect(coordinator.pausedBatch(phase: "bible", projectID: projectID) == nil)
+    }
+
     @Test func terminalCancellationResumesOtherApprovedWorkOnlyAfterTheHostLeaseEnds() async throws {
         let (root, editor, batch) = try await fixture(budget: 100)
         defer { cleanup(root) }

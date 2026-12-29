@@ -16,6 +16,8 @@ struct ChatHistoryList: View {
     /// Inline in the activity panel's Sessions tab: fills the tab instead of floating as a popover.
     var inline = false
 
+    private var sideInset: CGFloat { inline ? AppTheme.ActivityPanel.cardInset : AppTheme.Spacing.md }
+
     @State private var query = ""
     @State private var pendingDeletion: ChatSession?
 
@@ -105,7 +107,7 @@ struct ChatHistoryList: View {
                 .textFieldStyle(.plain)
                 .interfaceFont(size: AppTheme.Typography.ui)
         }
-        .padding(.horizontal, AppTheme.Spacing.md)
+        .padding(.horizontal, sideInset)
         .padding(.vertical, AppTheme.Spacing.sm)
         .reviewAcceptanceProbe("agent.history.search", text: query)
     }
@@ -161,7 +163,7 @@ struct ChatHistoryList: View {
             .accessibilityLabel("Delete \(session.title)")
             .reviewAcceptanceProbe("agent.history.delete." + session.id.uuidString, state: canSwitch)
         }
-        .padding(.horizontal, AppTheme.Spacing.md)
+        .padding(.horizontal, sideInset)
         .padding(.vertical, AppTheme.Spacing.sm)
         .background(isCurrent ? AppTheme.Accent.primary.opacity(AppTheme.Opacity.muted) : AppTheme.Background.clearColor)
     }

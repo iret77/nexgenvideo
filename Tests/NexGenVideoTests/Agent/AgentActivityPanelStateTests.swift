@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import NexGenVideo
 
@@ -150,6 +151,54 @@ struct AgentActivityPanelStateTests {
             == AgentResultSummary.Outcome.done.glyph.symbol)
         #expect(AgentResultState.glyph(outcome: .blocked, isNewest: false, decisionOpen: false, workRunning: false).symbol
             != AgentResultSummary.Outcome.blocked.glyph.symbol)
+    }
+
+    @Test("every tab shows the same state for the same result")
+    @MainActor func oneStateInEveryTab() throws {
+        func message(_ id: String, _ outcome: String) -> AgentMessage {
+            AgentMessage(role: .assistant, blocks: [.toolUse(id: id, name: "mcp__nexgen__show_result_summary",
+                inputJSON: #"{"title":"\#(id)","outcome":"\#(outcome)","facts":[{"kind":"note","label":"Step","value":"Saved","state":"ok"},{"kind":"note","label":"Lyrics","value":"One line open","state":"attention"}]}"#)])
+        }
+        let messages = [AgentMessage(role: .user, blocks: [.text("One")]), message("older", "blocked"),
+            AgentMessage(role: .user, blocks: [.text("Two")]), message("newest", "needs_review")]
+        let finished = AgentTranscriptProjection.finishedResults(messages: messages, isStreaming: false)
+        #expect(finished.count == 2)
+        let projection = DiagnosticsProjection(messages: messages)
+        let results = projection.results(in: messages)
+        #expect(results.map(\.id) == ["older", "newest"])
+        #expect(results.allSatisfy { $0.summary.facts.count == 2 })
+        for decisionOpen in [true, false] {
+            let states = AgentResultStates(results: finished, decisionOpen: decisionOpen, workRunning: false)
+            let log = AgentDiagnosticsLog.entries(messages: messages, toolResults: ["older": .init(content: [], isError: false),
+                "newest": .init(content: [], isError: false)], problems: [], results: states, isStreaming: false)
+            for (result, activity) in zip(results, finished) {
+                let shown = states.glyph(for: activity)
+                #expect(states.glyph(callID: result.id, outcome: result.summary.outcome) == shown)
+                #expect(log.first { $0.id == result.id }?.glyph == shown)
+            }
+        }
+    }
+
+    @MainActor @Test("opened content keeps the row rhythm, and an empty section adds no space")
+    func disclosureGap() {
+        func height<V: View>(_ expanded: Bool, @ViewBuilder _ content: () -> V) -> CGFloat {
+            NSHostingView(rootView: DisclosureSection("Title", isExpanded: .constant(expanded), content: content)
+                .frame(width: 200)).fittingSize.height
+        }
+        let closed = height(false) { Color.clear.frame(height: 10) }
+        #expect(height(true) { Color.clear.frame(height: 10) } == closed + 10 + AppTheme.Spacing.smMd)
+        #expect(height(true) { EmptyView() } == height(false) { EmptyView() })
+    }
+
+    @Test("the technical log names steps in plain words")
+    @MainActor func logTitles() {
+        let approval = AgentHostStateRecord(state: .approved, phase: "project_init", toolName: "approve_gate", action: .none,
+            artifactPath: nil, byteComparison: nil, previousSHA256: nil, currentSHA256: nil)
+        let messages = [AgentMessage(role: .assistant, blocks: [.toolUse(id: "gate", name: "mcp__nexgen__approve_gate",
+            inputJSON: #"{"phase":"project_init"}"#)]), AgentMessage(role: .assistant, blocks: [], hostStateRecords: [approval])]
+        let titles = AgentDiagnosticsLog.entries(messages: messages, toolResults: [:], problems: [],
+            results: .init(results: [], decisionOpen: false, workRunning: false), isStreaming: false).map(\.title)
+        #expect(titles == ["Requesting approval · \(PhaseDisplay.label("project_init"))", "\(PhaseDisplay.label("project_init")) approved"])
     }
 
     @Test("the activity input is the one input place: kept while a task runs, handed to an open decision")

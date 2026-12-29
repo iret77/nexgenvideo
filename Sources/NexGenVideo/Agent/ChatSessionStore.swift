@@ -74,6 +74,8 @@ struct ChatSession: Codable, Identifiable {
     var workTime: AgentWorkTime?
     var approvalEvidence: [GateApprovalEvidence]?
     var tokenUsage: AgentTokenUsage?
+    /// The model of each turn; nil in sessions from before it was recorded.
+    var modelRecords: [AgentTurnModelRecord]?
     /// Frozen once the chat runs with tool search, so its tool list never changes mid-chat.
     var toolSearchPinnedTools: [String]?
 
@@ -93,12 +95,13 @@ struct ChatSession: Codable, Identifiable {
         self.workTime = nil
         self.approvalEvidence = nil
         self.tokenUsage = nil
+        self.modelRecords = nil
         self.toolSearchPinnedTools = nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, updatedAt, messages, isOpen, claudeSessionId, draft, decision, workTime, approvalEvidence
-        case tokenUsage, toolSearchPinnedTools
+        case tokenUsage, toolSearchPinnedTools, modelRecords
     }
 
     init(from decoder: Decoder) throws {
@@ -115,6 +118,7 @@ struct ChatSession: Codable, Identifiable {
         self.workTime = try c.decodeIfPresent(AgentWorkTime.self, forKey: .workTime)
         self.approvalEvidence = try c.decodeIfPresent([GateApprovalEvidence].self, forKey: .approvalEvidence)
         self.tokenUsage = try c.decodeIfPresent(AgentTokenUsage.self, forKey: .tokenUsage)
+        self.modelRecords = try c.decodeIfPresent([AgentTurnModelRecord].self, forKey: .modelRecords)
         self.toolSearchPinnedTools = try c.decodeIfPresent([String].self, forKey: .toolSearchPinnedTools)
     }
 }

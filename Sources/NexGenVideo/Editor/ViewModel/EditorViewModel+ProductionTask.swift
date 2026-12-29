@@ -6,7 +6,8 @@ extension EditorViewModel {
         let readiness = phaseApprovalReadiness
         let artifact = readiness.phase == phase && readiness.revision == engineStateRevision && readiness.mutation.isReady
             && !readiness.isRefreshing ? readiness.artifact : .unknown
-        let order = PhaseWorkOrderPresentation(phase: phase, artifact: artifact, diagnostic: diagnostic, approvable: approvable)
+        let order = PhaseWorkOrderPresentation(phase: phase, artifact: artifact, diagnostic: diagnostic, approvable: approvable,
+            hasResults: generationBatchCoordinator.hasResults(phase: phase, projectID: projectId))
         let started = agentService.sendWorkOrder(
             .init(title: order.title, systemImage: "play", prompt: order.prompt, phase: phase), direction: direction, mentions: [])
         if started { didStartProductionTurn() }
@@ -19,10 +20,13 @@ struct PhaseWorkOrderPresentation {
     let title: String
     let prompt: String
 
-    init(phase: String, artifact: PhaseArtifactReadState, diagnostic: String?, approvable: Bool) {
+    init(phase: String, artifact: PhaseArtifactReadState, diagnostic: String?, approvable: Bool, hasResults: Bool = false) {
         let action: String
         let goal: String
         switch artifact {
+        case .missing where hasResults:
+            action = "Continue"
+            goal = "No artifact exists yet, but results were already generated for it. Read get_generation_batches first, keep the completed outputs, develop what is still missing and present the result for review."
         case .missing:
             action = "Start"
             goal = "No artifact exists yet. Develop its first result from its approved inputs and the user's direction, then present it for review."

@@ -56,8 +56,8 @@ enum ProductionActivityHistoryAcceptance {
             throw failed("The first actual Treatment write was not refused without producing an artifact.")
         }
         try await driver.wait("shared planning step after actual rejection") {
-            driver.text("agent.live.detail", in: window) == "Planning the next step"
-                && driver.text("production.working.step", in: window) == "Planning the next step"
+            driver.text("agent.live.detail", in: window) == "Correcting the treatment"
+                && driver.text("production.working.step", in: window) == "Correcting the treatment"
         }
         // While Treatment runs, every finished result is a collapsed Earlier row and none reads as the current result.
         guard driver.text("agent.result.title", in: window) == nil, driver.text("agent.earlier.title", in: window) != nil else {
@@ -193,20 +193,24 @@ enum ProductionActivityHistoryAcceptance {
 
     private static func checkDiagnostics(initID: String, audioID: String, driver: ProductionVisualSourcesDriver) async throws {
         let window = driver.window
-        let note = "agent.diagnostics.note.\(audioID).0.value"
+        let result = "agent.diagnostics.result.\(audioID)"
+        let note = result + ".fact.0.value"
+        try await driver.reveal(result, in: window)
+        try await driver.click(result, in: window)
         try await driver.reveal(note, in: window)
         try driver.visible([note], in: window)
         try await driver.wait("accessible alignment note") {
             guard let host = window.contentView else { return false }
             return WorkspaceUIAcceptance.renderedAccessibilityText(in: host).contains { $0.contains("1:51 found by alignment only") }
         }
-        for (id, title) in [(initID, "Project Init ready · 2 passed"), (audioID, "Audio analysis interpreted · 2 passed")] {
-            let disclosure = "agent.diagnostics.check." + id
+        try await driver.click(result, in: window)
+        for (id, title) in [(initID, "Project Init ready"), (audioID, "Audio analysis interpreted")] {
+            let disclosure = "agent.diagnostics.result." + id
             try await driver.reveal(disclosure, in: window)
             try driver.visible([disclosure], in: window)
             for state in ["expanded", "collapsed"] {
                 try await driver.clickButton(disclosure, title: title, in: window, settledTarget: .hoveredPublicButton)
-                try await driver.wait("diagnostic check " + state) { driver.text(disclosure, in: window) == state }
+                try await driver.wait("diagnostic result " + state) { driver.text(disclosure, in: window) == state }
             }
         }
     }

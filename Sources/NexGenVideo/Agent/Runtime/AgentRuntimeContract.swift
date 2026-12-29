@@ -279,6 +279,10 @@ enum AgentRuntimeEvent: Equatable, Sendable {
     case toolCall(messageID: String?, id: String, name: String, inputJSON: String)
     case toolResult(id: String, content: [ToolResult.Block], isError: Bool)
     case usage(AgentRuntimeUsage)
+    /// The exact model ID the provider named for this turn.
+    case modelReported(String)
+    /// The provider is still working; carries nothing for the transcript.
+    case lifeSign
     case error(AgentRuntimeFailure)
     case terminal(AgentRuntimeTerminal)
 

@@ -138,7 +138,7 @@
         "multiRefHints": [],
         "directives": []
       },
-      "expectedPrompt": "a weathered detective standing in a doorway, arrested mid-step. a dim office, blinds half-drawn. static eye-level camera. warm morning light from the left, long soft shadow. Style: muted noir illustration. Composition rules: clean untyped surfaces."
+      "expectedPrompt": "a weathered detective standing in a doorway, arrested mid-step. a dim office, blinds half-drawn. static eye-level camera. warm morning light from the left, long soft shadow. Style: muted noir illustration. Composition rules: clean picture with lettering only where the scene itself carries it."
     },
     {
       "caseName": "image_full_gpt_image_2",
@@ -163,7 +163,7 @@
         "multiRefHints": [],
         "directives": []
       },
-      "expectedPrompt": "Scene:\na dim office, blinds half-drawn\n\nSubject:\na weathered detective standing in a doorway, arrested mid-step\n\nImportant details:\nstatic eye-level camera warm morning light from the left, long soft shadow Style: muted noir illustration\n\nUse case:\nvideo keyframe (end-position anchor frame)\n\nConstraints:\nclean untyped surfaces"
+      "expectedPrompt": "Scene:\na dim office, blinds half-drawn\n\nSubject:\na weathered detective standing in a doorway, arrested mid-step\n\nImportant details:\nstatic eye-level camera warm morning light from the left, long soft shadow Style: muted noir illustration\n\nUse case:\nvideo keyframe (end-position anchor frame)\n\nConstraints:\nclean picture with lettering only where the scene itself carries it"
     },
     {
       "caseName": "image_full_imagen",
@@ -188,7 +188,7 @@
         "multiRefHints": [],
         "directives": []
       },
-      "expectedPrompt": "a weathered detective standing in a doorway, arrested mid-step. a dim office, blinds half-drawn. static eye-level camera. warm morning light from the left, long soft shadow. muted noir illustration. clean untyped surfaces. Output a single full-frame image filling the entire frame edge-to-edge as one unified continuous picture."
+      "expectedPrompt": "a weathered detective standing in a doorway, arrested mid-step. a dim office, blinds half-drawn. static eye-level camera. warm morning light from the left, long soft shadow. muted noir illustration. clean picture with lettering only where the scene itself carries it. Output a single full-frame image filling the entire frame edge-to-edge as one unified continuous picture."
     },
     {
       "caseName": "image_full_runway",
@@ -213,7 +213,7 @@
         "multiRefHints": [],
         "directives": []
       },
-      "expectedPrompt": "Scene:\na dim office, blinds half-drawn\n\nSubject:\na weathered detective standing in a doorway, arrested mid-step\n\nImportant details:\nstatic eye-level camera warm morning light from the left, long soft shadow Style: muted noir illustration\n\nUse case:\nvideo keyframe (end-position anchor frame)\n\nConstraints:\nclean untyped surfaces"
+      "expectedPrompt": "Scene:\na dim office, blinds half-drawn\n\nSubject:\na weathered detective standing in a doorway, arrested mid-step\n\nImportant details:\nstatic eye-level camera warm morning light from the left, long soft shadow Style: muted noir illustration\n\nUse case:\nvideo keyframe (end-position anchor frame)\n\nConstraints:\nclean picture with lettering only where the scene itself carries it"
     },
     {
       "caseName": "image_sheet_front_nano_banana",
@@ -496,7 +496,7 @@
         "multiRefHints": [],
         "directives": []
       },
-      "expectedPrompt": "an empty roadside diner. dusty highway, empty road surface, empty environment, only architecture visible. Composition rules: clean untyped surfaces, clean unmarked image, unbranded surfaces."
+      "expectedPrompt": "an empty roadside diner. dusty highway, empty road surface, empty environment, only architecture visible. Composition rules: clean picture with lettering only where the scene itself carries it, clean unmarked image, unbranded surfaces."
     },
     {
       "caseName": "image_negation_imagen",
@@ -524,7 +524,7 @@
         "multiRefHints": [],
         "directives": []
       },
-      "expectedPrompt": "an empty roadside diner. dusty highway, empty road surface, empty environment, only architecture visible. clean untyped surfaces, clean unmarked image, unbranded surfaces, clean untyped surfaces. Output a single full-frame image filling the entire frame edge-to-edge as one unified continuous picture."
+      "expectedPrompt": "an empty roadside diner. dusty highway, empty road surface, empty environment, only architecture visible. clean picture with lettering only where the scene itself carries it, clean unmarked image, unbranded surfaces, clean picture with lettering only where the scene itself carries it. Output a single full-frame image filling the entire frame edge-to-edge as one unified continuous picture."
     },
     {
       "caseName": "image_directives_nano_banana",

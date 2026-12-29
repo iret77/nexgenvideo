@@ -28,6 +28,32 @@ struct AgentActivityEvent: Equatable {
             ?? events.last { $0.callID == nil && !$0.rejected }?.label
     }
 
+    /// The step shown to the user: a rejected save the agent has not repeated yet reads as its correction.
+    static func shownStep(_ events: [Self]) -> String? {
+        if let running = events.last(where: { $0.callID != nil && !$0.rejected && !$0.completed }) { return running.label }
+        if let save = events.last(where: { $0.savedObject != nil }), save.rejected, let object = save.savedObject {
+            return String(localized: "Correcting \(object)")
+        }
+        return currentStep(events)
+    }
+
+    private var savedObject: String? {
+        guard let operation else { return nil }
+        if operation == "Write" || operation == "Edit" { return String(localized: "the file") }
+        return switch ToolName(rawValue: operation) {
+        case .writeAnalysisInterpretation: String(localized: "the audio analysis")
+        case .writeBrief: String(localized: "the brief")
+        case .writeProductionDesign: String(localized: "the production design")
+        case .writeTreatment: String(localized: "the treatment")
+        case .writeScript: String(localized: "the script")
+        case .writeStoryboardBundle: String(localized: "the storyboard")
+        case .writeShotPlanningDraft: String(localized: "the shot plan")
+        case .writeBible: String(localized: "the references")
+        case .writeShotlist: String(localized: "the shot list")
+        default: nil
+        }
+    }
+
     static func target(tool: String, inputJSON: String) -> String? {
         guard let data = inputJSON.data(using: .utf8),
               let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
@@ -72,17 +98,21 @@ struct AgentActivityEvent: Equatable {
 }
 
 struct AgentActivityTiming: Equatable {
-    static let unconfirmedAfterSeconds = 60
+    static let quietAfterSeconds = 60
+    /// No failure limit has been measured yet, so this stays above every silence a working agent has shown.
+    static let lostAfterSeconds = 600
 
     let startedAt: Date
     let lastEventAt: Date?
     var providerConfirmedAt: Date? = nil
+    var lifeSignAt: Date? = nil
 
-    var lastSignalAt: Date? { [lastEventAt, providerConfirmedAt].compactMap { $0 }.max() }
+    var lastSignalAt: Date? { [lastEventAt, providerConfirmedAt, lifeSignAt].compactMap { $0 }.max() }
 
     func elapsed(at now: Date) -> Int { Self.seconds(from: startedAt, to: now) }
     func silence(at now: Date) -> Int { Self.seconds(from: lastSignalAt ?? startedAt, to: now) }
-    func isUnconfirmed(at now: Date) -> Bool { silence(at: now) >= Self.unconfirmedAfterSeconds }
+    func isQuiet(at now: Date) -> Bool { silence(at: now) >= Self.quietAfterSeconds }
+    func isLost(at now: Date) -> Bool { silence(at: now) >= Self.lostAfterSeconds }
 
     static func seconds(from start: Date, to end: Date) -> Int { max(0, Int(end.timeIntervalSince(start))) }
 
@@ -91,10 +121,24 @@ struct AgentActivityTiming: Equatable {
     }
 }
 
+/// What running work tells the user about its duration; silence alone is never shown as a problem.
+enum AgentActivityWork: Equatable {
+    case agent, provider, host
+
+    func note(quiet: Bool) -> String? {
+        switch (self, quiet) {
+        case (.agent, false): String(localized: "This can take several minutes.")
+        case (.provider, true): String(localized: "Waiting for the provider. You don't need to do anything.")
+        case (.agent, true), (.host, true): String(localized: "Still running. You don't need to do anything.")
+        case (.provider, false), (.host, false): nil
+        }
+    }
+}
+
 struct AgentActivityProgressView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.projectPalette) private var palette
     let timing: AgentActivityTiming
+    let work: AgentActivityWork
     let completed: Int
     let total: Int
     var scope: String = "in this operation"
@@ -117,25 +161,19 @@ struct AgentActivityProgressView: View {
                     .reviewAcceptanceProbe("agent.live.stage", text: count)
             }
             SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
-                let unconfirmed = timing.isUnconfirmed(at: context.date)
+                let quiet = timing.isQuiet(at: context.date)
+                let elapsed = AgentActivityTiming.clock(timing.elapsed(at: context.date))
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                    if unconfirmed {
-                        Text("No response for \(AgentActivityTiming.clock(timing.silence(at: context.date))). The current state cannot be confirmed.")
-                            .foregroundStyle(AppTheme.Status.warningColor)
-                            .reviewAcceptanceProbe("agent.activity.unconfirmed")
-                    }
+                    Text([elapsed, work.note(quiet: quiet)].compactMap { $0 }.joined(separator: " · "))
+                        .accessibilityLabel([String(localized: "Elapsed \(elapsed)"), work.note(quiet: quiet)]
+                            .compactMap { $0 }.joined(separator: ". "))
+                        .reviewAcceptanceProbe("agent.activity.state", text: quiet ? "quiet" : "working")
                     DisclosureSection("Show activity", probe: "agent.activity.disclosure") {
                         log(at: context.date)
                     }
                 }
                 .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
-                .onChange(of: unconfirmed) { _, isUnconfirmed in
-                    let announcement = isUnconfirmed
-                        ? "No recent response. The current state cannot be confirmed."
-                        : "Response received"
-                    AccessibilityNotification.Announcement(announcement).post()
-                }
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
@@ -155,9 +193,11 @@ struct AgentActivityProgressView: View {
 
     private func entries(at now: Date) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-            Text("Elapsed \(AgentActivityTiming.clock(timing.elapsed(at: now)))")
             if let lastEventAt = timing.lastEventAt {
                 Text("Last progress event \(Self.ago(lastEventAt, at: now)) ago")
+            }
+            if let sign = timing.lifeSignAt, sign > timing.lastEventAt ?? timing.startedAt {
+                Text("Last sign of activity \(Self.ago(sign, at: now)) ago")
             }
             if let confirmed = timing.providerConfirmedAt {
                 Text("Provider reports running · \(Self.ago(confirmed, at: now)) ago")

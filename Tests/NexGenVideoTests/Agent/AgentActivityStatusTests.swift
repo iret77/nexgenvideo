@@ -64,25 +64,54 @@ struct AgentActivityStatusTests {
         #expect(ToolRunPresentation.label(for: "Read", inputJSON: "invalid") == "Reading a file")
     }
 
-    @Test("Silence becomes prominent at sixty seconds, never before")
+    @Test("Silence reads as quiet at sixty seconds and as lost only at the failure limit")
     func silenceThreshold() {
         let start = Date(timeIntervalSince1970: 1_000)
         let timing = AgentActivityTiming(startedAt: start, lastEventAt: start.addingTimeInterval(20))
-        #expect(!timing.isUnconfirmed(at: start.addingTimeInterval(79)))
-        #expect(timing.isUnconfirmed(at: start.addingTimeInterval(80)))
+        #expect(!timing.isQuiet(at: start.addingTimeInterval(79)))
+        #expect(timing.isQuiet(at: start.addingTimeInterval(80)))
+        #expect(!timing.isLost(at: start.addingTimeInterval(619)))
+        #expect(timing.isLost(at: start.addingTimeInterval(620)))
+    }
+
+    @Test("A sign of life during one long answer resets the silence without counting as progress")
+    func lifeSignTiming() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var timing = AgentActivityTiming(startedAt: start, lastEventAt: start.addingTimeInterval(5))
+        timing.lifeSignAt = start.addingTimeInterval(900)
+        #expect(!timing.isQuiet(at: start.addingTimeInterval(959)))
+        #expect(!timing.isLost(at: start.addingTimeInterval(1_499)))
+        #expect(timing.lastEventAt == start.addingTimeInterval(5))
+    }
+
+    @Test("Running work never reads as a problem, however long it is quiet")
+    func neutralWording() {
+        #expect(AgentActivityWork.agent.note(quiet: false) == "This can take several minutes.")
+        for work in [AgentActivityWork.agent, .provider, .host] {
+            #expect(work.note(quiet: true)?.contains("You don't need to do anything.") == true)
+        }
+        #expect(AgentActivityWork.host.note(quiet: false) == nil)
+    }
+
+    @Test("Visible step names carry no internal identifiers")
+    func stepNamesWithoutIdentifiers() {
+        #expect(ToolRunPresentation.label(for: "mcp__nexgen__approve_gate", inputJSON: #"{"phase":"project_init"}"#)
+            == "Requesting approval · \(PhaseDisplay.label("project_init"))")
+        #expect(ToolRunPresentation.label(for: "record_render", inputJSON: #"{"shot_id":"shot_004_a"}"#) == "Recording a render")
+        #expect(ToolRunPresentation.label(for: "resolve_model", inputJSON: #"{"model":"fal-ai/flux"}"#) == "Choosing the right model")
     }
 
     @Test("Provider confirmation is liveness, not step progress")
     func providerConfirmationTiming() {
         let start = Date(timeIntervalSince1970: 1_000)
         var timing = AgentActivityTiming(startedAt: start, lastEventAt: start.addingTimeInterval(5))
-        #expect(timing.isUnconfirmed(at: start.addingTimeInterval(65)))
+        #expect(timing.isQuiet(at: start.addingTimeInterval(65)))
 
         timing.providerConfirmedAt = start.addingTimeInterval(50)
         #expect(timing.lastEventAt == start.addingTimeInterval(5))
         #expect(timing.silence(at: start.addingTimeInterval(65)) == 15)
-        #expect(!timing.isUnconfirmed(at: start.addingTimeInterval(65)))
-        #expect(timing.isUnconfirmed(at: start.addingTimeInterval(110)))
+        #expect(!timing.isQuiet(at: start.addingTimeInterval(65)))
+        #expect(timing.isQuiet(at: start.addingTimeInterval(110)))
         #expect(timing.elapsed(at: start.addingTimeInterval(110)) == 110)
     }
 

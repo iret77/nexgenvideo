@@ -14,18 +14,75 @@ extension ToolExecutor {
 
     func writeStoryboardBundleTool(_ editor: EditorViewModel, _ args: [String: Any]) async throws -> ToolResult {
         let access = try planningAccess(editor, args, phase: "storyboard")
-        let proposal = try Self.decodePlanningArgument(PipelineStoryboardBundleWriter.Proposal.self, value: args["proposal"], field: "proposal")
-        try FinishedPromptGate.requirePlanningText(Self.planningTexts(proposal))
+        let received = try storyboardProposal(args, dataRoot: access.dataRoot)
+        let proposal = try Self.decodePlanningArgument(PipelineStoryboardBundleWriter.Proposal.self, value: received, field: "proposal")
         let origin = try planningOrigin(args)
-        let (snapshot, deficits, gaps) = try await Task.detached(priority: .userInitiated) {
-            let snapshot = try PipelineStoryboardBundleWriter.write(proposal, origin: origin, access: access)
-            return (snapshot, try ToolExecutor.continuityDeficits(.storyboard, board: snapshot, access: access),
-                try StoryEvidenceStore.load(projectID: snapshot.storyboard.header.projectID, dataRoot: access.dataRoot).gaps(.storyboard))
-        }.value
+        do { try FinishedPromptGate.requirePlanningText(Self.planningTexts(proposal)) } catch let error as ToolError {
+            throw keepingRejected(received, message: error.message, kind: error.kind, dataRoot: access.dataRoot)
+        }
+        let written: (StoryboardBundleSnapshot, [String], [StoryEvidenceV2.Gap])
+        do {
+            written = try await Task.detached(priority: .userInitiated) {
+                let snapshot = try PipelineStoryboardBundleWriter.write(proposal, origin: origin, access: access)
+                return (snapshot, try ToolExecutor.continuityDeficits(.storyboard, board: snapshot, access: access),
+                    try StoryEvidenceStore.load(projectID: snapshot.storyboard.header.projectID, dataRoot: access.dataRoot).gaps(.storyboard))
+            }.value
+        } catch let rejected as PlanningProposalRejected {
+            throw keepingRejected(received, message: rejected.localizedDescription, dataRoot: access.dataRoot)
+        }
+        let (snapshot, deficits, gaps) = written
+        rejectedStoryboard = nil
         return try jsonResult(["written": true, "revision": snapshot.storyboard.header.revision,
             "path": StoryboardV2.versionPath(snapshot.storyboard.header.revision), "current": StoryboardV2.currentPath,
             "planned_shot_ids": snapshot.timing.shots.map(\.id), "fingerprint": snapshot.fingerprint,
             "continuity_deficits": deficits, "story_gaps": Self.storyGaps(gaps)])
+    }
+
+    /// The last rejected Storyboard proposal, so that a correction names only the shots it changes.
+    struct RejectedStoryboard {
+        let id: String
+        let dataRoot: URL
+        let proposal: [String: Any]
+    }
+
+    /// The complete proposal of this call: sent whole, or the rejected one with its corrected shots. Either is checked whole.
+    private func storyboardProposal(_ args: [String: Any], dataRoot: URL) throws -> [String: Any] {
+        guard (args["proposal"] == nil) != (args["correction"] == nil) else {
+            throw ToolError("Pass either the complete proposal, or correction with the shots of the last rejected proposal that change.")
+        }
+        guard let correction = args["correction"] as? [String: Any] else {
+            guard let proposal = args["proposal"] as? [String: Any] else { throw ToolError("proposal: expected a valid JSON array or object.") }
+            return proposal
+        }
+        guard let rejected = rejectedStoryboard, rejected.dataRoot == dataRoot, try correction.requireString("rejectionID") == rejected.id else {
+            throw ToolError("correction.rejectionID does not name the last rejected Storyboard proposal. Send the complete proposal.")
+        }
+        return try Self.storyboard(rejected.proposal, replacing: correction["shots"])
+    }
+
+    nonisolated static func storyboard(_ proposal: [String: Any], replacing value: Any?) throws -> [String: Any] {
+        guard let corrections = value as? [[String: Any]], !corrections.isEmpty, var shots = proposal["shots"] as? [Any] else {
+            throw ToolError("correction.shots lists the corrected shots, each with its position.")
+        }
+        var corrected = Set<Int>()
+        for item in corrections {
+            let position = try item.requireInt("position")
+            guard shots.indices.contains(position - 1), let shot = item["shot"] as? [String: Any] else {
+                throw ToolError("correction.shots: position \(position) is not one of the \(shots.count) shots of the rejected proposal, or its shot is missing.")
+            }
+            guard corrected.insert(position).inserted else { throw ToolError("correction.shots names position \(position) twice.") }
+            shots[position - 1] = shot
+        }
+        var result = proposal
+        result["shots"] = shots
+        return result
+    }
+
+    private func keepingRejected(_ proposal: [String: Any], message: String, kind: ToolFailureKind = .agentCorrection, dataRoot: URL) -> ToolError {
+        let id = UUID().uuidString.lowercased()
+        rejectedStoryboard = .init(id: id, dataRoot: dataRoot, proposal: proposal)
+        return ToolError(message + "\nIf only shots change, send write_storyboard_bundle with correction {\"rejectionID\": \"\(id)\", \"shots\": [{\"position\": 1, \"shot\": {…}}]} "
+            + "instead of proposal: position is the number of the shot above, shot is the complete corrected shot. All else stays as sent, and the host checks the whole Storyboard again.", kind: kind)
     }
 
     func writeShotPlanningDraftTool(_ editor: EditorViewModel, _ args: [String: Any], origin: ToolCallOrigin) async throws -> ToolResult {

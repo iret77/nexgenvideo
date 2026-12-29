@@ -205,6 +205,10 @@ struct AgentPanelView: View {
                 batchPaused: notices.contains { $0.needsAttention }, decisionLocation: decisionLocation)
         if surfaceState.statusOwner == .ready || surfaceState.statusOwner == .hostFollowUp {
             let batches = editor.generationBatchCoordinator
+            if let pause = notices.last(where: { $0.pause != nil })?.pause {
+                return AgentLiveStatus(state: .waiting, title: String(localized: "Generation paused"),
+                    detail: pause.explanation + " " + String(localized: "Decide in Production or in Generation batches below."))
+            }
             if !notices.isEmpty || batches.activityError != nil {
                 return AgentLiveStatus(state: notices.contains { $0.needsAttention } ? .waiting : .failed,
                     title: "Generation needs attention",
@@ -302,9 +306,11 @@ struct AgentPanelView: View {
                     PhaseWorkActivity(phase: phase, source: .agent, step: nil, startedAt: nil, canStop: true)
                         .title(hasResult: false)
                 } ?? taskActivity.title,
-                detail: AgentActivityEvent.currentStep(service.activityEvents), canCancel: true)
+                detail: AgentActivityEvent.shownStep(service.activityEvents), canCancel: true)
         case .turnFailure:
-            return AgentLiveStatus(state: .failed, title: "Agent request failed")
+            return service.agentIsUnresponsive
+                ? AgentLiveStatus(state: .failed, title: String(localized: "Agent stopped responding"), canCancel: true, isAnnounced: true)
+                : AgentLiveStatus(state: .failed, title: String(localized: "Agent request failed"), isAnnounced: service.turnFailure != nil)
         case .backendChecking:
             return AgentLiveStatus(state: .working, title: "Checking Agent")
         case .backendUnavailable:
@@ -452,7 +458,7 @@ struct AgentPanelView: View {
     @ViewBuilder private func activityProgress(inCard: Bool) -> some View {
         if surfaceState.statusOwner == .spendRun, let run = service.currentSpendRun {
             AgentActivityProgressView(timing: .init(startedAt: run.startedAt, lastEventAt: nil,
-                providerConfirmedAt: run.providerConfirmedAt),
+                providerConfirmedAt: run.providerConfirmedAt), work: .provider,
                 completed: 0, total: 0,
                 events: [AgentActivityEvent(at: run.startedAt, label: "Requested \(run.modelName) via \(run.providerName)")],
                 inCard: inCard)
@@ -462,7 +468,7 @@ struct AgentPanelView: View {
                 modalities: batch.batch.payload.items.map(\.package.payload.modality))
             AgentActivityProgressView(timing: .init(startedAt: batch.journal.approvedAt,
                 lastEventAt: editor.generationBatchCoordinator.lastProgressAt[id],
-                providerConfirmedAt: editor.generationBatchCoordinator.providerConfirmedAt[id]),
+                providerConfirmedAt: editor.generationBatchCoordinator.providerConfirmedAt[id]), work: .provider,
                 completed: progress?.finished ?? 0,
                 total: progress?.total ?? 0,
                 scope: "generations in this batch",
@@ -473,7 +479,7 @@ struct AgentPanelView: View {
                 inCard: inCard)
         } else if surfaceState.statusOwner == .phaseRun,
            let run = editor.activityPhaseSnapshot, run.isRunning {
-            AgentActivityProgressView(timing: .init(startedAt: run.startedAt, lastEventAt: run.lastEventAt),
+            AgentActivityProgressView(timing: .init(startedAt: run.startedAt, lastEventAt: run.lastEventAt), work: .host,
                 completed: run.completedUnitCount, total: run.totalUnitCount,
                 countLabel: AgentStageProgress(completed: run.completedUnitCount, total: run.totalUnitCount)?.label,
                 events: [AgentActivityEvent(at: run.startedAt, label: "\(PhaseDisplay.label(run.phase)) started")]
@@ -481,7 +487,8 @@ struct AgentPanelView: View {
                 inCard: inCard)
         } else if surfaceState.statusOwner == .stream,
                   service.activitySessionID == service.currentSessionId, let start = service.activityStartedAt {
-            AgentActivityProgressView(timing: .init(startedAt: start, lastEventAt: service.activityLastEventAt),
+            AgentActivityProgressView(timing: .init(startedAt: start, lastEventAt: service.activityLastEventAt,
+                lifeSignAt: service.activityLifeSignAt), work: .agent,
                 completed: 0, total: 0, events: service.activityEvents, inCard: inCard)
         }
     }
@@ -644,7 +651,6 @@ struct AgentPanelView: View {
                 currentPhase: editor.projectState?.nextPhaseName,
                 onShowPhase: { editor.revealReviewSurface(for: $0) },
                 onShowModelSettings: { editor.setWorkspaceFocus(.production); editor.cockpitTab = .project })
-                .padding(.top, AppTheme.Spacing.mdLg)
         case .diagnostics:
             diagnosticsOverview
         case .sessions:
@@ -658,10 +664,9 @@ struct AgentPanelView: View {
         let status = liveStatus
         let accent = editor.projectPalette.accent
         let running = activityWorkIsRunning
-        let decisionOpen = WorkbenchActivityState.hasUsableDecision(.current(editor: editor))
+        let states = resultStates
         let results = AgentActivityResults(
             results: service.transcript.finishedResults, workRunning: running)
-        let newestID = results.current?.message.id ?? results.earlier.last?.message.id
         PhaseSpendApprovalIndicator(editor: editor)
         let showsDecisionCard = layout.showsDecisionCard && !editor.productionDecisionDockVisible
         if showsDecisionCard || statusOwnerIsRunning {
@@ -694,8 +699,7 @@ struct AgentPanelView: View {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                         if let current = results.current {
                             AgentLastResultCard(result: current,
-                                glyph: AgentResultState.glyph(outcome: current.summary?.outcome, isNewest: true,
-                                    decisionOpen: decisionOpen, workRunning: running),
+                                glyph: states.glyph(for: current),
                                 next: activityNextPhase?.state == .running || activityNextPhase?.state == .inProgress ? nil : activityNextPhase,
                                 accent: accent, toolResults: service.transcript.toolResults)
                                 .id(current.message.id)
@@ -705,8 +709,7 @@ struct AgentPanelView: View {
                             InspectorSectionLabel(title: String(localized: "Earlier"))
                             ForEach(results.earlier, id: \.message.id) { entry in
                                 AgentEarlierResultRow(result: entry,
-                                    glyph: AgentResultState.glyph(outcome: entry.summary?.outcome,
-                                        isNewest: entry.message.id == newestID, decisionOpen: decisionOpen, workRunning: running),
+                                    glyph: states.glyph(for: entry),
                                     toolResults: service.transcript.toolResults)
                                     .id(entry.message.id)
                             }
@@ -844,9 +847,14 @@ struct AgentPanelView: View {
     }
 
     private var diagnosticsOverview: some View {
-        let projection = DiagnosticsProjection(messages: service.messages)
+        let projection = DiagnosticsProjection(messages: service.messages,
+            batches: editor.generationBatchCoordinator.openProblems(projectID: editor.projectId))
+        let results = projection.results(in: service.messages)
+        let states = resultStates
+        let models = AgentSessionModels(messages: service.messages, records: service.currentModelRecords)
+        let sessionTotals = sessionTotalFacts
         return ScrollView {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                 if showsAuthenticationError, service.streamError != nil {
                     backendRecoveryDock
                 } else if let failure = currentFailureMessage {
@@ -858,49 +866,50 @@ struct AgentPanelView: View {
                 }
                 Text(projection.status).foregroundStyle(AppTheme.Text.secondaryColor)
                     .reviewAcceptanceProbe("agent.diagnostics.status", text: projection.status)
-                InspectorSectionLabel(title: String(localized: "Problems"))
-                ForEach(projection.problems) { problem in
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                        let fact = AgentResultSummary.Fact(kind: .note, label: problem.title,
-                            value: problem.resolved ? String(localized: "Saved on retry") : String(localized: "Outcome not recorded"),
-                            state: problem.resolved ? .ok : .attention, note: nil)
-                        AgentResultFactRow(fact: fact, columns: .init(facts: [fact], scale: interfaceScale), stacked: true,
-                            probe: "agent.diagnostics.problem.\(problem.id)")
-                        DisclosureSection("Show details") {
-                            Text(problem.detail).textSelection(.enabled)
-                            if let retry = problem.retryEvidence { Text(retry).textSelection(.enabled) }
-                        }
+                if !projection.problems.isEmpty {
+                    InspectorSectionLabel(title: String(localized: "Problems"))
+                    ForEach(projection.problems) { problem in
+                        AgentFactsRow(probe: "agent.diagnostics.problem.\(problem.id)", titleProbe: "agent.diagnostics.problem.title",
+                            title: problem.title, glyph: problem.glyph, facts: problem.facts, startsExpanded: problem.isOpen)
                     }
-                    .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
                 }
-                InspectorSectionLabel(title: String(localized: "Notes"))
-                ForEach(projection.notes) { result in
-                    AgentResultSummaryView(summary: result.summary, probePrefix: "agent.diagnostics.note.\(result.id)")
-                        .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
-                }
-                InspectorSectionLabel(title: String(localized: "Checks"))
-                ForEach(projection.checks) { result in
-                    let title = String(localized: "\(result.summary.title) · \(result.summary.facts.count) passed")
-                    DisclosureSection(title, probe: "agent.diagnostics.check.\(result.id)") {
-                        AgentResultSummaryView(summary: result.summary)
+                if !results.isEmpty {
+                    InspectorSectionLabel(title: String(localized: "Results"))
+                    ForEach(results) { result in
+                        AgentFactsRow(probe: "agent.diagnostics.result.\(result.id)", titleProbe: "agent.diagnostics.result.title",
+                            title: result.summary.title, glyph: states.glyph(callID: result.id, outcome: result.summary.outcome),
+                            facts: result.summary.facts)
                     }
-                    .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
-                    .accessibilityElement(children: .contain)
                 }
-                workTimeSummary
-                DisclosureSection("Show technical log", probe: "agent.diagnostics.log") {
+                if !models.entries.isEmpty || !sessionTotals.isEmpty {
+                    InspectorSectionLabel(title: String(localized: "Model and usage"))
+                    ForEach(models.entries) { entry in
+                        AgentFactsRow(probe: "agent.diagnostics.model.\(entry.id)", titleProbe: "agent.diagnostics.model.title",
+                            title: entry.title, glyph: .init(symbol: "cpu", color: AppTheme.Text.tertiaryColor, label: String(localized: "Model")),
+                            facts: entry.facts)
+                    }
+                    if !sessionTotals.isEmpty {
+                        AgentFactsRow(probe: "agent.diagnostics.total", titleProbe: "agent.diagnostics.total.title",
+                            title: String(localized: "Session total"),
+                            glyph: .init(symbol: "clock", color: AppTheme.Text.tertiaryColor, label: String(localized: "Session total")),
+                            facts: sessionTotals)
+                    }
+                }
+                InspectorSectionLabel(title: String(localized: "Technical log"))
+                AgentActivityRow(probe: "agent.diagnostics.log", titleProbe: "agent.diagnostics.log.title",
+                    title: String(localized: "All steps"),
+                    glyph: AgentResultGlyph(symbol: "list.bullet", color: AppTheme.Text.tertiaryColor, label: String(localized: "Technical log")),
+                    accessibilityTitle: String(localized: "Technical log"), isExpanded: $technicalLogExpanded) {
                     Button("Copy log") {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(DiagnosticsProjection.log(messages: service.messages), forType: .string)
+                        NSPasteboard.general.setString([models.log, DiagnosticsProjection.log(messages: service.messages)]
+                            .filter { !$0.isEmpty }.joined(separator: "\n\n"), forType: .string)
                     }
                     .buttonStyle(.inlineAction())
                     .reviewAcceptanceProbe("agent.diagnostics.copy")
-                    ForEach(service.transcript.turns) { turn in
-                        AgentTranscriptTurnView(turn: turn, toolResults: service.transcript.toolResults)
-                    }
-                    .reviewAcceptanceProbe("agent.diagnostics.transcript")
+                    AgentDiagnosticsLogView(transcript: service.transcript, problems: projection.problems, results: states)
+                        .reviewAcceptanceProbe("agent.diagnostics.transcript")
                 }
-                .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
             }
             .interfaceFont(size: AppTheme.Typography.ui)
             .padding(AppTheme.ActivityPanel.cardInset)
@@ -909,8 +918,29 @@ struct AgentPanelView: View {
         .transformEnvironment(\.pipelineAcceptanceProbes) { if ChatHangReplay.isRequested { $0 = true } }
     }
 
+    private var resultStates: AgentResultStates {
+        AgentResultStates(results: service.transcript.finishedResults,
+            decisionOpen: WorkbenchActivityState.hasUsableDecision(.current(editor: editor)), workRunning: activityWorkIsRunning)
+    }
+
+    private var sessionTotalFacts: [AgentResultSummary.Fact] {
+        var facts: [AgentResultSummary.Fact] = []
+        if let time = service.currentWorkTime, !time.isEmpty {
+            facts = [.plain(String(localized: "Agent"), Self.clock(time.agentSeconds)),
+                .plain(String(localized: "Tools"), Self.clock(time.toolSeconds)),
+                .plain(String(localized: "Provider generation"), Self.clock(time.providerSeconds)),
+                .plain(String(localized: "Waiting for you"), Self.clock(time.waitingSeconds)),
+                .plain(String(localized: "Failed attempts"), String(time.failedAttempts))]
+        }
+        if let usage = service.currentTokenUsage {
+            let share = (usage.cacheReadShare ?? 0).formatted(.percent.precision(.fractionLength(0)))
+            facts.append(.plain(String(localized: "Tokens"), String(localized: "\(Self.tokens(usage.promptTokens)) in · \(Self.tokens(usage.outputTokens)) out · \(share) from cache")))
+        }
+        return facts
+    }
+
     private var activitySessions: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
             Button("New Session") {
                 service.startNewConversation()
                 selectActivityTab(.activity)
@@ -918,8 +948,8 @@ struct AgentPanelView: View {
             .buttonStyle(.inlineAction())
             .disabled(!service.canStartNewConversation)
             .reviewAcceptanceProbe("agent.sessions.new", state: service.canStartNewConversation)
-            .padding(.horizontal, AppTheme.Spacing.md)
-            .padding(.top, AppTheme.Spacing.sm)
+            .padding(.horizontal, AppTheme.ActivityPanel.cardInset)
+            .padding(.top, AppTheme.ActivityPanel.cardInset)
             ChatHistoryList(
                 sessions: service.sessions.sorted { $0.updatedAt > $1.updatedAt },
                 currentId: service.currentSessionId,
@@ -995,6 +1025,7 @@ struct AgentPanelView: View {
     @State private var activityTab: AgentActivityTab = .activity
     @State private var batchListState = GenerationBatchListState()
     @State private var showDiagnostics = false
+    @State private var technicalLogExpanded = false
     @State private var statusRegionHeight: CGFloat?
     @State private var messageScrollPosition = ScrollPosition(idType: String.self)
     @State private var showUtilities = false
@@ -1316,6 +1347,7 @@ struct AgentPanelView: View {
     }
 
     private var currentFailureMessage: String? {
+        if let failure = service.turnFailure { return failure }
         if let error = service.streamError, !showsAuthenticationError {
             return error.localizedDescription
         }
@@ -1331,6 +1363,9 @@ struct AgentPanelView: View {
     }
 
     private func errorCTA(for error: AgentStreamError?) -> ErrorCTA? {
+        if service.canContinueInterruptedTurn {
+            return ErrorCTA(title: String(localized: "Continue"), action: { service.continueInterruptedTurn() })
+        }
         guard let error else { return nil }
         if service.hasPendingHostFollowUp {
             return ErrorCTA(

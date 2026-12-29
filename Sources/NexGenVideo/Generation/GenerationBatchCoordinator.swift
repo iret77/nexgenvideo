@@ -104,6 +104,62 @@ final class GenerationBatchCoordinator {
         enum Reason: String { case hostBusy, requestRefused }
         let reason: Reason
         let detail: String
+        /// The project no longer matches the approved requests, so sending them again cannot succeed.
+        var needsNewRequests = false
+
+        /// The recorded reason as a full sentence.
+        var reasonSentence: String {
+            guard reason == .requestRefused else { return explanation }
+            let text = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.last.map { ".!?".contains($0) } == true ? text : text + "."
+        }
+
+        /// What happened and what the user can do about it.
+        var explanation: String {
+            switch reason {
+            case .hostBusy:
+                return String(localized: "Another production step was using the project. Continue when it has finished.")
+            case .requestRefused where needsNewRequests:
+                return String(localized: "The project changed after you approved these requests, so they can no longer be sent. Prepare them again. Finished results are kept.")
+            case .requestRefused:
+                return String(localized: "The next request could not be sent: \(reasonSentence) Resolve this and continue, or cancel the remaining requests.")
+            }
+        }
+    }
+
+    struct PausedBatch {
+        let snapshot: GenerationBatchStore.Snapshot
+        let pause: Pause
+    }
+
+    /// The newest batch of a phase whose approved requests wait for the user.
+    func pausedBatch(phase: String?, projectID: String?) -> PausedBatch? {
+        for snapshot in snapshots.reversed() where snapshot.batch.payload.projectKey == projectID && snapshot.batch.payload.phase == phase
+            && snapshot.journal.executions.contains(where: { $0.state == .queued }) {
+            if let pause = pausedBatches[snapshot.batch.id] { return PausedBatch(snapshot: snapshot, pause: pause) }
+        }
+        return nil
+    }
+
+    /// Whether a phase already has generated results, with or without its document.
+    func hasResults(phase: String, projectID: String?) -> Bool {
+        snapshots.contains { snapshot in
+            snapshot.batch.payload.projectKey == projectID && snapshot.batch.payload.phase == phase
+                && snapshot.journal.executions.contains { $0.state == .complete }
+        }
+    }
+
+    /// Paused and blocked batches as open problems, newest first. A dismissed alert ends a blocked one, a pause stays until it is decided.
+    func openProblems(projectID: String?) -> [DiagnosticsProjection.Problem] {
+        let noticed = Set(activityNotices(projectID: projectID).map(\.batchID))
+        return snapshots.reversed().filter { $0.batch.payload.projectKey == projectID }.compactMap { snapshot in
+            let blocked = noticed.contains(snapshot.batch.id)
+                ? snapshot.journal.executions.filter { $0.state == .blocked }.compactMap(\.detail) : []
+            let details = [pausedBatches[snapshot.batch.id]?.explanation].compactMap { $0 } + Set(blocked).sorted()
+            guard !details.isEmpty else { return nil }
+            return DiagnosticsProjection.Problem(id: "batch-" + snapshot.batch.id, title: GenerationBatchPresentation.title(of: snapshot),
+                detail: details.joined(separator: "\n"), retryEvidence: nil, order: -1)
+        }
     }
 
     struct ActivityNotice: Equatable {
@@ -150,8 +206,8 @@ final class GenerationBatchCoordinator {
 
     func acknowledgeActivityError() { acknowledgedActivityError = error }
 
-    func recordPause(batchID: String, reason: Pause.Reason, detail: String, message: String) {
-        pausedBatches[batchID] = Pause(reason: reason, detail: detail)
+    func recordPause(batchID: String, reason: Pause.Reason, detail: String, message: String, needsNewRequests: Bool = false) {
+        pausedBatches[batchID] = Pause(reason: reason, detail: detail, needsNewRequests: needsNewRequests)
         error = message
         acknowledgedActivityError = nil
         activityErrorBatchID = batchID
@@ -160,6 +216,20 @@ final class GenerationBatchCoordinator {
     func clearPause(batchID: String) {
         pausedBatches.removeValue(forKey: batchID)
         if activityErrorBatchID == batchID { error = nil }
+    }
+
+    /// Kept on disk, so reopening the project never sends refused requests on its own.
+    private func persistRefusal(_ snapshot: GenerationBatchStore.Snapshot, detail: String, needsNewRequests: Bool) {
+        do {
+            try GenerationExecutionAuthorityStore.live().recordRefusal(.init(detail: detail, needsNewRequests: needsNewRequests),
+                projectKey: snapshot.batch.payload.projectKey, batchID: snapshot.batch.id)
+        } catch { Log.generation.error("the refusal of batch \(snapshot.batch.id) was not recorded: \(error.localizedDescription)") }
+    }
+
+    private func clearRefusal(batchID: String, projectID: String?) {
+        guard let projectID else { return }
+        do { try GenerationExecutionAuthorityStore.live().clearRefusal(projectKey: projectID, batchID: batchID) }
+        catch { Log.generation.error("the refusal of batch \(batchID) was not cleared: \(error.localizedDescription)") }
     }
 
     var canApprovePending: Bool {
@@ -539,13 +609,34 @@ final class GenerationBatchCoordinator {
             let canceled = try GenerationBatchStore.update(snapshot, editor: editor) { $0.cancelRemaining() }
             if activeBatchID != batchID,
                !canceled.journal.executions.contains(where: { [.queued, .submitting, .running].contains($0.state) }) {
+                let pause = pausedBatches[batchID]
                 clearPause(batchID: batchID)
+                clearRefusal(batchID: batchID, projectID: editor.projectId)
                 editor.agentService.completeGenerationBatch(batchID,
-                    message: "Generation batch \(batchID) has settled after cancellation. Read get_generation_batches for completed outputs and canceled or blocked items before continuing the phase.",
+                    message: "Generation batch \(batchID) has settled after cancellation. Read get_generation_batches for completed outputs and canceled or blocked items before continuing the phase."
+                        + Self.cancellationNote(pause),
                     completedItemIDs: Self.completedItemIDs(canceled))
                 resumeAfterTerminalCancellation(editor: editor)
             }
         } catch { self.error = error.localizedDescription }
+    }
+
+    private static func cancellationNote(_ pause: Pause?) -> String {
+        guard let pause, pause.reason == .requestRefused else { return "" }
+        return pause.needsNewRequests
+            ? " Its approved requests no longer matched the project (\(pause.detail)). Keep the completed outputs, compile the canceled items again from the current project and prepare them as a new batch with a new requestID."
+            : " It had been paused because a request was refused: \(pause.detail)"
+    }
+
+    /// Withdraws approved requests the project has outgrown; the agent prepares the open ones again for a new approval.
+    func prepareAgain(batchID: String, editor: EditorViewModel) {
+        guard continueBlockReason(editor: editor) == nil else { return }
+        let phase = snapshots.first { $0.batch.id == batchID }?.batch.payload.phase
+        // After a reopen no chat waits for this batch, so the phase itself is continued.
+        let chatContinues = editor.agentService.awaitsGenerationBatch(batchID)
+        cancelRemaining(batchID: batchID, editor: editor)
+        guard pausedBatches[batchID] == nil, !chatContinues, let phase, editor.projectState?.nextPhaseName == phase else { return }
+        editor.continueProductionPhase(phase)
     }
 
     private func resumeAfterTerminalCancellation(editor: EditorViewModel) {
@@ -582,7 +673,10 @@ final class GenerationBatchCoordinator {
         let task = Task { @MainActor [weak self, weak editor] in
             defer { self?.restorationReads.removeValue(forKey: requestID) }
             do {
-                let snapshots = try await Task.detached(priority: .utility) { try GenerationBatchStore.all(home: home) }.value
+                let (snapshots, refusals) = try await Task.detached(priority: .utility) {
+                    let snapshots = try GenerationBatchStore.all(home: home)
+                    return (snapshots, try GenerationBatchStore.refusals(snapshots))
+                }.value
                 guard !Task.isCancelled, let self, let editor, editor.workingRoot == home,
                       editor.projectId == projectID, editor.openWorkingCopyGeneration == generation,
                       self.readID == requestID, self.jobs.isEmpty else { return }
@@ -590,6 +684,9 @@ final class GenerationBatchCoordinator {
                 GenerationPendingDownload.restore(snapshots, editor: editor)
                 self.snapshots = snapshots
                 self.error = nil
+                for (id, refusal) in refusals where self.pausedBatches[id] == nil {
+                    self.pausedBatches[id] = Pause(reason: .requestRefused, detail: refusal.detail, needsNewRequests: refusal.needsNewRequests)
+                }
                 let candidates = snapshots.filter { snapshot in snapshot.authorityAvailable
                     && self.pausedBatches[snapshot.batch.id] == nil && snapshot.journal.executions.contains(where: {
                     [.queued, .submitting, .running].contains($0.state) || (retryKnownJobs && $0.state == .blocked && $0.providerRequestResumable)
@@ -613,7 +710,9 @@ final class GenerationBatchCoordinator {
                remainingBatchIDs: [String] = []) {
         guard !preventingNewWork, jobs.isEmpty, closeDrain == nil, let home = editor.workingRoot else { return }
         activeBatchID = batchID
+        if pausedBatches[batchID] != nil { editor.agentService.noteGenerationBatchContinued(batchID) }
         clearPause(batchID: batchID)
+        clearRefusal(batchID: batchID, projectID: editor.projectId)
         providerConfirmedAt.removeValue(forKey: batchID)
         let projectID = editor.projectId, generation = editor.openWorkingCopyGeneration
         let lifetime = GenerationBatchExecutionLifetime()
@@ -803,6 +902,7 @@ final class GenerationBatchCoordinator {
                             recordPause(batchID: batchID, reason: .hostBusy,
                                 detail: editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) ?? "Pipeline work",
                                 message: "Generation is paused while another pipeline job runs. Continue the approved requests when that work finishes.")
+                            editor.agentService.noteGenerationBatchPaused(batchID)
                             pausedForHost = true
                             return
                         }
@@ -844,9 +944,15 @@ final class GenerationBatchCoordinator {
                     guard isCurrent() else { return }
                     let current = try GenerationBatchStore.load(id: batchID, home: home)
                     if let execution = current.journal.executions.first(where: { $0.itemID == item.id }), execution.state == .queued {
+                        var needsNewRequests = false
+                        do { try await item.package.requireCurrentContext(editor: editor) } catch { needsNewRequests = true }
+                        guard isCurrent() else { return }
                         record(current)
+                        persistRefusal(current, detail: error.localizedDescription, needsNewRequests: needsNewRequests)
                         recordPause(batchID: batchID, reason: .requestRefused, detail: error.localizedDescription,
-                            message: "The approved request has not been sent. \(error.localizedDescription) Continue after resolving this issue, or cancel the remaining requests.")
+                            message: "The approved request has not been sent. \(error.localizedDescription) Continue after resolving this issue, or cancel the remaining requests.",
+                            needsNewRequests: needsNewRequests)
+                        editor.agentService.noteGenerationBatchPaused(batchID)
                         pausedForHost = true
                         return
                     }

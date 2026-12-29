@@ -134,6 +134,9 @@ final class AnthropicRuntimeAdapter: AgentRuntimeAdapter {
                         switch event {
                         case .responseMetadata(let messageID, let modelID):
                             responseMetadata = (messageID, modelID)
+                            relay.yield(.modelReported(modelID))
+                        case .lifeSign:
+                            relay.yield(.lifeSign)
                         case .thinkingComplete(let block):
                             assistantContent.append(.thinking(block))
                             relay.yield(.thinking(messageID: nil, block: block))

@@ -53,11 +53,13 @@ enum PipelineReadinessPresentation {
 }
 
 enum PipelinePhasePresentation: Equatable {
-    case running, approved, outdated, needsRevision, checking, waiting, ready, incomplete, upcoming, question, notStarted, unreadable
+    case running, approved, outdated, needsRevision, checking, waiting, ready, incomplete, upcoming, question, notStarted, unreadable, paused
 
     static func resolve(phase: ProjectPhase, isCurrent: Bool, isRunning: Bool, checking: Bool = false,
-                        waiting: Bool = false, ready: Bool, artifact: PhaseArtifactReadState = .unknown) -> Self {
+                        waiting: Bool = false, ready: Bool, artifact: PhaseArtifactReadState = .unknown,
+                        paused: Bool = false, hasResults: Bool = false) -> Self {
         if isRunning { return .running }
+        if isCurrent && paused { return .paused }
         if phase.approvalCurrent { return .approved }
         if phase.approved { return .outdated }
         if phase.state == "needs_revision" { return .needsRevision }
@@ -65,7 +67,7 @@ enum PipelinePhasePresentation: Equatable {
             if checking { return .checking }
             if waiting { return .waiting }
             switch artifact {
-            case .missing: return .notStarted
+            case .missing: return hasResults ? .incomplete : .notStarted
             case .unreadable: return .unreadable
             case .unknown: return ready ? .ready : .checking
             case .readable: return ready ? .ready : .incomplete
@@ -78,6 +80,7 @@ enum PipelinePhasePresentation: Equatable {
         switch self {
         case .notStarted: "Not started"
         case .unreadable: "Failed"
+        case .paused: "Generation paused"
         case .question: "Question from the AI"
         case .running: "In progress"
         case .approved: "Approved"
@@ -95,6 +98,7 @@ enum PipelinePhasePresentation: Equatable {
         switch self {
         case .notStarted: "circle.lefthalf.filled"
         case .unreadable: "exclamationmark.triangle.fill"
+        case .paused: "pause.circle"
         case .question: "questionmark.circle"
         case .running: "circle.dotted.circle"
         case .approved: "checkmark.circle.fill"

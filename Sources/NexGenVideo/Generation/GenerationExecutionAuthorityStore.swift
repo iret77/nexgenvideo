@@ -24,6 +24,12 @@ struct GenerationExecutionAuthorityStore: Sendable {
         let dataFilename: String
     }
 
+    /// Why an approved request was not sent. It lives beside the record, so journals keep their bytes and older versions ignore it.
+    struct Refusal: Codable, Sendable, Equatable {
+        let detail: String
+        let needsNewRequests: Bool
+    }
+
     private struct HostIdentity: Codable, Sendable, Equatable {
         let schema: String
         let id: String
@@ -167,6 +173,27 @@ struct GenerationExecutionAuthorityStore: Sendable {
         let folder = try batchFolder(projectKey: projectKey, batchID: batchID)
         guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("record.json").path) else { return nil }
         return try load(projectKey: projectKey, batchID: batchID)
+    }
+
+    private static let refusalFile = "refusal.json"
+
+    func recordRefusal(_ refusal: Refusal, projectKey: String, batchID: String) throws {
+        let folder = try batchFolder(projectKey: projectKey, batchID: batchID)
+        try GenerationPackageV1.canonicalData(refusal).write(to: folder.appendingPathComponent(Self.refusalFile), options: .atomic)
+    }
+
+    func clearRefusal(projectKey: String, batchID: String) throws {
+        let file = try batchFolder(projectKey: projectKey, batchID: batchID).appendingPathComponent(Self.refusalFile)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        try FileManager.default.removeItem(at: file)
+    }
+
+    /// An unreadable refusal still counts as one: nothing is sent on a guess.
+    func refusal(projectKey: String, batchID: String) throws -> Refusal? {
+        let file = try batchFolder(projectKey: projectKey, batchID: batchID).appendingPathComponent(Self.refusalFile)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return (try? JSONDecoder().decode(Refusal.self, from: Data(contentsOf: file)))
+            ?? Refusal(detail: String(localized: "The recorded reason cannot be read."), needsNewRequests: false)
     }
 
     func all(projectKey: String) throws -> [Record] {

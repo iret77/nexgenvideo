@@ -21,8 +21,8 @@ enum ToolRunPresentation {
         let path = ["file_path", "path", "source_path", "artifact_path"].compactMap { input[$0] as? String }
             .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let object = path.map { URL(fileURLWithPath: $0).lastPathComponent }
-            ?? ["title", "name", "shot_id", "phase", "model"].compactMap { input[$0] as? String }
-                .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            ?? ["title", "name", "shot_id", "phase", "model"].compactMap { key in (input[key] as? String).flatMap { shown($0, for: key) } }
+                .first
         guard let object else { return label(for: rawName) }
         let action = switch name {
         case "Read": String(localized: "Reading")
@@ -31,6 +31,14 @@ enum ToolRunPresentation {
         default: label(for: rawName)
         }
         return "\(action) · \(object)"
+    }
+
+    /// A value as the user knows it; nil for one that is only an identifier.
+    private static func shown(_ value: String, for key: String) -> String? {
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        if key == "phase" { return PhaseDisplay.label(value) }
+        if key == "title" || key == "name" { return value }
+        return value.contains("_") || value.contains("/") ? nil : value
     }
 
     /// The tool's base name regardless of transport (`mcp__nexgen__show_blocks` and
@@ -114,8 +122,8 @@ enum ToolRunPresentation {
         "write_storyboard_bundle": "Saving the storyboard",
         "write_bible": "Saving the Bible",
         "write_shotlist": "Saving the shot list",
-        "approve_gate": "Requesting phase-gate approval",
-        "set_gate_state": "Updating the phase gate",
+        "approve_gate": "Requesting approval",
+        "set_gate_state": "Updating the phase status",
         "rewind": "Rewinding the pipeline",
         "get_bible": "Reading the Bible",
         "run_sanity": "Running consistency checks",

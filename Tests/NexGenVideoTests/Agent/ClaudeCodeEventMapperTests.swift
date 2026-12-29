@@ -178,6 +178,17 @@ struct ClaudeCodeEventMapperTests {
         #expect(mapper.sessionId == nil)
     }
 
+    @Test("Partial and status lines are signs of life and carry no content")
+    func partialLinesAreLifeSigns() {
+        for line in [#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}}"#,
+                     #"{"type":"system","subtype":"status","status":"requesting"}"#] {
+            let events = ClaudeStreamDecoder.decode(line: line)
+            #expect(events.count == 1)
+            guard case .lifeSign? = events.first else { Issue.record("Expected a sign of life"); continue }
+        }
+        #expect(ClaudeStreamDecoder.decode(line: "not json at all").isEmpty)
+    }
+
     @Test("Claude authentication failures are classified before they reach the transcript")
     func authenticationFailuresRequireSignIn() {
         let resultLine = #"{"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate: OAuth session expired and could not be refreshed"}"#

@@ -82,6 +82,7 @@ struct ClaudeCodeLaunchTests {
         #expect(valueAfter("--input-format", args) == "stream-json")
         #expect(valueAfter("--output-format", args) == "stream-json")
         #expect(args.contains("--verbose"))   // required by --print + stream-json, else claude exits silently
+        #expect(args.contains("--include-partial-messages"))
         #expect(args.contains("--strict-mcp-config"))
         #expect(valueAfter("--permission-mode", args) == "bypassPermissions")
         #expect(valueAfter("--tools", args) == "Read")

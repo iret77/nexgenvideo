@@ -208,6 +208,7 @@ enum PipelineStoryboardSketchGeneration {
         let subjectHidesStyle = plan.moment.intent.localizedCaseInsensitiveContains("style")
         let statedLook = !resolved.isEmpty || subjectHidesStyle
             ? [plan.look, subjectHidesStyle ? resolved : ""].filter { !$0.isEmpty }.joined(separator: "; ") : ""
+        let lettering = StoryContext.lettering(shotID: plan.shot.id, momentID: plan.moment.id, dataRoot: dataRoot)
         for detail in StoryboardSketchContext.Detail.allCases {
             do {
                 return try await PromptCompiler.compile(intent: plan.moment.intent, modelId: model.id, modality: .image,
@@ -217,7 +218,8 @@ enum PipelineStoryboardSketchGeneration {
                     style: resolved.isEmpty ? StoryboardSketchContext.shortened(plan.look, detail: detail == .names ? .minimal : detail) : "",
                     medium: detail == .names ? "Storyboard sketch." : "Storyboard sketch, simply rendered in the project's own look.",
                     shotId: "none", modelCatalog: catalog, referencePlan: references,
-                    subjects: StoryboardSketchContext.ledgerSubjects(plan.context, families: plan.families))
+                    subjects: StoryboardSketchContext.ledgerSubjects(plan.context, families: plan.families),
+                    content: lettering?.directive)
             } catch PromptComposer.ComposeError.tooLong(_, _, _) where detail != .names {
                 continue
             }

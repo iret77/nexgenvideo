@@ -26,12 +26,12 @@ struct ProductionRecoveryTests {
     func activityTiming() {
         let start = Date(timeIntervalSince1970: 100)
         let waiting = AgentActivityTiming(startedAt: start, lastEventAt: nil)
-        #expect(!waiting.isUnconfirmed(at: start.addingTimeInterval(59)))
-        #expect(waiting.isUnconfirmed(at: start.addingTimeInterval(60)))
+        #expect(!waiting.isQuiet(at: start.addingTimeInterval(59)))
+        #expect(waiting.isQuiet(at: start.addingTimeInterval(60)))
         let resumed = AgentActivityTiming(startedAt: start, lastEventAt: start.addingTimeInterval(90))
         #expect(resumed.elapsed(at: start.addingTimeInterval(100)) == 100)
         #expect(resumed.silence(at: start.addingTimeInterval(100)) == 10)
-        #expect(!resumed.isUnconfirmed(at: start.addingTimeInterval(100)))
+        #expect(!resumed.isQuiet(at: start.addingTimeInterval(100)))
     }
 
     @Test("Reference identifiers expose the same syntax enforced by the writer")

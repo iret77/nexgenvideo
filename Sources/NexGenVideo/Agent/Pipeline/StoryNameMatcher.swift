@@ -240,23 +240,76 @@ enum StoryNameMatcher {
         "zerbrochen", "zerbrochene", "brennend", "brennende", "nass", "nasse", "innen", "aussen", "fertig", "fertige", "unfertig", "unfertige"]
 }
 
-/// Objects that carry writing or a picture.
+/// Objects that carry writing or a picture, and things and places that carry lettering.
 enum StoryPictureSurface {
     static func isCarried(by name: String) -> Bool { StoryNameMatcher.isOne(of: surfaces, name) }
 
-    /// "Blank canvas" says that nothing is shown on the object.
-    static func isBlank(_ text: String) -> Bool {
-        namesBlank(text) && StoryNameMatcher.contentWords(text).allSatisfy {
-            StoryNameMatcher.containsAny(of: blanks.union(surfaces), in: $0)
-        }
+    /// Things that make no sense without readable words.
+    static func isText(_ name: String) -> Bool {
+        StoryNameMatcher.isOne(of: texts, name) || matches(textSigns, name)
     }
 
-    static func namesBlank(_ text: String) -> Bool { StoryNameMatcher.containsAny(of: blanks, in: text) }
+    /// Things that normally carry readable words, but can show only a picture.
+    static func isLettered(_ name: String) -> Bool { isText(name) || StoryNameMatcher.isOne(of: signs, name) }
+
+    /// Places people recognize by their signs.
+    static func bearsSigns(_ location: String) -> Bool { StoryNameMatcher.containsAny(of: signedPlaces, in: location) }
+
+    /// "Blank canvas" says that nothing is shown on the object.
+    static func isBlank(_ text: String) -> Bool {
+        if StoryNameMatcher.containsAny(of: blanks, in: text) {
+            return StoryNameMatcher.contentWords(text).allSatisfy {
+                StoryNameMatcher.containsAny(of: blanks.union(surfaces).union(writing), in: $0)
+            }
+        }
+        // "No lettering" is blank; "a map without lettering" is a map.
+        let rest = text.replacingOccurrences(of: unlettered, with: " ", options: [.regularExpression, .caseInsensitive])
+        return rest != text && StoryNameMatcher.contentWords(rest).isEmpty
+    }
+
+    static func namesBlank(_ text: String) -> Bool {
+        StoryNameMatcher.containsAny(of: blanks, in: text) || matches(unlettered, text)
+    }
+
+    /// Stronger than `namesBlank`: "the empty street" says nothing about the signs in it.
+    static func saysUnlettered(_ text: String) -> Bool {
+        [unlettered, unnamed, blankSign, signIsBlank].contains { matches($0, text) }
+    }
 
     private static let surfaces: Set<String> = ["canvas", "easel", "painting", "picture", "drawing", "poster", "photo", "photograph", "portrait",
-        "mural", "billboard", "letter", "note", "sign", "newspaper", "postcard", "diary", "certificate", "document", "map", "flyer", "banner", "label",
+        "mural", "billboard", "letter", "note", "sign", "signpost", "signboard", "newspaper", "headline", "placard",
+        "nameplate", "plaque", "postcard", "diary", "certificate", "document", "map", "flyer", "banner", "label",
         "leinwand", "staffelei", "gemalde", "bild", "zeichnung", "plakat", "foto", "wandbild", "werbetafel", "brief", "notiz", "zettel", "schild",
-        "zeitung", "postkarte", "tagebuch", "urkunde", "dokument", "landkarte", "flugblatt", "etikett"]
+        "wegweiser", "zeitung", "schlagzeile", "zeitschrift", "postkarte", "tagebuch", "urkunde", "dokument", "landkarte", "flugblatt", "etikett"]
     private static let blanks: Set<String> = ["blank", "empty", "bare", "none", "nothing", "unpainted", "leer", "leere", "leeren", "leerer",
         "leeres", "nichts", "unbemalt", "unbemalte"]
+    private static let texts: Set<String> = ["newspaper", "headline", "signpost", "nameplate", "zeitung", "schlagzeile", "zeitschrift", "wegweiser"]
+    private static let signs: Set<String> = ["sign", "signboard", "signage", "billboard", "placard", "plaque", "label", "werbetafel", "etikett"]
+    private static let writing: Set<String> = ["without", "ohne", "any", "lettering", "writing", "text", "inscription", "schrift", "beschriftung",
+        "aufschrift"]
+    private static let signedPlaces: Set<String> = ["saloon", "sheriff", "bank", "shop", "store", "station", "hotel", "motel", "inn", "tavern",
+        "bar", "pub", "restaurant", "diner", "cafe", "pharmacy", "bakery", "butcher", "barber", "cinema", "theater", "theatre", "museum",
+        "school", "hospital", "library", "supermarket", "street", "avenue", "boulevard", "alley", "town", "village", "city", "downtown",
+        "market", "mall", "airport", "harbor", "harbour", "crossroads", "intersection", "junction",
+        "laden", "geschaft", "bahnhof", "haltestelle", "gasthaus", "kneipe", "apotheke", "backerei", "metzgerei", "friseur", "kino", "schule",
+        "krankenhaus", "bibliothek", "supermarkt", "strasse", "gasse", "stadt", "dorf", "markt", "flughafen", "hafen", "kreuzung"]
+
+    private static let sign = "(?:\\w*signs?|signboards?|signposts?|signage|nameplates?|plaques?|plates?|boards?|billboards?|placards?|labels?|"
+        + "posters?|banners?|headlines?|newspapers?|pages?|letters?|notes?|storefronts?|fa[cç]ades?|lettering|"
+        + "\\w*schild(?:er|ern|es)?|\\w*tafeln?|wegweisern?|\\w*zeitung(?:en)?|schlagzeilen?|plakate?n?|etikett(?:en)?|fassaden?)"
+    private static let bare = "(?:blank|bare|empty|unmarked|unlettered|unlabell?ed|nameless|illegible|unreadable|"
+        + "leere?[nrs]?|unbeschriftete?[nrs]?|namenlose?[nrs]?|unleserliche?[nrs]?)"
+    private static let none = "\\b(?:no|without|ohne|kein(?:e|en|em|er)?)\\s+(?:(?:an?|any|visible|readable|legible|sichtbare?[nrs]?|lesbare?[nrs]?)\\s+)*"
+    /// Only words about writing itself, because a sign can read "No posters".
+    private static let unlettered = none + "(?:signs?|signage|lettering|writing|text|inscriptions?|schild(?:er|ern)?|schrift|"
+        + "beschriftung(?:en)?|aufschrift(?:en)?|texte?)\\b(?!\\s+(?:of|von)\\b)"
+    private static let unnamed = none + "(?:" + sign + "|names?|words|namen?)\\b(?!\\s+(?:of|von)\\b)"
+    private static let blankSign = "\\b" + bare + "\\s+(?:\\w+\\s+){0,2}?" + sign + "\\b"
+    private static let signIsBlank = "\\b" + sign + "\\s+(?:[^.;,!?]*?\\b(?:is|are|was|were|stays?|remains?|hangs?|left|ist|sind|war|waren|bleibt|bleiben)\\s+"
+        + "(?:\\w+\\s+)?)?" + bare + "\\b"
+    private static let textSigns = "(?:laden|stra(?:ß|ss)en|verkehrs|orts|wirtshaus|namens|hinweis|firmen|t(?:ü|ue)r|reklame|werbe)schild(?:er|es)?\\b"
+
+    private static func matches(_ pattern: String, _ text: String) -> Bool {
+        text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
 }

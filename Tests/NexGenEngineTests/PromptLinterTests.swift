@@ -22,7 +22,7 @@ struct PromptLinterTests {
         )
         let out = try PromptGenerator.buildImagePrompt(modelID: "openai:gpt-image-2", payload: payload)
         #expect(!out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        #expect(out.contains("clean untyped surfaces"))
+        #expect(out.contains("lettering only where the scene itself carries it") && !out.contains("untyped"))
         #expect(!out.lowercased().contains("no text"))
     }
 

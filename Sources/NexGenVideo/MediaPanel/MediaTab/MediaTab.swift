@@ -457,6 +457,9 @@ struct MediaTab: View {
             }
         }
         .scrollIndicators(.never)
+        // A path longer than the bar shows its end, the current folder.
+        .defaultScrollAnchor(.trailing, for: .initialOffset)
+        .defaultScrollAnchor(.trailing, for: .sizeChanges)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

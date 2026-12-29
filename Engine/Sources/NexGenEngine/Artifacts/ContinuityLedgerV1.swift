@@ -219,29 +219,44 @@ public struct ContinuityLedgerV1: Codable, Sendable, Equatable {
 
     /// Structure only; the Bible may be written after the rows, so it is checked before generation.
     public func validate(targetIDs: Set<String>) throws {
-        try PlanningValidation.require(schema == Self.schemaVersion && revision > 0, "continuity.schema")
-        try PlanningValidation.text(projectID, "continuity.projectID")
-        try PlanningValidation.unique(rows.map(\.targetID), "continuity.targetIDs")
+        try collect(targetIDs: targetIDs).throwFirst()
+    }
+
+    /// Every rule the rows break, in the order `validate` checks them.
+    public func violations(targetIDs: Set<String>) -> [PlanningViolationV1] { collect(targetIDs: targetIDs).violations }
+
+    private func collect(targetIDs: Set<String>) -> PlanningViolationCollector {
+        var found = PlanningViolationCollector()
+        found.require(schema == Self.schemaVersion && revision > 0, "continuity.schema", "The continuity rows have another schema version.")
+        found.text(projectID, "continuity.projectID", "The project of the continuity rows")
+        found.unique(rows.map(\.targetID), "continuity.targetIDs", "The targetID values in continuity")
         for row in rows {
-            try PlanningValidation.require(targetIDs.contains(row.targetID), "continuity.unknownTarget.\(row.targetID)")
-            try PlanningValidation.require(scope == .shotPlanning || (row.ends.isEmpty && row.changes.allSatisfy { $0.boundary == .start }),
-                                           "continuity.momentEnds")
+            let name = "Continuity row \(PlanningViolationCollector.quoted(row.targetID))"
+            found.require(targetIDs.contains(row.targetID), "continuity.unknownTarget.\(row.targetID)",
+                          "\(name): targetID names no \(scope == .storyboard ? "moment" : "shot") of this plan.")
+            found.require(scope == .shotPlanning || (row.ends.isEmpty && row.changes.allSatisfy { $0.boundary == .start }), "continuity.momentEnds",
+                          "\(name): ends and changes at the end belong to Shot Planning; a moment has neither.")
             for list in [row.shows, row.ends] {
-                try PlanningValidation.unique(list.map(\.entityID), "continuity.entityIDs")
+                found.unique(list.map(\.entityID), "continuity.entityIDs", "\(name): the entityID values of one list")
                 for appearance in list {
+                    let label = "\(name), \(PlanningViolationCollector.quoted(appearance.entityID))"
                     for id in [appearance.entityID, appearance.stateID, appearance.holderEntityID].compactMap({ $0 }) {
-                        try PlanningValidation.identifier(id, "continuity.entityID")
+                        found.identifier(id, "continuity.entityID", "\(label): an entity, state or holder ID")
                     }
-                    try PlanningValidation.require((appearance.holderEntityID == nil) == (appearance.holding == nil), "continuity.holding")
-                    try PlanningValidation.require(appearance.holderEntityID == nil || appearance.kind == .prop, "continuity.holderKind")
+                    found.require((appearance.holderEntityID == nil) == (appearance.holding == nil), "continuity.holding",
+                                  "\(label): holderEntityID and holding belong together; one of them is missing.")
+                    found.require(appearance.holderEntityID == nil || appearance.kind == .prop, "continuity.holderKind",
+                                  "\(label) is a \(appearance.kind.rawValue) with a holder; only a prop has one.")
                 }
             }
-            try PlanningValidation.unique(row.changes.map { $0.entityID + "@" + $0.boundary.rawValue }, "continuity.changes")
+            found.unique(row.changes.map { $0.entityID + "@" + $0.boundary.rawValue }, "continuity.changes", "\(name): the changes (entity@boundary)")
             for change in row.changes {
-                try PlanningValidation.text(change.causeBeatID, "continuity.causeBeatID")
-                try PlanningValidation.text(change.reason, "continuity.changeReason")
+                let label = "\(name), change of \(PlanningViolationCollector.quoted(change.entityID))"
+                found.text(change.causeBeatID, "continuity.causeBeatID", "\(label): causeBeatID")
+                found.text(change.reason, "continuity.changeReason", "\(label): reason")
             }
         }
+        return found
     }
 }
 

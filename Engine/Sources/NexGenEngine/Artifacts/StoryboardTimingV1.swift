@@ -270,74 +270,122 @@ public enum StoryboardBundleValidator {
     public static func validate(storyboard: StoryboardV2, causality: StoryboardCausalityV2, timing: StoryboardTimingV1,
                                 identity: StoryboardIdentityV1, script: ScriptV1,
                                 priorIdentity: StoryboardIdentityV1? = nil, requireVisuals: Bool = true) throws {
-        try StoryboardValidatorV2.validate(storyboard, causality: causality, script: script)
-        try timing.header.validate()
-        try identity.header.validate()
-        try timing.timebase.validate()
-        try PlanningValidation.require(timing.schema == StoryboardTimingV1.schemaVersion
-            && identity.schema == StoryboardIdentityV1.schemaVersion, "storyboard.bundle.schema")
-        for header in [timing.header, identity.header] {
-            try PlanningValidation.require(header.projectID == storyboard.header.projectID
-                && header.revision == storyboard.header.revision, "storyboard.bundle.header")
+        try collect(storyboard: storyboard, causality: causality, timing: timing, identity: identity, script: script,
+                    priorIdentity: priorIdentity, requireVisuals: requireVisuals).throwFirst()
+    }
+
+    /// Every rule the bundle breaks, in the order `validate` checks them. The identity history is checked once all else holds.
+    public static func violations(storyboard: StoryboardV2, causality: StoryboardCausalityV2, timing: StoryboardTimingV1,
+                                  identity: StoryboardIdentityV1, script: ScriptV1,
+                                  priorIdentity: StoryboardIdentityV1? = nil, requireVisuals: Bool = true) -> [PlanningViolationV1] {
+        collect(storyboard: storyboard, causality: causality, timing: timing, identity: identity, script: script,
+                priorIdentity: priorIdentity, requireVisuals: requireVisuals).violations
+    }
+
+    private static func collect(storyboard: StoryboardV2, causality: StoryboardCausalityV2, timing: StoryboardTimingV1,
+                                identity: StoryboardIdentityV1, script: ScriptV1,
+                                priorIdentity: StoryboardIdentityV1?, requireVisuals: Bool) -> PlanningViolationCollector {
+        var found = PlanningViolationCollector()
+        StoryboardValidatorV2.collect(storyboard, causality: causality, script: script, into: &found)
+        found.attempt("The timing header") { try timing.header.validate() }
+        found.attempt("The identity header") { try identity.header.validate() }
+        found.attempt("timebase (ticksPerSecond \(timing.timebase.ticksPerSecond), fpsNumerator \(timing.timebase.fpsNumerator), fpsDenominator \(timing.timebase.fpsDenominator))") {
+            try timing.timebase.validate()
         }
-        try PlanningValidation.require(!timing.shots.isEmpty, "storyboard.timing.mode")
-        let rangeEnd = try PlanningValidation.end(start: timing.rangeStartTicks, duration: timing.rangeDurationTicks)
-        try PlanningValidation.unique(timing.shots.map(\.id), "storyboard.shotIDs")
-        try PlanningValidation.unique(timing.shots.flatMap(\.moments).map(\.id), "storyboard.momentIDs")
+        found.require(timing.schema == StoryboardTimingV1.schemaVersion && identity.schema == StoryboardIdentityV1.schemaVersion,
+                      "storyboard.bundle.schema", "The timing or identity file has another schema version.")
+        for header in [timing.header, identity.header] {
+            found.require(header.projectID == storyboard.header.projectID && header.revision == storyboard.header.revision,
+                          "storyboard.bundle.header", "Storyboard, timing and identity must share project and revision.")
+        }
+        found.require(!timing.shots.isEmpty, "storyboard.timing.mode", "shots is empty; the Storyboard needs at least one shot.")
+        var rangeEnd: Int64?
+        found.attempt("The Storyboard range (rangeStartTicks \(timing.rangeStartTicks), rangeDurationTicks \(timing.rangeDurationTicks))") {
+            rangeEnd = try PlanningValidation.end(start: timing.rangeStartTicks, duration: timing.rangeDurationTicks)
+        }
+        found.unique(timing.shots.map(\.id), "storyboard.shotIDs", "The shot IDs")
+        found.unique(timing.shots.flatMap(\.moments).map(\.id), "storyboard.momentIDs", "The moment IDs of the whole Storyboard")
         let knownSteps = Set(storyboard.steps.map(\.id))
         var covered = Set<String>()
         var lastStart: Int64 = -1
         var cameras = Set<String>()
-        for shot in timing.shots {
-            try PlanningValidation.shotID(shot.id)
-            try PlanningValidation.unique(shot.stepIDs, "storyboard.shot.stepIDs")
-            try PlanningValidation.require(Set(shot.stepIDs).isSubset(of: knownSteps), "storyboard.shot.steps")
+        for (index, shot) in timing.shots.enumerated() {
+            let name = "Shot \(index + 1) (step \(PlanningViolationCollector.quoted(shot.primaryStepID)))"
+            found.attempt("\(name), shot ID \(PlanningViolationCollector.quoted(shot.id)),") { try PlanningValidation.shotID(shot.id) }
+            found.unique(shot.stepIDs, "storyboard.shot.stepIDs", "\(name): the step IDs")
+            let unknown = shot.stepIDs.filter { !knownSteps.contains($0) }
+            found.require(unknown.isEmpty, "storyboard.shot.steps", "\(name) names \(PlanningViolationCollector.list(unknown)), which steps does not contain.")
             covered.formUnion(shot.stepIDs)
-            let end = try shot.endTicks()
-            try PlanningValidation.text(shot.framing.scale, "storyboard.framing.scale")
-            try PlanningValidation.text(shot.framing.composition, "storyboard.framing.composition")
-            try PlanningValidation.text(shot.framing.cameraView, "storyboard.framing.cameraView")
+            var end: Int64?
+            found.attempt("\(name) (startTicks \(shot.startTicks), durationTicks \(shot.durationTicks))") { end = try shot.endTicks() }
+            found.text(shot.framing.scale, "storyboard.framing.scale", "\(name): framing.scale")
+            found.text(shot.framing.composition, "storyboard.framing.composition", "\(name): framing.composition")
+            found.text(shot.framing.cameraView, "storyboard.framing.cameraView", "\(name): framing.cameraView")
             if timing.mode == .multicam {
-                guard let camera = shot.cameraID else { throw ProductionPlanningError.invalid("storyboard.cameraID") }
-                try PlanningValidation.identifier(camera, "storyboard.cameraID")
-                try PlanningValidation.require(cameras.insert(camera).inserted && shot.startTicks == 0
-                    && end == rangeEnd && timing.rangeStartTicks == 0, "storyboard.multicam.interval")
+                if found.require(shot.cameraID != nil, "storyboard.cameraID", "\(name) has no cameraID; every multicam shot names its camera."),
+                   let camera = shot.cameraID {
+                    found.identifier(camera, "storyboard.cameraID", "\(name): cameraID")
+                    let field = "storyboard.multicam.interval"
+                    found.require(cameras.insert(camera).inserted, field, "\(name) repeats cameraID \(PlanningViolationCollector.quoted(camera)); each multicam camera has one shot.")
+                    found.require(shot.startTicks == 0, field, "\(name): startTicks is \(shot.startTicks); every multicam shot starts at 0.")
+                    if let end, let rangeEnd {
+                        found.require(end == rangeEnd, field, "\(name) ends at tick \(end); every multicam shot ends with the range at \(rangeEnd).")
+                    }
+                    found.require(timing.rangeStartTicks == 0, field, "rangeStartTicks is \(timing.rangeStartTicks); a multicam range starts at 0.")
+                }
             } else {
-                try PlanningValidation.require(shot.startTicks >= timing.rangeStartTicks && end <= rangeEnd
-                    && shot.startTicks >= lastStart && shot.cameraID == nil, "storyboard.interval")
+                let field = "storyboard.interval"
+                found.require(shot.startTicks >= timing.rangeStartTicks, field, "\(name): startTicks is \(shot.startTicks); a shot starts no earlier than rangeStartTicks \(timing.rangeStartTicks).")
+                if let end, let rangeEnd {
+                    found.require(end <= rangeEnd, field, "\(name) ends at tick \(end) (startTicks \(shot.startTicks) + durationTicks \(shot.durationTicks)); a shot ends no later than the range at \(rangeEnd).")
+                }
+                found.require(shot.startTicks >= lastStart, field, "\(name): startTicks is \(shot.startTicks), before the previous shot at \(lastStart); shots are ordered by startTicks.")
+                found.require(shot.cameraID == nil, field, "\(name) has cameraID \(PlanningViolationCollector.quoted(shot.cameraID ?? "")); cameraID belongs to mode multicam only.")
                 lastStart = shot.startTicks
             }
-            if requireVisuals { try PlanningValidation.require(!shot.moments.isEmpty, "storyboard.moments") }
-            if let first = shot.moments.first { try PlanningValidation.require(first.offsetTicks == 0, "storyboard.moments.first") }
+            if requireVisuals {
+                found.require(!shot.moments.isEmpty, "storyboard.moments", "\(name) has no moments; every shot needs at least one.")
+            }
             var lastOffset: Int64 = -1
-            for moment in shot.moments {
-                try PlanningValidation.identifier(moment.id, "storyboard.moment.id")
-                try PlanningValidation.text(moment.intent, "storyboard.moment.intent")
-                try PlanningValidation.require(moment.offsetTicks > lastOffset && moment.offsetTicks >= 0
-                    && moment.offsetTicks < shot.durationTicks, "storyboard.moment.offset")
+            for (position, moment) in shot.moments.enumerated() {
+                let label = "\(name), moment \(position + 1) (\(PlanningViolationCollector.quoted(moment.id)))"
+                let startsShot = position > 0 || found.require(moment.offsetTicks == 0, "storyboard.moments.first",
+                    "\(label): offsetTicks is \(moment.offsetTicks); offsets count from the start of the shot, so the first moment has offsetTicks 0.")
+                found.identifier(moment.id, "storyboard.moment.id", "\(label): id")
+                found.text(moment.intent, "storyboard.moment.intent", "\(label): intent")
+                if startsShot {
+                    found.require(moment.offsetTicks > lastOffset, "storyboard.moment.offset",
+                                  "\(label): offsetTicks is \(moment.offsetTicks), not after the previous moment at \(lastOffset); offsets increase within a shot.")
+                    found.require(moment.offsetTicks < shot.durationTicks, "storyboard.moment.offset",
+                                  "\(label): offsetTicks is \(moment.offsetTicks); an offset counts from the start of the shot and is less than its durationTicks \(shot.durationTicks).")
+                }
                 lastOffset = moment.offsetTicks
                 if let asset = moment.asset {
-                    try PlanningValidation.reference(asset.image)
-                    try PlanningValidation.reference(asset.proof)
-                    try PlanningValidation.require(asset.image.path.hasPrefix("storyboard/sketches/")
-                        && StoryboardSketchProofV1.isStoredPath(asset.proof.path), "storyboard.moment.assetPaths")
+                    found.reference(asset.image, "\(label): sketch")
+                    found.reference(asset.proof, "\(label): sketch proof")
+                    found.require(asset.image.path.hasPrefix("storyboard/sketches/") && StoryboardSketchProofV1.isStoredPath(asset.proof.path),
+                                  "storyboard.moment.assetPaths", "\(label): the sketch or its proof lies outside the Storyboard folders.")
                 }
             }
         }
-        try PlanningValidation.require(covered == knownSteps, "storyboard.timing.stepCoverage")
+        found.require(covered == knownSteps, "storyboard.timing.stepCoverage",
+                      "No shot shows step \(PlanningViolationCollector.list(knownSteps.subtracting(covered).sorted())); every step needs a shot.")
         if let audio = timing.audio {
-            try PlanningValidation.reference(audio.source)
-            try PlanningValidation.require(timing.header.inputs.contains {
-                $0.path == audio.source.path && $0.sha256 == audio.source.sha256
-            }, "storyboard.audio.inputBinding")
-            try PlanningValidation.require(audio.durationTicks > 0
-                && !audio.offsetTicks.addingReportingOverflow(audio.durationTicks).overflow, "storyboard.audio")
+            found.reference(audio.source, "audio.source")
+            found.require(timing.header.inputs.contains { $0.path == audio.source.path && $0.sha256 == audio.source.sha256 },
+                          "storyboard.audio.inputBinding", "The audio source is not bound as an input of this Storyboard.")
+            found.require(audio.durationTicks > 0 && !audio.offsetTicks.addingReportingOverflow(audio.durationTicks).overflow,
+                          "storyboard.audio", "audio (offsetTicks \(audio.offsetTicks), durationTicks \(audio.durationTicks)): durationTicks is greater than 0 and the end stays within a 64-bit integer.")
         }
         if timing.mode == .multicam {
-            try PlanningValidation.require(timing.audio?.durationTicks == timing.rangeDurationTicks
-                && timing.audio?.offsetTicks == 0, "storyboard.multicam.audio")
+            let received = timing.audio.map { "offsetTicks \($0.offsetTicks), durationTicks \($0.durationTicks)" } ?? "missing"
+            found.require(timing.audio?.durationTicks == timing.rangeDurationTicks && timing.audio?.offsetTicks == 0, "storyboard.multicam.audio",
+                          "audio is \(received); multicam needs audio with offsetTicks 0 and the full rangeDurationTicks \(timing.rangeDurationTicks).")
         }
-        try validateIdentity(identity, storyboard: storyboard, timing: timing, prior: priorIdentity)
+        if found.violations.isEmpty {
+            found.attempt("The shot history") { try validateIdentity(identity, storyboard: storyboard, timing: timing, prior: priorIdentity) }
+        }
+        return found
     }
 
     private static func validateIdentity(_ identity: StoryboardIdentityV1, storyboard: StoryboardV2,

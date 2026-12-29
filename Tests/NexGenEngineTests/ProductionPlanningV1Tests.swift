@@ -50,6 +50,34 @@ struct ProductionPlanningV1Tests {
         }
     }
 
+    @Test func everyShotWithAWrongFirstOffsetIsNamedAtOnce() throws {
+        let second = "shot-00000000-0000-0000-0000-000000000002"
+        func shot(_ id: String, start: Int64, first: Int64) -> StoryboardTimingV1.PlannedShot {
+            .init(id: id, primaryStepID: "step-a", startTicks: start, durationTicks: 36, framing: framing(),
+                moments: [moment("m-\(start)", at: first)])
+        }
+        func value(_ first: Int64, _ other: Int64) -> StoryboardTimingV1 {
+            .init(header: header(), timebase: .init(ticksPerSecond: 24, fpsNumerator: 24), mode: .generic, rangeDurationTicks: 72,
+                shots: [shot(shotID, start: 0, first: first), shot(second, start: 36, first: other)])
+        }
+        func violations(_ timing: StoryboardTimingV1) -> [PlanningViolationV1] {
+            let action = FileDigest.sha256(of: Data(board().steps[0].action.utf8))
+            return StoryboardBundleValidator.violations(storyboard: board(), causality: causality(), timing: timing,
+                identity: .init(header: header(), entries: [shotID, second].map {
+                    .init(shotID: $0, primaryStepID: "step-a", actionSHA256: action, introducedRevision: 1)
+                }), script: script(), requireVisuals: false)
+        }
+        #expect(violations(value(0, 0)).isEmpty)
+        let found = violations(value(12, 30)).filter { $0.field == "storyboard.moments.first" }.map(\.detail)
+        #expect(found.count == 2)
+        for (detail, parts) in zip(found, [["Shot 1", "m-0", "12"], ["Shot 2", "m-36", "30"]]) {
+            #expect((parts + ["the first moment has offsetTicks 0"]).allSatisfy { detail.contains($0) }, "\(detail)")
+        }
+        // Each broken rule is listed, not only the first one.
+        #expect(violations(timing(moments: [moment("m1", at: 12), moment("m2", at: 12)])).map(\.field)
+            == ["storyboard.moments.first", "storyboard.moment.offset"])
+    }
+
     @Test func storyAdaptationCannotInventOrOmitTreatmentBeats() throws {
         try StoryboardValidatorV2.validate(board(), causality: causality(), script: script())
         let invalid = StoryboardCausalityV2(header: header(), bindings: [

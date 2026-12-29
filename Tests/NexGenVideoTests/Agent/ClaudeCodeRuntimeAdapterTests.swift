@@ -77,6 +77,8 @@ struct ClaudeCodeRuntimeAdapterTests {
 
         driver.callbacks?.events([
             .sessionStarted(sessionId: "provider-new"),
+            .lifeSign,
+            .responseMetadata(messageID: "m1", modelID: "claude-opus-5-6"),
             .assistantBlock(messageId: "m1", block: .text("Working.")),
             .assistantBlock(
                 messageId: "m1",
@@ -100,6 +102,8 @@ struct ClaudeCodeRuntimeAdapterTests {
         #expect(source?["media_type"] == "image/jpeg")
         #expect(source?["data"] == "anBlZw==")
         #expect(payloads.contains(.providerSessionStarted("provider-new")))
+        #expect(payloads.contains(.lifeSign))
+        #expect(payloads.contains(.modelReported("claude-opus-5-6")))
         #expect(payloads.contains(.toolCall(
             messageID: "m1",
             id: "tool-1",
@@ -181,7 +185,7 @@ struct ClaudeCodeRuntimeAdapterTests {
         }
         #expect(failures.count == 1)
         #expect(failures.first?.kind == .protocolViolation)
-        #expect(failures.first?.message.contains("ended without a terminal result") == true)
+        #expect(failures.first?.message.contains("quit before the work was finished") == true)
         #expect(claudeTerminals(events) == [.failed])
     }
 

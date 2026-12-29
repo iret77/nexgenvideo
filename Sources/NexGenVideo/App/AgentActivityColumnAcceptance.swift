@@ -64,7 +64,7 @@ enum AgentActivityColumnAcceptance {
             fixture.editor.pipelinePhaseExecution.update(runID: runID, progress: PhaseProgress(stageID: "measure_structure",
                 completedUnitCount: stageReport.completed, totalUnitCount: stageReport.total), at: Date().addingTimeInterval(-70))
             try await AgentActivityAcceptance.waitUntil {
-                shown(in: fixture.host, id: "agent.activity.unconfirmed").count == 1
+                shown(in: fixture.host, id: "agent.activity.state").map(\.acceptanceText) == ["quiet"]
                     && shown(in: fixture.host, id: "agent.activity.disclosure").first?.acceptanceText == "collapsed"
             }
             screenshots.append(try AgentActivityAcceptance.capture(fixture.host, name: "agent-column-stale-with-closed-activity",

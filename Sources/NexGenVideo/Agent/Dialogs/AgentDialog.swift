@@ -665,7 +665,8 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 sections.append(Section(id: id, label: label, shortLabel: shortLabel,
                                         kind: .toggle(defaultOn: (raw["defaultOn"] as? Bool) ?? false)))
             case "choices":
-                let allowsCustom = (raw["allowsCustom"] as? Bool) ?? false
+                // A question left open by omission gets its own answer; a phase-owned decision declares what it offers.
+                let allowsCustom = (raw["allowsCustom"] as? Bool) ?? (args["workflowDecision"] == nil)
                 let listed: [Choice] = try objectArray(raw["options"], field: "sections[\(index)].options").enumerated().map { i, opt in
                     try validateFields(opt, field: "option[\(i)]", strings: ["id", "label", "shortLabel", "symbol", "mediaRef", "rangeRef"])
                     let optionID = (opt["id"] as? String) ?? "option\(i)"
@@ -688,9 +689,9 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 guard Set(options.map(\.id)).count == options.count else {
                     throw ToolError("show_dialog: option IDs must be unique within a section.")
                 }
-                // GUARDRAIL: enough to be a choice, few enough to scan. Set allowsCustom for open sets.
+                // GUARDRAIL: enough to be a choice, few enough to scan.
                 guard options.count >= 2, options.count <= Self.maxOptionsPerSection else {
-                    throw ToolError("show_dialog: choices section '\(id)' needs 2…\(Self.maxOptionsPerSection) options (set allowsCustom for an open 'Other…' field).")
+                    throw ToolError("show_dialog: choices section '\(id)' needs 2…\(Self.maxOptionsPerSection) options. A listed 'Other' does not count where the host adds its own 'Other…' field.")
                 }
                 let mediaRefs = options.compactMap(\.mediaRef)
                 if !mediaRefs.isEmpty {
@@ -712,9 +713,6 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             case let other:
                 throw ToolError("show_dialog: unknown section type '\(other)' (use 'choices', 'text' or 'toggle').")
             }
-        }
-        guard sections.filter(\.allowsCustom).count <= 1 else {
-            throw ToolError("show_dialog: only one question per card may set allowsCustom. Give the others a complete option set, ask them as 'text' sections, or move them to the next card.")
         }
         let fileIntake = try parseFileIntake(args["fileIntake"] as? [String: Any])
         let imageBatchID = (args["imageBatchID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)

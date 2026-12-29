@@ -105,102 +105,136 @@ public enum ShotPlanningValidatorV1 {
     }
 
     public static func validate(_ value: ShotPlanningDraftV1, timing: StoryboardTimingV1, approval: Bool) throws {
-        try PlanningValidation.require(value.schema == ShotPlanningDraftV1.schemaVersion, "shotPlanning.schema")
-        try value.header.validate()
-        try PlanningValidation.require(value.header.projectID == timing.header.projectID
-            && value.storyboardRevision == timing.header.revision, "shotPlanning.storyboardBinding")
-        try PlanningValidation.unique(value.shots.map(\.shotID), "shotPlanning.shotIDs")
-        try PlanningValidation.unique(timing.shots.map(\.id), "storyboard.shotIDs")
-        try PlanningValidation.require(value.shots.map(\.shotID) == timing.shots.map(\.id), "shotPlanning.shotCoverage")
-        let known = Dictionary(uniqueKeysWithValues: timing.shots.map { ($0.id, $0) })
-        let intents = Dictionary(uniqueKeysWithValues: value.shots.map { ($0.shotID, $0) })
+        try collect(value, timing: timing, approval: approval).throwFirst()
+    }
+
+    /// Every rule the draft breaks, in the order `validate` checks them.
+    public static func violations(_ value: ShotPlanningDraftV1, timing: StoryboardTimingV1, approval: Bool = false) -> [PlanningViolationV1] {
+        collect(value, timing: timing, approval: approval).violations
+    }
+
+    private static func collect(_ value: ShotPlanningDraftV1, timing: StoryboardTimingV1, approval: Bool) -> PlanningViolationCollector {
+        var found = PlanningViolationCollector()
+        func isInput(_ reference: CanonicalArtifactReferenceV1) -> Bool {
+            value.header.inputs.contains { $0.path == reference.path && $0.sha256 == reference.sha256 }
+        }
+        found.require(value.schema == ShotPlanningDraftV1.schemaVersion, "shotPlanning.schema", "Shot Planning has another schema version.")
+        found.attempt("The Shot Planning header") { try value.header.validate() }
+        found.require(value.header.projectID == timing.header.projectID && value.storyboardRevision == timing.header.revision,
+                      "shotPlanning.storyboardBinding", "Shot Planning belongs to Storyboard revision \(value.storyboardRevision); the current one is \(timing.header.revision).")
+        found.unique(value.shots.map(\.shotID), "shotPlanning.shotIDs", "The shotID values")
+        found.unique(timing.shots.map(\.id), "storyboard.shotIDs", "The Storyboard shot IDs")
+        let expected = timing.shots.map(\.id), received = value.shots.map(\.shotID)
+        found.require(received == expected, "shotPlanning.shotCoverage",
+                      "shots must list every Storyboard shot once in Storyboard order. Missing: \(PlanningViolationCollector.list(expected.filter { !received.contains($0) })). Unknown: \(PlanningViolationCollector.list(received.filter { !expected.contains($0) })). Order: \(PlanningViolationCollector.list(expected)).")
+        let known = Dictionary(timing.shots.map { ($0.id, $0) }) { first, _ in first }
+        let intents = Dictionary(value.shots.map { ($0.shotID, $0) }) { first, _ in first }
         for shot in value.shots {
-            try PlanningValidation.shotID(shot.shotID)
-            try PlanningValidation.require(shot.camera.framing == known[shot.shotID]?.framing, "shotPlanning.sketchFraming")
-            if shot.camera.movement == .other {
-                try PlanningValidation.text(shot.camera.movementDetail ?? "", "shotPlanning.camera.movementDetail")
+            let name = "Shot \(PlanningViolationCollector.quoted(shot.shotID))"
+            found.attempt(name) { try PlanningValidation.shotID(shot.shotID) }
+            if let planned = known[shot.shotID] {
+                func line(_ framing: StoryboardTimingV1.FramingIntent) -> String {
+                    PlanningViolationCollector.list([framing.scale, framing.composition, framing.cameraView])
+                }
+                found.require(shot.camera.framing == planned.framing, "shotPlanning.sketchFraming",
+                              "\(name): camera.framing is \(line(shot.camera.framing)); it repeats the Storyboard framing \(line(planned.framing)) exactly.")
+            } else {
+                found.require(false, "shotPlanning.sketchFraming", "\(name): the Storyboard has no framing for this shot.")
             }
-            for blocking in shot.camera.blocking { try PlanningValidation.text(blocking, "shotPlanning.camera.blocking") }
-            if let scene = shot.camera.sceneReference { try PlanningValidation.reference(scene) }
-            try PlanningValidation.require((shot.camera.spatialState == nil) == (shot.camera.spatialCameraID == nil), "shotPlanning.spatialStatePair")
+            if shot.camera.movement == .other {
+                found.text(shot.camera.movementDetail, "shotPlanning.camera.movementDetail", "\(name): camera.movement is other, and camera.movementDetail")
+            }
+            for (index, blocking) in shot.camera.blocking.enumerated() {
+                found.text(blocking, "shotPlanning.camera.blocking", "\(name): camera.blocking entry \(index + 1)")
+            }
+            if let scene = shot.camera.sceneReference { found.reference(scene, "\(name): camera.sceneReference") }
+            found.require((shot.camera.spatialState == nil) == (shot.camera.spatialCameraID == nil), "shotPlanning.spatialStatePair",
+                          "\(name): camera.spatialState and camera.spatialCameraID belong together; one of them is missing.")
             if let state = shot.camera.spatialState, let cameraID = shot.camera.spatialCameraID {
-                try PlanningValidation.reference(state)
-                try PlanningValidation.identifier(cameraID, "shotPlanning.spatialCameraID")
-                try PlanningValidation.require(shot.camera.sceneReference != nil && value.header.inputs.contains { $0.path == state.path && $0.sha256 == state.sha256 }, "shotPlanning.spatialStateBinding")
+                found.reference(state, "\(name): camera.spatialState")
+                found.identifier(cameraID, "shotPlanning.spatialCameraID", "\(name): camera.spatialCameraID")
+                found.require(shot.camera.sceneReference != nil && isInput(state), "shotPlanning.spatialStateBinding",
+                              "\(name): camera.spatialState needs camera.sceneReference and must be bound as an input.")
                 if let scene = shot.camera.sceneReference {
-                    try PlanningValidation.require(value.header.inputs.contains { $0.path == scene.path && $0.sha256 == scene.sha256 }, "shotPlanning.spatialSceneBinding")
+                    found.require(isInput(scene), "shotPlanning.spatialSceneBinding", "\(name): camera.sceneReference is not bound as an input.")
                 }
             }
             if let derivation = shot.camera.spatialDerivation {
-                try PlanningValidation.reference(derivation)
-                try PlanningValidation.require(shot.camera.spatialState != nil && shot.camera.spatialCameraID != nil
-                    && shot.camera.sceneReference != nil
-                    && value.header.inputs.contains { $0.path == derivation.path && $0.sha256 == derivation.sha256 },
-                                               "shotPlanning.spatialDerivationBinding")
+                found.reference(derivation, "\(name): camera.spatialDerivation")
+                found.require(shot.camera.spatialState != nil && shot.camera.spatialCameraID != nil && shot.camera.sceneReference != nil && isInput(derivation),
+                              "shotPlanning.spatialDerivationBinding", "\(name): camera.spatialDerivation needs spatialState, spatialCameraID and sceneReference and must be bound as an input.")
             }
             if let blockout = shot.camera.blockingReference {
-                try PlanningValidation.reference(blockout)
-                try PlanningValidation.require(shot.camera.spatialState != nil && shot.camera.sceneReference != nil && shot.camera.spatialCameraID != nil
-                    && value.header.inputs.contains { $0.path == blockout.path && $0.sha256 == blockout.sha256 }, "shotPlanning.blockingReferenceBinding")
+                found.reference(blockout, "\(name): camera.blockingReference")
+                found.require(shot.camera.spatialState != nil && shot.camera.sceneReference != nil && shot.camera.spatialCameraID != nil && isInput(blockout),
+                              "shotPlanning.blockingReferenceBinding", "\(name): camera.blockingReference needs spatialState, spatialCameraID and sceneReference and must be bound as an input.")
             }
-            try PlanningValidation.unique(shot.obligations.map(\.id), "shotPlanning.obligationIDs")
+            found.unique(shot.obligations.map(\.id), "shotPlanning.obligationIDs", "\(name): the obligation IDs")
             for obligation in shot.obligations {
-                try PlanningValidation.identifier(obligation.id, "shotPlanning.obligation.id")
-                try PlanningValidation.text(obligation.subject, "shotPlanning.obligation.subject")
-                try PlanningValidation.text(obligation.requirement, "shotPlanning.obligation.requirement")
+                let label = "\(name), obligation \(PlanningViolationCollector.quoted(obligation.id))"
+                found.identifier(obligation.id, "shotPlanning.obligation.id", "\(label): id")
+                found.text(obligation.subject, "shotPlanning.obligation.subject", "\(label): subject")
+                found.text(obligation.requirement, "shotPlanning.obligation.requirement", "\(label): requirement")
                 if obligation.required {
-                    try PlanningValidation.require(obligation.allowedSkipReason == nil, "shotPlanning.obligation.requiredSkip")
+                    found.require(obligation.allowedSkipReason == nil, "shotPlanning.obligation.requiredSkip",
+                                  "\(label) is required but has allowedSkipReason \(PlanningViolationCollector.quoted(obligation.allowedSkipReason ?? "")); leave it out, or set required to false.")
                 } else {
-                    try PlanningValidation.text(obligation.allowedSkipReason ?? "", "shotPlanning.obligation.skipAlternative")
+                    found.text(obligation.allowedSkipReason, "shotPlanning.obligation.skipAlternative", "\(label) is optional, and allowedSkipReason")
                 }
             }
             if let source = shot.source {
-                try PlanningValidation.reference(source)
-                try PlanningValidation.require(value.header.inputs.contains { $0.path == source.path && $0.sha256 == source.sha256 }, "shotPlanning.sourceBinding")
+                found.reference(source, "\(name): source")
+                found.require(isInput(source), "shotPlanning.sourceBinding", "\(name): source is not bound as an input.")
             }
             if let range = shot.sourceInputRange {
-                try range.validate()
-                try PlanningValidation.require(shot.sourceMode != .generated && range.source == shot.source,
-                                               "shotPlanning.sourceInputRange")
+                found.attempt("\(name): sourceInputRange") { try range.validate() }
+                found.require(shot.sourceMode != .generated && range.source == shot.source, "shotPlanning.sourceInputRange",
+                              "\(name): sourceInputRange belongs to a shot with its own footage and names the same source.")
             }
             if approval, shot.source != nil {
-                guard let range = shot.sourceInputRange else { throw ProductionPlanningError.invalid("shotPlanning.nativeSourceRangeRequired") }
-                if shot.sourceMode == .imported {
-                    try PlanningValidation.require(range.timebase.representsSameTime(range.durationTicks,
-                        as: known[shot.shotID]?.durationTicks ?? 0, timebase: timing.timebase), "shotPlanning.importedRangeMustMatchShotDuration")
+                if let range = shot.sourceInputRange {
+                    if shot.sourceMode == .imported {
+                        found.require(range.timebase.representsSameTime(range.durationTicks, as: known[shot.shotID]?.durationTicks ?? 0, timebase: timing.timebase),
+                                      "shotPlanning.importedRangeMustMatchShotDuration", "\(name): the selected footage lasts \(range.durationTicks) ticks; it must last exactly as long as the shot.")
+                    }
+                } else {
+                    found.require(false, "shotPlanning.nativeSourceRangeRequired", "\(name): no range of its footage is selected.")
                 }
             }
             let sourceObligations = shot.obligations.filter { $0.kind == .sourceFootage }
             if shot.sourceMode == .generated {
-                try PlanningValidation.require(shot.source == nil && shot.sourceObligationID == nil
-                    && sourceObligations.allSatisfy { !$0.required }, "shotPlanning.generatedSource")
+                found.require(shot.source == nil && shot.sourceObligationID == nil && sourceObligations.allSatisfy { !$0.required }, "shotPlanning.generatedSource",
+                              "\(name): sourceMode is generated, so it has no source, no sourceObligationID and no required sourceFootage obligation.")
             } else {
-                try PlanningValidation.require(shot.chainKind == .none && shot.predecessorShotID == nil, "shotPlanning.sourceChain")
-                try PlanningValidation.require((shot.source == nil) != (shot.sourceObligationID == nil), "shotPlanning.sourceChoice")
+                found.require(shot.chainKind == .none && shot.predecessorShotID == nil, "shotPlanning.sourceChain",
+                              "\(name): sourceMode is \(shot.sourceMode.rawValue), so chainKind is none and predecessorShotID is left out.")
+                found.require((shot.source == nil) != (shot.sourceObligationID == nil), "shotPlanning.sourceChoice",
+                              "\(name): sourceMode is \(shot.sourceMode.rawValue), so it has either source or sourceObligationID, not both or neither.")
                 if let requirement = shot.sourceObligationID {
-                    try PlanningValidation.require(sourceObligations.contains {
-                        $0.id == requirement && $0.kind == .sourceFootage && $0.required
-                    }, "shotPlanning.sourceObligation")
+                    found.require(sourceObligations.contains { $0.id == requirement && $0.required }, "shotPlanning.sourceObligation",
+                                  "\(name): sourceObligationID \(PlanningViolationCollector.quoted(requirement)) names no required sourceFootage obligation of this shot.")
                 }
             }
             if shot.chainKind == .none {
-                try PlanningValidation.require(shot.predecessorShotID == nil, "shotPlanning.noChain")
+                found.require(shot.predecessorShotID == nil, "shotPlanning.noChain", "\(name): chainKind is none, so predecessorShotID is left out.")
+            } else if let predecessor = shot.predecessorShotID, predecessor != shot.shotID, let earlier = intents[predecessor] {
+                found.require(shot.sourceMode == .generated && earlier.sourceMode == .generated, "shotPlanning.chainSourceMode",
+                              "\(name): only generated shots can continue one another.")
             } else {
-                guard let predecessor = shot.predecessorShotID, predecessor != shot.shotID,
-                      intents[predecessor] != nil else {
-                    throw ProductionPlanningError.invalid("shotPlanning.predecessor")
-                }
-                try PlanningValidation.require(shot.sourceMode == .generated
-                    && intents[predecessor]?.sourceMode == .generated, "shotPlanning.chainSourceMode")
+                found.require(false, "shotPlanning.predecessor", "\(name): chainKind is \(shot.chainKind.rawValue), so predecessorShotID names another shot of this plan; received \(PlanningViolationCollector.quoted(shot.predecessorShotID ?? "")).")
             }
         }
         for shot in value.shots {
             var visited = Set<String>()
             var cursor: String? = shot.shotID
             while let id = cursor {
-                try PlanningValidation.require(visited.insert(id).inserted, "shotPlanning.chainCycle")
+                guard visited.insert(id).inserted else {
+                    found.require(false, "shotPlanning.chainCycle", "Shot \(PlanningViolationCollector.quoted(shot.shotID)): its predecessors lead back to \(PlanningViolationCollector.quoted(id)); a chain has a first shot.")
+                    break
+                }
                 cursor = intents[id]?.predecessorShotID
             }
         }
+        return found
     }
 }

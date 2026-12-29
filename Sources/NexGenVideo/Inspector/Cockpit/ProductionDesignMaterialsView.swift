@@ -91,7 +91,7 @@ struct ProductionDesignMaterialsView: View {
 }
 
 /// The Production Design "Design" view: medium and look, song spine with one color line per section,
-/// the reference images beside it and the full texts behind "Full design".
+/// the reference images beside it and, below both, the full texts behind "Full design".
 struct ProductionDesignSummaryView: View {
     let summary: ProductionDesignSummary
     let analysis: AnalysisSurfaceData?
@@ -125,30 +125,33 @@ struct ProductionDesignSummaryView: View {
     @ViewBuilder
     private var columns: some View {
         let side = AppTheme.ComponentSize.treatmentMediaColumnWidth
-        if width >= side + AppTheme.Spacing.xl + AppTheme.ComponentSize.treatmentStoryColumnMinWidth {
-            HStack(alignment: .top, spacing: AppTheme.Spacing.xl) {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
-                    songAndColor
-                    fullDesign
+        let isWide = width >= side + AppTheme.Spacing.xl + AppTheme.ComponentSize.treatmentStoryColumnMinWidth
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+            if isWide {
+                HStack(alignment: .top, spacing: AppTheme.Spacing.xl) {
+                    if showsSpine || showsColors {
+                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) { songAndColor }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    references(columns: min(3, max(2, images.count))).frame(width: side, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                references.frame(width: side, alignment: .leading)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+            } else {
                 songAndColor
-                references
-                fullDesign
+                references(columns: 3)
             }
+            fullDesign(fillsWidth: isWide)
         }
     }
 
+    private var showsSpine: Bool { analysis.map { SongSpineView.shows($0) } ?? false }
+    private var showsColors: Bool { summary.rows.contains { $0.line != nil } }
+
     @ViewBuilder
     private var songAndColor: some View {
-        if let analysis, SongSpineView.shows(analysis) {
+        if let analysis, showsSpine {
             SongSpineView(analysis: analysis, waveform: waveform, probe: "production-design.spine")
         }
-        if summary.rows.contains(where: { $0.line != nil }) {
+        if showsColors {
             InspectorSection("Color script") {
                 StructureHierarchyList(
                     sections: summary.rows.map {
@@ -160,7 +163,7 @@ struct ProductionDesignSummaryView: View {
         }
     }
 
-    private var references: some View {
+    private func references(columns: Int) -> some View {
         InspectorSection("References") {
             if images.isEmpty {
                 Text("No reference images in the design yet.")
@@ -169,7 +172,7 @@ struct ProductionDesignSummaryView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .reviewAcceptanceProbe("production-design.references.empty")
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.md, alignment: .top), count: 3),
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.md, alignment: .top), count: columns),
                           alignment: .leading, spacing: AppTheme.Spacing.md) {
                     ForEach(images) { image in
                         ProductionImageThumbnail(image: image, images: images, backLabel: "Production Design",
@@ -181,13 +184,13 @@ struct ProductionDesignSummaryView: View {
     }
 
     @ViewBuilder
-    private var fullDesign: some View {
+    private func fullDesign(fillsWidth: Bool) -> some View {
         if !summary.document.isEmpty {
             DisclosureSection("Full design", probe: "production-design.full", isExpanded: $expanded) {
                 MarkdownDocumentView(text: summary.document, sections: analysis?.sections ?? [],
                                      factSections: summary.colorSections, factSectionsHeading: "Color script",
                                      probePrefix: "production-design.document",
-                                     stripsInternalMarkers: true)
+                                     stripsInternalMarkers: true, fillsWidth: fillsWidth)
             }
         }
     }

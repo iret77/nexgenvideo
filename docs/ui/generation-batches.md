@@ -12,6 +12,8 @@ The header counts results without canceled requests and names the shared route a
 
 `Cancel remaining` cancels only items that have not entered provider submission. It does not discard completed media or cancel an already submitted provider job.
 
+A batch pauses when another production step holds the project or when its next request is refused before it is sent. The pause is an open decision of its phase: the header, the workflow row and the dock name it, and the dock shows the reason with `Continue approved requests` and `Cancel remaining requests`. When the project no longer matches the approved requests, `Prepare again` replaces both; it cancels the open requests, keeps the results and has the agent prepare a new batch for a new approval. A refused batch stays paused after reopening and sends nothing until the user continues it. The agent reads the pause and its reason through `get_generation_batches`.
+
 Restore the same status after reopening the project. Reconnects join an existing item. A known provider request resumes status retrieval and result download. An interrupted submission without a provider receipt is blocked for reconciliation; never silently resubmit it. A failed or blocked item does not stop unrelated queued items. A retry is a new item with a new explicit approval, and does not consume the original item's authorization again.
 
 Use AppTheme and shared disabled button styles. Keep the card and progress in normal transcript flow. The persisted manifest, execution journal and central spend log are the authority for both the native card and agent status; no second batch budget ledger is introduced.

@@ -68,6 +68,18 @@ enum GenerationBatchStore {
             .sorted { $0.journal.approvedAt < $1.journal.approvedAt }
     }
 
+    /// The recorded refusals of batches that still hold unsent requests, by batch ID.
+    nonisolated static func refusals(_ snapshots: [Snapshot],
+                                     authority supplied: GenerationExecutionAuthorityStore? = nil) throws
+        -> [String: GenerationExecutionAuthorityStore.Refusal] {
+        let authority = try supplied ?? .live()
+        var refusals: [String: GenerationExecutionAuthorityStore.Refusal] = [:]
+        for snapshot in snapshots where snapshot.authorityAvailable && snapshot.journal.executions.contains(where: { $0.state == .queued }) {
+            refusals[snapshot.batch.id] = try authority.refusal(projectKey: snapshot.batch.payload.projectKey, batchID: snapshot.batch.id)
+        }
+        return refusals
+    }
+
     /// `confirm` runs after the last await, immediately before execution authority is created.
     static func approve(_ batch: GenerationBatch, editor: EditorViewModel,
                         approval: GenerationBatchApproval = .verifiedPrices,

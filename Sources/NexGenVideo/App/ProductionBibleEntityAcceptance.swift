@@ -150,6 +150,10 @@ enum ProductionBibleEntityAcceptance {
             guard let prompt = compiled["compiledPrompt"] as? String, let token = compiled["compileToken"] as? String else {
                 throw failed("The actual image compiler returned no token.")
             }
+            let isStreet = name == OwnerFlowData.locationNames[0]
+            guard ["reads \"SALOON\"", "reads \"SHERIFF\""].allSatisfy({ prompt.contains($0) == isStreet }) else {
+                throw failed("The prompt for \(name) does not carry exactly its planned signs.")
+            }
             prompts.append(prompt)
             requests.append(["tool": "generate_image",
                 "request": ["prompt": prompt, "compileToken": token, "shotId": "none", "model": model,

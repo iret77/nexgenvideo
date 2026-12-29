@@ -144,7 +144,7 @@ struct AgentDialogQuestionTests {
                                         ["id": "other", "label": "Other…"]]
         let open = try AgentDialog.parse(card([pick("Whose story is it?", ["allowsCustom": true, "options": options])]))
         #expect(open.sections[0].kind.options?.map(\.id) == ["courier", "stranger"])
-        let closed = try AgentDialog.parse(card([pick("Whose story is it?", ["options": options])]))
+        let closed = try AgentDialog.parse(card([pick("Whose story is it?", ["allowsCustom": false, "options": options])]))
         #expect(closed.sections[0].kind.options?.map(\.id) == ["courier", "stranger", "other"])
     }
 
@@ -210,13 +210,28 @@ struct AgentDialogQuestionTests {
         }
     }
 
-    @Test("one card offers Other… at most once")
-    func otherAppearsOnce() throws {
-        let first = pick("Whose story is it?", ["allowsCustom": true])
-        #expect(throws: ToolError.self) {
-            try AgentDialog.parse(card([first, pick("Who sees it?", id: "witness", ["allowsCustom": true])]))
+    @Test("every choice question takes the user's own answer, which alone answers it")
+    func everyChoiceTakesAnOwnAnswer() throws {
+        let dialog = try AgentDialog.parse(card([pick("Whose story is it?"), pick("Who sees it?", id: "witness"),
+            pick("Who is lost?", id: "lost", ["allowsCustom": true])]))
+        #expect(dialog.sections.map(\.allowsCustom) == [true, true, true])
+        let own = ["pov": "The dog", "witness": "Nobody", "lost": "Both of them"]
+        #expect(dialog.permitsSubmission(hasFiles: false, direction: "", isSubmitting: false, selections: [:], customValues: own))
+        #expect(dialog.missingAnswers(selections: [:], customValues: ["pov": "The dog", "witness": "Nobody"]).count == 1)
+        let response = AgentService.dialogResponse(from: dialog, result: .init(selectedLabels: [:], toggles: [:], direction: "", customValues: own))
+        #expect(response.presentation.choiceRecord?.selections.map(\.userText) == ["The dog", "Nobody", "Both of them"])
+        for line in ["Whose story is it?: The dog", "Who sees it?: Nobody", "Who is lost?: Both of them"] {
+            #expect(response.agentText.contains(line), "\(line)")
         }
-        #expect(try AgentDialog.parse(card([first, pick("Who sees it?", id: "witness")])).sections.map(\.allowsCustom) == [true, false])
+    }
+
+    @Test("only a question closed on purpose, or a decision the phase owns, has no own answer")
+    func closedQuestionsStayClosed() throws {
+        let mixed = try AgentDialog.parse(card([pick("Is it night?", ["allowsCustom": false]), pick("Who sees it?", id: "witness")]))
+        #expect(mixed.sections.map(\.allowsCustom) == [false, true])
+        var owned = card([pick("Which tempo?", id: "tempo")])
+        owned["workflowDecision"] = "analysis_tempo"
+        #expect(try AgentDialog.parse(owned).sections.map(\.allowsCustom) == [false])
     }
 
     @Test("Continue opens only when every required question has an answer and names what is missing")

@@ -30,7 +30,16 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         var title: String? = nil
         /// The planned element the recorded look was made for.
         var entityID: String? = nil
+        /// Why the agent advises making a matching image again.
+        var recommendation: ImageVerdictV1.Recommendation? = nil
         var id: String { image.id }
+
+        var isMismatch: Bool { if case .mismatch? = verdict { true } else { false } }
+        /// The line at the image that says why it is worth making again.
+        var mark: String? {
+            if case .mismatch(let line, _) = verdict { return line }
+            return recommendation.map { String(localized: "Suggested: \($0.reason)") }
+        }
 
         /// The planned element, the look's name or the image's short title, never the description it was requested with.
         var elementName: String { subject?.name ?? title ?? String(localized: "Look") }
@@ -85,12 +94,45 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         referenceOutputs.filter { output in !assigned.contains { $0.holds(output) } }
     }
 
-    /// Mismatching images start selected for Regenerate, once: after an answer the user's own choice stands.
+    /// Mismatching and recommended images start selected for Regenerate, once: after an answer the user's own choice stands.
     var preselected: Set<String> {
         Set(outputs.filter {
-            guard case .mismatch(line: _, answered: false) = $0.verdict else { return false }
-            return true
+            if case .mismatch(line: _, answered: false) = $0.verdict { return true }
+            return $0.recommendation?.answered == false
         }.map(\.id))
+    }
+
+    /// Marked images first, each group in its own order.
+    var reviewOrder: [Output] { outputs.filter { $0.mark != nil } + outputs.filter { $0.mark == nil } }
+
+    var reviewSummary: String {
+        let mismatches = outputs.filter(\.isMismatch).count
+        let suggested = outputs.filter { $0.recommendation != nil }.count
+        var parts = [outputs.count == 1 ? String(localized: "1 image") : String(localized: "\(outputs.count) images")]
+        if suggested > 0 { parts.append(String(localized: "\(suggested) suggested to regenerate")) }
+        if mismatches > 0 {
+            parts.append(mismatches == 1 ? String(localized: "1 does not match") : String(localized: "\(mismatches) do not match"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Which images the confirm button regenerates; nil when none is selected.
+    func selectionSummary(_ selected: Set<String>) -> String? {
+        let picked = reviewOrder.filter { selected.contains($0.id) }
+        guard !picked.isEmpty else { return nil }
+        guard picked.count < outputs.count || picked.count == 1 else { return String(localized: "Regenerate: all \(picked.count) images") }
+        let names = picked.map(\.image.title).joined(separator: ", ")
+        return String(localized: "Regenerate: \(names)")
+    }
+
+    /// A subject the intro names although none of its images carries a mark.
+    func unmarkedName(in intro: String) -> String? {
+        let words = " " + GenerationBatchFacts.words(intro).joined(separator: " ") + " "
+        let names = Dictionary(grouping: outputs.filter { $0.subject != nil }, by: \.elementName)
+        return names.filter { $0.value.allSatisfy { $0.mark == nil } }.keys.sorted().first { name in
+            let phrase = GenerationBatchFacts.words(name).joined(separator: " ")
+            return !phrase.isEmpty && words.contains(" " + phrase + " ")
+        }
     }
 
     /// The finished batches of the open project and phase.
@@ -171,6 +213,10 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
                     outputs[index].verdict = verdict.matches ? .match
                         : .mismatch(line: verdict.mismatch ?? "The check is incomplete.", answered: verdict.answered)
                     if !asked.isEmpty { outputs[index].entityID = verdict.subject.entityID }
+                    if verdict.matches {
+                        let recommended = try (asked.isEmpty ? own : asked).filter { try $0.matches && review.isCurrent($0) }.compactMap(\.recommendation)
+                        outputs[index].recommendation = recommended.first { !$0.answered } ?? recommended.first
+                    }
                 } else if ImageVerdictV1.Kind.precedesQuestion(in: phase) { outputs[index].verdict = .missing }
             }
         }
@@ -182,20 +228,28 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
             .init(image: .init(id: output.id, home: home, root: home, path: output.image.path,
                 title: output.image.title, group: output.image.group, sha256: output.image.sha256,
                 object: .mediaAsset(output.id)), subject: output.subject, verdict: output.verdict, title: output.title,
-                entityID: output.entityID)
+                entityID: output.entityID, recommendation: output.recommendation)
         })
     }
 
-    /// Remembers that the user decided with the mismatches shown, so a later look cannot turn them into matches.
+    /// Remembers that the user decided with these marks shown: a later look cannot turn a mismatch into a match, and a declined
+    /// recommendation is not preselected again.
     func recordAnswered(dataRoot: URL) throws {
         let shown = outputs.compactMap { output -> (id: String, sha256: String?, line: String)? in
             guard case .mismatch(let line, _) = output.verdict else { return nil }
             return (output.id, output.image.sha256, line)
         }
-        guard !shown.isEmpty else { return }
+        let suggested = outputs.filter { $0.recommendation != nil }
+        guard !shown.isEmpty || !suggested.isEmpty else { return }
         var document = try ImageVerdictDocument.load(dataRoot: dataRoot)
-        for index in document.verdicts.indices where !document.verdicts[index].matches {
+        for index in document.verdicts.indices {
             let verdict = document.verdicts[index]
+            guard !verdict.matches else {
+                if suggested.contains(where: { $0.id == verdict.mediaID && $0.image.sha256 == verdict.sha256 }) {
+                    document.verdicts[index].recommendation?.answered = true
+                }
+                continue
+            }
             if shown.contains(where: { $0.id == verdict.mediaID && $0.sha256 == verdict.sha256 && $0.line == verdict.mismatch }) { document.verdicts[index].answered = true }
         }
         try document.save(dataRoot: dataRoot)
@@ -223,9 +277,13 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
 
     func answerContext(selected: Set<String>) -> String {
         let action = selected.isEmpty ? "Keep all these exact images" : "Regenerate only the selected images; keep every unselected image"
-        let images = outputs.map { output in
-            "\(output.image.title): asset=\(output.id), sha256=\(output.image.sha256 ?? ""), action=\(selected.contains(output.id) ? "regenerate" : "keep")"
-                + (output.keptAsMismatch(selected) ? ", stays in the library, does not become a reference" : "")
+        let images = outputs.map { output -> String in
+            let chosen = selected.contains(output.id)
+            var note = output.keptAsMismatch(selected) ? ", stays in the library, does not become a reference" : ""
+            if let reason = output.recommendation?.reason {
+                note += chosen ? ", your recommendation: \(reason)" : ", your recommendation was declined, stays usable as a reference"
+            }
+            return "\(output.image.title): asset=\(output.id), sha256=\(output.image.sha256 ?? ""), action=\(chosen ? "regenerate" : "keep")" + note
         }.joined(separator: "\n")
         return "Host image decision for batch \(batchID): \(action). No generation was submitted by this answer; further paid work uses the normal approval.\n" + images
             + (selected.isEmpty ? "" : "\n" + GenerationRetake.instruction)

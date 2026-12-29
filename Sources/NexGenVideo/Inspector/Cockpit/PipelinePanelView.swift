@@ -188,10 +188,14 @@ struct PipelinePanelView: View {
     }
 
     private func dockLayout(for phase: String) -> PhaseDockLayout {
+        let hasResults = editor.generationBatchCoordinator.hasResults(phase: phase, projectID: editor.projectId)
         let current = PhaseDockReadiness(phase: approvalPhase,
-            mutation: nativeEdit.map(PhaseControlReadiness.busy) ?? mutationReadiness, approval: approvalReadiness, artifact: sharedReadiness.artifact)
-        return PhaseDockLayout.resolve(phase: phase, current: current, settled: settledReadiness, saving: gateWriting,
-                                       documentMissing: sharedReadiness.documentMissing)
+            mutation: nativeEdit.map(PhaseControlReadiness.busy) ?? mutationReadiness, approval: approvalReadiness,
+            artifact: sharedReadiness.artifact, hasResults: hasResults)
+        var settled = settledReadiness
+        settled?.hasResults = hasResults
+        return PhaseDockLayout.resolve(phase: phase, current: current, settled: settled, saving: gateWriting,
+                                       documentMissing: sharedReadiness.documentMissing && !hasResults)
     }
 
     var body: some View {
@@ -445,7 +449,9 @@ struct PipelinePanelView: View {
         let hasDecision = hasHostDecision
         let selected = hasDecision ? data.nextPhaseName : (editor.productionSelectedPhase ?? data.nextPhaseName)
         let phase = data.phases.first { $0.phase == selected }
-        let awaitsApproval = editor.agentService.pendingGateApproval != nil
+        let paused = hasDecision || phase?.phase != data.nextPhaseName ? nil
+            : phase.flatMap { editor.generationBatchCoordinator.pausedBatch(phase: $0.phase, projectID: editor.projectId) }
+        let awaitsApproval = editor.agentService.pendingGateApproval != nil || paused != nil
             || (!hasDecision && !phaseWorkIsRunning && phase?.phase == data.nextPhaseName
                 && approvalPhase == phase?.phase && approvalReadiness.isReady)
         dockBand(awaitsApproval: awaitsApproval) {
@@ -454,7 +460,7 @@ struct PipelinePanelView: View {
                 let layout = dockLayout(for: phase.phase)
                 let status = editor.phasePresentation(of: phase, current: data.nextPhaseName)
                 let generating = activeGenerationPhase == phase.phase && editor.generationBatchCoordinator.activeBatchID != nil
-                let hostOwned = hasDecision || generating
+                let hostOwned = hasDecision || generating || paused != nil
                 let changes = editor.decisionNoteDraft(phase: phase.phase, action: .changes)
                 let direction = editor.decisionNoteDraft(phase: phase.phase, action: .direction)
                 let draft = direction.isOpen ? direction : changes
@@ -490,6 +496,8 @@ struct PipelinePanelView: View {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                         if generating, let batchID = editor.generationBatchCoordinator.activeBatchID {
                             GenerationBatchProgressView(editor: editor, batchID: batchID)
+                        } else if let paused {
+                            GenerationBatchPausedDecision(editor: editor, paused: paused)
                         } else if isCurrent, let run = editor.agentService.currentSpendRun {
                             Label("\(run.actionLabel) · \(run.modelName)", systemImage: "sparkles")
                                 .interfaceFont(size: AppTheme.Typography.ui)
@@ -657,6 +665,9 @@ struct PipelinePanelView: View {
         if editor.generationBatchCoordinator.pending != nil { return "Choose whether to generate the requested results." }
         if editor.agentService.pendingGateApproval != nil { return "Review the phase decision below." }
         if editor.agentService.isComposerBlocked { return "Your input is needed in the decision below." }
+        if editor.generationBatchCoordinator.pausedBatch(phase: phase, projectID: editor.projectId) != nil {
+            return "Generation is paused. Decide below how to continue."
+        }
         if editor.agentService.currentTaskPhase == phase { return "AI is working on \(PhaseDisplay.label(phase)). The result will appear here for review." }
         return nil
     }

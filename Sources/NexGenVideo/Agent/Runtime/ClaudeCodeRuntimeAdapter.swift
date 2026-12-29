@@ -192,6 +192,10 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
             switch event {
             case .responseMetadata(let messageID, let modelID):
                 modelByMessageID[messageID] = modelID
+                // The CLI marks text it wrote itself as "<synthetic>"; no model answered there.
+                if !modelID.hasPrefix("<") { relay.yield(.modelReported(modelID)) }
+            case .lifeSign:
+                relay.yield(.lifeSign)
             case .sessionStarted(let sessionID):
                 relay.yield(.providerSessionStarted(sessionID))
             case .assistantBlock(let messageID, let block):
@@ -245,7 +249,7 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
         fail(
             .init(
                 kind: .protocolViolation,
-                message: "Claude Code ended without a terminal result."
+                message: "Claude Code quit before the work was finished."
             ),
             relay: relay
         )

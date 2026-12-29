@@ -9,7 +9,15 @@ extension EditorViewModel {
         guard let phase else { return nil }
         return PhaseWorkActivity.resolve(phase: phase, hostRun: activityPhaseSnapshot,
             agentTaskPhase: agentService.currentTaskPhase, agentEvents: agentService.activityEvents,
-            agentStartedAt: agentService.activityStartedAt)
+            agentStartedAt: agentService.activityStartedAt,
+            agentLastSignalAt: [agentService.activityLastEventAt, agentService.activityLifeSignAt].compactMap { $0 }.max(),
+            agentFailure: agentService.turnFailure)
+    }
+
+    /// Why the agent's last turn on `phase` ended without finishing; nil while work runs.
+    func phaseFailure(for phase: String?) -> String? {
+        guard let phase, !agentService.isStreaming, agentService.failedTurnPhase == phase else { return nil }
+        return agentService.turnFailure
     }
 
     /// The phase whose result is being produced, for a workspace without a selected phase.
@@ -114,14 +122,64 @@ struct PhaseWorkingStatusLine: View {
             if let startedAt = work.startedAt {
                 SwiftUI.TimelineView(.periodic(from: startedAt, by: 1)) { context in
                     let elapsed = AgentActivityTiming.clock(AgentActivityTiming.seconds(from: startedAt, to: context.date))
-                    Label(elapsed, systemImage: "clock")
+                    let note = work.note(at: context.date)
+                    Label([elapsed, note].compactMap { $0 }.joined(separator: " · "), systemImage: "clock")
                         .monospacedDigit()
-                        .accessibilityLabel("Elapsed \(elapsed)")
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel([String(localized: "Elapsed \(elapsed)"), note].compactMap { $0 }.joined(separator: ". "))
                 }
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .foregroundStyle(AppTheme.Text.secondaryColor)
+    }
+}
+
+/// What stopped the agent and the one button that carries on, worded like the AI activity panel.
+struct PhaseWorkingFailure: View {
+    @Environment(EditorViewModel.self) private var editor
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            Text(message)
+                .foregroundStyle(AppTheme.Status.errorColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .reviewAcceptanceProbe("production.working.failure", text: message)
+            if editor.agentService.canContinueInterruptedTurn {
+                Button("Continue") { editor.agentService.continueInterruptedTurn() }
+                    .buttonStyle(.capsule(.secondary, size: .regular))
+                    .reviewAcceptanceProbe("production.working.continue")
+            }
+        }
+        .interfaceFont(size: AppTheme.Typography.ui)
+        .multilineTextAlignment(.leading)
+    }
+}
+
+/// The phase's ended agent turn, above its unchanged result; nothing without a failure.
+struct PhaseFailureBanner: View {
+    @Environment(EditorViewModel.self) private var editor
+    let phase: String?
+
+    var body: some View {
+        if let failure = editor.phaseFailure(for: phase) {
+            PhaseWorkingFailure(message: failure)
+                .modifier(PhaseBannerChrome())
+        }
+    }
+}
+
+struct PhaseBannerChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(AppTheme.Spacing.mdLg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: AppTheme.Radius.md).fill(AppTheme.Background.raisedColor))
+            .overlay(
+                RoundedRectangle(cornerRadius: AppTheme.Radius.md)
+                    .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
+            )
     }
 }
 
@@ -202,6 +260,7 @@ struct PhaseWorkingView: View {
                     .accessibilityAddTraits(.isHeader)
                     .reviewAcceptanceProbe("production.working", text: work.title(hasResult: false))
                 PhaseWorkingStatusLine(work: work)
+                if let failure = work.failure { PhaseWorkingFailure(message: failure) }
                 if let progress = work.progress {
                     PhaseWorkingProgressBar(progress: progress)
                         .frame(maxWidth: AppTheme.WorkingState.skeletonMaxWidth / 2)
@@ -276,6 +335,7 @@ struct PhaseWorkingBanner: View {
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .reviewAcceptanceProbe("production.working", text: work.title(hasResult: true))
                 PhaseWorkingStatusLine(work: work)
+                if let failure = work.failure { PhaseWorkingFailure(message: failure) }
                 if let progress = work.progress { PhaseWorkingProgressBar(progress: progress) }
                 Text("The updated result appears here for review when ready.")
                     .interfaceFont(size: AppTheme.Typography.metadata)
@@ -285,12 +345,6 @@ struct PhaseWorkingBanner: View {
             Spacer(minLength: AppTheme.Spacing.none)
             if work.canStop { PhaseWorkingStopButton() }
         }
-        .padding(AppTheme.Spacing.mdLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: AppTheme.Radius.md).fill(AppTheme.Background.raisedColor))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                .strokeBorder(AppTheme.Border.subtleColor, lineWidth: AppTheme.BorderWidth.hairline)
-        )
+        .modifier(PhaseBannerChrome())
     }
 }

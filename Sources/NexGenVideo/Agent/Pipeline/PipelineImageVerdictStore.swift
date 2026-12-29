@@ -25,7 +25,7 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
         static func precedesQuestion(in phase: String?) -> Bool { judged(in: phase).contains(.look) }
     }
     enum Check: String, Codable, Sendable, CaseIterable {
-        case subject, depictedContent, state, view, panels, oneSidedDetails
+        case subject, depictedContent, state, view, panels, oneSidedDetails, background
         func mustApply(to kind: Kind) -> Bool { self == .subject || (self == .view && kind != .look && kind != .image) }
     }
     struct Subject: Codable, Equatable, Sendable {
@@ -47,6 +47,12 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
             return try StoryEvidenceStore.imageRequest(packageID: packageID, batch: batch, dataRoot: dataRoot)
         }
     }
+    /// Why a matching image should still be made again. It never blocks the image.
+    struct Recommendation: Codable, Equatable, Sendable {
+        let reason: String
+        /// The user has answered the image question while this recommendation was shown.
+        var answered = false
+    }
     static let maximumMismatchLength = 48
 
     let mediaID: String
@@ -67,10 +73,13 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     let recordedAt: String
     /// The user has answered the image question while this mismatch was shown.
     var answered = false
+    var recommendation: Recommendation? = nil
 
     var matches: Bool {
         mismatch == nil && Check.allCases.allSatisfy { check in
-            checks[check.rawValue] == .match || (checks[check.rawValue] == .notApplicable && !check.mustApply(to: subject.kind))
+            // Looks recorded before the background was checked have no result for it.
+            let outcome = checks[check.rawValue] ?? (check == .background ? .notApplicable : nil)
+            return outcome == .match || (outcome == .notApplicable && !check.mustApply(to: subject.kind))
         }
     }
     /// The picture itself is wrong for its entity, whatever view it is used as.
@@ -118,6 +127,12 @@ struct ImageVerdictDocument: Codable, Equatable, Sendable {
                     + "\(answered.mismatch ?? ""). That difference stands; use another image for \(verdict.subject.name).")
             }
             verdict.answered = true
+        }
+        if verdict.matches, let declined = sameImage.first(where: {
+            $0.recommendation?.answered == true && $0.subject.view == verdict.subject.view
+                && $0.expected == verdict.expected && $0.approvedSHA256 == verdict.approvedSHA256
+        }) {
+            verdict.recommendation = declined.recommendation
         }
         verdicts.removeAll {
             $0.mediaID == verdict.mediaID && $0.judges(verdict.sha256, verdict.subject.kind, verdict.subject.entityID)

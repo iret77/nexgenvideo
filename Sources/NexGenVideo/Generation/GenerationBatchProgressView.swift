@@ -32,6 +32,50 @@ struct GenerationBatchProgressView: View {
     }
 }
 
+/// The approved requests that were not sent, as the phase's open decision in the dock.
+struct GenerationBatchPausedDecision: View {
+    let editor: EditorViewModel
+    let paused: GenerationBatchCoordinator.PausedBatch
+
+    var body: some View {
+        let coordinator = editor.generationBatchCoordinator
+        let id = paused.snapshot.batch.id
+        let blocked = coordinator.continueBlockReason(editor: editor)
+        let cancelBlocked = coordinator.cancelBlockReason
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
+            DecisionBar(systemImage: "pause.circle", tint: AppTheme.Status.warningColor,
+                        title: String(localized: "\(GenerationBatchPresentation.title(of: paused.snapshot)): generation paused")) {
+                Text(paused.pause.explanation)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe("generation-batch.dock.paused." + id, text: paused.pause.explanation)
+                if let reason = blocked ?? cancelBlocked {
+                    Text(reason).fixedSize(horizontal: false, vertical: true)
+                        .reviewAcceptanceProbe("generation-batch.dock.blocked-reason." + id, text: reason)
+                }
+            } details: {
+                EmptyView()
+            } secondary: {
+                if !paused.pause.needsNewRequests {
+                    Button("Cancel remaining requests") { coordinator.cancelRemaining(batchID: id, editor: editor) }
+                        .disabled(cancelBlocked != nil)
+                        .reviewAcceptanceProbe("generation-batch.dock.cancel-remaining." + id, state: cancelBlocked == nil)
+                }
+            } primary: {
+                Button(paused.pause.needsNewRequests ? "Prepare again" : "Continue approved requests") {
+                    if paused.pause.needsNewRequests { coordinator.prepareAgain(batchID: id, editor: editor) }
+                    else { coordinator.continueBatch(batchID: id, editor: editor) }
+                }
+                .disabled(blocked != nil)
+                .reviewAcceptanceProbe("generation-batch.dock.continue." + id, state: blocked == nil)
+            }
+            GenerationBatchHeader(id: id,
+                presentation: GenerationBatchPresentation(snapshot: paused.snapshot, facts: nil, progresses: false, library: []))
+                .interfaceFont(size: AppTheme.Typography.ui)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// What the batch list has already shown; the panel keeps it while another tab replaces the list.
 struct GenerationBatchListState {
     struct Target: Equatable {
@@ -298,8 +342,9 @@ struct GenerationBatchContent: View {
         let pause = coordinator.pausedBatches[id]
         let active = coordinator.activeBatchID == id
         // A failed download has its own action; asking the provider again would only repeat it.
-        let continues = !active && (continuation == .queuedRequests || (continuation == .recordedJobs && presentation.waiting != nil))
-        let continueReason = continues ? coordinator.continueBlockReason(editor: editor) : nil
+        let preparesAgain = !active && pause?.needsNewRequests == true && cancels
+        let continues = !active && !preparesAgain && (continuation == .queuedRequests || (continuation == .recordedJobs && presentation.waiting != nil))
+        let continueReason = continues || preparesAgain ? coordinator.continueBlockReason(editor: editor) : nil
         let downloads = presentation.failedDownloads.compactMap { library[$0] }
         if !snapshot.authorityAvailable {
             Text("Execution authority is not available on this Mac. This batch is history only.")
@@ -309,7 +354,7 @@ struct GenerationBatchContent: View {
                     text: "Execution authority is not available on this Mac. This batch is history only.")
         }
         if let pause {
-            Text(pause.reason == .hostBusy ? "Paused for other pipeline work." : "Request not sent. Resolve the issue, then continue or cancel the remaining requests.")
+            Text(pause.explanation)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
                 .reviewAcceptanceProbe("generation-batch.paused." + id, text: pause.reason.rawValue)
@@ -320,7 +365,7 @@ struct GenerationBatchContent: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .reviewAcceptanceProbe("generation-batch.waiting." + id, text: waiting)
         }
-        if notice != nil || cancels || continues || !downloads.isEmpty {
+        if notice != nil || cancels || continues || preparesAgain || !downloads.isEmpty {
             WrapLayout(spacing: AppTheme.Spacing.md) {
                 if !downloads.isEmpty {
                     Button("Retry Download") { editor.generationService.retryDownloads(downloads, editor: editor) }
@@ -335,7 +380,12 @@ struct GenerationBatchContent: View {
                     .reviewAcceptanceProbe((continuation == .queuedRequests ? "generation-batch.continue." : "generation-batch.resume.") + id,
                         state: continueReason == nil)
                 }
-                if cancels {
+                if preparesAgain {
+                    Button("Prepare again") { coordinator.prepareAgain(batchID: id, editor: editor) }
+                        .disabled(continueReason != nil)
+                        .accessibilityHint(continueReason ?? "")
+                        .reviewAcceptanceProbe("generation-batch.prepare-again." + id, state: continueReason == nil)
+                } else if cancels {
                     Button("Cancel remaining requests") { coordinator.cancelRemaining(batchID: id, editor: editor) }
                         .disabled(cancelReason != nil)
                         .accessibilityHint(cancelReason ?? "")

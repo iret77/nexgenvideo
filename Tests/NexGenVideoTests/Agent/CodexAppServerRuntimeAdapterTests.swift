@@ -54,6 +54,7 @@ private final class FakeCodexAppServerDriver: CodexAppServerDriving {
         case "thread/start":
             return [
                 "thread": ["id": "thread-1"],
+                "model": "codex-test-model",
                 "cwd": params["cwd"] as? String ?? "",
                 "instructionSources": inheritedInstructionSources,
                 "runtimeWorkspaceRoots": [],
@@ -395,6 +396,7 @@ struct CodexAppServerRuntimeAdapterTests {
         let input = turn?.params["input"] as? [[String: Any]]
         #expect(input?.last?["url"] as? String == "data:image/jpeg;base64,ZnJhbWU=")
         #expect(events.map(\.event).contains(.providerSessionStarted("thread-1")))
+        #expect(events.map(\.event).contains(.modelReported("codex-test-model")))
         #expect(events.map(\.event).contains(.text(
             messageID: "message-1",
             value: "Working",

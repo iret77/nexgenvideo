@@ -222,7 +222,8 @@ enum OwnerFlowData {
                     requirement: "Use the actual approved Production Design reference.", required: true)] + locationObligations : [])
         }
         try await ProductionPlanningAcceptanceFixture.run("write_shot_planning_draft", args: [
-            "origin": "agentRevision", "shots": try ProductionPlanningAcceptanceFixture.object(proposal)], in: context)
+            "origin": "agentRevision", "shots": try ProductionPlanningAcceptanceFixture.object(proposal),
+            "objectContents": try ProductionPlanningAcceptanceFixture.object(locationContents)], in: context)
         let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
         return try ProductionPlanningStoreV1.readShotPlanning(dataRoot: context.dataRoot, storyboard: board)
     }
@@ -235,6 +236,14 @@ enum OwnerFlowData {
                 required: false, allowedSkipReason: "The abstract composition shows no place.")
         }
     }
+
+    /// Every place says which signs it has; the street's are ordered in each of its sheets.
+    static let locationContents: [StoryContentClaim] = [
+        .init(entityID: locationNames[0], lettering: [.init(text: "SALOON", place: "the sign above the porch"),
+            .init(text: "SHERIFF", place: "the sign above the office door")]),
+        .init(entityID: locationNames[1], blankBecause: .notVisible, blankReason: "The office is seen from inside only."),
+        .init(entityID: locationNames[2], blankBecause: .nothingToRead, blankReason: "The open desert has no signs."),
+    ]
 
     /// The native source picker and range fields call these editor functions.
     static func assignImportedSources(_ video: URL, in context: Context, skippingFirstShot: Bool) async throws {

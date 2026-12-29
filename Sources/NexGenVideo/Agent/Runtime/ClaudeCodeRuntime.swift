@@ -213,11 +213,19 @@ final class ClaudeCodeRuntime {
         var authenticationEvents = ClaudeCodeAuthenticationEventBuffer()
         do {
             for try await line in stream {
+                if gen == generation, ClaudeStreamDecoder.isPartialMessage(line) {
+                    onRuntimeEvents?([.lifeSign])
+                    continue
+                }
                 let diagnosticID = HangDiagnosticRecorder.shared.record(.runtimeApply, values: [Double(line.utf8.count)])
                 defer { HangDiagnosticRecorder.shared.record(.runtimeApply, correlation: diagnosticID, end: true) }
                 guard gen == generation else { return }   // stopped / rotated before this line: don't ingest or publish
                 let decoded = ClaudeStreamDecoder.decode(line: line)
                 guard !decoded.isEmpty else { continue }
+                if case .lifeSign? = decoded.first {
+                    onRuntimeEvents?(decoded)
+                    continue
+                }
                 sawOutput = true
                 let events: [ClaudeStreamEvent]
                 switch authenticationEvents.receive(decoded) {

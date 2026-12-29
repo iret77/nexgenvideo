@@ -281,7 +281,7 @@ enum PipelineContinuityStore {
         let known = Set(targetIDs)
         let rows = supplied ?? (previous ?? []).filter { known.contains($0.targetID) }
         let ledger = ContinuityLedgerV1(projectID: projectID, revision: revision, scope: scope, rows: rows)
-        try ledger.validate(targetIDs: known)
+        try PlanningProposalRejected.require(scope == .storyboard ? "Storyboard" : "Shot Planning", ledger.violations(targetIDs: known).map(\.detail))
         let path = ContinuityLedgerV1.versionPath(scope, revision: revision)
         let bytes = try PlanningWriterIO.json(ledger)
         return (rows, (path, bytes), PlanningWriterIO.reference(path, id: "continuity-" + scope.rawValue,

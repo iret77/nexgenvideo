@@ -211,6 +211,83 @@ struct AgentServiceRuntimeContractTests {
         #expect(editor.phaseWork(for: "brief") == nil)
     }
 
+    @Test("A silent agent fails only at the limit, a sign of life clears it, and Continue resumes the same task")
+    func silentAgentFailsAtLimit() async throws {
+        let runtime = FakeRuntimeAdapter(backend: .claudeCode)
+        let service = makeService(backend: .claudeCode, adapter: runtime)
+        let editor = EditorViewModel(agentService: service)
+        defer { service.cancel() }
+        #expect(service.send(text: "Write the storyboard", mentions: [], hidden: true,
+            taskActivity: .init(title: "Write storyboard", phase: "storyboard")))
+        await waitUntil { runtime.sendRequests.count == 1 }
+        let start = try #require(service.activityStartedAt)
+        service.checkAgentResponds(at: start.addingTimeInterval(590))
+        #expect(service.turnFailure == nil)
+        #expect(editor.phaseWork(for: "storyboard")?.failure == nil)
+        service.checkAgentResponds(at: start.addingTimeInterval(640))
+        #expect(service.agentIsUnresponsive)
+        #expect(service.turnFailure?.contains("Saved work is kept.") == true)
+        #expect(editor.phaseWork(for: "storyboard")?.failure == service.turnFailure)
+        #expect(AgentSurfaceState.resolve(.current(editor: editor)).statusOwner == .turnFailure)
+
+        service.recordLifeSign(at: start.addingTimeInterval(641))
+        #expect(service.turnFailure == nil)
+        service.checkAgentResponds(at: start.addingTimeInterval(690))
+        #expect(!service.agentIsUnresponsive)
+        // A gap between two checks is a sleeping Mac, not a silent agent.
+        service.checkAgentResponds(at: start.addingTimeInterval(9_000))
+        #expect(!service.agentIsUnresponsive)
+        for second in stride(from: 9_050.0, through: 9_650, by: 50) { service.checkAgentResponds(at: start.addingTimeInterval(second)) }
+        #expect(service.agentIsUnresponsive)
+
+        #expect(service.continueInterruptedTurn())
+        #expect(service.currentTaskPhase == "storyboard")
+        #expect(service.turnFailure == nil)
+        await waitUntil { runtime.sendRequests.count == 2 }
+        #expect(runtime.sendRequests.count == 2)
+    }
+
+    @Test("A running app tool is no silence of the agent")
+    func hostToolIsNoSilence() async throws {
+        let runtime = FakeRuntimeAdapter(backend: .claudeCode)
+        let service = makeService(backend: .claudeCode, adapter: runtime)
+        defer { service.cancel() }
+        #expect(service.send(text: "Run", mentions: [], hidden: true))
+        await waitUntil { runtime.sendRequests.count == 1 }
+        let request = try #require(runtime.sendRequests.first)
+        runtime.emit(.toolCall(messageID: "m", id: "call", name: "mcp__nexgen__generate_video", inputJSON: "{}"), for: request)
+        await waitUntil { service.activityEvents.contains { $0.callID == "call" } }
+        let start = try #require(service.activityStartedAt)
+        for second in stride(from: 50.0, through: 1_500, by: 50) { service.checkAgentResponds(at: start.addingTimeInterval(second)) }
+        #expect(!service.agentIsUnresponsive)
+    }
+
+    @Test("Partial signals move only the last sign of life, and the answering model is stored with its turn")
+    func lifeSignsAndModelRecord() async throws {
+        let runtime = FakeRuntimeAdapter(backend: .claudeCode)
+        let service = makeService(backend: .claudeCode, adapter: runtime)
+        defer { service.cancel() }
+        #expect(service.send(text: "First", mentions: []))
+        await waitUntil { runtime.sendRequests.count == 1 }
+        let request = try #require(runtime.sendRequests.first)
+        let messages = service.messages.count
+        let events = service.activityEvents
+        runtime.emit(.lifeSign, for: request)
+        await waitUntil { service.activityLifeSignAt != nil }
+        #expect(service.activityLastEventAt == nil)
+        #expect(service.messages.count == messages)
+        #expect(service.activityEvents == events)
+
+        runtime.emit(.modelReported("claude-opus-5-6"), for: request)
+        runtime.emit(.modelReported("claude-opus-5-6"), for: request)
+        await waitUntil { service.currentModelRecords.first?.modelIDs.isEmpty == false }
+        #expect(service.currentModelRecords.map(\.modelIDs) == [["claude-opus-5-6"]])
+        #expect(service.currentModelRecords.first?.inputMessageID == service.messages.first?.id)
+        #expect(service.currentModelRecords.first?.seconds == nil)
+        service.cancel()
+        #expect(service.currentModelRecords.first?.seconds != nil)
+    }
+
     @Test("Continue without an available backend reveals recovery and starts no task")
     func productionContinueRevealsUnavailableBackend() {
         let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,

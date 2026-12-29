@@ -18,6 +18,7 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
     private var activeTurnID: UUID?
     private var providerThreadID: String?
     private var providerTurnID: String?
+    private var threadModelID: String?
     private var turnStartSubmitted = false
     private var pendingSuspension: PendingSuspension?
     private var suspensionTimeoutTask: Task<Void, Never>?
@@ -138,6 +139,7 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
         session = request
         providerThreadID = request.providerSessionID
         providerTurnID = nil
+        threadModelID = nil
         turnStartSubmitted = false
         pendingSuspension = nil
         suspensionTimeoutTask?.cancel()
@@ -204,6 +206,7 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
 
             guard canMutateProvider(session: session, request: request, relay: relay) else { return }
             turnStartSubmitted = true
+            if let threadModelID { relay.yield(.modelReported(threadModelID)) }
             let response = try await driver.request(method: "turn/start", params: [
                 "threadId": threadID,
                 "input": Self.input(request.currentMessage),
@@ -307,6 +310,7 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
         if let roots = response["runtimeWorkspaceRoots"] as? [Any], !roots.isEmpty {
             throw CodexAppServerError.remote(code: -32_001, message: "Runtime workspace access is forbidden")
         }
+        threadModelID = (response["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return threadID
     }
 
@@ -473,11 +477,12 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
         case "thread/started", "thread/status/changed", "account/rateLimits/updated", "account/updated",
              "model/safetyBuffering/updated", "model/verification", "configWarning", "warning",
              "deprecationNotice":
-            break
+            if matchesThread(params) { relay.yield(.lifeSign) }
         case "turn/started":
             guard matchesThread(params),
                   let turn = params["turn"] as? [String: Any],
                   turn["id"] as? String == providerTurnID else { return }
+            relay.yield(.lifeSign)
         case "thread/name/updated":
             guard matchesThread(params) else { return }
         case "thread/settings/updated":
@@ -486,9 +491,11 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
             guard matchesThread(params) else { return }
         case "thread/compacted", "turn/moderationMetadata", "turn/diff/updated":
             guard matchesActiveProviderTurn(params) else { return }
+            relay.yield(.lifeSign)
         case "item/reasoning/summaryPartAdded", "item/reasoning/summaryTextDelta",
              "item/reasoning/textDelta":
             guard matchesActiveProviderTurn(params) else { return }
+            relay.yield(.lifeSign)
         case "item/agentMessage/delta":
             guard matchesActiveProviderTurn(params),
                   let value = params["delta"] as? String else { return }
@@ -519,6 +526,7 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
                 protocolFailure("Codex exposed a forbidden \(type) capability.", request: request, relay: relay)
                 return
             }
+            relay.yield(.lifeSign)
         case "turn/completed":
             guard matchesThread(params),
                   let turn = params["turn"] as? [String: Any],
@@ -575,7 +583,7 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
                 protocolFailure("Codex returned a malformed runtime error.", request: request, relay: relay)
                 return
             }
-            guard !willRetry else { return }
+            guard !willRetry else { return relay.yield(.lifeSign) }
             runtimeFailure(
                 params["error"] as? [String: Any],
                 fallback: "Codex reported a runtime error.",

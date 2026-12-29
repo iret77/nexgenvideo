@@ -71,6 +71,7 @@ extension ToolExecutor {
                     "result": verdict.matches ? "match" : "mismatch", "expected": verdict.expected]
                 if let view = verdict.subject.view { line["view"] = view }
                 if let mismatch = verdict.mismatch { line["mismatch"] = mismatch }
+                if let recommendation = verdict.recommendation { line["recommendation"] = recommendation.reason }
                 recorded.append(line)
             } catch {
                 refused.append(["media": media, "reason": error.localizedDescription])
@@ -88,7 +89,7 @@ extension ToolExecutor {
     private func imageVerdict(_ args: [String: Any], media: String, sha256: String?, phase: String?, review: ImageVerdictReview,
                               home: URL, dataRoot: URL, editor: EditorViewModel) throws -> ImageVerdictV1 {
         try validateUnknownKeys(args, allowed: ["media", "observationReceipt", "kind", "entityID", "name", "view",
-            "referenceShotID", "obligationID", "checks", "observation", "mismatch"], path: "verdict")
+            "referenceShotID", "obligationID", "checks", "observation", "mismatch", "recommendation"], path: "verdict")
         guard let sha256 else { throw ToolError("This is not a readable image of the open project.") }
         let image = try asset(media, editor: editor)
         let receipt = try imageObservations.require(try args.requireString("observationReceipt"), project: home, sourceSHA256: sha256).receipt
@@ -148,6 +149,10 @@ extension ToolExecutor {
         guard checks.values.contains(.mismatch) == (mismatch != nil), mismatch?.contains(where: \.isNewline) != true else {
             throw ToolError("Give one short mismatch line exactly when a check is a mismatch.")
         }
+        let recommendation = try args["recommendation"] == nil ? nil : text("recommendation", limit: ImageVerdictV1.maximumMismatchLength)
+        guard recommendation == nil || (mismatch == nil && recommendation?.contains(where: \.isNewline) != true) else {
+            throw ToolError("Give a recommendation as one short line and only when every check matches; a mismatch is already preselected for Regenerate.")
+        }
 
         let request = basis.request
         let shotID = basis.moment?.shotID ?? request.referenceShotID ?? args.string("referenceShotID")
@@ -178,7 +183,8 @@ extension ToolExecutor {
         return .init(mediaID: image.id, sha256: sha256, subject: subject, origin: basis.origin, expected: request.expected,
             referenceShotID: shotID, obligationID: obligationID, approvedSHA256: digest, checks: checks,
             observation: try text("observation", limit: 1_000), mismatch: mismatch, receiptID: receipt.id,
-            transmittedSHA256: receipt.transmittedImageSHA256, recordedAt: currentTimestamp())
+            transmittedSHA256: receipt.transmittedImageSHA256, recordedAt: currentTimestamp(),
+            recommendation: recommendation.map { .init(reason: $0) })
     }
 
     private static func choices(_ serving: [(shotID: String, obligation: ShotPlanningDraftV1.Obligation)]) -> String {

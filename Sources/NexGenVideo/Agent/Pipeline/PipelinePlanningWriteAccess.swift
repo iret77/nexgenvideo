@@ -68,6 +68,21 @@ struct PipelinePlanningWriteAccess: Sendable {
     }
 }
 
+/// A proposal that breaks planning rules, with every broken one, so that a single correction settles them.
+struct PlanningProposalRejected: LocalizedError, Equatable {
+    let artifact: String
+    let problems: [String]
+
+    var errorDescription: String? {
+        "\(artifact) was not saved. Correct \(problems.count == 1 ? "this" : "all \(problems.count) points") in the next call:\n"
+            + problems.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+    }
+
+    static func require(_ artifact: String, _ problems: [String]) throws {
+        guard problems.isEmpty else { throw Self(artifact: artifact, problems: problems) }
+    }
+}
+
 enum PlanningWriterIO {
     static func json<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
@@ -155,7 +170,8 @@ enum PipelineScriptWriter {
             sourceBytes[original.id] = try Data(contentsOf: ProjectLocalFile.requireHash(original.sha256, at: original.path, dataRoot: root))
         }
         try header.requireCurrentInputs(dataRoot: root)
-        try ScriptValidatorV1.validate(script, treatmentBeatIDs: Set(causality.beats.map(\.id)), sourceBytes: sourceBytes)
+        try PlanningProposalRejected.require("Script", ScriptValidatorV1.violations(script,
+            treatmentBeatIDs: Set(causality.beats.map(\.id)), sourceBytes: sourceBytes).map(\.detail))
         let bytes = try PlanningWriterIO.json(script)
         var files = [(path: ScriptV1.versionPath(revision), bytes: bytes), (path: ScriptV1.currentPath, bytes: bytes)]
         if let filmFlow {

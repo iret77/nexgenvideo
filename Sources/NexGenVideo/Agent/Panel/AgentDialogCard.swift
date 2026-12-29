@@ -104,16 +104,25 @@ struct AgentDialogCard: View {
             fillsMaximumHeight: availableHeight == nil,
             hasExplicitHeightLimit: availableHeight == nil
         ) {
-            header
-                .padding(.horizontal, AppTheme.Spacing.md)
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                header
+                if let summary = dialog.generatedImageQuestion?.reviewSummary { imageStatus(summary, probe: "summary") }
+            }
+            .padding(.horizontal, AppTheme.Spacing.md)
             ScrollView {
                 decisionBody
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AppTheme.Spacing.md)
             }
             .scrollBounceBehavior(.basedOnSize)
-            footerRow
-                .padding(.horizontal, AppTheme.Spacing.md)
+            .scrollIndicatorsFlash(onAppear: true)
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                if let selected = dialog.generatedImageQuestion?.selectionSummary(choiceSelections[GeneratedImageQuestion.selectionKey] ?? []) {
+                    imageStatus(selected, probe: "selected")
+                }
+                footerRow
+            }
+            .padding(.horizontal, AppTheme.Spacing.md)
         }
         .padding(.vertical, AppTheme.Spacing.md)
         .background(
@@ -158,7 +167,7 @@ struct AgentDialogCard: View {
             if let question = dialog.generatedImageQuestion {
                 GeneratedImageQuestionStrip(question: question, selection: Binding(
                     get: { choiceSelections[GeneratedImageQuestion.selectionKey] ?? [] },
-                    set: { choiceSelections[GeneratedImageQuestion.selectionKey] = $0 }))
+                    set: { choiceSelections[GeneratedImageQuestion.selectionKey] = $0 }), accent: accent)
                     .disabled(isSubmitting)
             }
             ForEach(dialog.sections) { section in
@@ -243,6 +252,15 @@ struct AgentDialogCard: View {
             }
         }
         return true
+    }
+
+    /// Stays outside the scrolling images, so the count and the choice are readable at any position.
+    private func imageStatus(_ text: String, probe: String) -> some View {
+        Text(text)
+            .interfaceFont(size: AppTheme.Typography.ui)
+            .foregroundStyle(AppTheme.Text.secondaryColor)
+            .fixedSize(horizontal: false, vertical: true)
+            .reviewAcceptanceProbe("agent.dialog.images." + probe, text: text)
     }
 
     private var header: some View {
@@ -373,7 +391,9 @@ struct AgentDialogCard: View {
                     .disabled(isSubmitting)
                 }
                 if section.allowsCustom {
-                    dialogField("Other…", text: customBinding(section.id), focus: .custom(section.id))
+                    dialogField(String(localized: "Other…"), text: customBinding(section.id), focus: .custom(section.id),
+                                accessibilityTitle: String(localized: "Other answer: \(section.label)"))
+                        .disabled(isSubmitting)
                 }
             }
         case .text(let multiline, let offersProposals):
@@ -924,23 +944,7 @@ private struct MediaChoiceGrid: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .padding(AppTheme.Spacing.xs)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                            .fill(isOn
-                                  ? accent.opacity(AppTheme.Opacity.faint)
-                                  : AppTheme.Background.clearColor)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: AppTheme.Radius.md)
-                            .strokeBorder(
-                                isOn ? accent : AppTheme.Border.subtleColor,
-                                lineWidth: isOn
-                                    ? AppTheme.BorderWidth.medium
-                                    : AppTheme.BorderWidth.hairline
-                            )
-                    )
+                    .modifier(ChoiceTileFrame(isOn: isOn, accent: accent))
                     .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
                 }
                 .buttonStyle(.plain)
@@ -953,6 +957,28 @@ private struct MediaChoiceGrid: View {
                 .accessibilityHint(multiSelect ? "Choose any number of images" : "Choose one image")
             }
         }
+    }
+}
+
+/// The frame of an image tile in a question; a chosen tile carries the accent.
+struct ChoiceTileFrame: ViewModifier {
+    let isOn: Bool
+    let accent: Color
+
+    func body(content: Content) -> some View {
+        content
+            .padding(AppTheme.Spacing.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: AppTheme.Radius.md)
+                    .fill(isOn ? accent.opacity(AppTheme.Opacity.faint) : AppTheme.Background.clearColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: AppTheme.Radius.md)
+                    .strokeBorder(isOn ? accent : AppTheme.Border.subtleColor,
+                                  lineWidth: isOn ? AppTheme.BorderWidth.medium : AppTheme.BorderWidth.hairline)
+                    .allowsHitTesting(false)
+            )
     }
 }
 

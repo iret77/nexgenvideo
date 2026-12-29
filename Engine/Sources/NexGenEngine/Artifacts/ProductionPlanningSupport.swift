@@ -12,6 +12,91 @@ public enum ProductionPlanningError: Error, LocalizedError, Sendable, Equatable 
     }
 }
 
+/// One broken planning rule: its field code, and for the agent where it is, what was received and what the rule asks for.
+public struct PlanningViolationV1: Sendable, Equatable {
+    public let field: String
+    public let detail: String
+
+    public init(field: String, detail: String) {
+        self.field = field
+        self.detail = detail
+    }
+}
+
+/// Collects every broken rule in checking order. `throwFirst` keeps the one-field error gates and stores report.
+struct PlanningViolationCollector {
+    private(set) var violations: [PlanningViolationV1] = []
+
+    @discardableResult
+    mutating func require(_ condition: Bool, _ field: String, _ detail: @autoclosure () -> String) -> Bool {
+        if !condition { violations.append(.init(field: field, detail: detail())) }
+        return condition
+    }
+
+    /// A check that throws its own field code; `context` says where it applies.
+    @discardableResult
+    mutating func attempt(_ context: String, _ check: () throws -> Void) -> Bool {
+        do {
+            try check()
+            return true
+        } catch ProductionPlanningError.invalid(let field) {
+            violations.append(.init(field: field, detail: "\(context) breaks the rule for \(field)\(Self.rules[field].map { ": " + $0 } ?? "")."))
+        } catch ProductionPlanningError.stale(let artifact) {
+            violations.append(.init(field: artifact, detail: "\(context) changed since it was read: \(artifact)."))
+        } catch {
+            violations.append(.init(field: context, detail: "\(context): \(error.localizedDescription)"))
+        }
+        return false
+    }
+
+    @discardableResult
+    mutating func text(_ value: String?, _ field: String, _ name: String) -> Bool {
+        require((try? PlanningValidation.text(value ?? "", field)) != nil, field, "\(name) is \(value == nil ? "missing" : "empty"); it needs text.")
+    }
+
+    @discardableResult
+    mutating func identifier(_ value: String, _ field: String, _ name: String) -> Bool {
+        require((try? PlanningValidation.identifier(value, field)) != nil, field,
+                "\(name) is \(Self.quoted(value)); an ID is not empty and uses only A-Z, a-z, 0-9, '-', '.' and '_'.")
+    }
+
+    @discardableResult
+    mutating func unique(_ values: [String], _ field: String, _ name: String) -> Bool {
+        var seen = Set<String>(), repeated: [String] = []
+        for value in values where !seen.insert(value).inserted && !repeated.contains(value) { repeated.append(value) }
+        let distinct = require(repeated.isEmpty, field, "\(name) repeat \(Self.list(repeated)); each must occur once.")
+        let filled = require(values.allSatisfy { (try? PlanningValidation.text($0, field)) != nil }, field, "\(name) contain an empty entry.")
+        return distinct && filled
+    }
+
+    @discardableResult
+    mutating func reference(_ value: CanonicalArtifactReferenceV1, _ name: String) -> Bool {
+        attempt("\(name) \(Self.quoted(value.path))") { try PlanningValidation.reference(value) }
+    }
+
+    func throwFirst() throws {
+        if let first = violations.first { throw ProductionPlanningError.invalid(first.field) }
+    }
+
+    static func quoted(_ value: String) -> String { "\"\(value.count > 80 ? String(value.prefix(80)) + "…" : value)\"" }
+
+    static func list(_ values: some Sequence<String>) -> String { values.map(quoted).joined(separator: ", ") }
+
+    /// The rules of the throwing helpers, by the field code they report.
+    private static let rules = [
+        "interval": "a start is 0 or later and a duration is greater than 0",
+        "interval.overflow": "start plus duration must stay within a 64-bit integer",
+        "timebase.ticksPerSecond": "ticksPerSecond is between 1 and 2147483647",
+        "timebase.fps": "fpsNumerator and fpsDenominator are greater than 0",
+        "timebase.frameTicks": "one frame is a whole number of ticks, so ticksPerSecond × fpsDenominator is divisible by fpsNumerator",
+        "path": "a path is relative to the project, without empty, '.' or '..' parts",
+        "reference.id": "an ID is not empty and uses only A-Z, a-z, 0-9, '-', '.' and '_'",
+        "reference.role": "a role needs text",
+        "reference.sha256": "a SHA-256 has 64 lowercase hexadecimal characters",
+        "plan_shot_id": "a shot ID is \"shot-\" followed by the lowercase UUID the host assigned",
+    ]
+}
+
 public struct RationalTimebaseV1: Codable, Sendable, Equatable {
     public let ticksPerSecond: Int64
     public let fpsNumerator: Int64

@@ -37,8 +37,17 @@ enum PipelineShotPlanningWriter {
         }
         let previousRows = revision == 1 ? nil : try PipelineContinuityStore.shotRows(
             PlanningWriterIO.read(ShotPlanningDraftV1.self, at: ShotPlanningDraftV1.currentPath, dataRoot: root), dataRoot: root)
-        let ledger = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: continuity, previous: previousRows,
-            targetIDs: proposed.map(\.shotID), projectID: storyboard.storyboard.header.projectID, revision: revision)
+        let ledger: (rows: [ContinuityRowV1], file: (path: String, bytes: Data), reference: CanonicalArtifactReferenceV1)
+        do {
+            ledger = try PipelineContinuityStore.ledgerFile(.shotPlanning, supplied: continuity, previous: previousRows,
+                targetIDs: proposed.map(\.shotID), projectID: storyboard.storyboard.header.projectID, revision: revision)
+        } catch let rejected as PlanningProposalRejected {
+            let received = ShotPlanningDraftV1(header: .init(projectID: storyboard.storyboard.header.projectID, revision: revision, origin: origin,
+                inputs: (try? currentInputs(shots: proposed, storyboard: storyboard, dataRoot: root)) ?? storyboard.references),
+                storyboardRevision: storyboard.storyboard.header.revision, shots: proposed)
+            throw PlanningProposalRejected(artifact: rejected.artifact,
+                problems: ShotPlanningValidatorV1.violations(received, timing: storyboard.timing).map(\.detail) + rejected.problems)
+        }
         let surfaced = PipelineContinuityStore.surfacingObligations(proposed, rows: ledger.rows)
         let shown = ledger.rows.flatMap { $0.shows + $0.ends }, inStoryboard = try StoryContext.boardItems(storyboard, dataRoot: root)
         let items = shown + inStoryboard
@@ -47,14 +56,14 @@ enum PipelineShotPlanningWriter {
         var evidence = try StoryEvidenceStore.load(projectID: storyboard.storyboard.header.projectID, dataRoot: root)
         let readable = (try? ProductionReferenceNames.bible(dataRoot: root)) ?? .init()
         try evidence.add(scriptNames, script: script)
-        try evidence.settle(contents, elements: elements, readable: readable)
-        if evidence.contents.contains(where: { $0.source != .user }) { evidence.assign(try StoryUserTexts.load(dataRoot: root, chats: [])) }
+        try evidence.settle(contents, elements: elements, readable: readable, script: script)
+        if evidence.contents.contains(where: { $0.source != .user }) { evidence.assign(try StoryUserTexts.load(dataRoot: root, chats: []), elements: elements) }
         let shots = evidence.stating(surfaced, items: items)
         let inputs = try currentInputs(shots: shots, storyboard: storyboard, dataRoot: root) + [ledger.reference]
         let draft = ShotPlanningDraftV1(header: .init(projectID: storyboard.storyboard.header.projectID,
             revision: revision, origin: origin, inputs: inputs),
             storyboardRevision: storyboard.storyboard.header.revision, shots: shots)
-        try ShotPlanningValidatorV1.validate(draft, timing: storyboard.timing)
+        try PlanningProposalRejected.require("Shot Planning", ShotPlanningValidatorV1.violations(draft, timing: storyboard.timing).map(\.detail))
         for shot in shots {
             for source in [shot.source, shot.camera.sceneReference, shot.camera.spatialState].compactMap({ $0 }) {
                 _ = try ProjectLocalFile.requireHash(source.sha256, at: source.path, dataRoot: root)

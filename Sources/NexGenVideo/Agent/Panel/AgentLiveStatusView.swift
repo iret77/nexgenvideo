@@ -16,6 +16,8 @@ struct AgentLiveStatus: Equatable {
     let canCancel: Bool
     let cancellationRequested: Bool
     let stopLabel: String
+    /// The service already announced this status to VoiceOver.
+    let isAnnounced: Bool
 
     init(
         state: State,
@@ -23,7 +25,8 @@ struct AgentLiveStatus: Equatable {
         detail: String? = nil,
         canCancel: Bool = false,
         cancellationRequested: Bool = false,
-        stopLabel: String = String(localized: "Stop task")
+        stopLabel: String = String(localized: "Stop task"),
+        isAnnounced: Bool = false
     ) {
         self.state = state
         self.title = title
@@ -31,6 +34,7 @@ struct AgentLiveStatus: Equatable {
         self.canCancel = canCancel
         self.cancellationRequested = cancellationRequested
         self.stopLabel = stopLabel
+        self.isAnnounced = isAnnounced
     }
 }
 
@@ -83,6 +87,7 @@ struct AgentLiveStatusView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(AppTheme.Background.surfaceColor)
         .onChange(of: status.title) { _, title in
+            guard !status.isAnnounced else { return }
             AccessibilityNotification.Announcement(title).post()
         }
     }

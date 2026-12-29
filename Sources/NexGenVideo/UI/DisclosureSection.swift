@@ -31,6 +31,7 @@ struct DisclosureSection<Label: View, Content: View>: View {
             if expanded.wrappedValue {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) { content }
                     .padding(.leading, AppTheme.IconSize.xxs + AppTheme.Spacing.xs)
+                    .padding(.top, Content.self == EmptyView.self ? AppTheme.Spacing.none : AppTheme.Spacing.smMd)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -1,14 +1,16 @@
 import SwiftUI
 
 /// The reading column of an expanded document: one measure wide, with the document padding.
+/// `fillsWidth` gives lists the whole width without side padding; the caller limits its running text.
 struct DocumentColumn<Content: View>: View {
+    var fillsWidth = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) { content() }
             .padding(.vertical, AppTheme.Spacing.xl)
-            .padding(.horizontal, AppTheme.Spacing.lgXl)
-            .frame(maxWidth: AppTheme.ComponentSize.documentColumnMaxWidth, alignment: .leading)
+            .padding(.horizontal, fillsWidth ? AppTheme.Spacing.none : AppTheme.Spacing.lgXl)
+            .frame(maxWidth: fillsWidth ? .infinity : AppTheme.ComponentSize.documentColumnMaxWidth, alignment: .leading)
     }
 }
 
@@ -176,6 +178,7 @@ struct MarkdownDocumentView: View {
     var factSectionsHeading: String? = nil
     var probePrefix = "artifact.document"
     var stripsInternalMarkers = false
+    var fillsWidth = false
 
     private func shown(_ value: String) -> String {
         stripsInternalMarkers ? TreatmentDisplayText.clean(value) : value
@@ -185,7 +188,7 @@ struct MarkdownDocumentView: View {
         let blocks = ArtifactDocumentBlock.parse(text)
         let parts = Self.parts(blocks)
         let headingSections = Self.headingSections(blocks: blocks, sections: sections)
-        DocumentColumn {
+        DocumentColumn(fillsWidth: fillsWidth) {
             if let lead { DocumentLead(text: lead, probe: probePrefix + ".lead") }
             ForEach(Array(parts.enumerated()), id: \.offset) { offset, part in
                 if offset > 0 { AppDivider() }
@@ -215,6 +218,7 @@ struct MarkdownDocumentView: View {
             switch block.kind {
             case .markdown:
                 MarkdownText(text: shown(block.source))
+                    .frame(maxWidth: fillsWidth ? AppTheme.ComponentSize.treatmentReadingMaxWidth : nil, alignment: .leading)
                     .reviewAcceptanceProbe(probePrefix + ".block.\(block.id)", text: shown(block.source))
             case .facts(let facts):
                 DocumentFacts(rows: facts.enumerated().map { index, fact in

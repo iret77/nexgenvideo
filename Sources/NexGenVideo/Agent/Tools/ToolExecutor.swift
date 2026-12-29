@@ -218,6 +218,7 @@ final class ToolExecutor {
 
     /// Refused prompts waiting for their one rewrite, by refusal id.
     var openPromptRefusals = OpenPromptRefusals()
+    var rejectedStoryboard: RejectedStoryboard?
 
     func resetPipelineRepairAttempts() { pipelineRepairAttempts.reset() }
 

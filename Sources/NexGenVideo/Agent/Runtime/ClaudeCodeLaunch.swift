@@ -138,6 +138,8 @@ enum ClaudeCodeLaunch {
             // claude refuses `--print --output-format=stream-json` without --verbose (exits to stderr,
             // no stdout) — its absence is a silent total failure.
             "--verbose",
+            // Life signs while a long tool input is written; without them the stream is silent for minutes.
+            "--include-partial-messages",
             "--mcp-config", mcpConfigJSON(
                 port: cfg.mcpPort,
                 appSessionId: cfg.appSessionId,
