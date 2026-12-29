@@ -39,7 +39,7 @@ struct ProductionActivityHistoryTests {
         #expect(movedOn.problems.map(\.unclear) == [true])
         #expect(movedOn.status == "No open problems · 0 resolved · 0 notes · 1 without a recorded outcome")
         for blocking in [failed, tool("before", "compile_prompt", failed: false) + failed, failed + tool("again", "compile_prompt", failed: true)] {
-            #expect(DiagnosticsProjection(messages: blocking).problems.allSatisfy(\.isOpen))
+            #expect(DiagnosticsProjection(messages: blocking).problems.allSatisfy { $0.isOpen })
         }
         // A save that was never repeated leaves its document unwritten, whatever succeeded since.
         let unsaved = DiagnosticsProjection(messages: call("save", "brief.yaml", failed: true) + tool("next", "get_timeline", failed: false))
@@ -94,9 +94,9 @@ struct ProductionActivityHistoryTests {
         var events = AgentActivityEvent.startingCall(id: "c", tool: name, inputJSON: #"{"operation":"read_plan","technique":"C"}"#, at: now, in: [])
         events = AgentActivityEvent.completingCall(id: "c", tool: name, failed: true, continuesTurn: true, detail: nil, at: now, in: events)
         events = AgentActivityEvent.startingCall(id: "b", tool: name, inputJSON: #"{"operation":"read_plan","technique":"B"}"#, at: now, in: events)
-        #expect(events.first(where: \.rejected)?.retried == false)
+        #expect(events.first(where: { $0.rejected })?.retried == false)
         events = AgentActivityEvent.startingCall(id: "again", tool: name, inputJSON: #"{"technique":"C","operation":"read_plan"}"#, at: now, in: events)
-        #expect(events.first(where: \.rejected)?.retried == true)
+        #expect(events.first(where: { $0.rejected })?.retried == true)
     }
 
     @Test("Generation batches lead the problems and count as open")
@@ -124,11 +124,11 @@ struct ProductionActivityHistoryTests {
             detail: "Missing beat", at: now, in: events)
         #expect(AgentActivityEvent.currentStep(events) == "Planning the next step")
         #expect(AgentActivityEvent.shownStep(events) == "Correcting the file")
-        #expect(events.first(where: \.rejected)?.detail == "Missing beat")
+        #expect(events.first(where: { $0.rejected })?.detail == "Missing beat")
         events = AgentActivityEvent.startingCall(id: "other", tool: "Write", inputJSON: #"{"file_path":"brief.yaml"}"#, at: now, in: events)
-        #expect(events.first(where: \.rejected)?.retried == false)
+        #expect(events.first(where: { $0.rejected })?.retried == false)
         events = AgentActivityEvent.startingCall(id: "retry", tool: "Write", inputJSON: #"{"file_path":"treatment/current.md"}"#, at: now, in: events)
-        #expect(events.first(where: \.rejected)?.retried == true)
+        #expect(events.first(where: { $0.rejected })?.retried == true)
         #expect(AgentActivityEvent.currentStep(events) == "Writing · current.md")
         let center = PhaseWorkActivity.resolve(phase: "treatment", hostRun: nil, agentTaskPhase: "treatment",
             agentEvents: events, agentStartedAt: now)
