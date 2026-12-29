@@ -2372,7 +2372,20 @@ final class AgentService {
             category: .provider)
     }
 
-    func awaitsGenerationBatch(_ batchID: String) -> Bool { generationBatchOrigins[batchID] != nil }
+    /// Whether an existing chat still waits for this batch.
+    func awaitsGenerationBatch(_ batchID: String) -> Bool {
+        guard let sessionID = generationBatchOrigins[batchID]?.origin.chatSessionID else { return false }
+        return sessions.contains { $0.id == sessionID }
+    }
+
+    private func forgetGenerationBatchOrigins(of sessionID: UUID) {
+        for (batchID, stored) in generationBatchOrigins where stored.origin.chatSessionID == sessionID {
+            generationBatchOrigins.removeValue(forKey: batchID)
+            _ = workIntervals.end("batch-wait:\(batchID)")
+            _ = workIntervals.end("batch-run:\(batchID)")
+            resumeToolCalls(from: stored.origin)
+        }
+    }
 
     /// The chat stops describing an approved batch as waiting for approval.
     func noteGenerationBatchPaused(_ batchID: String) {
@@ -4237,6 +4250,7 @@ final class AgentService {
             pendingGateFollowUp = nil
             resumeToolCalls(from: followUp.origin)
         }
+        forgetGenerationBatchOrigins(of: id)
         let evidence = sessions.first { $0.id == id }?.approvalEvidence ?? []
         sessions.removeAll { $0.id == id }
         if !evidence.isEmpty, !sessions.isEmpty {

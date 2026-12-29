@@ -14,7 +14,7 @@ extension ToolExecutor {
         guard requests.allSatisfy({ $0["look"] == nil }) else { throw ToolError("look names an image of Production Design. Leave it out in this phase.") }
         guard phase == "bible" else {
             return try requests.map { request in
-                try expectedLine(request, phase: phase, editor: editor, dataRoot: root).map { StoryImageRequestV1(expected: StoryContext.collapsed($0)) }
+                try plannedRequest(request, phase: phase, editor: editor, dataRoot: root)
             }
         }
         let inputs = try requests.map { try StoryImageRequestInput.parse($0) }
@@ -41,21 +41,23 @@ extension ToolExecutor {
 
     /// A sketch shows what its moment says, a planned frame its start or end state; for any other image the agent says it.
     /// Nil only for a frame without a valid compiled prompt, which the generation refuses.
-    private func expectedLine(_ request: [String: Any], phase: String, editor: EditorViewModel, dataRoot: URL) throws -> String? {
+    private func plannedRequest(_ request: [String: Any], phase: String, editor: EditorViewModel, dataRoot: URL) throws -> StoryImageRequestV1? {
         let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
         if let sketch = try storyboardSketchRequest(request, phase: phase, editor: editor) {
             let intent = try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false).timing.shots
                 .flatMap(\.moments).first { $0.id == sketch.selection.momentID }?.intent
             let lettering = StoryContext.lettering(shotID: sketch.selection.shotID, momentID: sketch.selection.momentID,
                 workflow: workflow, dataRoot: dataRoot)
-            return intent.map { StoryImageRequestV1.expected($0, showing: lettering) }
+            return intent.map { StoryImageRequestV1.planned($0, showing: lettering) }
         }
-        guard let shotID = request.string("shotId"), shotID != "none" else { return try StoryImageRequestInput.parse(request).expected }
+        guard let shotID = request.string("shotId"), shotID != "none" else {
+            return try StoryImageRequestV1(expected: StoryContext.collapsed(StoryImageRequestInput.parse(request).expected))
+        }
         guard let token = request.string("compileToken"), let prompt = request.string("prompt"),
               let model = PromptCompiler.rememberedModelID(token: token, text: prompt),
               let role = PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: model)?.frameRole,
               let shot = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot).shots.first(where: { $0.id == shotID }) else { return nil }
-        return StoryImageRequestV1.expected(role == "end" ? shot.endState.summary : shot.startState.summary,
+        return StoryImageRequestV1.planned(role == "end" ? shot.endState.summary : shot.startState.summary,
             showing: StoryContext.lettering(shotID: shotID, frameRole: role, workflow: workflow, dataRoot: dataRoot))
     }
 
@@ -145,7 +147,8 @@ extension ToolExecutor {
         // compile_prompt is a durable write, so the executor already holds the pipeline lease here.
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         try await Task.detached(priority: .userInitiated) {
-            let content = try StoryUserTexts.load(dataRoot: root, chats: chats).content(claim, label: "compile_prompt")
+            let earlier = try StoryEvidenceStore.load(projectID: projectID, dataRoot: root).contents
+            let content = try StoryUserTexts.load(dataRoot: root, chats: chats).content(claim, earlier: earlier, label: "compile_prompt")
             try StoryImageRequestCheck.requirePlanned(hidden, in: content, name: element.subject)
             try StoryEvidenceStore.decide(content, for: element,
                 projectID: projectID, access: .init(dataRoot: root, declaration: declaration, phase: "bible"))

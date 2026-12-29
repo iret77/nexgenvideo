@@ -123,6 +123,22 @@ struct ImageVerdictGateTests {
         #expect(ordered(StoryImageRequestV1(expected: "A wet street."), .character).isEmpty)
     }
 
+    @Test func aSketchIsJudgedForItsPlannedLetteringUnlessItsPlaceIsNotInView() throws {
+        let sketch = StoryImageRequestV1.planned("Cleo waits.", showing: StoryContext.Lettering(texts: ["SALOON", "SHERIFF"],
+            answers: ["“Poster”, where in view: Cleo."], described: ["Cleo"]))
+        #expect(sketch.lettering == ["SALOON", "SHERIFF", "Cleo"] && sketch.expected.contains("“SALOON”"))
+        func isOrdered(_ request: StoryImageRequestV1, hiding hidden: [String] = []) -> Bool {
+            ImageVerdictV1.Check.depictedContent.isOrdered(by: request, for: .sketch, hiding: hidden)
+        }
+        #expect(isOrdered(sketch) && isOrdered(sketch, hiding: ["SALOON", "SHERIFF"]))
+        #expect(!isOrdered(sketch, hiding: ["SALOON", "SHERIFF", "Cleo"]))
+        #expect(StoryImageRequestV1.planned("Cleo waits.", showing: StoryContext.Lettering()).lettering == nil)
+        // A request saved before lettering was stored asks for nothing new.
+        let stored = #"{"schema":"story-image-request/v1","expected":"Cleo waits. Lettering, where in view: “SALOON”."}"#
+        let old = try JSONDecoder().decode(StoryImageRequestV1.self, from: Data(stored.utf8))
+        #expect(!isOrdered(old))
+    }
+
     @Test func aLookRecordedBeforeTheBackgroundCheckStillCounts() async throws {
         try await project { root in
             var old = try ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front)

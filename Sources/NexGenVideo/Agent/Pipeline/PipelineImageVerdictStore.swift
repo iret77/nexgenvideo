@@ -28,9 +28,10 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
         case subject, depictedContent, state, view, panels, oneSidedDetails, background
         func mustApply(to kind: Kind) -> Bool { self == .subject || (self == .view && kind != .look && kind != .image) }
         /// Whether the image's own request asks for it, so that a new look must judge it. Recorded looks keep their result.
-        func isOrdered(by request: StoryImageRequestV1, for kind: Kind) -> Bool {
+        /// `hidden` is the planned lettering whose place the picture does not show.
+        func isOrdered(by request: StoryImageRequestV1, for kind: Kind, hiding hidden: [String] = []) -> Bool {
             switch self {
-            case .depictedContent: request.depicts != nil
+            case .depictedContent: request.depicts != nil || request.lettering?.contains { !hidden.contains($0) } == true
             case .background: request.isReference && [.character, .ensemble, .prop].contains(kind)
             case .subject, .state, .view, .panels, .oneSidedDetails: false
             }
@@ -82,6 +83,8 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     /// The user has answered the image question while this mismatch was shown.
     var answered = false
     var recommendation: Recommendation? = nil
+    /// Lettering of the request whose place is not in view.
+    var hiddenLettering: [String]? = nil
 
     var matches: Bool {
         mismatch == nil && Check.allCases.allSatisfy { check in

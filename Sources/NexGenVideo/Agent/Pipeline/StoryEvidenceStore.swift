@@ -20,6 +20,8 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
         let place: String
         /// The user's own exact text. The rest of the content can be the agent's.
         var isUsers: Bool? = nil
+        /// The user's earlier text at this place that newer words of theirs replace. Never stored.
+        var replaces: String? = nil
         var sentence: String { place.isEmpty ? text : "\(place) reads \"\(text)\"" }
     }
 
@@ -76,13 +78,31 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
 
         /// The content without the lettering a view does not show; nil when nothing else is left.
         func text(hiding hidden: [String]) -> String? {
-            if lettering == nil, !texts.isEmpty, texts.allSatisfy({ hidden.contains($0.text) }) { return nil }
-            let left = texts.filter { hidden.contains($0.text) }.reduce(shows) { text, item in
+            let gone = texts.filter { hidden.contains($0.text) }
+            if lettering == nil, !gone.isEmpty {
+                guard !gone.contains(where: { $0.text == shows }) else { return nil }
+                let left = gone.reduce(shows) { Self.removing(quoted: $1.text, from: $0) }
+                return left.isEmpty || gone.count == texts.count && StoryNameMatcher.contentWords(left).isEmpty ? nil : left
+            }
+            let left = gone.reduce(shows) { text, item in
                 text.replacingOccurrences(of: "; " + item.sentence, with: "").replacingOccurrences(of: item.sentence + "; ", with: "")
                     .replacingOccurrences(of: item.sentence, with: "")
             }
             if left.isEmpty { return nil }
             return isBlank ? text : left
+        }
+
+        /// The caption without a quoted text and the words that only introduce it, such as "above the word".
+        private static func removing(quoted: String, from caption: String) -> String {
+            let gap = #"[\s,;:–—-]*"#
+            let links = "with|and|or|of|in|on|at|above|below|under|over|beside|next to|mit|und|oder|von|im|in|auf|am|über|unter|unterhalb|oberhalb|neben"
+            let labels = "the|a|an|its|that|which|reading|reads|read|saying|says|say|word|words|headline|title|text|caption|sign|inscription|lettering|line"
+                + "|der|die|das|dem|den|des|ein|eine|einem|einer|einen|steht|lautet|wort|wörter|worte|worten|überschrift|schlagzeile|titel|schild|aufschrift|inschrift|schriftzug|zeile"
+            let pattern = "(?:\(gap)\\b(?i:\(links)|\(labels))\\b)*\(gap)[\"“„«]\\s*" + NSRegularExpression.escapedPattern(for: quoted) + "\\s*[\"“”»]"
+            let isFirst = caption.range(of: pattern, options: .regularExpression)?.lowerBound == caption.startIndex
+            var left = caption.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+            if isFirst { left = left.replacingOccurrences(of: "^(?:\(gap)\\b(?i:\(links))\\b)*\(gap)", with: "", options: .regularExpression) }
+            return left.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         /// What a prompt says about it; nil when it has nothing to say. A place without signs is not mentioned, because a model draws what a prompt names.
@@ -94,14 +114,19 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
         }
 
         private var usersTexts: [String] { texts.filter { source == .user || $0.isUsers == true }.map(\.text) }
-        private var usersShows: String? { source == .user ? text(hiding: texts.map(\.text)) : userShows }
-        fileprivate var hasUsersWords: Bool { !usersTexts.isEmpty || usersShows != nil }
+        /// The user's own words beside the lettering. Any one of these forms keeps them; empty when there are none.
+        private var usersShows: [String] {
+            guard source == .user else { return [userShows].compactMap { $0 } }
+            let beside = [text(hiding: texts.map(\.text))].compactMap { $0 }
+            return lettering == nil && !beside.isEmpty ? [shows] + beside : beside
+        }
+        fileprivate var hasUsersWords: Bool { !usersTexts.isEmpty || !usersShows.isEmpty }
+        private func keeps(_ words: String) -> Bool { says(words) || StoryContext.isQuoted(words.lowercased(), in: shows.lowercased()) }
 
         /// The user's own words of the earlier content that this one lacks.
         fileprivate func missingUsersWords(of earlier: Self) -> [String] {
-            let words = Set(texts.map(\.text)), said = earlier.usersShows.map { [$0] } ?? []
-            return earlier.usersTexts.filter { !words.contains($0) }
-                + said.filter { !says($0) && !StoryContext.isQuoted($0.lowercased(), in: shows.lowercased()) }
+            let words = Set(texts.map(\.text)), said = earlier.usersShows
+            return earlier.usersTexts.filter { !words.contains($0) } + (said.contains(where: keeps) ? [] : Array(said.prefix(1)))
         }
 
         fileprivate func addsLettering(to earlier: Self) -> Bool { !Set(texts.map(\.text)).isSubset(of: earlier.texts.map(\.text)) }
@@ -114,7 +139,7 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
                 if earlier.usersTexts.contains(item.text) { item.isUsers = true }
                 return item
             }
-            value.userShows = userShows ?? earlier.usersShows
+            value.userShows = userShows ?? earlier.usersShows.first(where: keeps)
             value.answeredAfter = answeredAfter ?? earlier.answeredAfter
             return value
         }
@@ -210,8 +235,10 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
                 throw ToolError("objectContents: \"\(item.entityID)\" is no planned object or location. Use the entityID of its continuity row, not a state.")
             }
             let stated = item.stated { text in item.source == .user || item.userShows != nil ? StoryContext.collapsed(text) : readable.text(StoryContext.collapsed(text), ids: ids) }
+            let replaced = (item.lettering ?? []).compactMap(\.replaces)
+            let lettering = item.lettering?.map { StoryEvidenceV2.Lettering(text: $0.text, place: $0.place, isUsers: $0.isUsers) }
             var value = Content(entityID: element.entityID, shows: stated.shows, source: item.source, answeredAfter: item.answeredAfter,
-                lettering: item.lettering, blankBecause: element.needsLettering ? item.blankBecause : nil,
+                lettering: lettering, blankBecause: element.needsLettering ? item.blankBecause : nil,
                 reason: element.needsLettering ? item.reason : nil, userShows: item.userShows)
             if let other = given[value.key], !other.says(value.shows) || other.texts.map(\.text) != value.texts.map(\.text) {
                 throw ToolError("objectContents: \"\(item.entityID)\" has two different contents, \"\(other.shows)\" and \"\(value.shows)\". It shows the same in every image.")
@@ -220,12 +247,14 @@ struct StoryEvidenceV2: Codable, Sendable, Equatable {
             let earlier = contents.first { $0.key == value.key }
             // Words the user wrote replace what was there; an answer on the card yields only to words they wrote after it.
             let isUsersNews = value.source == .user || value.answeredAfter != nil || earlier?.answeredAfter == nil && value.hasUsersWords
-            if !isUsersNews, let earlier {
-                let missing = value.missingUsersWords(of: earlier)
-                if earlier.source == .user, earlier.answeredAfter != nil || !missing.isEmpty || !value.addsLettering(to: earlier) { continue }
+            if value.source != .user, let earlier {
+                // Beside words of the agent, each text of the user yields only to newer words of theirs about it.
+                let missing = value.missingUsersWords(of: earlier).filter { !replaced.contains($0) }
+                if !isUsersNews, earlier.source == .user, earlier.answeredAfter != nil || !missing.isEmpty || !value.addsLettering(to: earlier) { continue }
                 guard missing.isEmpty else {
                     problems.append("\"\(element.entityID)\": the user said " + missing.map { "\"\($0)\"" }.joined(separator: ", ")
-                        + ", so keep it word for word. Only what the user did not say can change.")
+                        + ", so keep it word for word. Only newer words of the user replace it: give their text with its userQuote at the same place. "
+                        + "A new description of theirs goes in alone first, with its userQuote.")
                     continue
                 }
                 value = value.keepingUsersWords(of: earlier)
@@ -448,7 +477,7 @@ struct StoryUserTexts: Sendable {
         guard (reason?.count ?? 0) <= StoryContentClaim.maximumLength else {
             throw reject("give the blankReason for \"\(claim.entityID)\" in at most \(StoryContentClaim.maximumLength) characters.")
         }
-        var quotes: [String] = [], isShowsQuoted = false
+        var quotes: [String] = [], textQuotes: [Int: String] = [:], isShowsQuoted = false
         func value(_ source: StoryEvidenceV2.Content.Source, because: StoryEvidenceV2.Content.BlankReason?, after: [UUID]? = nil) -> StoryEvidenceV2.Content {
             .init(entityID: claim.entityID, shows: shows, source: source, answeredAfter: after,
                 lettering: lettering.isEmpty ? nil : lettering, blankBecause: because, reason: reason,
@@ -471,7 +500,10 @@ struct StoryUserTexts: Sendable {
                 throw reject("the userQuote for \"\(claim.entityID)\" contains none of its lettering. Copy the user's exact text, or leave userQuote out.")
             }
             isShowsQuoted = !shows.isEmpty
-            for index in lettering.indices where StoryContext.isQuoted(lettering[index].text, in: quote) { lettering[index].isUsers = true }
+            for index in lettering.indices where StoryContext.isQuoted(lettering[index].text, in: quote) {
+                lettering[index].isUsers = true
+                textQuotes[index] = quote
+            }
         }
         for (index, item) in (claim.lettering ?? []).enumerated() {
             guard let quote = try quoted(item.userQuote) else { continue }
@@ -480,6 +512,15 @@ struct StoryUserTexts: Sendable {
                 throw reject("the userQuote for \"\(text)\" does not contain that text. Use the user's exact text, or leave userQuote out.")
             }
             lettering[index].isUsers = true
+            textQuotes[index] = quote
+        }
+        if let known = earlier.first(where: { $0.key == StoryNameMatcher.normalized(claim.entityID) }) {
+            let given = Set(lettering.map(\.text)), gone = known.texts.filter { !given.contains($0.text) }
+            for (index, quote) in textQuotes where !known.texts.contains(where: { $0.text == lettering[index].text }) {
+                let place = lettering[index].place
+                let there = gone.filter { $0.place.caseInsensitiveCompare(place) == .orderedSame }
+                if there.count == 1, isNewer(quote, than: there[0].text) { lettering[index].replaces = there[0].text }
+            }
         }
         guard !quotes.isEmpty else { return value(.agent, because: claim.blankBecause) }
         let saysSo = StoryPictureSurface.isBlank(shows) && quotes.contains(where: StoryPictureSurface.saysUnlettered)
@@ -504,6 +545,25 @@ struct StoryUserTexts: Sendable {
             let start = chat.lastIndex { last.contains($0.id) }.map { $0 + 1 } ?? 0
             return chat[start...].last { !$0.isCardAnswer && StoryContext.isQuoted(quote, in: $0.text) }?.id
         }
+    }
+
+    /// Whether the user wrote the quote after every mention of the text, or in the message that takes the text up again. Chats have no order
+    /// among each other, so a chat that only has the text leaves it open.
+    private func isNewer(_ quote: String, than text: String) -> Bool {
+        let isInSources = ([story].compactMap { $0 } + others).contains { StoryContext.isQuoted(text, in: $0) }
+        var isLater = false, isKnown = isInSources
+        for chat in chats {
+            let mentions = chat.indices.filter { StoryContext.isQuoted(text, in: chat[$0].text) }
+            let quoted = chat.lastIndex { !$0.isCardAnswer && StoryContext.isQuoted(quote, in: $0.text) }
+            guard let last = mentions.last else {
+                if quoted != nil { isLater = true }
+                continue
+            }
+            isKnown = true
+            guard let quoted, quoted > last || quoted == last && (isInSources || mentions.count > 1) else { return false }
+            isLater = true
+        }
+        return isLater || !isKnown
     }
 
     /// The user's own words, because a paraphrase can say something else.
@@ -553,6 +613,14 @@ struct StoryImageRequestV1: Codable, Sendable, Equatable {
     var designReference: String?
     /// The name of the look a Production Design image sets.
     var look: String?
+    /// The planned texts and user's answers a sketch or frame shows where their place is in view. Nil in older records.
+    var lettering: [String]?
+
+    /// A sketch or planned frame, which has to show its planned lettering.
+    static func planned(_ text: String, showing lettering: StoryContext.Lettering?) -> Self {
+        let texts = lettering.map { $0.texts + $0.described } ?? []
+        return .init(expected: StoryContext.collapsed(expected(text, showing: lettering)), lettering: texts.isEmpty ? nil : texts)
+    }
 
     /// The sentence the result is checked against, with every readable text it must show.
     static func expected(_ text: String, showing lettering: StoryContext.Lettering?) -> String {
@@ -663,6 +731,8 @@ struct StoryContext: Sendable {
         var texts: [String] = []
         /// What the user said is on an object, where nothing marks it as readable text.
         var answers: [String] = []
+        /// The same answers in the user's own words only.
+        var described: [String] = []
     }
 
     /// What is visible in the moment, or at the start or end of the shot. An empty list says that nothing is; nil that the plan does not say.
@@ -684,7 +754,10 @@ struct StoryContext: Sendable {
                   let directive = content.directive(name: name, isPlace: element.kind == .location, isPartial: true) else { continue }
             directives.append(directive)
             result.texts += content.texts.map(\.text)
-            if content.texts.isEmpty, !content.isBlank { result.answers.append(String(localized: "“\(name)”, where in view: \(content.shows).")) }
+            if content.texts.isEmpty, !content.isBlank {
+                result.answers.append(String(localized: "“\(name)”, where in view: \(content.shows)."))
+                result.described.append(content.shows)
+            }
         }
         if !directives.isEmpty { result.directive = directives.joined(separator: ". ") }
         return result

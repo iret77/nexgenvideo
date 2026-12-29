@@ -1025,6 +1025,11 @@ final class GenerationBatchCoordinator {
                 settled = true
                 return
             }
+            // Its unsent requests may have been canceled while an accepted job was followed.
+            if !sendsUnsent {
+                clearPause(batchID: batchID)
+                clearPauseRecord(batchID: batchID, projectID: projectID)
+            }
             editor.agentService.completeGenerationBatch(batchID,
                 message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase.",
                 completedItemIDs: (try? GenerationBatchStore.load(id: batchID, home: home)).map { Self.completedItemIDs($0) } ?? [])

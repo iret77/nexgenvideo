@@ -2722,14 +2722,6 @@ extension ToolExecutor {
         let obligation = args.string("referenceShotID").flatMap { shot in args.string("obligationID").map { shot + ":" + $0 } }
         let history = await modality == .image && shotId == "none" ? GenerationRunHistory.load(editor: editor) : nil
         let planned = try await compiledObligation(args, editor: editor)
-        let shotLettering: StoryContext.Lettering?
-        if modality == .image, shotId != "none", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
-            let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
-            shotLettering = await Task.detached(priority: .userInitiated) {
-                StoryContext.lettering(shotID: shotId, frameRole: frameRole, workflow: workflow, dataRoot: root)
-            }.value
-        } else { shotLettering = nil }
-        let content = planned?.contentDirective ?? shotLettering?.directive
         let sent = try await addingDesignReferences(to: args, dataRoot: productionDesign?.dataRoot)
         let requestInputs = try await compileRequestInputs(sent, editor: editor,
             edit: history.map { .compiled(obligation: obligation, history: $0) })
@@ -2741,6 +2733,15 @@ extension ToolExecutor {
             editor: editor,
             shotId: shotId
         )
+        let boundaryRole = try PromptCompiler.boundaryRole(intent: intent, requestedRole: frameRole, shotId: shotId, modality: modality, editor: editor)
+        let shotLettering: StoryContext.Lettering?
+        if modality == .image, shotId != "none", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
+            shotLettering = await Task.detached(priority: .userInitiated) {
+                StoryContext.lettering(shotID: shotId, frameRole: boundaryRole, workflow: workflow, dataRoot: root)
+            }.value
+        } else { shotLettering = nil }
+        let content = planned?.contentDirective ?? shotLettering?.directive
         // Composition runs the engine path (ledger directives + provider builder + PromptLinter) instead of
         // the old local ledger text-append, then the gate mints the token over the result.
         let compiled = try await PromptCompiler.compile(

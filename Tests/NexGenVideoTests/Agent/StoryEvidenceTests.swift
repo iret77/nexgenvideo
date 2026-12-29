@@ -400,6 +400,46 @@ struct StoryEvidenceTests {
         #expect(try settled(whole, kind: .location, story: story).texts.map(\.isUsers) == [true, nil])
     }
 
+    @Test func besideInventedTextEachUsersTextYieldsOnlyToNewerWordsAboutIt() throws {
+        func message(_ text: String) -> StoryUserTexts.Message { .init(id: UUID(), text: text) }
+        func sign(_ text: String, _ place: String, _ quote: String? = nil) -> StoryContentClaim.Lettering { .init(text: text, place: place, userQuote: quote) }
+        func settled(_ signs: [StoryContentClaim.Lettering], _ chat: [StoryUserTexts.Message],
+                     after earlier: [StoryEvidenceV2.Content] = []) throws -> StoryEvidenceV2.Content {
+            var evidence = StoryEvidenceV2(projectID: "demo", contents: earlier)
+            let texts = StoryUserTexts(story: nil, others: [], chats: [chat])
+            try evidence.settle([texts.content(.init(entityID: "Main Street", lettering: signs), earlier: earlier)],
+                elements: [StoryElement(Row(kind: .location, entityID: "Main Street"))], script: script)
+            return try #require(evidence.contents.first)
+        }
+        let first = message("The signs read SALOON and SHERIFF, not BANK."), change = message("Change SHERIFF to BANK.")
+        let saloon = sign("SALOON", "the porch sign", first.text), hotel = sign("HOTEL", "the corner sign")
+        let both = try settled([saloon, sign("SHERIFF", "the office sign", first.text)], [first])
+        #expect(both.source == .user)
+        // Neither an invented text, nor words that are not newer, nor newer words about another place replace SHERIFF.
+        #expect(throws: ToolError.self) { try settled([saloon, sign("BANK", "the office sign")], [first], after: [both]) }
+        #expect(throws: ToolError.self) { try settled([saloon, sign("BANK", "the office sign", first.text), hotel], [first], after: [both]) }
+        #expect(throws: ToolError.self) { try settled([saloon, sign("BANK", "the bank sign", change.text), hotel], [first, change], after: [both]) }
+        let changed = try settled([saloon, sign("BANK", "the office sign", change.text), hotel], [first, change], after: [both])
+        #expect(changed.texts.map(\.text) == ["SALOON", "BANK", "HOTEL"] && changed.texts.map(\.isUsers) == [true, true, nil])
+        #expect(changed.texts.allSatisfy { $0.replaces == nil })
+        #expect(try settled([saloon, sign("SHERIFF", "the office sign", first.text), hotel], [first], after: [both]).texts.count == 3)
+    }
+
+    @Test func aHiddenTextLeavesTheRestOfTheCaption() throws {
+        for (caption, hidden, left) in [("Portrait of Cleo above \"WANTED\"", "WANTED", "Portrait of Cleo"),
+                                        ("“WANTED” above a portrait of Cleo", "WANTED", "a portrait of Cleo"),
+                                        ("Ein Porträt von Cleo mit der Überschrift „Gesucht“", "Gesucht", "Ein Porträt von Cleo"),
+                                        ("\"GO\" below \"STOP\"", "STOP", "\"GO\""),
+                                        ("The headline “Gold found”", "Gold found", nil), ("WANTED", "WANTED", nil)] as [(String, String, String?)] {
+            #expect(content("Poster", caption, .user).text(hiding: [hidden]) == left, "\(caption)")
+        }
+        let poster = content("Poster", "Portrait of Cleo above \"WANTED\"", .user)
+        let part = try record(check([obligation("poster", .prop, "Poster")], contents: [poster]),
+            request("poster", "prop", "Poster", view: "front", expected: "The poster from the front.", extra: ["hiddenLettering": ["WANTED"]]))
+        #expect(part.depicts == "Portrait of Cleo" && !part.expected.contains("WANTED"))
+        #expect(poster.directive(name: "Poster", isPlace: false, hiding: ["WANTED"]) == "On Poster: Portrait of Cleo")
+    }
+
     @Test func evidenceStoredBeforeTheOriginOfEachTextStillOpens() throws {
         let stored = #"{"entityID":"Main Street","shows":"the porch sign reads \"SALOON\"","source":"user","lettering":[{"text":"SALOON","place":"the porch sign"}]}"#
         let value = try JSONDecoder().decode(StoryEvidenceV2.Content.self, from: Data(stored.utf8))

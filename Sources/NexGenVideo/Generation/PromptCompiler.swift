@@ -216,6 +216,24 @@ enum PromptCompiler {
         modelId.hasPrefix("runway/") ? 1000 : 2500
     }
 
+    /// The boundary a planned production image shows, from frameRole or its exact intent. Nil for any other compile.
+    @MainActor
+    static func boundaryRole(intent: String, requestedRole: String?, shotId: String, modality: PromptComposer.Modality,
+                             editor: EditorViewModel?) throws -> String? {
+        let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
+        guard workflow != nil, shotId != "none", case .image = modality else {
+            guard requestedRole == nil else { throw ToolError("frameRole is only available for a planned production boundary image.") }
+            return nil
+        }
+        guard let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        guard let planned = projection.shots.first(where: { $0.id == shotId }) else {
+            throw ToolError("Compile the exact start or end boundary intent returned by next_render_shot for this production image.")
+        }
+        return try PipelineProductionFramesWriter.boundaryRole(intent: intent, requestedRole: requestedRole,
+            shot: planned, requiredRoles: projection.requiredFrameRoles(for: shotId), endBoundary: projection.endFrameBoundaries[shotId])
+    }
+
     /// Compile intent → model-ready prompt via the engine composer, then mint the gate token over the
     /// result. Free and still intent must already be English; a planned video replaces caller action
     /// with the current production plan before linting. `modality` selects the engine builder; callers
@@ -248,24 +266,11 @@ enum PromptCompiler {
         try Task.checkCancellation()
         try revalidate?()
         let workflowBefore = try PipelineProductionPromptCompiler.workflow(editor: editor)
-        if requestedFrameRole != nil {
-            guard workflowBefore != nil, shotId != "none", case .image = modality else {
-                throw ToolError("frameRole is only available for a planned production boundary image.")
-            }
-        }
+        let frameRole = try boundaryRole(intent: intent, requestedRole: requestedFrameRole, shotId: shotId, modality: modality, editor: editor)
         var productionShot = shot
-        var frameRole: String?
         var aspectRatio = aspectRatio, durationSeconds = durationSeconds, steering = steering
-        if workflowBefore != nil, shotId != "none", case .image = modality,
-           let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
-            let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-            guard let planned = projection.shots.first(where: { $0.id == shotId }) else {
-                throw ToolError("Compile the exact start or end boundary intent returned by next_render_shot for this production image.")
-            }
-            let role = try PipelineProductionFramesWriter.boundaryRole(intent: intent, requestedRole: requestedFrameRole,
-                shot: planned, requiredRoles: projection.requiredFrameRoles(for: shotId), endBoundary: projection.endFrameBoundaries[shotId])
-            frameRole = role
-            productionShot = try PipelineProductionPromptCompiler.shotProjection(shotID: shotId, dataRoot: root, boundaryRole: role)
+        if let frameRole, let root = editor?.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            productionShot = try PipelineProductionPromptCompiler.shotProjection(shotID: shotId, dataRoot: root, boundaryRole: frameRole)
         }
         guard shotId == "none" || shot != nil else {
             throw ToolError(

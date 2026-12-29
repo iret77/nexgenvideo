@@ -54,45 +54,65 @@ struct AgentActivityEvent: Equatable {
         }
     }
 
+    /// The identity of a call as one comparable string; nil when its arguments name no object.
     static func target(tool: String, inputJSON: String) -> String? {
-        guard let data = inputJSON.data(using: .utf8),
-              let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard let args = arguments(inputJSON) else { return nil }
         let base = ToolRunPresentation.baseName(for: tool)
-        guard ToolName(rawValue: base)?.isCanonicalArtifactWriter == true else {
-            let identity = identity(args)
-            return identity.isEmpty ? nil : identity.sorted().joined(separator: "|")
-        }
-        // The IDs inside a saved document are its content, not its target.
-        let explicit = ["path", "artifact_path", "output_path", "target_path", "shot_id", "phase"]
-            .compactMap { key in (args[key] as? String).map { key + "=" + $0 } }
-        return explicit.isEmpty ? base : explicit.joined(separator: "|")
+        let selecting = selectors(base, args)
+        if selecting.isEmpty, isDocumentWriter(base) { return base }
+        guard namesObject(selecting), let data = try? JSONSerialization.data(withJSONObject: selecting, options: .sortedKeys) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
-    private static let identityKeys: Set<String> = [
-        "action", "directive", "edge", "from", "gate", "key", "kind", "operation", "phase", "property", "query", "role",
-        "target_phase", "tool", "trackIndex", "trackIndexes", "url",
+    private static let fileTools: Set<String> = ["write", "edit", "multiedit", "notebookedit"]
+    /// What a file tool writes; every other argument selects where.
+    private static let fileContentKeys: Set<String> = ["content", "old_string", "new_string", "replace_all", "edits", "new_source", "cell_type"]
+    /// A document writer replaces one project document, so all but these is its content.
+    private static let documentSelectorKeys: Set<String> = [
+        "path", "artifact_path", "output_path", "target_path", "shot_id", "phase", "project_dir",
     ]
-    private static let identitySuffixes = ["Id", "Ids", "ID", "_id", "_ids", "Ref", "Refs", "_ref", "path", "Path", "Paths"]
-    /// Named anew by every attempt.
-    private static let attemptKeys: Set<String> = ["requestID", "draftTakeId"]
+    /// Arguments that change how a call works, never what it works on; any argument not listed selects.
+    private static let freeKeys: Set<String> = [
+        "maxFrames", "wordTimestamps", "coordinateGrid", "limit", "reason", "rationale", "notes", "expected_fingerprint",
+    ]
+    private static let objectKeys: Set<String> = ["id", "gate", "key", "phase", "query", "target_phase", "technique", "trackIndex", "trackIndexes", "url"]
+    private static let objectSuffixes = ["Id", "Ids", "ID", "_id", "_ids", "Ref", "Refs", "_ref", "path", "Path", "Paths"]
 
-    /// Every argument that names what the call works on, nested entries included.
-    private static func identity(_ value: Any, key: String = "") -> [String] {
-        if let object = value as? [String: Any] { return object.flatMap { identity($0.value, key: $0.key) } }
-        if let list = value as? [Any] { return list.flatMap { identity($0, key: key) } }
-        guard !attemptKeys.contains(key), key == "id" || identityKeys.contains(key) || identitySuffixes.contains(where: { key.hasSuffix($0) })
-        else { return [] }
-        return ["\(key)=\(value)"]
+    private static func isDocumentWriter(_ base: String) -> Bool { ToolName(rawValue: base)?.isCanonicalArtifactWriter == true }
+
+    /// Whether the tool's result is a saved document.
+    static func saves(tool: String) -> Bool {
+        let base = ToolRunPresentation.baseName(for: tool)
+        return isDocumentWriter(base) || fileTools.contains(base.lowercased())
     }
 
-    /// Whether a later call of one tool repeats an earlier one; without proof it does not.
-    static func repeats(tool: String, input: String, later: String, saves: Bool) -> Bool {
-        let first = target(tool: tool, inputJSON: input)
-        guard first == target(tool: tool, inputJSON: later) else { return false }
-        if saves, first != nil { return true }
+    private static func selectors(_ base: String, _ args: [String: Any]) -> [String: Any] {
+        if isDocumentWriter(base) { return args.filter { documentSelectorKeys.contains($0.key) } }
+        let ignored = fileTools.contains(base.lowercased()) ? fileContentKeys : freeKeys
+        return args.filter { !ignored.contains($0.key) }
+    }
+
+    private static func namesObject(_ value: Any, key: String = "") -> Bool {
+        if let object = value as? [String: Any] { return object.contains { namesObject($0.value, key: $0.key) } }
+        if let list = value as? [Any] { return list.contains { namesObject($0, key: key) } }
+        return objectKeys.contains(key) || objectSuffixes.contains { key.hasSuffix($0) }
+    }
+
+    /// Whether a later call of one tool repeats an earlier one; a differing or missing selecting argument means it does not.
+    static func repeats(tool: String, input: String, later: String) -> Bool {
         guard let old = arguments(input), let new = arguments(later) else { return input == later }
-        guard first != nil else { return NSDictionary(dictionary: old).isEqual(to: new) }
-        return Set(old.keys).isSubset(of: new.keys)
+        let base = ToolRunPresentation.baseName(for: tool)
+        let before = selectors(base, old), after = selectors(base, new)
+        let shared = after.filter { before[$0.key] != nil }
+        if isDocumentWriter(base) {
+            // Its selectors are optional, so an omitted one is no other document.
+            return NSDictionary(dictionary: before.filter { after[$0.key] != nil }).isEqual(to: shared)
+        }
+        guard NSDictionary(dictionary: before).isEqual(to: shared) else { return false }
+        if saves(tool: base), !namesObject(before) { return NSDictionary(dictionary: old).isEqual(to: new) }
+        // An added argument completes the call only when both already name the same object; a phase holds many.
+        let objects = before.filter { !["phase", "target_phase"].contains($0.key) }
+        return after.count == shared.count || (!saves(tool: base) && namesObject(objects))
     }
 
     private static func arguments(_ inputJSON: String) -> [String: Any]? {

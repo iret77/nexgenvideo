@@ -89,7 +89,7 @@ extension ToolExecutor {
     private func imageVerdict(_ args: [String: Any], media: String, sha256: String?, phase: String?, review: ImageVerdictReview,
                               home: URL, dataRoot: URL, editor: EditorViewModel) throws -> ImageVerdictV1 {
         try validateUnknownKeys(args, allowed: ["media", "observationReceipt", "kind", "entityID", "name", "view",
-            "referenceShotID", "obligationID", "checks", "observation", "mismatch", "recommendation"], path: "verdict")
+            "referenceShotID", "obligationID", "checks", "observation", "mismatch", "recommendation", "hiddenLettering"], path: "verdict")
         guard let sha256 else { throw ToolError("This is not a readable image of the open project.") }
         let image = try asset(media, editor: editor)
         let receipt = try imageObservations.require(try args.requireString("observationReceipt"), project: home, sourceSHA256: sha256).receipt
@@ -137,13 +137,20 @@ extension ToolExecutor {
               Set(raw.keys) == Set(ImageVerdictV1.Check.allCases.map(\.rawValue)) else {
             throw ToolError("Give a result for every check: " + ImageVerdictV1.Check.allCases.map(\.rawValue).joined(separator: ", ") + ".")
         }
+        let hidden = args["hiddenLettering"] as? [String] ?? [], planned = basis.request.lettering ?? []
+        guard args["hiddenLettering"] == nil || (!hidden.isEmpty && hidden.allSatisfy { planned.contains($0) }) else {
+            let list = planned.map { "\"\($0)\"" }.joined(separator: ", ")
+            let choices = planned.isEmpty ? "This image has none, so leave it out." : "It has: \(list)."
+            throw ToolError("hiddenLettering names only planned lettering of this image, each exactly as inspect_media returns it in lettering. " + choices)
+        }
         var checks: [String: ImageVerdictV1.Outcome] = [:]
         for check in ImageVerdictV1.Check.allCases {
-            let isOrdered = check.isOrdered(by: basis.request, for: kind), mustJudge = check.mustApply(to: kind) || isOrdered
+            let isOrdered = check.isOrdered(by: basis.request, for: kind, hiding: hidden), mustJudge = check.mustApply(to: kind) || isOrdered
+            let hint = check == .depictedContent && !planned.isEmpty ? " Only lettering whose place is not in view goes into hiddenLettering." : ""
             guard let outcome = (raw[check.rawValue] as? String).flatMap(ImageVerdictV1.Outcome.init(rawValue:)),
                   !(mustJudge && outcome == .notApplicable) else {
                 throw ToolError("\(check.rawValue) is match or mismatch"
-                    + (isOrdered ? "; this image was requested with it." : mustJudge ? "." : ", or not_applicable."))
+                    + (isOrdered ? "; this image was requested with it.\(hint)" : mustJudge ? "." : ", or not_applicable."))
             }
             checks[check.rawValue] = outcome
         }
@@ -186,7 +193,7 @@ extension ToolExecutor {
             referenceShotID: shotID, obligationID: obligationID, approvedSHA256: digest, checks: checks,
             observation: try text("observation", limit: 1_000), mismatch: mismatch, receiptID: receipt.id,
             transmittedSHA256: receipt.transmittedImageSHA256, recordedAt: currentTimestamp(),
-            recommendation: recommendation.map { .init(reason: $0) })
+            recommendation: recommendation.map { .init(reason: $0) }, hiddenLettering: hidden.isEmpty ? nil : hidden)
     }
 
     private static func choices(_ serving: [(shotID: String, obligation: ShotPlanningDraftV1.Obligation)]) -> String {

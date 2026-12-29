@@ -69,6 +69,9 @@ struct ProductionFrameSpendTests {
         let home = try #require(editor.workingRoot)
         let pending = try await object("next_render_shot", ["phase": "frames"], in: context)
         let shotID = try #require(pending["shot_id"] as? String), role = try #require(pending["role"] as? String)
+        // The exact intent alone already says which boundary it is.
+        let visualPrompt = try #require(pending["visual_prompt"] as? String)
+        #expect(try PromptCompiler.boundaryRole(intent: visualPrompt, requestedRole: nil, shotId: shotID, modality: .image, editor: editor) == role)
         let compiled = try await object("compile_prompt", ["intent": try #require(pending["visual_prompt"]), "shotId": shotID,
             "model": Self.imageModel, "frameRole": role], in: context)
         let frame: [String: Any] = ["prompt": try #require(compiled["compiledPrompt"]), "compileToken": try #require(compiled["compileToken"]),

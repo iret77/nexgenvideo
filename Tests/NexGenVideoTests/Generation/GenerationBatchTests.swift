@@ -468,6 +468,7 @@ struct GenerationBatchTests {
         var readinessFailure: AgentStreamError? = .upstream("Sign in first.")
         let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false, runtimeAdapterFactory: { _ in runtime },
             runtimeReadinessOverride: { readinessFailure }, runtimeHostContextOverride: { .hostOwned(tools: []) })
+        service.loadSessions(from: nil)
         let (root, editor, batch) = try await fixture(budget: 100, agentService: service)
         defer { service.cancel(); cleanup(root) }
         let home = try #require(editor.workingRoot)
@@ -487,6 +488,60 @@ struct GenerationBatchTests {
         try #require(await waitUntil { runtime.orders.count == 1 })
         #expect(runtime.orders[0].contains(batch.id) && batch.payload.items.allSatisfy { runtime.orders[0].contains($0.id) })
         #expect(try GenerationBatchStore.load(id: batch.id, home: home).journal.executions.allSatisfy { $0.state == .canceled })
+    }
+
+    @Test func preparingAgainAfterItsChatWasDeletedOrdersTheRequestsInAnotherChat() async throws {
+        let runtime = OrderRuntime()
+        let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false, runtimeAdapterFactory: { _ in runtime },
+            runtimeReadinessOverride: { nil }, runtimeHostContextOverride: { .hostOwned(tools: []) })
+        service.loadSessions(from: nil)
+        let (root, editor, batch) = try await fixture(budget: 100, agentService: service)
+        defer { service.cancel(); cleanup(root) }
+        service.newChat()
+        let chat = try #require(service.currentSessionId)
+        let recoveries = Dictionary(uniqueKeysWithValues: batch.payload.items.map { item in
+            (item.id, GenerationBatchRecovery(options: []) { _, _ in item.package })
+        })
+        _ = try service.presentGenerationBatch(batch, recoveries: recoveries, origin: .inAppChat(sessionID: chat), editor: editor)
+        let coordinator = editor.generationBatchCoordinator
+        coordinator.catalogReadiness = {}
+        coordinator.providerActivation = { ProviderActivation() }
+        coordinator.outdatedCheck = { _, _, _ in true }
+        #expect(await coordinator.approve(editor: editor, expectedBatchID: batch.id))
+        try #require(await waitUntil { coordinator.activeBatchID == nil && coordinator.pausedBatches[batch.id]?.needsNewRequests == true })
+        #expect(service.awaitsGenerationBatch(batch.id))
+        service.deleteSession(chat)
+        #expect(!service.awaitsGenerationBatch(batch.id))
+        coordinator.prepareAgain(batchID: batch.id, editor: editor)
+        #expect(coordinator.pausedBatches[batch.id] == nil)
+        try #require(await waitUntil { runtime.orders.count == 1 })
+        #expect(runtime.orders[0].contains(batch.id))
+    }
+
+    @Test func cancelingUnsentRequestsWhileAnAcceptedJobIsFollowedEndsThePause() async throws {
+        let (root, editor, batch) = try await fixture()
+        defer { cleanup(root) }
+        let home = try #require(editor.workingRoot)
+        let approved = try await GenerationBatchStore.approve(batch, editor: editor)
+        let first = batch.payload.items[0]
+        _ = try GenerationBatchStore.update(approved, editor: editor) {
+            try $0.beginSubmission(itemID: first.id, packageID: first.package.id, transactionID: "interrupted",
+                placeholders: self.placeholders(first, transaction: "interrupted"), batch: batch)
+        }
+        let authority = try GenerationExecutionAuthorityStore.live(), projectKey = batch.payload.projectKey
+        try authority.recordPause(.init(reason: "unsent", detail: "", needsNewRequests: false), projectKey: projectKey, batchID: batch.id)
+        let reopened = GenerationBatchCoordinator()
+        var pausedAtCancel = false
+        reopened.catalogReadiness = { [weak reopened] in
+            pausedAtCancel = reopened?.pausedBatches[batch.id]?.reason == .unsent
+            reopened?.cancelRemaining(batchID: batch.id, editor: editor)
+        }
+        let restore = try #require(reopened.resume(editor: editor))
+        await restore.value
+        try #require(await waitUntil { pausedAtCancel && !reopened.hasCloseWork })
+        #expect(reopened.pausedBatches[batch.id] == nil)
+        #expect(try authority.pause(projectKey: projectKey, batchID: batch.id) == nil)
+        #expect(try GenerationBatchStore.load(id: batch.id, home: home).journal.executions.map(\.state) == [.blocked, .canceled, .canceled])
     }
 
     @Test func thePausedBatchReachesTheAgentAndTheOpenProblems() async throws {

@@ -54,7 +54,16 @@ struct ProductionActivityHistoryTests {
         ("set_clip_properties", #"{"clipIds":["c"],"volume":2}"#, #"{"clipIds":["c"],"speed":2}"#, false),
         ("inspect_timeline", #"{"startFrame":0}"#, #"{"startFrame":90}"#, false),
         ("inspect_timeline", #"{"startFrame":0,"endFrame":9}"#, #"{"endFrame":9,"startFrame":0}"#, true),
-    ])
+        ("get_production_knowledge", #"{"operation":"read_plan","technique":"C"}"#, #"{"operation":"read_plan","technique":"B"}"#, false),
+        ("get_production_knowledge", #"{"operation":"read_plan","technique":"C"}"#,
+            #"{"operation":"read_plan","technique":"C","mediumID":"m"}"#, true),
+        ("get_production_knowledge", #"{"operation":"read_plan"}"#, #"{"operation":"read_plan","technique":"B"}"#, false),
+        ("inspect_media", #"{"mediaRef":"a","someNewSelector":1}"#, #"{"mediaRef":"a","someNewSelector":2}"#, false),
+        ("inspect_media", #"{"mediaRef":"a","someNewSelector":1}"#, #"{"mediaRef":"a"}"#, false),
+        ("record_render", #"{"phase":"p"}"#, #"{"phase":"p","shot_id":"s"}"#, false),
+        ("get_media", "{}", #"{"someNewSelector":1}"#, false),
+        ("inspect_media", #"{"mediaRef":"a","maxFrames":99}"#, #"{"mediaRef":"a","maxFrames":4}"#, true),
+    ] as [(String, String, String, Bool)])
     func retryNeedsTheSameObject(name: String, first: String, later: String, resolved: Bool) {
         let problems = DiagnosticsProjection(messages: tool("first", name, first, failed: true) + tool("later", name, later, failed: false)).problems
         #expect(problems.map(\.resolved) == [resolved])
@@ -66,6 +75,28 @@ struct ProductionActivityHistoryTests {
         let first = tool("first", "write_storyboard_bundle", #"{"scenes":[{"shot_id":"s1"}],"extra":1}"#, failed: true)
         let later = tool("later", "write_storyboard_bundle", #"{"scenes":[{"shot_id":"s2"}]}"#, failed: false)
         #expect(DiagnosticsProjection(messages: first + later).problems.map(\.resolved) == [true])
+    }
+
+    @Test("A file save keeps its target through corrected content, but not through another cell or path", arguments: [
+        ("Edit", #"{"file_path":"a.md","old_string":"x"}"#, #"{"file_path":"a.md","old_string":"y"}"#, true),
+        ("Write", #"{"file_path":"a.md","content":"x"}"#, #"{"file_path":"b.md","content":"x"}"#, false),
+        ("NotebookEdit", #"{"notebook_path":"a","cell_id":"1","new_source":"x"}"#, #"{"notebook_path":"a","cell_id":"2","new_source":"x"}"#, false),
+    ] as [(String, String, String, Bool)])
+    func correctedFileSave(name: String, first: String, later: String, resolved: Bool) {
+        let problems = DiagnosticsProjection(messages: tool("first", name, first, failed: true) + tool("later", name, later, failed: false)).problems
+        #expect(problems.map(\.resolved) == [resolved])
+        #expect(problems.map(\.isOpen) == [!resolved])
+    }
+
+    @Test("A step with another selecting argument is not marked retried")
+    func otherSelectorIsNoRetry() {
+        let now = Date(timeIntervalSince1970: 100), name = "get_production_knowledge"
+        var events = AgentActivityEvent.startingCall(id: "c", tool: name, inputJSON: #"{"operation":"read_plan","technique":"C"}"#, at: now, in: [])
+        events = AgentActivityEvent.completingCall(id: "c", tool: name, failed: true, continuesTurn: true, detail: nil, at: now, in: events)
+        events = AgentActivityEvent.startingCall(id: "b", tool: name, inputJSON: #"{"operation":"read_plan","technique":"B"}"#, at: now, in: events)
+        #expect(events.first(where: \.rejected)?.retried == false)
+        events = AgentActivityEvent.startingCall(id: "again", tool: name, inputJSON: #"{"technique":"C","operation":"read_plan"}"#, at: now, in: events)
+        #expect(events.first(where: \.rejected)?.retried == true)
     }
 
     @Test("Generation batches lead the problems and count as open")

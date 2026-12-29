@@ -31,10 +31,7 @@ struct DiagnosticsProjection {
             var detail = ""
             var resultOrder: Int? = nil
             /// Its result is a saved document, so only a later save of the same target makes a failure good.
-            var saves: Bool {
-                ToolName(rawValue: name)?.isCanonicalArtifactWriter == true
-                    || ["write", "edit", "multiedit", "notebookedit"].contains(name.lowercased())
-            }
+            var saves: Bool { AgentActivityEvent.saves(tool: name) }
         }
         var calls: [Call] = []
         var states: [(index: Int, record: AgentHostStateRecord)] = []
@@ -68,7 +65,7 @@ struct DiagnosticsProjection {
             guard seen.insert(call.id).inserted else { continue }
             let retry = calls.first { later in
                 succeeded(later, after: call) && later.name == call.name
-                    && AgentActivityEvent.repeats(tool: call.name, input: call.input, later: later.input, saves: call.saves)
+                    && AgentActivityEvent.repeats(tool: call.name, input: call.input, later: later.input)
             }
             // Work that went on past a failed read, check or question shows nothing about that call itself.
             let unclear = retry == nil && !call.saves && calls.contains { succeeded($0, after: call) }
