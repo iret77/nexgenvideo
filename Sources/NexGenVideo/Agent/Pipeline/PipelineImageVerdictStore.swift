@@ -27,6 +27,14 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     enum Check: String, Codable, Sendable, CaseIterable {
         case subject, depictedContent, state, view, panels, oneSidedDetails, background
         func mustApply(to kind: Kind) -> Bool { self == .subject || (self == .view && kind != .look && kind != .image) }
+        /// Whether the image's own request asks for it, so that a new look must judge it. Recorded looks keep their result.
+        func isOrdered(by request: StoryImageRequestV1, for kind: Kind) -> Bool {
+            switch self {
+            case .depictedContent: request.depicts != nil
+            case .background: request.isReference && [.character, .ensemble, .prop].contains(kind)
+            case .subject, .state, .view, .panels, .oneSidedDetails: false
+            }
+        }
     }
     struct Subject: Codable, Equatable, Sendable {
         let kind: ImageVerdictV1.Kind

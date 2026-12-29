@@ -399,10 +399,26 @@ final class AgentService {
         activityLifeSignAt = now
     }
 
-    /// A running app tool reports its own state, so silence during it says nothing about the agent.
-    private var hostToolIsRunning: Bool {
-        activityEvents.contains {
-            $0.callID != nil && !$0.completed && !$0.rejected && $0.operation.flatMap(ToolName.init(rawValue:)) != nil
+    /// Tools the app is executing right now, by the chat that called them; an announced call is not yet one.
+    @ObservationIgnored
+    private var runningHostTools: [UUID: UUID] = [:]
+
+    func hostToolStarted(for sessionID: UUID?) -> UUID? {
+        guard let sessionID else { return nil }
+        let id = UUID()
+        runningHostTools[id] = sessionID
+        return id
+    }
+
+    func hostToolEnded(_ id: UUID?) {
+        if let id { runningHostTools[id] = nil }
+    }
+
+    /// Codex writes long tool inputs without a sign; its process and connection report their own end.
+    private var silenceProvesFailure: Bool {
+        switch backend {
+        case .claudeCode, .anthropicAPI: true
+        case .codexAppServer: false
         }
     }
 
@@ -410,8 +426,8 @@ final class AgentService {
         guard isStreaming, activitySessionID == currentSessionId, let startedAt = activityStartedAt else { return }
         let slept = responseCheckedAt.map { now.timeIntervalSince($0) > Self.sleptAfterSeconds } ?? false
         responseCheckedAt = now
-        if slept || hostToolIsRunning { responseCountsFrom = now }
-        guard !agentIsUnresponsive else { return }
+        if slept || runningHostTools.values.contains(where: { $0 == activitySessionID }) { responseCountsFrom = now }
+        guard silenceProvesFailure, !agentIsUnresponsive else { return }
         let signal = [activityLifeSignAt, responseCountsFrom].compactMap { $0 }.max()
         guard AgentActivityTiming(startedAt: startedAt, lastEventAt: activityLastEventAt, lifeSignAt: signal)
             .isLost(at: now) else { return }
@@ -469,10 +485,16 @@ final class AgentService {
     func continueInterruptedTurn() -> Bool {
         guard canContinueInterruptedTurn else { return false }
         let task = activityTask
+        // The files of the interrupted request go along, resolved for this Mac.
+        let files = messages.last { message in
+            message.role == .user && message.blocks.contains { if case .text = $0 { return true }; return false }
+        }?.mentions ?? []
         if isStreaming { cancel() }
+        let names = files.map { "@" + $0.displayName }.joined(separator: ", ")
         return send(
-            text: "The previous turn ended before the work was finished. Read the project state, keep everything already saved and continue the same task.",
-            mentions: [], hidden: true, taskActivity: task
+            text: "The previous turn ended before the work was finished. Read the project state, keep everything already saved and continue the same task."
+                + (files.isEmpty ? "" : " Files of this task: " + names),
+            mentions: files, hidden: true, taskActivity: task
         )
     }
 
@@ -850,8 +872,15 @@ final class AgentService {
         for section in dialog.sections {
             guard case .choices(let options, _) = section.kind,
                   let choice = options.first(where: { $0.rangeRef == rangeId }) else { continue }
-            dialogChoiceSelections[section.id] = [choice.id]
+            chooseDialogOption(choice.id, in: section.id)
         }
+    }
+
+    /// Selects one answer from outside the card; like a click in the card it replaces a typed answer it excludes.
+    func chooseDialogOption(_ optionID: String, in sectionID: String) {
+        guard let dialog = pendingDialog, let section = dialog.sections.first(where: { $0.id == sectionID }) else { return }
+        dialogChoiceSelections[sectionID] = [optionID]
+        if dialog.typingExcludesChoosing(section) { dialogDraft.customValues[sectionID] = nil }
     }
 
     /// The range id currently selected via a projected choice, if any — the timeline draws it as the
@@ -1012,7 +1041,8 @@ final class AgentService {
                     dialog,
                     editor: editor
                 )
-                let selectedOptionIDs = result.selectedOptionIDs.isEmpty ? dialogChoiceSelections : result.selectedOptionIDs
+                let selectedOptionIDs = result.selectedOptionIDs.isEmpty
+                    ? dialog.submittedSelections(dialogChoiceSelections, customValues: result.customValues) : result.selectedOptionIDs
                 try editor.pipelineAgentHarness.recordAgentDecision(
                     dialog,
                     result: result,
@@ -2347,10 +2377,13 @@ final class AgentService {
     /// The chat stops describing an approved batch as waiting for approval.
     func noteGenerationBatchPaused(_ batchID: String) {
         guard let note = pausedBatchNote(batchID) else { return }
+        closeWorkInterval("batch-run:\(batchID)")
+        trackDecisionWait("batch-wait:\(batchID)", sessionID: generationBatchOrigins[batchID]?.origin.chatSessionID)
         replaceGenerationBatchMarker(batchID, with: note)
     }
 
     func noteGenerationBatchContinued(_ batchID: String) {
+        noteGenerationBatchStarted(batchID)
         replaceGenerationBatchMarker(batchID, with: "Generation batch \(batchID) is approved and running. Wait for its host result.")
     }
 
@@ -4089,6 +4122,10 @@ final class AgentService {
             let owner = generationBatchOrigins[batch.id]?.origin.chatSessionID
             if owner == id || (owner == nil && isCurrent) { return .actionRequired }
         }
+        if let paused = editor?.generationBatchCoordinator.pausedBatches,
+           generationBatchOrigins.contains(where: { $0.value.origin.chatSessionID == id && paused[$0.key] != nil }) {
+            return .actionRequired
+        }
         if let approval = pendingGateApproval,
            approval.sessionId == id || (approval.sessionId == nil && isCurrent) {
             return .actionRequired
@@ -4831,6 +4868,7 @@ final class AgentService {
         agentIsUnresponsive = false
         endedTurnFailure = nil
         activeModelRecordID = nil
+        runningHostTools = runningHostTools.filter { $0.value != currentSessionId }
         isStreaming = true
         watchAgentResponds()
         let boundSessionID = currentSessionId

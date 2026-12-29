@@ -70,7 +70,7 @@ struct StoryImageRequestCheck: Sendable {
             skipped: skippedObligations(workflow: workflow, dataRoot: dataRoot))
     }
 
-    private static func skippedObligations(workflow: HostWorkflowKey, dataRoot: URL) -> Set<String> {
+    static func skippedObligations(workflow: HostWorkflowKey, dataRoot: URL) -> Set<String> {
         guard let preparation = try? PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: dataRoot),
               let resolutions = try? PipelineShotPlanningPromotionStore.resolutions(preparation: preparation,
                 workflowID: workflow.contractID, dataRoot: dataRoot) else { return [] }
@@ -116,19 +116,20 @@ struct StoryImageRequestCheck: Sendable {
            let demanded = Viewpoint.stated(in: StoryEvidenceV2.ownRequirement(obligation.requirement)), wanted != demanded {
             throw ToolError("Obligation \(obligationID) asks for another view: \"\(obligation.requirement)\"")
         }
-        let content = element.flatMap { context.evidence.content(for: $0) }, depicts = content?.text
+        let content = element.flatMap { context.evidence.content(for: $0) }
         if content == nil, let element, element.needsLettering {
             throw ToolError("Nothing says which lettering belongs to \"\(name)\". Say it once in lettering of compile_prompt, or in blankBecause why it has none, "
                 + "then request the image.")
         }
-        if depicts == nil, let element, element.carriesContent || element.kind == .object && StoryPictureSurface.isCarried(by: input.expected) {
+        if content == nil, let element, element.carriesContent || element.kind == .object && StoryPictureSurface.isCarried(by: input.expected) {
             throw ToolError("Nothing says what is on \"\(name)\". Say it once in depicts of compile_prompt, or that it is blank, then request the image.")
         }
         try Self.requirePlanned(input.hiddenLettering, in: content, name: name)
         let texts = (content?.texts ?? []).map(\.text).filter { !input.hiddenLettering.contains($0) }
         return .init(expected: StoryImageRequestV1.expected(input.expected, showing: texts), referenceShotID: shotID, obligationID: obligationID,
             obligationSHA256: try Self.digest(obligation), subject: obligation.subject, name: name, kind: kind.rawValue,
-            stateID: input.stateID ?? (obligation.kind == .stateVariant ? obligation.subject : nil), view: view, depicts: depicts,
+            stateID: input.stateID ?? (obligation.kind == .stateVariant ? obligation.subject : nil), view: view,
+            depicts: content?.text(hiding: input.hiddenLettering),
             hiddenLettering: input.hiddenLettering.isEmpty ? nil : input.hiddenLettering)
     }
 

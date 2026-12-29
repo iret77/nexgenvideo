@@ -78,6 +78,15 @@ struct ProductionPlanningV1Tests {
             == ["storyboard.moments.first", "storyboard.moment.offset"])
     }
 
+    @Test func aMulticamShotWithoutACameraStillNamesItsWrongTimes() {
+        let timing = StoryboardTimingV1(header: header(), timebase: .init(ticksPerSecond: 24, fpsNumerator: 24), mode: .multicam, rangeDurationTicks: 72,
+            shots: [.init(id: shotID, primaryStepID: "step-a", startTicks: 12, durationTicks: 36, framing: framing(), moments: [moment("m1", at: 0)])])
+        let found = StoryboardBundleValidator.violations(storyboard: board(), causality: causality(), timing: timing, identity: identity(),
+            script: script(), requireVisuals: false)
+        #expect(found.first?.field == "storyboard.cameraID")
+        #expect(found.filter { $0.field == "storyboard.multicam.interval" }.count == 2)
+    }
+
     @Test func storyAdaptationCannotInventOrOmitTreatmentBeats() throws {
         try StoryboardValidatorV2.validate(board(), causality: causality(), script: script())
         let invalid = StoryboardCausalityV2(header: header(), bindings: [

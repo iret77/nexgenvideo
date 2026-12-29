@@ -199,6 +199,31 @@ struct GeneratedImageQuestionTests {
         #expect(question.unmarkedName(in: "I would redo the pier once more.") == "Pier")
         #expect(question.unmarkedName(in: "I would redo the harbour and the office.") == nil)
         #expect(question.unmarkedName(in: "Choose what to keep.") == nil)
+        let advised: [(name: String, advice: ImageVerdictV1.Recommendation?)] = [("Blue Hour", nil), ("Noon", .init(reason: "Too pale."))]
+        let looks = advised.map { name, advice in
+            GeneratedImageQuestion.Output(image: question.outputs[0].image, subject: nil, verdict: .match, title: name, recommendation: advice)
+        }
+        let design = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "production_design", outputs: looks)
+        #expect(design.unmarkedName(in: "I would redo Blue Hour.") == "Blue Hour")
+        #expect(design.unmarkedName(in: "I would redo Noon.") == nil)
+    }
+
+    @Test func aLargeSelectionKeepsTheFixedLineShortAndItsNamesReachable() throws {
+        let question = advisedQuestion(), all = question.outputs.map(\.id)
+        let four = Set(all.prefix(4)), six = Set(all.prefix(6))
+        #expect(question.selectionSummary(four)?.contains("Harbour · view 4") == true && question.fullSelection(four) == nil)
+        #expect(question.selectionSummary(Set(all.dropLast())) == "Regenerate: all except Pier · view 12")
+        #expect(question.fullSelection(Set(all.dropLast())) == nil)
+        #expect(question.selectionSummary(Set(all)) == "Regenerate: all 12 images" && question.fullSelection(Set(all)) == nil)
+        #expect(question.selectionSummary(six)?.hasSuffix(" and 2 more") == true)
+        let full = try #require(question.fullSelection(six))
+        #expect(question.outputs.prefix(6).allSatisfy { full.contains($0.image.title) })
+        let home = URL(fileURLWithPath: "/fixture/project"), long = String(repeating: "x", count: 150)
+        let wordy = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: (1...5).map {
+            .init(image: .init(id: "\($0)", home: home, root: home, path: "media/\($0).png", title: long, group: "Look"), subject: nil)
+        })
+        #expect(wordy.selectionSummary(["1", "2", "3"]) == "Regenerate: \(long) and 2 more")
+        #expect(wordy.fullSelection(["1", "2", "3"]) != nil)
     }
 
     @Test func theUsersChangeToThePreselectionSurvivesReopening() throws {

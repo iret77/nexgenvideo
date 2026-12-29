@@ -111,6 +111,18 @@ struct ImageVerdictGateTests {
         }
     }
 
+    @Test func aNewLookJudgesWhatItsRequestOrders() {
+        func ordered(_ request: StoryImageRequestV1, _ kind: ImageVerdictV1.Kind) -> [ImageVerdictV1.Check] {
+            ImageVerdictV1.Check.allCases.filter { $0.isOrdered(by: request, for: kind) }
+        }
+        var sign = StoryImageRequestV1(expected: "The shop sign from the front.", referenceShotID: "s001", obligationID: "sign", kind: "prop")
+        #expect(ordered(sign, .prop) == [.background])
+        sign.depicts = "The board reads \"SALOON\""
+        #expect(ordered(sign, .prop) == [.depictedContent, .background])
+        #expect(ordered(sign, .location) == [.depictedContent])
+        #expect(ordered(StoryImageRequestV1(expected: "A wet street."), .character).isEmpty)
+    }
+
     @Test func aLookRecordedBeforeTheBackgroundCheckStillCounts() async throws {
         try await project { root in
             var old = try ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front)

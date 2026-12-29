@@ -19,6 +19,8 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
     private var providerThreadID: String?
     private var providerTurnID: String?
     private var threadModelID: String?
+    /// The turn's model until its first output confirms that it answered.
+    private var unconfirmedModelID: String?
     private var turnStartSubmitted = false
     private var pendingSuspension: PendingSuspension?
     private var suspensionTimeoutTask: Task<Void, Never>?
@@ -206,7 +208,7 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
 
             guard canMutateProvider(session: session, request: request, relay: relay) else { return }
             turnStartSubmitted = true
-            if let threadModelID { relay.yield(.modelReported(threadModelID)) }
+            unconfirmedModelID = threadModelID
             let response = try await driver.request(method: "turn/start", params: [
                 "threadId": threadID,
                 "input": Self.input(request.currentMessage),
@@ -402,6 +404,7 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
             protocolFailure("Codex requested an invalid host tool.", request: request, relay: relay)
             return
         }
+        confirmModel(relay)
         relay.yield(.toolCall(messageID: nil, id: callID, name: name, inputJSON: inputJSON))
         let result = await session.executeTool(callID, name, inputJSON)
         guard isCurrent(session: session, request: request, relay: relay),
@@ -495,10 +498,12 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
         case "item/reasoning/summaryPartAdded", "item/reasoning/summaryTextDelta",
              "item/reasoning/textDelta":
             guard matchesActiveProviderTurn(params) else { return }
+            confirmModel(relay)
             relay.yield(.lifeSign)
         case "item/agentMessage/delta":
             guard matchesActiveProviderTurn(params),
                   let value = params["delta"] as? String else { return }
+            confirmModel(relay)
             relay.yield(.text(
                 messageID: params["itemId"] as? String,
                 value: value,
@@ -526,6 +531,7 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
                 protocolFailure("Codex exposed a forbidden \(type) capability.", request: request, relay: relay)
                 return
             }
+            if ["agentMessage", "reasoning", "dynamicToolCall"].contains(type) { confirmModel(relay) }
             relay.yield(.lifeSign)
         case "turn/completed":
             guard matchesThread(params),
@@ -593,6 +599,12 @@ final class CodexAppServerRuntimeAdapter: AgentRuntimeAdapter {
         default:
             protocolFailure("Codex emitted an unsupported protocol event: \(method)", request: request, relay: relay)
         }
+    }
+
+    private func confirmModel(_ relay: AgentRuntimeEventRelay) {
+        guard let modelID = unconfirmedModelID else { return }
+        unconfirmedModelID = nil
+        relay.yield(.modelReported(modelID))
     }
 
     private func protocolFailure(

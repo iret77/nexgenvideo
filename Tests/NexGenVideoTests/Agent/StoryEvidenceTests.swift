@@ -271,6 +271,8 @@ struct StoryEvidenceTests {
         #expect(part.expected.contains("SALOON") && !part.expected.contains("SHERIFF"))
         let partial = try #require(signs.directive(name: "Main Street", isPlace: true, hiding: ["SHERIFF"]))
         #expect(partial.contains("SALOON") && !partial.contains("SHERIFF"))
+        #expect(part.depicts?.contains("SALOON") == true && part.depicts?.contains("SHERIFF") == false)
+        #expect(try record(plan, ask(["hiddenLettering": ["SALOON", "SHERIFF"]])).depicts == nil)
         try plan.requireLettering(part, in: partial)
         #expect(throws: ToolError.self) { try plan.requireLettering(part, in: directive) }
         #expect(refusal(plan, ask(["hiddenLettering": ["BANK"]])).contains("is no planned text"))
@@ -334,9 +336,74 @@ struct StoryEvidenceTests {
             #expect(try record(plan, request("street", "location", "Main Street", view: view, expected: "Main Street, \(view) view.")).expected.contains("“LUCKY STAR SALOON”"))
         }
         // Sketches and frames of the shot state it where it is in view.
-        let shot = plan.context.lettering(shotID: "shot-1", names: .init())
+        let shot = plan.context.lettering(shotID: "shot-1", shown: nil, names: .init())
         #expect(shot.texts == ["LUCKY STAR SALOON"])
         #expect(shot.directive?.contains("where in view: the sign above the porch reads \"LUCKY STAR SALOON\"") == true)
+    }
+
+    @Test func onlyWhatTheMomentOrFrameShowsBringsItsLettering() throws {
+        let signs = try settled(.init(entityID: "Main Street", lettering: Self.signs), kind: .location)
+        var context = check([obligation("street", .locationAppearance, "Main Street")], contents: [signs]).context
+        func texts(moment: String? = nil, role: String? = nil, moments: [ContinuityRowV1]? = nil, skipped: Set<String> = []) -> [String] {
+            context.lettering(shotID: "shot-1", shown: context.shown(shotID: "shot-1", momentID: moment, frameRole: role, moments: moments),
+                skipped: skipped, names: .init()).texts
+        }
+        let street = Row(kind: .location, entityID: "Main Street"), all = ["SALOON", "SHERIFF"]
+        // Without continuity the plan's obligations count, except the skipped ones.
+        #expect(texts() == all)
+        #expect(texts(skipped: ["shot-1:street"]).isEmpty)
+        // An empty list says that nothing is visible.
+        #expect(texts(moment: "m1", moments: [.init(targetID: "m1", shows: [])]).isEmpty)
+        #expect(texts(moment: "m1", moments: [.init(targetID: "m1", shows: [street])]) == all)
+        context.rows = [.init(targetID: "shot-1", shows: [], ends: [street])]
+        #expect(texts(role: "start").isEmpty && texts(role: "end") == all)
+    }
+
+    @Test func aTypedAnswerReachesSketchesAndFrames() throws {
+        func shot(_ answer: String) throws -> StoryContext.Lettering {
+            let question = try #require(StoryDecisionPlan(waiting([content("Newspaper", "A folded page", .idea)])))
+            let answers = try question.contents(selections: [:], customValues: ["content-0": answer], answeredAfter: [])
+            return check([obligation("paper", .prop, "Newspaper")], contents: answers).context.lettering(shotID: "shot-1", shown: nil, names: .init())
+        }
+        for (answer, text) in [("BREAKING NEWS", "BREAKING NEWS"), ("The headline “Gold found”", "Gold found")] {
+            let lettering = try shot(answer)
+            #expect(lettering.texts == [text] && lettering.directive?.contains(answer) == true, "\(answer)")
+            #expect(StoryImageRequestV1.expected("Cleo reads.", showing: lettering).contains("“\(text)”"))
+        }
+        // A description is passed on as said and not called readable text.
+        let described = try shot("A photo of the mayor")
+        #expect(described.texts.isEmpty && described.directive?.contains("A photo of the mayor") == true)
+        #expect(StoryImageRequestV1.expected("Cleo reads.", showing: described).contains("A photo of the mayor"))
+    }
+
+    @Test func aQuoteProtectsOnlyTheTextItContains() throws {
+        let quote = "a sign that reads SALOON", story = "Above the porch hangs \(quote)."
+        func street(_ texts: [String], quoted: String? = nil) -> StoryContentClaim {
+            .init(entityID: "Main Street", lettering: texts.map { .init(text: $0, place: "the \($0.lowercased()) sign", userQuote: $0 == quoted ? quote : nil) })
+        }
+        func next(_ claim: StoryContentClaim, after earlier: StoryEvidenceV2.Content) throws -> StoryEvidenceV2.Content {
+            try settled(claim, kind: .location, story: story, after: [earlier])
+        }
+        let mixed = try settled(street(["SALOON", "BANK"], quoted: "SALOON"), kind: .location, story: story)
+        #expect(mixed.source == .agent && mixed.texts.map(\.isUsers) == [true, nil])
+        // The agent corrects its own addition, also without the quote, but not the user's text.
+        let corrected = try next(street(["SALOON", "SHERIFF"]), after: mixed)
+        #expect(corrected.texts.map(\.text) == ["SALOON", "SHERIFF"] && corrected.texts.map(\.isUsers) == [true, nil])
+        #expect(throws: ToolError.self) { try next(street(["SHERIFF"]), after: corrected) }
+        let own = try next(street(["SALOON"], quoted: "SALOON"), after: mixed)
+        #expect(own.source == .user && own.texts.map(\.text) == ["SALOON"])
+        #expect(try next(street(["BANK"]), after: own) == own)
+        #expect(try next(street(["SALOON"]), after: own) == own)
+        // One quote for the whole entry proves no invented text either.
+        var whole = street(["SALOON", "BANK"])
+        whole.userQuote = quote
+        #expect(try settled(whole, kind: .location, story: story).texts.map(\.isUsers) == [true, nil])
+    }
+
+    @Test func evidenceStoredBeforeTheOriginOfEachTextStillOpens() throws {
+        let stored = #"{"entityID":"Main Street","shows":"the porch sign reads \"SALOON\"","source":"user","lettering":[{"text":"SALOON","place":"the porch sign"}]}"#
+        let value = try JSONDecoder().decode(StoryEvidenceV2.Content.self, from: Data(stored.utf8))
+        #expect(value.source == .user && value.texts.map(\.text) == ["SALOON"] && value.userShows == nil)
     }
 
     @Test func anIdeaNamesPlannedElementsInReadableWords() throws {

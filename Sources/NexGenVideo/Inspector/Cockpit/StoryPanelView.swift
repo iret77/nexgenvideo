@@ -549,7 +549,7 @@ struct StoryPanelView: View {
     private func choose(_ variant: TreatmentVariants.Variant, in dialog: AgentDialog) {
         guard editor.agentService.pendingDialog?.id == dialog.id,
               editor.agentService.submittingDialogID == nil else { return }
-        editor.agentService.dialogChoiceSelections[TreatmentVariants.sectionID] = [variant.id]
+        editor.agentService.chooseDialogOption(variant.id, in: TreatmentVariants.sectionID)
     }
 
     // MARK: - Shared bits

@@ -208,7 +208,8 @@ enum PipelineStoryboardSketchGeneration {
         let subjectHidesStyle = plan.moment.intent.localizedCaseInsensitiveContains("style")
         let statedLook = !resolved.isEmpty || subjectHidesStyle
             ? [plan.look, subjectHidesStyle ? resolved : ""].filter { !$0.isEmpty }.joined(separator: "; ") : ""
-        let lettering = StoryContext.lettering(shotID: plan.shot.id, momentID: plan.moment.id, dataRoot: dataRoot)
+        let lettering = StoryContext.lettering(shotID: plan.shot.id, momentID: plan.moment.id,
+            workflow: try PipelineProductionPromptCompiler.workflow(editor: editor), dataRoot: dataRoot)
         for detail in StoryboardSketchContext.Detail.allCases {
             do {
                 return try await PromptCompiler.compile(intent: plan.moment.intent, modelId: model.id, modality: .image,

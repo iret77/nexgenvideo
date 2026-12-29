@@ -57,11 +57,46 @@ struct AgentActivityEvent: Equatable {
     static func target(tool: String, inputJSON: String) -> String? {
         guard let data = inputJSON.data(using: .utf8),
               let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let explicit = ["file_path", "path", "artifact_path", "output_path", "target_path", "shot_id", "phase"]
-            .compactMap { key in (args[key] as? String).map { key + "=" + $0 } }
-        if !explicit.isEmpty { return explicit.joined(separator: "|") }
         let base = ToolRunPresentation.baseName(for: tool)
-        return ToolName(rawValue: base)?.isCanonicalArtifactWriter == true ? base : nil
+        guard ToolName(rawValue: base)?.isCanonicalArtifactWriter == true else {
+            let identity = identity(args)
+            return identity.isEmpty ? nil : identity.sorted().joined(separator: "|")
+        }
+        // The IDs inside a saved document are its content, not its target.
+        let explicit = ["path", "artifact_path", "output_path", "target_path", "shot_id", "phase"]
+            .compactMap { key in (args[key] as? String).map { key + "=" + $0 } }
+        return explicit.isEmpty ? base : explicit.joined(separator: "|")
+    }
+
+    private static let identityKeys: Set<String> = [
+        "action", "directive", "edge", "from", "gate", "key", "kind", "operation", "phase", "property", "query", "role",
+        "target_phase", "tool", "trackIndex", "trackIndexes", "url",
+    ]
+    private static let identitySuffixes = ["Id", "Ids", "ID", "_id", "_ids", "Ref", "Refs", "_ref", "path", "Path", "Paths"]
+    /// Named anew by every attempt.
+    private static let attemptKeys: Set<String> = ["requestID", "draftTakeId"]
+
+    /// Every argument that names what the call works on, nested entries included.
+    private static func identity(_ value: Any, key: String = "") -> [String] {
+        if let object = value as? [String: Any] { return object.flatMap { identity($0.value, key: $0.key) } }
+        if let list = value as? [Any] { return list.flatMap { identity($0, key: key) } }
+        guard !attemptKeys.contains(key), key == "id" || identityKeys.contains(key) || identitySuffixes.contains(where: { key.hasSuffix($0) })
+        else { return [] }
+        return ["\(key)=\(value)"]
+    }
+
+    /// Whether a later call of one tool repeats an earlier one; without proof it does not.
+    static func repeats(tool: String, input: String, later: String, saves: Bool) -> Bool {
+        let first = target(tool: tool, inputJSON: input)
+        guard first == target(tool: tool, inputJSON: later) else { return false }
+        if saves, first != nil { return true }
+        guard let old = arguments(input), let new = arguments(later) else { return input == later }
+        guard first != nil else { return NSDictionary(dictionary: old).isEqual(to: new) }
+        return Set(old.keys).isSubset(of: new.keys)
+    }
+
+    private static func arguments(_ inputJSON: String) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: Data(inputJSON.utf8))) as? [String: Any]
     }
 
     static func startingCall(id: String, tool: String, inputJSON: String, at: Date, in events: [Self]) -> [Self] {

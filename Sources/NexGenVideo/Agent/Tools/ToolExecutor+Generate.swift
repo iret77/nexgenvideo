@@ -2724,7 +2724,10 @@ extension ToolExecutor {
         let planned = try await compiledObligation(args, editor: editor)
         let shotLettering: StoryContext.Lettering?
         if modality == .image, shotId != "none", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
-            shotLettering = await Task.detached(priority: .userInitiated) { StoryContext.lettering(shotID: shotId, dataRoot: root) }.value
+            let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
+            shotLettering = await Task.detached(priority: .userInitiated) {
+                StoryContext.lettering(shotID: shotId, frameRole: frameRole, workflow: workflow, dataRoot: root)
+            }.value
         } else { shotLettering = nil }
         let content = planned?.contentDirective ?? shotLettering?.directive
         let sent = try await addingDesignReferences(to: args, dataRoot: productionDesign?.dataRoot)
@@ -2764,7 +2767,7 @@ extension ToolExecutor {
             "shotId": compiled.binding.shotId,
             "notes": compiled.notes,
         ]
-        if let content = planned?.content { body["depicts"] = content.text }
+        if let planned, let depicts = planned.content?.text(hiding: planned.hiddenLettering) { body["depicts"] = depicts }
         if modality == .image, planned?.showsLettering ?? (shotLettering?.texts.isEmpty == false), let note = letteringModelNote(modelId) {
             body["modelNote"] = note
         }

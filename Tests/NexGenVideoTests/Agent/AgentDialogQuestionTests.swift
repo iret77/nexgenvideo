@@ -225,6 +225,21 @@ struct AgentDialogQuestionTests {
         }
     }
 
+    @Test("one possible answer is typed or chosen, several can be both")
+    func typingReplacesASingleChoice() throws {
+        let dialog = try AgentDialog.parse(card([pick("Whose story is it?"), pick("Who sees it?", id: "witness", ["multiSelect": true])]))
+        let chosen: [String: Set<String>] = ["pov": ["courier"], "witness": ["stranger"]]
+        #expect(dialog.submittedSelections(chosen, customValues: ["pov": "The dog", "witness": "The dog"]) == ["witness": ["stranger"]])
+        #expect(dialog.submittedSelections(chosen, customValues: ["pov": " "]) == chosen)
+        let service = AgentService(refreshBackendStatusOnInit: false)
+        try service.presentDialog(dialog)
+        service.dialogDraft.customValues = ["pov": "The dog", "witness": "The dog"]
+        service.chooseDialogOption("courier", in: "pov")
+        service.chooseDialogOption("stranger", in: "witness")
+        #expect(service.dialogChoiceSelections == chosen)
+        #expect(service.dialogDraft.customValues == ["witness": "The dog"])
+    }
+
     @Test("only a question closed on purpose, or a decision the phase owns, has no own answer")
     func closedQuestionsStayClosed() throws {
         let mixed = try AgentDialog.parse(card([pick("Is it night?", ["allowsCustom": false]), pick("Who sees it?", id: "witness")]))

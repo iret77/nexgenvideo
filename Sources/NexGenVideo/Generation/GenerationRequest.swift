@@ -121,6 +121,8 @@ enum GenerationRequestError: LocalizedError {
     case optionsInvalid(String)
     case compile(String)
     case gate(String)
+    /// The project no longer matches the reviewed request; only a newly prepared one can be sent.
+    case outdated(String)
     case storage(String)
     case budget(String)
     /// A repeat without a valid check of the previous result; the agent has to act before the user is asked.
@@ -132,6 +134,7 @@ enum GenerationRequestError: LocalizedError {
         case .optionsInvalid(let m): return m
         case .compile(let m): return m
         case .gate(let m): return m
+        case .outdated(let m): return m
         case .storage(let m): return m
         case .budget(let m): return m
         case .retake(let m): return m
@@ -559,7 +562,7 @@ enum GenerationController {
                     modality: request.composerModality, modelId: request.modelId, frameRole: binding.frameRole)
                     .matchesCurrentState(of: binding),
                   try await PromptComposer.inputFingerprint(projectDir: requestHome) == compilerInputsSHA256 else {
-                return .failure(.gate("The project or approved direction changed during preparation. Prepare the request again."))
+                return .failure(.outdated("The project or approved direction changed during preparation. Prepare the request again."))
             }
             try scope?.requireCurrent(editor: editor)
             try destination.requireCurrent(editor: editor)
@@ -603,7 +606,7 @@ enum GenerationController {
                 modality: request.composerModality, modelId: request.modelId, frameRole: generation.binding.frameRole)
                 .matchesCurrentState(of: generation.binding),
                   try await PromptComposer.inputFingerprint(projectDir: requestHome) == generation.compilerInputsSHA256 else {
-                return .failure(.gate("The approved direction changed. Prepare and review the generation again."))
+                return .failure(.outdated("The approved direction changed. Prepare and review the generation again."))
             }
             try await referenceSnapshot?.requireUnchanged()
             try await StoryImageRequestCheck.requireCurrent(generation, editor: editor)

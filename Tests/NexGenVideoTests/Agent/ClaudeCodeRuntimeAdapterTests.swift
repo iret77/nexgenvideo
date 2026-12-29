@@ -189,6 +189,86 @@ struct ClaudeCodeRuntimeAdapterTests {
         #expect(claudeTerminals(events) == [.failed])
     }
 
+    @Test("after the CLI quit, the next turn starts a new process on the confirmed session")
+    func quitProcessIsReplaced() async throws {
+        var drivers: [FakeClaudeCodeDriver] = []
+        var requests: [AgentRuntimeSessionRequest] = []
+        let adapter = ClaudeCodeRuntimeAdapter { request, callbacks in
+            let driver = FakeClaudeCodeDriver()
+            driver.callbacks = callbacks
+            drivers.append(driver)
+            requests.append(request)
+            return driver
+        }
+        let sessionID = UUID()
+        try adapter.start(claudeSessionRequest(sessionID: sessionID))
+        let first = AgentRuntimeMessage(role: .user, content: [.text("Write the storyboard")])
+        let stream = try adapter.send(.init(sessionID: sessionID, turnID: UUID(), messages: [first], currentMessage: first))
+        drivers[0].callbacks?.events([.sessionStarted(sessionId: "confirmed")])
+        drivers[0].callbacks?.streamingChanged(false)
+        drivers[0].callbacks?.processEnded()
+        #expect(claudeTerminals(await collectClaudeEvents(stream)) == [.failed])
+
+        let next = AgentRuntimeMessage(role: .user, content: [.text("Continue")])
+        let resumed = try adapter.send(.init(sessionID: sessionID, turnID: UUID(), messages: [first, next], currentMessage: next))
+        try #require(drivers.count == 2)
+        #expect(requests[1].providerSessionID == "confirmed")
+        // The resumed session remembers the chat, so nothing is handed over twice.
+        #expect(drivers[1].sends.first?.context?.contains("Write the storyboard") == false)
+        // A late callback of the ended process does not touch the new turn.
+        drivers[0].callbacks?.processEnded()
+        drivers[1].callbacks?.events([.turnFinished(isError: false, errorMessage: nil, costUSD: nil)])
+        #expect(claudeTerminals(await collectClaudeEvents(resumed)) == [.completed(.endTurn)])
+    }
+
+    @Test("a chat whose Claude session is gone hands its task and images to the new session")
+    func lostSessionReceivesTheChat() async throws {
+        var drivers: [FakeClaudeCodeDriver] = []
+        var requests: [AgentRuntimeSessionRequest] = []
+        let adapter = ClaudeCodeRuntimeAdapter { request, callbacks in
+            let driver = FakeClaudeCodeDriver()
+            driver.callbacks = callbacks
+            drivers.append(driver)
+            requests.append(request)
+            return driver
+        }
+        let sessionID = UUID()
+        try adapter.resume(claudeSessionRequest(sessionID: sessionID, providerSessionID: "dead"))
+        let task = AgentRuntimeMessage(role: .user, content: [.text("Match the red coat"), .image(.init(mediaType: "image/png", base64: "Y29hdA=="))])
+        let stream = try adapter.send(.init(sessionID: sessionID, turnID: UUID(), messages: [task], currentMessage: task))
+        drivers[0].callbacks?.resumeFailed()
+        drivers[0].callbacks?.events([.turnFinished(isError: true, errorMessage: "No conversation found with session ID: dead", costUSD: nil)])
+        drivers[0].callbacks?.processEnded()
+        let failures = await collectClaudeEvents(stream).compactMap { event -> String? in
+            if case .error(let failure) = event.event { return failure.message }
+            return nil
+        }
+        #expect(failures.count == 1)
+        #expect(failures.first?.contains("dead") == false)
+
+        let next = AgentRuntimeMessage(role: .user, content: [.text("Continue")])
+        _ = try adapter.send(.init(sessionID: sessionID, turnID: UUID(), messages: [task, next], currentMessage: next))
+        defer { adapter.cancel(sessionID: sessionID) }
+        try #require(drivers.count == 2)
+        #expect(requests[1].providerSessionID == nil)
+        let sent = try #require(drivers[1].sends.first)
+        #expect(sent.text == "Continue")
+        #expect(sent.context?.contains("Match the red coat") == true)
+        #expect(sent.imageBlocks.compactMap { ($0["source"] as? [String: String])?["data"] } == ["Y29hdA=="])
+    }
+
+    @Test("the chat record keeps the user's task when tool output and answers fill it")
+    func recordKeepsTheTask() throws {
+        let task = AgentRuntimeMessage(role: .user, content: [.text("The original task")])
+        let noise = (0..<40).map { AgentRuntimeMessage(role: .assistant, content: [.text("\($0) " + String(repeating: "x", count: 4_000))]) }
+        let current = AgentRuntimeMessage(role: .user, content: [.text("Continue")])
+        let record = try #require(ClaudeCodeChatRecord(messages: [task] + noise + [current]))
+        #expect(record.text.contains("The original task"))
+        #expect(record.text.contains("Older entries are left out."))
+        #expect(record.text.count < 45_000)
+        #expect(ClaudeCodeChatRecord(messages: [current]) == nil)
+    }
+
     @Test("cancellation terminates once, stops the process, and drops late callbacks")
     func cancellationDropsLateEvents() async throws {
         let driver = FakeClaudeCodeDriver()

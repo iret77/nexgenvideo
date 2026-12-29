@@ -42,11 +42,13 @@ extension ToolExecutor {
     /// A sketch shows what its moment says, a planned frame its start or end state; for any other image the agent says it.
     /// Nil only for a frame without a valid compiled prompt, which the generation refuses.
     private func expectedLine(_ request: [String: Any], phase: String, editor: EditorViewModel, dataRoot: URL) throws -> String? {
+        let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
         if let sketch = try storyboardSketchRequest(request, phase: phase, editor: editor) {
             let intent = try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false).timing.shots
                 .flatMap(\.moments).first { $0.id == sketch.selection.momentID }?.intent
-            let lettering = StoryContext.lettering(shotID: sketch.selection.shotID, momentID: sketch.selection.momentID, dataRoot: dataRoot)
-            return intent.map { StoryImageRequestV1.expected($0, showing: lettering?.texts ?? [], isPartial: true) }
+            let lettering = StoryContext.lettering(shotID: sketch.selection.shotID, momentID: sketch.selection.momentID,
+                workflow: workflow, dataRoot: dataRoot)
+            return intent.map { StoryImageRequestV1.expected($0, showing: lettering) }
         }
         guard let shotID = request.string("shotId"), shotID != "none" else { return try StoryImageRequestInput.parse(request).expected }
         guard let token = request.string("compileToken"), let prompt = request.string("prompt"),
@@ -54,7 +56,7 @@ extension ToolExecutor {
               let role = PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: model)?.frameRole,
               let shot = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot).shots.first(where: { $0.id == shotID }) else { return nil }
         return StoryImageRequestV1.expected(role == "end" ? shot.endState.summary : shot.startState.summary,
-            showing: StoryContext.lettering(shotID: shotID, dataRoot: dataRoot)?.texts ?? [], isPartial: true)
+            showing: StoryContext.lettering(shotID: shotID, frameRole: role, workflow: workflow, dataRoot: dataRoot))
     }
 
     /// The Shot Planning obligation a free image fulfils.

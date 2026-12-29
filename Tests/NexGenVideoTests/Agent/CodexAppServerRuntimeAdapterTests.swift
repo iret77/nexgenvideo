@@ -18,6 +18,7 @@ private final class FakeCodexAppServerDriver: CodexAppServerDriving {
     var scriptedEvents: [CodexAppServerInbound] = []
     var completeAfterToolResponse = false
     var completeInterrupt = true
+    var turnStartError: Error?
     var pauseAtOperation: String?
     private var pausedContinuation: CheckedContinuation<Void, Never>?
     private var enteredContinuation: CheckedContinuation<Void, Never>?
@@ -60,6 +61,7 @@ private final class FakeCodexAppServerDriver: CodexAppServerDriving {
                 "runtimeWorkspaceRoots": [],
             ]
         case "turn/start":
+            if let turnStartError { throw turnStartError }
             Task { @MainActor in
                 await Task.yield()
                 for event in self.scriptedEvents { self.continuation.yield(event) }
@@ -601,6 +603,20 @@ struct CodexAppServerRuntimeAdapterTests {
         })
         service.cancel()
         withExtendedLifetime(editor) {}
+    }
+
+    @Test("a refused turn names no answering model")
+    func refusedTurnReportsNoModel() async throws {
+        let driver = FakeCodexAppServerDriver()
+        driver.turnStartError = CodexAppServerError.remote(code: -32_000, message: "refused")
+        let sessionID = UUID()
+        let adapter = makeAdapter(driver)
+        try adapter.start(sessionRequest(sessionID: sessionID) { _, _, _ in .ok("unused") })
+        let current = AgentRuntimeMessage(role: .user, content: [.text("Hello")])
+        let events = await collectCodexEvents(try adapter.send(.init(
+            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current)))
+        #expect(events.map(\.event).contains(.terminal(.failed)))
+        #expect(!events.map(\.event).contains(.modelReported("codex-test-model")))
     }
 
     @Test("Codex suspension reaches the real spend approval consumer")

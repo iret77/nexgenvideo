@@ -40,7 +40,8 @@ struct GenerationBatchPausedDecision: View {
     var body: some View {
         let coordinator = editor.generationBatchCoordinator
         let id = paused.snapshot.batch.id
-        let blocked = coordinator.continueBlockReason(editor: editor)
+        let blocked = paused.pause.needsNewRequests ? coordinator.prepareAgainBlockReason(batchID: id, editor: editor)
+            : coordinator.continueBlockReason(editor: editor)
         let cancelBlocked = coordinator.cancelBlockReason
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             DecisionBar(systemImage: "pause.circle", tint: AppTheme.Status.warningColor,
@@ -344,7 +345,8 @@ struct GenerationBatchContent: View {
         // A failed download has its own action; asking the provider again would only repeat it.
         let preparesAgain = !active && pause?.needsNewRequests == true && cancels
         let continues = !active && !preparesAgain && (continuation == .queuedRequests || (continuation == .recordedJobs && presentation.waiting != nil))
-        let continueReason = continues || preparesAgain ? coordinator.continueBlockReason(editor: editor) : nil
+        let continueReason = preparesAgain ? coordinator.prepareAgainBlockReason(batchID: id, editor: editor)
+            : continues ? coordinator.continueBlockReason(editor: editor) : nil
         let downloads = presentation.failedDownloads.compactMap { library[$0] }
         if !snapshot.authorityAvailable {
             Text("Execution authority is not available on this Mac. This batch is history only.")

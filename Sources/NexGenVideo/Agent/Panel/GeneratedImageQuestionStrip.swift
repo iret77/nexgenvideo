@@ -22,6 +22,12 @@ struct GeneratedImageQuestionStrip: View {
                     tile(output, gallery: ordered.map(\.image))
                 }
             }
+            if let names = question.fullSelection(selection) {
+                Text(names)
+                    .interfaceFont(size: AppTheme.Typography.ui).foregroundStyle(AppTheme.Text.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe("agent.dialog.images.names", text: names)
+            }
         }
         .reviewAcceptanceProbe("agent.dialog.images", text: String(question.outputs.count))
     }

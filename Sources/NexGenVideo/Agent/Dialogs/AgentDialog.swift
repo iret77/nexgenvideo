@@ -838,8 +838,10 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
 
     /// Whether typing an answer to this question and choosing one exclude each other.
     func typingExcludesChoosing(_ section: Section) -> Bool {
-        if case .text(_, true) = section.kind { return true }
-        return purpose == .storyDecision
+        switch section.kind {
+        case .text(_, true), .choices(_, false): true
+        default: purpose == .storyDecision
+        }
     }
 
     /// The answers a submitted card sends: a typed answer replaces the chosen one where both exclude each other.

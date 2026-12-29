@@ -365,6 +365,8 @@ final class ToolExecutor {
         let hostTurnReference = editor.agentService.captureHostTurnReference(
             origin: origin
         )
+        let hostRun = editor.agentService.hostToolStarted(for: origin.chatSessionID)
+        defer { editor.agentService.hostToolEnded(hostRun) }
         let before = editor.timeline
         var result: ToolResult
         var guardedPhase: String?

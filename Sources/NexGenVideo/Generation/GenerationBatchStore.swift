@@ -68,16 +68,16 @@ enum GenerationBatchStore {
             .sorted { $0.journal.approvedAt < $1.journal.approvedAt }
     }
 
-    /// The recorded refusals of batches that still hold unsent requests, by batch ID.
-    nonisolated static func refusals(_ snapshots: [Snapshot],
-                                     authority supplied: GenerationExecutionAuthorityStore? = nil) throws
-        -> [String: GenerationExecutionAuthorityStore.Refusal] {
+    /// The recorded pauses of batches that still hold unsent requests, by batch ID.
+    nonisolated static func pauses(_ snapshots: [Snapshot],
+                                   authority supplied: GenerationExecutionAuthorityStore? = nil) throws
+        -> [String: GenerationExecutionAuthorityStore.PauseRecord] {
         let authority = try supplied ?? .live()
-        var refusals: [String: GenerationExecutionAuthorityStore.Refusal] = [:]
+        var pauses: [String: GenerationExecutionAuthorityStore.PauseRecord] = [:]
         for snapshot in snapshots where snapshot.authorityAvailable && snapshot.journal.executions.contains(where: { $0.state == .queued }) {
-            refusals[snapshot.batch.id] = try authority.refusal(projectKey: snapshot.batch.payload.projectKey, batchID: snapshot.batch.id)
+            pauses[snapshot.batch.id] = try authority.pause(projectKey: snapshot.batch.payload.projectKey, batchID: snapshot.batch.id)
         }
-        return refusals
+        return pauses
     }
 
     /// `confirm` runs after the last await, immediately before execution authority is created.

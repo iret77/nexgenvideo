@@ -322,17 +322,17 @@ public enum StoryboardBundleValidator {
             found.text(shot.framing.composition, "storyboard.framing.composition", "\(name): framing.composition")
             found.text(shot.framing.cameraView, "storyboard.framing.cameraView", "\(name): framing.cameraView")
             if timing.mode == .multicam {
+                let field = "storyboard.multicam.interval"
                 if found.require(shot.cameraID != nil, "storyboard.cameraID", "\(name) has no cameraID; every multicam shot names its camera."),
                    let camera = shot.cameraID {
                     found.identifier(camera, "storyboard.cameraID", "\(name): cameraID")
-                    let field = "storyboard.multicam.interval"
                     found.require(cameras.insert(camera).inserted, field, "\(name) repeats cameraID \(PlanningViolationCollector.quoted(camera)); each multicam camera has one shot.")
-                    found.require(shot.startTicks == 0, field, "\(name): startTicks is \(shot.startTicks); every multicam shot starts at 0.")
-                    if let end, let rangeEnd {
-                        found.require(end == rangeEnd, field, "\(name) ends at tick \(end); every multicam shot ends with the range at \(rangeEnd).")
-                    }
-                    found.require(timing.rangeStartTicks == 0, field, "rangeStartTicks is \(timing.rangeStartTicks); a multicam range starts at 0.")
                 }
+                found.require(shot.startTicks == 0, field, "\(name): startTicks is \(shot.startTicks); every multicam shot starts at 0.")
+                if let end, let rangeEnd {
+                    found.require(end == rangeEnd, field, "\(name) ends at tick \(end); every multicam shot ends with the range at \(rangeEnd).")
+                }
+                if index == 0 { found.require(timing.rangeStartTicks == 0, field, "rangeStartTicks is \(timing.rangeStartTicks); a multicam range starts at 0.") }
             } else {
                 let field = "storyboard.interval"
                 found.require(shot.startTicks >= timing.rangeStartTicks, field, "\(name): startTicks is \(shot.startTicks); a shot starts no earlier than rangeStartTicks \(timing.rangeStartTicks).")

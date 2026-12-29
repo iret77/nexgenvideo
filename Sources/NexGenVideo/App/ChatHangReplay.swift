@@ -110,7 +110,9 @@ enum ChatHangReplay {
                         emit("diagnostics-open-failed", step: step, reason: "technical log control is not visible")
                         exit(2)
                     }
-                    let logFailure = WorkspaceUIAcceptance.click(identifier: "agent.diagnostics.log", in: overview)
+                    // The log keeps its state across tabs, so a second visit finds it open.
+                    let logIsClosed = WorkspaceUIAcceptance.probeText(identifier: "agent.diagnostics.log", in: overview) == "collapsed"
+                    let logFailure = logIsClosed ? WorkspaceUIAcceptance.click(identifier: "agent.diagnostics.log", in: overview) : nil
                     guard logFailure == nil,
                           let presented = await waitForControlWindow("agent.diagnostics.transcript") else {
                         emit("diagnostics-open-failed", step: step,

@@ -35,7 +35,6 @@ struct DiagnosticsProjection {
                 ToolName(rawValue: name)?.isCanonicalArtifactWriter == true
                     || ["write", "edit", "multiedit", "notebookedit"].contains(name.lowercased())
             }
-            var target: String? { AgentActivityEvent.target(tool: name, inputJSON: input) }
         }
         var calls: [Call] = []
         var states: [(index: Int, record: AgentHostStateRecord)] = []
@@ -69,7 +68,7 @@ struct DiagnosticsProjection {
             guard seen.insert(call.id).inserted else { continue }
             let retry = calls.first { later in
                 succeeded(later, after: call) && later.name == call.name
-                    && (call.target == nil || later.target == call.target)
+                    && AgentActivityEvent.repeats(tool: call.name, input: call.input, later: later.input, saves: call.saves)
             }
             // Work that went on past a failed read, check or question shows nothing about that call itself.
             let unclear = retry == nil && !call.saves && calls.contains { succeeded($0, after: call) }

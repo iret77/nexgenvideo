@@ -34,6 +34,8 @@ final class ClaudeCodeRuntime {
     private let model: String?
     private let onRuntimeEvents: (@MainActor ([ClaudeStreamEvent]) -> Void)?
     private let onRuntimeFailure: (@MainActor (AgentRuntimeFailure) -> Void)?
+    /// The CLI quit on its own; this runtime only knows its first session ID, so the owner replaces it.
+    private let onProcessEnded: (@MainActor () -> Void)?
 
     private var mapper = ClaudeCodeEventMapper()
     private var process: ClaudeCodeProcess?
@@ -64,6 +66,7 @@ final class ClaudeCodeRuntime {
         model: String? = nil,
         onRuntimeEvents: (@MainActor ([ClaudeStreamEvent]) -> Void)? = nil,
         onRuntimeFailure: (@MainActor (AgentRuntimeFailure) -> Void)? = nil,
+        onProcessEnded: (@MainActor () -> Void)? = nil,
         onUpdate: @MainActor @escaping ([AgentMessage], Bool) -> Void
     ) {
         self.pluginDirectories = pluginDirectories
@@ -81,6 +84,7 @@ final class ClaudeCodeRuntime {
         self.model = model
         self.onRuntimeEvents = onRuntimeEvents
         self.onRuntimeFailure = onRuntimeFailure
+        self.onProcessEnded = onProcessEnded
         self.onUpdate = onUpdate
         if !seedMessages.isEmpty { mapper.seed(seedMessages) }
     }
@@ -284,7 +288,9 @@ final class ClaudeCodeRuntime {
             mapper.appendNote(message)
             onRuntimeFailure?(AgentRuntimeFailure(kind: .protocolViolation, message: message))
         }
+        retireCurrentProcess()
         onUpdate(mapper.messages, false)
+        onProcessEnded?()
     }
 
     private func fail(_ note: String) {

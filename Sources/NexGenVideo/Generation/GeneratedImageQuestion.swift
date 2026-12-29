@@ -116,19 +116,45 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         return parts.joined(separator: " · ")
     }
 
-    /// Which images the confirm button regenerates; nil when none is selected.
+    /// Names that fit the fixed part of the card; more would take the images' room.
+    static let maximumSummaryNames = 4, maximumSummaryLength = 160
+
+    /// Which images the confirm button regenerates, in a bounded line; nil when none is selected.
     func selectionSummary(_ selected: Set<String>) -> String? {
-        let picked = reviewOrder.filter { selected.contains($0.id) }
+        let picked = reviewOrder.filter { selected.contains($0.id) }, kept = reviewOrder.filter { !selected.contains($0.id) }
         guard !picked.isEmpty else { return nil }
-        guard picked.count < outputs.count || picked.count == 1 else { return String(localized: "Regenerate: all \(picked.count) images") }
-        let names = picked.map(\.image.title).joined(separator: ", ")
-        return String(localized: "Regenerate: \(names)")
+        guard !kept.isEmpty || picked.count == 1 else { return String(localized: "Regenerate: all \(picked.count) images") }
+        let shown = Self.fittingNames(picked)
+        if shown.count == picked.count { return String(localized: "Regenerate: \(shown.joined(separator: ", "))") }
+        guard !kept.isEmpty else { return String(localized: "Regenerate: 1 image") }
+        let left = Self.fittingNames(kept)
+        if left.count == kept.count { return String(localized: "Regenerate: all except \(left.joined(separator: ", "))") }
+        guard !shown.isEmpty else { return String(localized: "Regenerate: \(picked.count) images") }
+        return String(localized: "Regenerate: \(shown.joined(separator: ", ")) and \(picked.count - shown.count) more")
     }
 
-    /// A subject the intro names although none of its images carries a mark.
+    /// Every selected name, for the scrolling part, when the bounded line leaves some out.
+    func fullSelection(_ selected: Set<String>) -> String? {
+        let picked = reviewOrder.filter { selected.contains($0.id) }, kept = reviewOrder.filter { !selected.contains($0.id) }
+        guard !kept.isEmpty || picked.count == 1, Self.fittingNames(picked).count < picked.count,
+              kept.isEmpty || Self.fittingNames(kept).count < kept.count else { return nil }
+        return String(localized: "Selected: \(picked.map(\.image.title).joined(separator: ", "))")
+    }
+
+    private static func fittingNames(_ outputs: [Output]) -> [String] {
+        var names: [String] = [], length = 0
+        for name in outputs.prefix(maximumSummaryNames).map(\.image.title) {
+            length += name.count
+            guard length <= maximumSummaryLength else { break }
+            names.append(name)
+        }
+        return names
+    }
+
+    /// A subject or named look the intro names although none of its images carries a mark.
     func unmarkedName(in intro: String) -> String? {
         let words = " " + GenerationBatchFacts.words(intro).joined(separator: " ") + " "
-        let names = Dictionary(grouping: outputs.filter { $0.subject != nil }, by: \.elementName)
+        let names = Dictionary(grouping: outputs.filter { $0.subject != nil || $0.title != nil }, by: \.elementName)
         return names.filter { $0.value.allSatisfy { $0.mark == nil } }.keys.sorted().first { name in
             let phrase = GenerationBatchFacts.words(name).joined(separator: " ")
             return !phrase.isEmpty && words.contains(" " + phrase + " ")

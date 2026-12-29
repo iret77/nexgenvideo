@@ -46,6 +46,28 @@ struct ProductionActivityHistoryTests {
         #expect(unsaved.problems.map(\.isOpen) == [true])
     }
 
+    @Test("Only a later call on the same object counts as a retry; without proof the outcome stays unrecorded", arguments: [
+        ("inspect_media", #"{"mediaRef":"a"}"#, #"{"mediaRef":"b"}"#, false),
+        ("inspect_media", #"{"mediaRef":"a"}"#, #"{"mediaRef":"a","maxFrames":4}"#, true),
+        ("get_frame_audit", #"{"shot_id":"s1","role":"start"}"#, #"{"shot_id":"s1","role":"end"}"#, false),
+        ("add_clips", #"{"entries":[{"mediaRef":"a"}]}"#, #"{"entries":[{"mediaRef":"b"}]}"#, false),
+        ("set_clip_properties", #"{"clipIds":["c"],"volume":2}"#, #"{"clipIds":["c"],"speed":2}"#, false),
+        ("inspect_timeline", #"{"startFrame":0}"#, #"{"startFrame":90}"#, false),
+        ("inspect_timeline", #"{"startFrame":0,"endFrame":9}"#, #"{"endFrame":9,"startFrame":0}"#, true),
+    ])
+    func retryNeedsTheSameObject(name: String, first: String, later: String, resolved: Bool) {
+        let problems = DiagnosticsProjection(messages: tool("first", name, first, failed: true) + tool("later", name, later, failed: false)).problems
+        #expect(problems.map(\.resolved) == [resolved])
+        #expect(problems.map(\.unclear) == [!resolved])
+    }
+
+    @Test("A corrected document resolves its rejected save although its content changed")
+    func correctedSave() {
+        let first = tool("first", "write_storyboard_bundle", #"{"scenes":[{"shot_id":"s1"}],"extra":1}"#, failed: true)
+        let later = tool("later", "write_storyboard_bundle", #"{"scenes":[{"shot_id":"s2"}]}"#, failed: false)
+        #expect(DiagnosticsProjection(messages: first + later).problems.map(\.resolved) == [true])
+    }
+
     @Test("Generation batches lead the problems and count as open")
     func batchesLead() {
         let batch = DiagnosticsProjection.Problem(id: "batch-1", title: "Images", detail: "Paused", retryEvidence: nil, order: -1)

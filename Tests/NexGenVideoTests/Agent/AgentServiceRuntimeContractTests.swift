@@ -247,8 +247,45 @@ struct AgentServiceRuntimeContractTests {
         #expect(runtime.sendRequests.count == 2)
     }
 
-    @Test("A running app tool is no silence of the agent")
-    func hostToolIsNoSilence() async throws {
+    @Test("A silent Codex process is no failure; its end reports itself")
+    func silentCodexIsNoFailure() async throws {
+        let runtime = FakeRuntimeAdapter(backend: .codexAppServer)
+        let service = makeService(backend: .codexAppServer, adapter: runtime)
+        defer { service.cancel() }
+        #expect(service.send(text: "Run", mentions: [], hidden: true))
+        await waitUntil { runtime.sendRequests.count == 1 }
+        let start = try #require(service.activityStartedAt)
+        for second in stride(from: 50.0, through: 1_500, by: 50) { service.checkAgentResponds(at: start.addingTimeInterval(second)) }
+        #expect(service.turnFailure == nil)
+        let request = try #require(runtime.sendRequests.first)
+        runtime.emit(.error(.init(kind: .transport, message: "Codex quit.")), for: request)
+        runtime.emit(.terminal(.failed), for: request)
+        runtime.finish(request)
+        await waitUntil { !service.isStreaming }
+        #expect(service.turnFailure?.hasPrefix("Codex quit.") == true)
+    }
+
+    @Test("Continue takes the files of the interrupted request along, also a second time")
+    func continueKeepsFiles() async throws {
+        let runtime = FakeRuntimeAdapter(backend: .claudeCode)
+        let service = makeService(backend: .claudeCode, adapter: runtime)
+        defer { service.cancel() }
+        let file = AgentMention(displayName: "coat.png", mediaRef: "coat", type: .image)
+        #expect(service.send(text: "Match @coat.png", mentions: [file]))
+        for turn in 1...2 {
+            await waitUntil { runtime.sendRequests.count == turn }
+            let request = try #require(runtime.sendRequests.last)
+            runtime.emit(.error(.init(kind: .transport, message: "Quit.")), for: request)
+            runtime.emit(.terminal(.failed), for: request)
+            runtime.finish(request)
+            await waitUntil { !service.isStreaming }
+            #expect(service.continueInterruptedTurn())
+            #expect(service.messages.last?.mentions == [file])
+        }
+    }
+
+    @Test("A running app tool is no silence of the agent; a merely announced one is", arguments: [true, false])
+    func hostToolIsNoSilence(runs: Bool) async throws {
         let runtime = FakeRuntimeAdapter(backend: .claudeCode)
         let service = makeService(backend: .claudeCode, adapter: runtime)
         defer { service.cancel() }
@@ -258,8 +295,13 @@ struct AgentServiceRuntimeContractTests {
         runtime.emit(.toolCall(messageID: "m", id: "call", name: "mcp__nexgen__generate_video", inputJSON: "{}"), for: request)
         await waitUntil { service.activityEvents.contains { $0.callID == "call" } }
         let start = try #require(service.activityStartedAt)
+        let run = runs ? service.hostToolStarted(for: service.currentSessionId) : nil
         for second in stride(from: 50.0, through: 1_500, by: 50) { service.checkAgentResponds(at: start.addingTimeInterval(second)) }
-        #expect(!service.agentIsUnresponsive)
+        #expect(service.agentIsUnresponsive != runs)
+        guard runs else { return }
+        service.hostToolEnded(run)
+        for second in stride(from: 1_550.0, through: 2_150, by: 50) { service.checkAgentResponds(at: start.addingTimeInterval(second)) }
+        #expect(service.agentIsUnresponsive)
     }
 
     @Test("Partial signals move only the last sign of life, and the answering model is stored with its turn")

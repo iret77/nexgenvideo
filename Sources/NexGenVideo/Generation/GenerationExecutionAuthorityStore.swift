@@ -24,8 +24,9 @@ struct GenerationExecutionAuthorityStore: Sendable {
         let dataFilename: String
     }
 
-    /// Why an approved request was not sent. It lives beside the record, so journals keep their bytes and older versions ignore it.
-    struct Refusal: Codable, Sendable, Equatable {
+    /// Why approved requests wait for the user. It lives beside the record, so journals keep their bytes and older versions ignore it.
+    struct PauseRecord: Codable, Sendable, Equatable {
+        let reason: String
         let detail: String
         let needsNewRequests: Bool
     }
@@ -175,25 +176,26 @@ struct GenerationExecutionAuthorityStore: Sendable {
         return try load(projectKey: projectKey, batchID: batchID)
     }
 
-    private static let refusalFile = "refusal.json"
+    private static let pauseFile = "pause.json"
 
-    func recordRefusal(_ refusal: Refusal, projectKey: String, batchID: String) throws {
+    func recordPause(_ pause: PauseRecord, projectKey: String, batchID: String) throws {
         let folder = try batchFolder(projectKey: projectKey, batchID: batchID)
-        try GenerationPackageV1.canonicalData(refusal).write(to: folder.appendingPathComponent(Self.refusalFile), options: .atomic)
+        try GenerationPackageV1.canonicalData(pause).write(to: folder.appendingPathComponent(Self.pauseFile), options: .atomic)
     }
 
-    func clearRefusal(projectKey: String, batchID: String) throws {
-        let file = try batchFolder(projectKey: projectKey, batchID: batchID).appendingPathComponent(Self.refusalFile)
+    func clearPause(projectKey: String, batchID: String) throws {
+        let file = try batchFolder(projectKey: projectKey, batchID: batchID).appendingPathComponent(Self.pauseFile)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         try FileManager.default.removeItem(at: file)
     }
 
-    /// An unreadable refusal still counts as one: nothing is sent on a guess.
-    func refusal(projectKey: String, batchID: String) throws -> Refusal? {
-        let file = try batchFolder(projectKey: projectKey, batchID: batchID).appendingPathComponent(Self.refusalFile)
+    /// Only the reason is lost with an unreadable record: unsent requests wait for the user after a reopen either way.
+    func pause(projectKey: String, batchID: String) throws -> PauseRecord? {
+        let file = try batchFolder(projectKey: projectKey, batchID: batchID).appendingPathComponent(Self.pauseFile)
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        return (try? JSONDecoder().decode(Refusal.self, from: Data(contentsOf: file)))
-            ?? Refusal(detail: String(localized: "The recorded reason cannot be read."), needsNewRequests: false)
+        return (try? JSONDecoder().decode(PauseRecord.self, from: Data(contentsOf: file)))
+            ?? PauseRecord(reason: GenerationBatchCoordinator.Pause.Reason.requestRefused.rawValue,
+                detail: String(localized: "The recorded reason cannot be read."), needsNewRequests: false)
     }
 
     func all(projectKey: String) throws -> [Record] {

@@ -139,9 +139,11 @@ extension ToolExecutor {
         }
         var checks: [String: ImageVerdictV1.Outcome] = [:]
         for check in ImageVerdictV1.Check.allCases {
+            let isOrdered = check.isOrdered(by: basis.request, for: kind), mustJudge = check.mustApply(to: kind) || isOrdered
             guard let outcome = (raw[check.rawValue] as? String).flatMap(ImageVerdictV1.Outcome.init(rawValue:)),
-                  !(check.mustApply(to: kind) && outcome == .notApplicable) else {
-                throw ToolError("\(check.rawValue) is match or mismatch" + (check.mustApply(to: kind) ? "." : ", or not_applicable."))
+                  !(mustJudge && outcome == .notApplicable) else {
+                throw ToolError("\(check.rawValue) is match or mismatch"
+                    + (isOrdered ? "; this image was requested with it." : mustJudge ? "." : ", or not_applicable."))
             }
             checks[check.rawValue] = outcome
         }
