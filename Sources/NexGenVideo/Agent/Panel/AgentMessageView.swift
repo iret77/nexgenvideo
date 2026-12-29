@@ -138,25 +138,7 @@ private struct AgentHostStateView: View {
             .joined(separator: ", ")
     }
 
-    private var title: String {
-        let phase = PhaseDisplay.label(state.record.phase)
-        return switch state.record.state {
-        case .draft: String(localized: "\(phase) draft")
-        case .writeBlocked: String(localized: "\(phase) write blocked")
-        case .writeRejected: String(localized: "\(phase) not saved")
-        case .writeOutcomeUnavailable: String(localized: "\(phase) write unverified")
-        case .persisted: String(localized: "\(phase) saved")
-        case .persistedPhaseRecordFailed: String(localized: "\(phase) saved; repair required")
-        case .checked: String(localized: "\(phase) saved and checked")
-        case .approved: String(localized: "\(phase) approved")
-        case .approvalFailed: String(localized: "\(phase) not approved")
-        case .declined:
-            state.record.resetPhases == nil
-                ? state.record.note == nil ? String(localized: "\(phase) approval postponed") : String(localized: "\(phase) changes requested")
-                : String(localized: "\(phase) revision declined")
-        case .rewound: String(localized: "Reopened \(phase)")
-        }
-    }
+    private var title: String { state.record.title }
 
     private var detail: String {
         switch state.record.state {
@@ -299,6 +281,29 @@ private struct AgentHostStateView: View {
         case .unchanged: String(localized: "Unchanged")
         case .changed: String(localized: "Changed")
         case .unavailable: String(localized: "Unavailable")
+        }
+    }
+}
+
+extension AgentHostStateRecord {
+    /// What happened, in plain words.
+    var title: String {
+        let phase = PhaseDisplay.label(self.phase)
+        return switch state {
+        case .draft: String(localized: "\(phase) draft")
+        case .writeBlocked: String(localized: "\(phase) write blocked")
+        case .writeRejected: String(localized: "\(phase) not saved")
+        case .writeOutcomeUnavailable: String(localized: "\(phase) write unverified")
+        case .persisted: String(localized: "\(phase) saved")
+        case .persistedPhaseRecordFailed: String(localized: "\(phase) saved; repair required")
+        case .checked: String(localized: "\(phase) saved and checked")
+        case .approved: String(localized: "\(phase) approved")
+        case .approvalFailed: String(localized: "\(phase) not approved")
+        case .declined:
+            resetPhases == nil
+                ? note == nil ? String(localized: "\(phase) approval postponed") : String(localized: "\(phase) changes requested")
+                : String(localized: "\(phase) revision declined")
+        case .rewound: String(localized: "Reopened \(phase)")
         }
     }
 }
@@ -549,11 +554,22 @@ struct AgentMessageView: View {
 
     /// Blocks from a show_blocks tool-use payload, nil when the JSON or the strict
     /// block schema doesn't hold (→ tool-row fallback).
-    private static func parsedBlocks(_ inputJSON: String) -> [AgentBlock]? {
+    static func parsedBlocks(_ inputJSON: String) -> [AgentBlock]? {
         guard let data = inputJSON.data(using: .utf8),
               let args = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return nil }
         return try? AgentBlocks.parse(args)
+    }
+
+    static func prettyInput(_ json: String) -> String {
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]),
+              let s = String(data: pretty, encoding: .utf8),
+              !s.isEmpty, s != "{}" else {
+            return "(no args)"
+        }
+        return s
     }
 }
 
@@ -1050,7 +1066,7 @@ private struct ToolRunDetail: View {
     private var argsSection: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
             Text("args").interfaceFont(size: AppTheme.Typography.metadata).foregroundStyle(AppTheme.Text.mutedColor)
-            Text(prettyPrinted(inputJSON))
+            Text(AgentMessageView.prettyInput(inputJSON))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -1081,20 +1097,9 @@ private struct ToolRunDetail: View {
                 if case .text(let text) = block { text } else { nil }
             }.joined(separator: "\n"))
     }
-
-    private func prettyPrinted(_ json: String) -> String {
-        guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data),
-              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]),
-              let s = String(data: pretty, encoding: .utf8),
-              !s.isEmpty, s != "{}" else {
-            return "(no args)"
-        }
-        return s
-    }
 }
 
-private struct ToolResultImageView: View {
+struct ToolResultImageView: View {
     let base64: String
     @State private var image: NSImage?
     @State private var showsPreview = false

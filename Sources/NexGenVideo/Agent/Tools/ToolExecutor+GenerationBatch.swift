@@ -10,7 +10,8 @@ extension ToolExecutor {
             }
             let snapshot = try await Task.detached(priority: .utility) { try GenerationBatchStore.load(id: id, home: home) }.value
             guard editor.workingRoot == home else { throw ToolError("The project changed while reading batch status.") }
-            return .ok(String(decoding: try GenerationPackageV1.canonicalData(snapshot), as: UTF8.self))
+            let batch = BatchWithPause(snapshot: snapshot, paused: BatchPause(batchID: id, editor: editor))
+            return .ok(String(decoding: try GenerationPackageV1.canonicalData(batch), as: UTF8.self))
         }
         struct Summary: Encodable {
             struct Item: Encodable {
@@ -24,13 +25,14 @@ extension ToolExecutor {
             let id: String
             let approved: Bool
             let executionAuthorized: Bool
+            var paused: BatchPause? = nil
             let items: [Item]
         }
         let snapshots = try await Task.detached(priority: .utility) { try GenerationBatchStore.all(home: home) }.value
         guard editor.workingRoot == home else { throw ToolError("The project changed while reading batch status.") }
         var values = snapshots.map { snapshot in
             Summary(id: snapshot.batch.id, approved: true, executionAuthorized: snapshot.authorityAvailable,
-                items: snapshot.batch.payload.items.map { item in
+                paused: BatchPause(batchID: snapshot.batch.id, editor: editor), items: snapshot.batch.payload.items.map { item in
                 let execution = snapshot.journal.executions.first(where: { $0.itemID == item.id })!
                 return .init(id: item.id, purpose: item.purpose, packageID: item.package.id,
                     state: execution.state.rawValue, outputAssetIDs: execution.outputAssetIDs, detail: execution.detail)
@@ -42,6 +44,39 @@ extension ToolExecutor {
             }))
         }
         return .ok(String(decoding: try GenerationPackageV1.canonicalData(values), as: UTF8.self))
+    }
+
+    /// A pause is no execution state: its items stay queued in the journal.
+    private struct BatchPause: Encodable {
+        let reason: String
+        let detail: String
+        let canContinue: Bool
+        let instruction: String
+
+        @MainActor
+        init?(batchID: String, editor: EditorViewModel) {
+            guard let pause = editor.generationBatchCoordinator.pausedBatches[batchID],
+                  let note = editor.agentService.pausedBatchNote(batchID) else { return nil }
+            reason = pause.reason.rawValue
+            detail = pause.detail
+            canContinue = !pause.needsNewRequests
+            instruction = note
+        }
+    }
+
+    /// The recorded snapshot with its keys unchanged, plus the pause when there is one.
+    private struct BatchWithPause: Encodable {
+        let snapshot: GenerationBatchStore.Snapshot
+        let paused: BatchPause?
+
+        private enum CodingKeys: String, CodingKey { case paused }
+
+        func encode(to encoder: any Encoder) throws {
+            try snapshot.encode(to: encoder)
+            guard let paused else { return }
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(paused, forKey: .paused)
+        }
     }
 
     /// A batch sends its requests without waiting for an accepted result, so it takes only sketches that continue none of the others.
@@ -130,6 +165,10 @@ extension ToolExecutor {
                         let actualPhase = try currentPhaseIfEnforced(tool: tool, editor: editor, dataRoot: root)
                         if !items.isEmpty, actualPhase != phase { throw ToolError("One generation batch cannot cross pipeline phases.") }
                         phase = actualPhase
+                        if items.isEmpty, let open = editor.generationBatchCoordinator.pausedBatch(phase: actualPhase, projectID: projectKey) {
+                            throw ToolError(editor.agentService.pausedBatchNote(open.snapshot.batch.id)
+                                ?? "An approved generation batch of this phase waits for the user's decision.")
+                        }
                     }
                     collector.story = story
                     let request = try expandingIdPrefixes(in: rawRequest, editor: editor)

@@ -34,6 +34,8 @@ enum AnthropicStreamEvent: Sendable {
     case toolUseComplete(id: String, name: String, inputJSON: String)
     case usage(AgentRuntimeUsage)
     case messageStop(stopReason: AnthropicStopReason)
+    /// A ping or partial block: the response is still being written.
+    case lifeSign
 }
 
 enum AnthropicClientError: LocalizedError, Sendable {
@@ -99,9 +101,9 @@ enum AnthropicSSE {
             try Task.checkCancellation()
             guard line.hasPrefix("data:") else { continue }
             let payload = line.dropFirst("data:".count).trimmingCharacters(in: .whitespaces)
-            for event in try decoder.consume(Data(payload.utf8)) {
-                continuation.yield(event)
-            }
+            let events = try decoder.consume(Data(payload.utf8))
+            if events.isEmpty { continuation.yield(.lifeSign) }
+            for event in events { continuation.yield(event) }
         }
         try decoder.finish()
     }

@@ -41,7 +41,11 @@ enum ProductionGeneratedImagesAcceptance {
         try driver.pressKey(53, characters: "\u{1b}", in: window)
         try await driver.wait("Escape restores the pending decision") { driver.shown("agent.dialog.confirm", in: window) && driver.state("production.image.rendered", in: window) != true }
         let picked = [question.outputs[1].id, question.outputs[5].id]
-        for id in picked { try await driver.click("agent.dialog.image.regenerate." + id, in: window) }
+        let toggles = question.reviewOrder.map { "agent.dialog.image.regenerate." + $0.id }
+        for id in picked {
+            try await driver.realizeLazyControl("agent.dialog.image.regenerate." + id, order: toggles, in: window)
+            try await driver.click("agent.dialog.image.regenerate." + id, in: window)
+        }
         try await driver.click("agent.dialog.confirm", in: window)
         try await driver.wait("selected image decision handed to the agent") {
             editor.agentService.pendingDialog == nil && !editor.agentService.isStreaming
@@ -56,7 +60,7 @@ enum ProductionGeneratedImagesAcceptance {
         again.generatedImageQuestion = try await GeneratedImageQuestion.load(editor: editor, batchID: batchID)
         try editor.agentService.presentDialog(again)
         try await driver.wait("same exact image question restored") { driver.text("agent.dialog.images", in: window) == "7" }
-        try await settledImageQuestion(question, driver: driver, in: window)
+        try await settledImageQuestion(question, editor: editor, driver: driver, in: window)
         try await driver.click("agent.dialog.confirm", in: window)
         try await driver.wait("keep all seven recorded") {
             editor.agentService.pendingDialog == nil && !editor.agentService.isStreaming
@@ -67,9 +71,9 @@ enum ProductionGeneratedImagesAcceptance {
             "canonicalWriterUnchanged": true, "generationSubmittedByDialog": false])
     }
 
-    /// The strip's thumbnails load after the dialog appears and SwiftUI rebuilds the confirm button meanwhile; click it
-    /// only once every image is decoded, no image is selected (the label reads Keep all) and the button stopped moving.
-    private static func settledImageQuestion(_ question: GeneratedImageQuestion, driver: ProductionVisualSourcesDriver,
+    /// The grid's thumbnails load after the dialog appears and SwiftUI rebuilds the confirm button meanwhile; click it
+    /// only once every tile on screen is decoded, no image is selected (the label reads Keep all) and the button stopped moving.
+    private static func settledImageQuestion(_ question: GeneratedImageQuestion, editor: EditorViewModel, driver: ProductionVisualSourcesDriver,
                                              in window: NSWindow) async throws {
         func loadedPaths(in view: NSView) -> Set<String> {
             var paths: Set<String> = []
@@ -79,11 +83,12 @@ enum ProductionGeneratedImagesAcceptance {
             return paths
         }
         func settled() -> Bool {
-            guard let first = question.outputs.first,
-                  let strip = ProductionImageViewerAcceptance.probe("agent.dialog.image." + first.id, window)?.enclosingScrollView?.documentView,
-                  question.outputs.allSatisfy({ driver.text("agent.dialog.image.regenerate." + $0.id, in: window) == "unselected" })
+            let realized = question.outputs.filter { driver.text("agent.dialog.image.regenerate." + $0.id, in: window) != nil }
+            guard let first = realized.first,
+                  let grid = ProductionImageViewerAcceptance.probe("agent.dialog.image." + first.id, window)?.enclosingScrollView?.documentView,
+                  (editor.agentService.dialogChoiceSelections[GeneratedImageQuestion.selectionKey] ?? []).isEmpty
             else { return false }
-            return Set(question.outputs.map(\.image.path)).isSubset(of: loadedPaths(in: strip))
+            return Set(realized.map(\.image.path)).isSubset(of: loadedPaths(in: grid))
         }
         try await driver.waitForPresentation(of: window, control: "agent.dialog.confirm", ready: settled)
     }

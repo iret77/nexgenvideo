@@ -68,6 +68,55 @@ struct StoryboardBundlePublicationTests {
         #expect(try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false).fingerprint == written.fingerprint)
     }
 
+    @Test func oneRejectionNamesEveryWrongShotAndACorrectionResendsOnlyThose() async throws {
+        typealias Fixture = ProductionPlanningAcceptanceFixture
+        let (context, board) = try await fixture()
+        defer { context.document.close() }
+        func shots(first offsets: [Int64]) -> [PipelineStoryboardBundleWriter.ShotProposal] {
+            zip(board.timing.shots, offsets).map { shot, offset in
+                .init(id: shot.id, primaryStepID: shot.primaryStepID, additionalStepIDs: shot.additionalStepIDs, startTicks: shot.startTicks,
+                    durationTicks: shot.durationTicks, cameraID: shot.cameraID, framing: shot.framing,
+                    moments: shot.moments.map { .init(id: $0.id, offsetTicks: offset, intent: $0.intent) })
+            }
+        }
+        func write(_ args: [String: Any]) async -> ToolResult { await context.executor.execute(name: "write_storyboard_bundle", args: args) }
+        let refused = await write(["origin": "agentRevision", "proposal": try Fixture.object(proposal(board, shots: shots(first: [24, 48])))])
+        let text = ToolHarness.textOf(refused)
+        #expect(refused.isError && text.contains("the first moment has offsetTicks 0"), "\(text)")
+        for part in ["Shot 1", "moment-1", "offsetTicks is 24", "Shot 2", "moment-2", "offsetTicks is 48"] { #expect(text.contains(part), "\(part): \(text)") }
+        #expect(try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false).fingerprint == board.fingerprint)
+
+        let found = try #require(text.firstMatch(of: #/"rejectionID": "([0-9a-f-]+)"/#))
+        let right = try #require(try Fixture.object(shots(first: [0, 0])) as? [[String: Any]])
+        func correction(_ positions: [Int], id: String) -> [String: Any] {
+            ["origin": "agentRevision", "correction": ["rejectionID": id, "shots": positions.map { ["position": $0, "shot": right[$0 - 1]] as [String: Any] }] as [String: Any]]
+        }
+        #expect(await write(correction([1, 2], id: "another")).isError)
+        // The whole Storyboard is checked again, so a shot left wrong is refused again.
+        let half = await write(correction([1], id: String(found.1))), halfText = ToolHarness.textOf(half)
+        #expect(half.isError && halfText.contains("Shot 2") && !halfText.contains("Shot 1 "), "\(halfText)")
+        let next = try #require(halfText.firstMatch(of: #/"rejectionID": "([0-9a-f-]+)"/#))
+        let written = await write(correction([2], id: String(next.1)))
+        #expect(!written.isError, "\(ToolHarness.textOf(written))")
+        #expect(try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false).timing.shots.flatMap(\.moments).map(\.offsetTicks) == [0, 0])
+    }
+
+    @Test func theSchemaAndThePhaseInstructionsStateTheOffsetRules() throws {
+        func descriptions(_ value: Any) -> [String] {
+            if let fields = value as? [String: Any] {
+                return ([fields["description"] as? String].compactMap { $0 }) + fields.values.flatMap { descriptions($0) }
+            }
+            return (value as? [Any])?.flatMap { descriptions($0) } ?? []
+        }
+        let schema = descriptions(PipelineArtifactWriteContract.storyboardBundleSchema)
+        for rule in ["first moment has offsetTicks 0", "strictly increasing and less than durationTicks"] {
+            #expect(schema.contains { $0.contains(rule) }, "\(rule)")
+        }
+        let folder = try #require(AppResourceLocator.url(forResource: "ProductionWorkflow"))
+        let guide = try String(contentsOf: folder.appendingPathComponent("storyboard.md"), encoding: .utf8)
+        #expect(guide.contains("the first moment has 0") && guide.contains("stay below the durationTicks"))
+    }
+
     @Test func aScriptEventNoStepUsesNeedsOneReasonAndShowsItInTheApproval() async throws {
         typealias Fixture = ProductionPlanningAcceptanceFixture
         let context = try await Fixture.makeScript()

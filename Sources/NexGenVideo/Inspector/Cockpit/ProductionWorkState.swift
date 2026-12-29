@@ -72,6 +72,17 @@ struct PhaseWorkActivity: Equatable {
     let canStop: Bool
     /// The runner's reported count, e.g. 3 of 8; nil when the runner reports no total.
     var progress: UnitProgress?
+    /// The agent's last sign of activity; nil for a host phase run.
+    var lastSignalAt: Date?
+    /// What stopped the running agent; the work can then be continued.
+    var failure: String?
+
+    /// The same wording as the activity card.
+    func note(at now: Date) -> String? {
+        guard source == .agent, failure == nil, let startedAt else { return nil }
+        let quiet = AgentActivityTiming(startedAt: startedAt, lastEventAt: lastSignalAt).isQuiet(at: now)
+        return AgentActivityWork.agent.note(quiet: quiet)
+    }
 
     struct UnitProgress: Equatable {
         let completed: Int
@@ -93,7 +104,9 @@ struct PhaseWorkActivity: Equatable {
         hostRun: PipelinePhaseExecutionSnapshot?,
         agentTaskPhase: String?,
         agentEvents: [AgentActivityEvent],
-        agentStartedAt: Date?
+        agentStartedAt: Date?,
+        agentLastSignalAt: Date? = nil,
+        agentFailure: String? = nil
     ) -> PhaseWorkActivity? {
         let agentWorks = agentTaskPhase == phase
         if let hostRun, hostRun.isRunning, hostRun.phase == phase {
@@ -103,8 +116,8 @@ struct PhaseWorkActivity: Equatable {
                 progress: .reported(completed: hostRun.completedUnitCount, total: hostRun.totalUnitCount))
         }
         guard agentWorks else { return nil }
-        return PhaseWorkActivity(phase: phase, source: .agent, step: AgentActivityEvent.currentStep(agentEvents),
-            startedAt: agentStartedAt, canStop: true)
+        return PhaseWorkActivity(phase: phase, source: .agent, step: AgentActivityEvent.shownStep(agentEvents),
+            startedAt: agentStartedAt, canStop: true, lastSignalAt: agentLastSignalAt, failure: agentFailure)
     }
 
     /// The headline names what the AI does with this phase's result.
@@ -113,6 +126,8 @@ struct PhaseWorkActivity: Equatable {
         case "brief": hasResult ? String(localized: "Revising the brief") : String(localized: "Drafting the brief")
         case "treatment": hasResult ? String(localized: "Revising the treatment") : String(localized: "Drafting the treatment")
         case "script": hasResult ? String(localized: "Revising the script") : String(localized: "Writing the script")
+        case "storyboard": hasResult ? String(localized: "Revising the storyboard") : String(localized: "Writing the storyboard")
+        case "shotlist": hasResult ? String(localized: "Revising the shot list") : String(localized: "Writing the shot list")
         default:
             hasResult ? String(localized: "Updating \(PhaseDisplay.label(phase))")
                 : String(localized: "Preparing \(PhaseDisplay.label(phase))")

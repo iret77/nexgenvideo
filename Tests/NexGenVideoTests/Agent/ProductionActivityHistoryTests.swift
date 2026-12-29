@@ -24,6 +24,89 @@ struct ProductionActivityHistoryTests {
         #expect(resolved.problems.first?.detail == "Structural rejection")
     }
 
+    private func tool(_ id: String, _ name: String, _ input: String = "{}", failed: Bool) -> [AgentMessage] {
+        [AgentMessage(role: .assistant, blocks: [.toolUse(id: id, name: name, inputJSON: input)]),
+         AgentMessage(role: .user, blocks: [.toolResult(toolUseId: id, content: [.text(failed ? "Refused" : "Done")], isError: failed)])]
+    }
+
+    @Test("A corrected call is not open; one after which nothing worked stays open")
+    func callsWithoutTarget() throws {
+        let failed = tool("first", "compile_prompt", failed: true)
+        let corrected = DiagnosticsProjection(messages: failed + tool("again", "compile_prompt", failed: false))
+        #expect(corrected.problems.map(\.resolved) == [true])
+        #expect(corrected.status == "No open problems · 1 resolved · 0 notes")
+        let movedOn = DiagnosticsProjection(messages: failed + tool("next", "get_timeline", failed: false))
+        #expect(movedOn.problems.map(\.unclear) == [true])
+        #expect(movedOn.status == "No open problems · 0 resolved · 0 notes · 1 without a recorded outcome")
+        for blocking in [failed, tool("before", "compile_prompt", failed: false) + failed, failed + tool("again", "compile_prompt", failed: true)] {
+            #expect(DiagnosticsProjection(messages: blocking).problems.allSatisfy { $0.isOpen })
+        }
+        // A save that was never repeated leaves its document unwritten, whatever succeeded since.
+        let unsaved = DiagnosticsProjection(messages: call("save", "brief.yaml", failed: true) + tool("next", "get_timeline", failed: false))
+        #expect(unsaved.problems.map(\.isOpen) == [true])
+    }
+
+    @Test("Only a later call on the same object counts as a retry; without proof the outcome stays unrecorded", arguments: [
+        ("inspect_media", #"{"mediaRef":"a"}"#, #"{"mediaRef":"b"}"#, false),
+        ("inspect_media", #"{"mediaRef":"a"}"#, #"{"mediaRef":"a","maxFrames":4}"#, true),
+        ("get_frame_audit", #"{"shot_id":"s1","role":"start"}"#, #"{"shot_id":"s1","role":"end"}"#, false),
+        ("add_clips", #"{"entries":[{"mediaRef":"a"}]}"#, #"{"entries":[{"mediaRef":"b"}]}"#, false),
+        ("set_clip_properties", #"{"clipIds":["c"],"volume":2}"#, #"{"clipIds":["c"],"speed":2}"#, false),
+        ("inspect_timeline", #"{"startFrame":0}"#, #"{"startFrame":90}"#, false),
+        ("inspect_timeline", #"{"startFrame":0,"endFrame":9}"#, #"{"endFrame":9,"startFrame":0}"#, true),
+        ("get_production_knowledge", #"{"operation":"read_plan","technique":"C"}"#, #"{"operation":"read_plan","technique":"B"}"#, false),
+        ("get_production_knowledge", #"{"operation":"read_plan","technique":"C"}"#,
+            #"{"operation":"read_plan","technique":"C","mediumID":"m"}"#, true),
+        ("get_production_knowledge", #"{"operation":"read_plan"}"#, #"{"operation":"read_plan","technique":"B"}"#, false),
+        ("inspect_media", #"{"mediaRef":"a","someNewSelector":1}"#, #"{"mediaRef":"a","someNewSelector":2}"#, false),
+        ("inspect_media", #"{"mediaRef":"a","someNewSelector":1}"#, #"{"mediaRef":"a"}"#, false),
+        ("record_render", #"{"phase":"p"}"#, #"{"phase":"p","shot_id":"s"}"#, false),
+        ("get_media", "{}", #"{"someNewSelector":1}"#, false),
+        ("inspect_media", #"{"mediaRef":"a","maxFrames":99}"#, #"{"mediaRef":"a","maxFrames":4}"#, true),
+    ] as [(String, String, String, Bool)])
+    func retryNeedsTheSameObject(name: String, first: String, later: String, resolved: Bool) {
+        let problems = DiagnosticsProjection(messages: tool("first", name, first, failed: true) + tool("later", name, later, failed: false)).problems
+        #expect(problems.map(\.resolved) == [resolved])
+        #expect(problems.map(\.unclear) == [!resolved])
+    }
+
+    @Test("A corrected document resolves its rejected save although its content changed")
+    func correctedSave() {
+        let first = tool("first", "write_storyboard_bundle", #"{"scenes":[{"shot_id":"s1"}],"extra":1}"#, failed: true)
+        let later = tool("later", "write_storyboard_bundle", #"{"scenes":[{"shot_id":"s2"}]}"#, failed: false)
+        #expect(DiagnosticsProjection(messages: first + later).problems.map(\.resolved) == [true])
+    }
+
+    @Test("A file save keeps its target through corrected content, but not through another cell or path", arguments: [
+        ("Edit", #"{"file_path":"a.md","old_string":"x"}"#, #"{"file_path":"a.md","old_string":"y"}"#, true),
+        ("Write", #"{"file_path":"a.md","content":"x"}"#, #"{"file_path":"b.md","content":"x"}"#, false),
+        ("NotebookEdit", #"{"notebook_path":"a","cell_id":"1","new_source":"x"}"#, #"{"notebook_path":"a","cell_id":"2","new_source":"x"}"#, false),
+    ] as [(String, String, String, Bool)])
+    func correctedFileSave(name: String, first: String, later: String, resolved: Bool) {
+        let problems = DiagnosticsProjection(messages: tool("first", name, first, failed: true) + tool("later", name, later, failed: false)).problems
+        #expect(problems.map(\.resolved) == [resolved])
+        #expect(problems.map(\.isOpen) == [!resolved])
+    }
+
+    @Test("A step with another selecting argument is not marked retried")
+    func otherSelectorIsNoRetry() {
+        let now = Date(timeIntervalSince1970: 100), name = "get_production_knowledge"
+        var events = AgentActivityEvent.startingCall(id: "c", tool: name, inputJSON: #"{"operation":"read_plan","technique":"C"}"#, at: now, in: [])
+        events = AgentActivityEvent.completingCall(id: "c", tool: name, failed: true, continuesTurn: true, detail: nil, at: now, in: events)
+        events = AgentActivityEvent.startingCall(id: "b", tool: name, inputJSON: #"{"operation":"read_plan","technique":"B"}"#, at: now, in: events)
+        #expect(events.first(where: { $0.rejected })?.retried == false)
+        events = AgentActivityEvent.startingCall(id: "again", tool: name, inputJSON: #"{"technique":"C","operation":"read_plan"}"#, at: now, in: events)
+        #expect(events.first(where: { $0.rejected })?.retried == true)
+    }
+
+    @Test("Generation batches lead the problems and count as open")
+    func batchesLead() {
+        let batch = DiagnosticsProjection.Problem(id: "batch-1", title: "Images", detail: "Paused", retryEvidence: nil, order: -1)
+        let projection = DiagnosticsProjection(messages: tool("first", "compile_prompt", failed: true), batches: [batch])
+        #expect(projection.problems.map(\.id) == ["batch-1", "first"])
+        #expect(projection.status.hasPrefix("2 open problems"))
+    }
+
     @Test("A host rejection and tool failure of one call count once")
     func oneProblemPerCall() {
         var sequence = call("first", "treatment/current.md", failed: true)
@@ -40,15 +123,29 @@ struct ProductionActivityHistoryTests {
         events = AgentActivityEvent.completingCall(id: "first", tool: "Write", failed: true, continuesTurn: true,
             detail: "Missing beat", at: now, in: events)
         #expect(AgentActivityEvent.currentStep(events) == "Planning the next step")
-        #expect(events.first(where: \.rejected)?.detail == "Missing beat")
+        #expect(AgentActivityEvent.shownStep(events) == "Correcting the file")
+        #expect(events.first(where: { $0.rejected })?.detail == "Missing beat")
         events = AgentActivityEvent.startingCall(id: "other", tool: "Write", inputJSON: #"{"file_path":"brief.yaml"}"#, at: now, in: events)
-        #expect(events.first(where: \.rejected)?.retried == false)
+        #expect(events.first(where: { $0.rejected })?.retried == false)
         events = AgentActivityEvent.startingCall(id: "retry", tool: "Write", inputJSON: #"{"file_path":"treatment/current.md"}"#, at: now, in: events)
-        #expect(events.first(where: \.rejected)?.retried == true)
+        #expect(events.first(where: { $0.rejected })?.retried == true)
         #expect(AgentActivityEvent.currentStep(events) == "Writing · current.md")
         let center = PhaseWorkActivity.resolve(phase: "treatment", hostRun: nil, agentTaskPhase: "treatment",
             agentEvents: events, agentStartedAt: now)
         #expect(center?.step == "Writing · current.md")
+    }
+
+    @Test("A rejected save reads as its correction until a later save succeeds")
+    func correctingStep() {
+        let now = Date(timeIntervalSince1970: 100)
+        let tool = "mcp__nexgen__write_storyboard_bundle"
+        var events = AgentActivityEvent.startingCall(id: "first", tool: tool, inputJSON: "{}", at: now, in: [])
+        #expect(AgentActivityEvent.shownStep(events) == "Saving the storyboard")
+        events = AgentActivityEvent.completingCall(id: "first", tool: tool, failed: true, continuesTurn: true, detail: "Missing field", at: now, in: events)
+        #expect(AgentActivityEvent.shownStep(events) == "Correcting the storyboard")
+        events = AgentActivityEvent.startingCall(id: "second", tool: tool, inputJSON: "{}", at: now, in: events)
+        events = AgentActivityEvent.completingCall(id: "second", tool: tool, failed: false, continuesTurn: true, detail: nil, at: now, in: events)
+        #expect(AgentActivityEvent.shownStep(events) == "Planning the next step")
     }
 
     @Test("Finishing one parallel call keeps the other call as the current step")

@@ -27,6 +27,7 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
         let failure: @MainActor (AgentRuntimeFailure) -> Void
         let resumeFailed: @MainActor () -> Void
         let streamingChanged: @MainActor (Bool) -> Void
+        let processEnded: @MainActor () -> Void
     }
 
     typealias RuntimeFactory = @MainActor (
@@ -39,6 +40,7 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
     private var runtime: (any ClaudeCodeRuntimeDriving)?
     private var activeRelay: AgentRuntimeEventRelay?
     private var activeTurnID: UUID?
+    private var resumeWasRefused = false
     private var modelByMessageID: [String: String] = [:]
     private var responseByToolID: [String: AgentModelResponseEvidence] = [:]
 
@@ -81,24 +83,30 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
         evidenceRendezvous.begin(sessionID: request.sessionID, turnID: request.turnID)
         // claude resumes a chat with the system prompt recorded at its start, so the language is restated.
         let resumesChat = self.runtime == nil && session.providerSessionID != nil
+        let record = self.runtime == nil && session.providerSessionID == nil
+            ? ClaudeCodeChatRecord(messages: request.messages) : nil
+        resumeWasRefused = false
         let runtime = runtime ?? makeRuntime(session)
         self.runtime = runtime
 
         let input = Self.input(request.currentMessage)
         if !runtime.send(
             text: input.text,
-            context: resumesChat ? session.hostContext.interfaceLanguage.instruction : nil,
-            imageBlocks: input.images,
+            context: resumesChat ? session.hostContext.interfaceLanguage.instruction : record?.text,
+            imageBlocks: (record?.images ?? []).map(Self.imageBlock) + input.images,
             hidden: true,
             presentation: nil
-        ), relay.terminal == nil {
-            fail(
-                .init(
-                    kind: .backendUnavailable,
-                    message: "Claude Code could not start the turn."
-                ),
-                relay: relay
-            )
+        ) {
+            if relay.terminal == nil {
+                fail(
+                    .init(
+                        kind: .backendUnavailable,
+                        message: "Claude Code could not start the turn."
+                    ),
+                    relay: relay
+                )
+            }
+            discardRuntime()
         }
         return relay.stream
     }
@@ -130,6 +138,12 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
         guard session?.sessionID == sessionID else { return false }
         end(sessionID: sessionID)
         return await runtimeShutdown?.value ?? true
+    }
+
+    /// The next turn starts a new process that resumes the last confirmed session.
+    private func discardRuntime() {
+        runtimeCallbackID = UUID()
+        stopRuntime()
     }
 
     private func stopRuntime() {
@@ -176,11 +190,18 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
                 },
                 resumeFailed: { [weak self] in
                     guard self?.runtimeCallbackID == callbackID else { return }
+                    self?.session?.providerSessionID = nil
+                    self?.resumeWasRefused = true
                     self?.activeRelay?.yield(.providerSessionInvalidated)
                 },
                 streamingChanged: { [weak self] streaming in
                     guard self?.runtimeCallbackID == callbackID else { return }
                     self?.streamingChanged(streaming)
+                },
+                processEnded: { [weak self] in
+                    guard self?.runtimeCallbackID == callbackID else { return }
+                    self?.streamingChanged(false)
+                    self?.discardRuntime()
                 }
             )
         )
@@ -192,7 +213,13 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
             switch event {
             case .responseMetadata(let messageID, let modelID):
                 modelByMessageID[messageID] = modelID
+                // The CLI marks text it wrote itself as "<synthetic>"; no model answered there.
+                if !modelID.hasPrefix("<") { relay.yield(.modelReported(modelID)) }
+            case .lifeSign:
+                relay.yield(.lifeSign)
             case .sessionStarted(let sessionID):
+                session?.providerSessionID = sessionID
+                resumeWasRefused = false
                 relay.yield(.providerSessionStarted(sessionID))
             case .assistantBlock(let messageID, let block):
                 switch block {
@@ -221,7 +248,9 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
                     fail(
                         .init(
                             kind: .protocolViolation,
-                            message: errorMessage ?? "Claude Code turn failed."
+                            message: resumeWasRefused
+                                ? "Claude no longer has the earlier session of this chat. The next turn hands this chat over to a new one."
+                                : errorMessage ?? "Claude Code turn failed."
                         ),
                         relay: relay
                     )
@@ -245,7 +274,7 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
         fail(
             .init(
                 kind: .protocolViolation,
-                message: "Claude Code ended without a terminal result."
+                message: "Claude Code quit before the work was finished."
             ),
             relay: relay
         )
@@ -274,19 +303,16 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
             case .text(let value):
                 text.append(value)
             case .image(let image):
-                images.append([
-                    "type": "image",
-                    "source": [
-                        "type": "base64",
-                        "media_type": image.mediaType,
-                        "data": image.base64,
-                    ],
-                ])
+                images.append(imageBlock(image))
             case .thinking, .serverTool, .toolUse, .toolResult:
                 break
             }
         }
         return (text.joined(separator: "\n\n"), images)
+    }
+
+    private static func imageBlock(_ image: AgentRuntimeImage) -> [String: Any] {
+        ["type": "image", "source": ["type": "base64", "media_type": image.mediaType, "data": image.base64]]
     }
 
     private static func liveRuntime(
@@ -307,6 +333,7 @@ final class ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
             model: request.providerModel,
             onRuntimeEvents: callbacks.events,
             onRuntimeFailure: callbacks.failure,
+            onProcessEnded: callbacks.processEnded,
             onUpdate: { _, isStreaming in callbacks.streamingChanged(isStreaming) }
         )
     }

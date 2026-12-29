@@ -54,10 +54,13 @@ public enum SlopStripper {
         Rx.compile(#"(?:^|\.\s+)([A-Z]{4,}(?:[/\-_][A-Z]+)*:\s*)"#),
     ]
 
+    /// "No text" excludes overlays; a sign or headline that belongs to the scene stays.
+    static let sceneLetteringOnly = "clean picture with lettering only where the scene itself carries it"
+
     /// Inline-negative → positive table. Port of the `inline_negative_table`
     /// dict; dict literal order is insertion order in Python 3.7+, preserved here.
     static let inlineNegativeTable: [(NSRegularExpression, String)] = [
-        (Rx.compile(#"\bno\s+text\b"#, caseInsensitive: true), "clean untyped surfaces"),
+        (Rx.compile(#"\bno\s+text\b"#, caseInsensitive: true), sceneLetteringOnly),
         (Rx.compile(#"\bno\s+watermarks?\b"#, caseInsensitive: true), "clean unmarked image"),
         (Rx.compile(#"\bno\s+signatures?\b"#, caseInsensitive: true), "clean unsigned image"),
         (Rx.compile(#"\bno\s+people\b"#, caseInsensitive: true), "empty environment, only architecture visible"),

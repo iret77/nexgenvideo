@@ -530,20 +530,20 @@ struct ModelSetupAddSheet: View {
     }
 
     private func facetRow(_ facet: Facet) -> some View {
-        HStack(alignment: .center, spacing: AppTheme.Spacing.sm) {
+        HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
             Text(facet.title)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .frame(width: AppTheme.Layout.modelSetupFacetLabelWidth, alignment: .leading)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: AppTheme.Spacing.xs) {
-                    ForEach(facet.chips) { chip in
-                        Button(chip.title) { chip.isOn.wrappedValue.toggle() }
-                            .buttonStyle(.capsule(.secondary, isSelected: chip.isOn.wrappedValue))
-                            .reviewAcceptanceProbe("settings.models.add.filter." + chip.id, state: chip.isOn.wrappedValue)
-                    }
+                .padding(.top, AppTheme.Spacing.xs)
+            WrapLayout(spacing: AppTheme.Spacing.xs) {
+                ForEach(facet.chips) { chip in
+                    Button(chip.title) { chip.isOn.wrappedValue.toggle() }
+                        .buttonStyle(.capsule(.secondary, isSelected: chip.isOn.wrappedValue))
+                        .reviewAcceptanceProbe("settings.models.add.filter." + chip.id, state: chip.isOn.wrappedValue)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

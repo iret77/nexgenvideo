@@ -158,6 +158,74 @@ struct GeneratedImageQuestionTests {
             + ", action=regenerate, stays"))
     }
 
+    /// Twelve images of three places: three recommended for another run, one mismatching.
+    private func advisedQuestion(answered: Bool = false) -> GeneratedImageQuestion {
+        let home = URL(fileURLWithPath: "/fixture/project"), names = ["Harbour", "Office", "Pier"]
+        return .init(batchID: "batch", projectKey: "project", phase: "bible", outputs: (1...12).map { index in
+            let name = names[(index - 1) / 4]
+            return .init(image: .init(id: "image-\(index)", home: home, root: home, path: "media/\(index).png", title: "\(name) · view \(index)",
+                    group: name, sha256: String(repeating: "a", count: 64)),
+                subject: .init(kind: .location, name: name, view: "view \(index)"),
+                verdict: index == 7 ? .mismatch(line: "The door is missing.", answered: answered) : .match,
+                recommendation: [2, 6, 8].contains(index) ? .init(reason: "Horizon tilts.", answered: answered) : nil)
+        })
+    }
+
+    @Test func recommendedImagesComeFirstMarkedAndSelected() {
+        let question = advisedQuestion()
+        #expect(question.preselected == ["image-2", "image-6", "image-7", "image-8"])
+        #expect(question.reviewOrder.prefix(5).map(\.id) == ["image-2", "image-6", "image-7", "image-8", "image-1"])
+        #expect(question.reviewOrder.prefix(5).map(\.mark) == ["Suggested: Horizon tilts.", "Suggested: Horizon tilts.", "The door is missing.",
+                                                              "Suggested: Horizon tilts.", nil])
+        #expect(question.reviewSummary == "12 images · 3 suggested to regenerate · 1 does not match")
+        #expect(question.selectionSummary(["image-9", "image-2"]) == "Regenerate: Harbour · view 2, Pier · view 9")
+        #expect(question.selectionSummary([]) == nil)
+        #expect(self.question().preselected.isEmpty && self.question().reviewSummary == "3 images")
+    }
+
+    @Test func aDeclinedRecommendationStaysUsableAndUnselected() throws {
+        let answered = try JSONDecoder().decode(GeneratedImageQuestion.self, from: JSONEncoder().encode(advisedQuestion(answered: true)))
+            .rebased(to: URL(fileURLWithPath: "/fixture/reopened"))
+        #expect(answered.preselected.isEmpty)
+        #expect(answered.outputs[1].mark == "Suggested: Horizon tilts.")
+        let lines = answered.answerContext(selected: []).components(separatedBy: "\n")
+        let declined = try #require(lines.first { $0.contains("asset=image-2,") })
+        #expect(declined.contains("action=keep") && declined.contains("stays usable") && !declined.contains("does not become a reference"))
+        #expect(answered.outputs.filter { $0.keptAsMismatch([]) }.map(\.id) == ["image-7"])
+    }
+
+    @Test func theIntroNamesNoImageWithoutAMark() {
+        let question = advisedQuestion()
+        #expect(question.unmarkedName(in: "I would redo the pier once more.") == "Pier")
+        #expect(question.unmarkedName(in: "I would redo the harbour and the office.") == nil)
+        #expect(question.unmarkedName(in: "Choose what to keep.") == nil)
+        let advised: [(name: String, advice: ImageVerdictV1.Recommendation?)] = [("Blue Hour", nil), ("Noon", .init(reason: "Too pale."))]
+        let looks = advised.map { name, advice in
+            GeneratedImageQuestion.Output(image: question.outputs[0].image, subject: nil, verdict: .match, title: name, recommendation: advice)
+        }
+        let design = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "production_design", outputs: looks)
+        #expect(design.unmarkedName(in: "I would redo Blue Hour.") == "Blue Hour")
+        #expect(design.unmarkedName(in: "I would redo Noon.") == nil)
+    }
+
+    @Test func aLargeSelectionKeepsTheFixedLineShortAndItsNamesReachable() throws {
+        let question = advisedQuestion(), all = question.outputs.map(\.id)
+        let four = Set(all.prefix(4)), six = Set(all.prefix(6))
+        #expect(question.selectionSummary(four)?.contains("Harbour · view 4") == true && question.fullSelection(four) == nil)
+        #expect(question.selectionSummary(Set(all.dropLast())) == "Regenerate: all except Pier · view 12")
+        #expect(question.fullSelection(Set(all.dropLast())) == nil)
+        #expect(question.selectionSummary(Set(all)) == "Regenerate: all 12 images" && question.fullSelection(Set(all)) == nil)
+        #expect(question.selectionSummary(six)?.hasSuffix(" and 2 more") == true)
+        let full = try #require(question.fullSelection(six))
+        #expect(question.outputs.prefix(6).allSatisfy { full.contains($0.image.title) })
+        let home = URL(fileURLWithPath: "/fixture/project"), long = String(repeating: "x", count: 150)
+        let wordy = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: (1...5).map {
+            .init(image: .init(id: "\($0)", home: home, root: home, path: "media/\($0).png", title: long, group: "Look"), subject: nil)
+        })
+        #expect(wordy.selectionSummary(["1", "2", "3"]) == "Regenerate: \(long) and 2 more")
+        #expect(wordy.fullSelection(["1", "2", "3"]) != nil)
+    }
+
     @Test func theUsersChangeToThePreselectionSurvivesReopening() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let chat = home.appendingPathComponent(ChatSessionStore.dirName)

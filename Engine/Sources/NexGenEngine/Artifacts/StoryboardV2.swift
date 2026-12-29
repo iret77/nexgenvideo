@@ -99,38 +99,57 @@ public struct StoryboardIdentityV1: Codable, Sendable, Equatable {
 
 public enum StoryboardValidatorV2 {
     public static func validate(_ value: StoryboardV2, causality: StoryboardCausalityV2, script: ScriptV1) throws {
-        try PlanningValidation.require(value.schema == StoryboardV2.schemaVersion
-            && causality.schema == StoryboardCausalityV2.schemaVersion, "storyboard.schema")
-        try value.header.validate()
-        try causality.header.validate()
-        try PlanningValidation.require(value.header.projectID == script.header.projectID
-            && causality.header.projectID == value.header.projectID
-            && causality.header.revision == value.header.revision, "storyboard.header")
-        try PlanningValidation.text(value.summary, "storyboard.summary")
-        try PlanningValidation.require(!value.steps.isEmpty, "storyboard.steps")
-        try PlanningValidation.unique(value.steps.map(\.id), "storyboard.stepIDs")
-        try PlanningValidation.unique(causality.bindings.map(\.stepID), "storyboard.causality.stepIDs")
-        try PlanningValidation.unique(script.scenes.map(\.id), "script.sceneIDs")
-        try PlanningValidation.require(Set(causality.bindings.map(\.stepID)) == Set(value.steps.map(\.id)), "storyboard.causality.coverage")
-        let scenes = Dictionary(uniqueKeysWithValues: script.scenes.map { ($0.id, $0) })
-        let bindings = Dictionary(uniqueKeysWithValues: causality.bindings.map { ($0.stepID, $0) })
+        var found = PlanningViolationCollector()
+        collect(value, causality: causality, script: script, into: &found)
+        try found.throwFirst()
+    }
+
+    static func collect(_ value: StoryboardV2, causality: StoryboardCausalityV2, script: ScriptV1, into found: inout PlanningViolationCollector) {
+        found.require(value.schema == StoryboardV2.schemaVersion && causality.schema == StoryboardCausalityV2.schemaVersion,
+                      "storyboard.schema", "The Storyboard or its story links have another schema version.")
+        found.attempt("The Storyboard header") { try value.header.validate() }
+        found.attempt("The story link header") { try causality.header.validate() }
+        found.require(value.header.projectID == script.header.projectID && causality.header.projectID == value.header.projectID
+            && causality.header.revision == value.header.revision, "storyboard.header", "Script, Storyboard and story links must share the project, Storyboard and links also the revision.")
+        found.text(value.summary, "storyboard.summary", "summary")
+        found.require(!value.steps.isEmpty, "storyboard.steps", "steps is empty; the Storyboard needs at least one step.")
+        found.unique(value.steps.map(\.id), "storyboard.stepIDs", "The step IDs")
+        found.unique(causality.bindings.map(\.stepID), "storyboard.causality.stepIDs", "The stepID values in bindings")
+        found.unique(script.scenes.map(\.id), "script.sceneIDs", "The Script scene IDs")
+        let bound = Set(causality.bindings.map(\.stepID)), known = Set(value.steps.map(\.id))
+        found.require(bound == known, "storyboard.causality.coverage",
+                      "Every step has exactly one binding. Without a binding: \(PlanningViolationCollector.list(known.subtracting(bound).sorted())). Bindings without a step: \(PlanningViolationCollector.list(bound.subtracting(known).sorted())).")
+        let scenes = Dictionary(script.scenes.map { ($0.id, $0) }) { first, _ in first }
+        let bindings = Dictionary(causality.bindings.map { ($0.stepID, $0) }) { first, _ in first }
         var coveredBeats = Set<String>()
         for step in value.steps {
-            try PlanningValidation.identifier(step.id, "storyboard.step.id")
-            try PlanningValidation.text(step.action, "storyboard.step.action")
-            try PlanningValidation.unique(step.eventIDs, "storyboard.step.eventIDs")
-            guard let scene = scenes[step.sceneID], !step.eventIDs.isEmpty,
-                  Set(step.eventIDs).isSubset(of: Set(scene.events.map(\.id))),
-                  let binding = bindings[step.id] else {
-                throw ProductionPlanningError.invalid("storyboard.step.scriptReferences")
+            let name = "Step \(PlanningViolationCollector.quoted(step.id))"
+            found.identifier(step.id, "storyboard.step.id", "\(name): id")
+            found.text(step.action, "storyboard.step.action", "\(name): action")
+            found.unique(step.eventIDs, "storyboard.step.eventIDs", "\(name): the event IDs")
+            let field = "storyboard.step.scriptReferences"
+            guard let scene = scenes[step.sceneID] else {
+                found.require(false, field, "\(name): sceneID \(PlanningViolationCollector.quoted(step.sceneID)) is no scene of the approved Script.")
+                continue
+            }
+            let foreign = Set(step.eventIDs).subtracting(scene.events.map(\.id)).sorted()
+            found.require(!step.eventIDs.isEmpty, field, "\(name): eventIDs is empty; a step tells at least one Script event.")
+            found.require(foreign.isEmpty, field, "\(name): scene \(PlanningViolationCollector.quoted(scene.id)) has no event \(PlanningViolationCollector.list(foreign)).")
+            guard let binding = bindings[step.id] else {
+                found.require(false, field, "\(name) has no binding.")
+                continue
             }
             let allowed = Set(scene.events.filter { step.eventIDs.contains($0.id) }.flatMap(\.treatmentBeatIDs))
-            try PlanningValidation.unique(binding.beatIDs, "storyboard.causality.beatIDs")
-            try PlanningValidation.require(Set(binding.beatIDs).isSubset(of: allowed), "storyboard.causality.allowedBeats")
-            try PlanningValidation.require(step.function != .story || !binding.beatIDs.isEmpty, "storyboard.causality.storyBeat")
-            try PlanningValidation.text(binding.reason, "storyboard.causality.reason")
+            found.unique(binding.beatIDs, "storyboard.causality.beatIDs", "\(name): the bound beat IDs")
+            found.require(Set(binding.beatIDs).isSubset(of: allowed), "storyboard.causality.allowedBeats",
+                          "\(name) binds \(PlanningViolationCollector.list(Set(binding.beatIDs).subtracting(allowed).sorted())); its events allow only \(PlanningViolationCollector.list(allowed.sorted())).")
+            found.require(step.function != .story || !binding.beatIDs.isEmpty, "storyboard.causality.storyBeat",
+                          "\(name) has function story but binds no beat; a story step binds at least one.")
+            found.text(binding.reason, "storyboard.causality.reason", "\(name): the reason of its binding")
             coveredBeats.formUnion(binding.beatIDs)
         }
-        try PlanningValidation.require(coveredBeats == Set(script.events.flatMap(\.treatmentBeatIDs)), "storyboard.causality.beatCoverage")
+        let beats = Set(script.events.flatMap(\.treatmentBeatIDs))
+        found.require(coveredBeats == beats, "storyboard.causality.beatCoverage",
+                      "The bindings must cover every Script beat and no other. Missing: \(PlanningViolationCollector.list(beats.subtracting(coveredBeats).sorted())). Unknown: \(PlanningViolationCollector.list(coveredBeats.subtracting(beats).sorted())).")
     }
 }

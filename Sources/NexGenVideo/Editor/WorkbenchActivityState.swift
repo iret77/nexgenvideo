@@ -104,6 +104,7 @@ extension AgentSurfaceState.Input {
             }(),
             hasHostFollowUp: service.hasPendingHostFollowUp,
             isStreaming: service.isStreaming,
+            agentIsUnresponsive: service.agentIsUnresponsive,
             hasTurnFailure: service.streamError != nil && !authenticationError,
             isCheckingBackend: service.isCheckingBackend,
             needsBackendRecovery: !service.isCheckingBackend && (!service.canStream || authenticationError),

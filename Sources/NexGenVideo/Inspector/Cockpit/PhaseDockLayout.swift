@@ -5,20 +5,24 @@ struct PhaseDockReadiness: Equatable {
     var mutation: PhaseControlReadiness
     var approval: NativeGateApprovalReadiness
     var artifact: PhaseArtifactReadState = .unknown
+    /// Results exist although the phase has no document yet, so it continues instead of starting.
+    var hasResults = false
 
     static let readyMessage = "Paid generation asks for your approval separately."
     static let incompleteMessage = "This phase is incomplete. Continue the phase before approval."
+    static let resultsMessage = "Generated results are saved. Continue the phase to complete it."
     static let savingMessage = "Saving the phase decision…"
 
     var message: String {
         if let message = mutation.dockMessage { return message }
-        if artifact == .missing, let phase { return PhaseStartPresentation.message(phase) }
+        if artifact == .missing, let phase { return hasResults ? Self.resultsMessage : PhaseStartPresentation.message(phase) }
         if case .unreadable = artifact { return "The saved document cannot be read. Repair it before continuing. Open Details for the reason." }
         if approval.isReady { return Self.readyMessage }
         return approval.userMessage ?? Self.incompleteMessage
     }
 
     var approves: Bool { approval.isReady && artifact != .missing && artifact.diagnostic == nil }
+    var starts: Bool { artifact == .missing && !hasResults }
     var offersRetry: Bool { mutation.failure != nil }
     var diagnostic: String? { mutation.failure ?? artifact.diagnostic ?? (mutation.isReady && artifact != .missing ? approval.blocker : nil) }
 }
@@ -144,7 +148,7 @@ struct PhaseDockCurrentPhaseView: View {
     private var title: String {
         guard showsActions else { return String(localized: "AI is working") }
         guard let stable = layout.stable else { return String(localized: "Checking…") }
-        if stable.artifact == .missing { return startTitle }
+        if stable.starts { return startTitle }
         if stable.artifact.diagnostic != nil { return "\(label) can't be read" }
         return stable.approves ? "\(versionedLabel ?? label) is ready" : continueTitle
     }
@@ -188,7 +192,7 @@ struct PhaseDockCurrentPhaseView: View {
 
     private var continueButton: some View {
         let enabled = !layout.settling && controlsReady && sendBlockReason == nil
-        let action = layout.stable?.artifact == .missing ? "Start" : layout.stable?.artifact.diagnostic != nil ? "Repair" : "Continue"
+        let action = layout.stable?.starts == true ? "Start" : layout.stable?.artifact.diagnostic != nil ? "Repair" : "Continue"
         return Button(action, action: continuePhase)
             .disabled(!enabled)
             .help("\(action) \(label) with the AI")
@@ -209,7 +213,7 @@ struct PhaseDockCurrentPhaseView: View {
                 .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
             Text(approves
                  ? "Approving makes the current \(label) result the basis for the next phase. Generation that costs money asks for your approval separately."
-                 : layout.stable?.artifact == .missing ? PhaseStartPresentation.message(phase)
+                 : layout.stable?.starts == true ? PhaseStartPresentation.message(phase)
                  : layout.stable?.artifact.diagnostic != nil ? "Repair asks the AI to inspect and repair the saved document using this phase's required workflow."
                  : "\(layout.stable?.message ?? layout.message) Continue asks the AI to finish \(label).")
                 .interfaceFont(size: AppTheme.Typography.ui)

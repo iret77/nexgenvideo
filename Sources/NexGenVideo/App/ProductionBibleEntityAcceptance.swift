@@ -135,7 +135,10 @@ enum ProductionBibleEntityAcceptance {
             ("Desert cliff at dusk", "wide")]
         let planned = try await Task.detached { try StoryContext.load(dataRoot: root).draft }.value
         guard let shot = planned.shots.first(where: { shot in
-            OwnerFlowData.locationObligations.allSatisfy { shot.obligations.contains($0) }
+            OwnerFlowData.locationObligations.allSatisfy { wanted in
+                shot.obligations.contains { $0.id == wanted.id && $0.kind == wanted.kind && $0.subject == wanted.subject && $0.required == wanted.required
+                    && $0.allowedSkipReason == wanted.allowedSkipReason && StoryEvidenceV2.ownRequirement($0.requirement) == wanted.requirement }
+            }
         }) else {
             throw failed("The approved Shot Planning does not ask for the controlled location sheets.")
         }
@@ -149,6 +152,12 @@ enum ProductionBibleEntityAcceptance {
                 "shotId": "none", "model": model, "referenceShotID": shot.shotID, "obligationID": obligation.id], context: context, session: session)
             guard let prompt = compiled["compiledPrompt"] as? String, let token = compiled["compileToken"] as? String else {
                 throw failed("The actual image compiler returned no token.")
+            }
+            let isStreet = name == OwnerFlowData.locationNames[0]
+            guard ["reads \"SALOON\"", "reads \"SHERIFF\""].allSatisfy({
+                prompt.contains($0) == isStreet && obligation.requirement.contains($0) == isStreet
+            }) else {
+                throw failed("The plan and the prompt for \(name) do not carry exactly its planned signs.")
             }
             prompts.append(prompt)
             requests.append(["tool": "generate_image",

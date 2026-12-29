@@ -48,4 +48,24 @@ struct PhaseArtifactReadStateTests {
         #expect(!start.prompt.contains("Missing artifact") && !start.prompt.contains("missing evidence"))
         #expect(repair.title == "Repair Shot List" && repair.prompt.contains("Invalid YAML"))
     }
+
+    @Test func aPhaseWithResultsOrAPausedBatchHasStarted() throws {
+        let phase = try JSONDecoder().decode(ProjectPhase.self, from: Data(#"{"phase":"bible","approved":false,"state":"pending"}"#.utf8))
+        func state(running: Bool = false, current: Bool = true, paused: Bool = false, results: Bool = false) -> PipelinePhasePresentation {
+            .resolve(phase: phase, isCurrent: current, isRunning: running, ready: false, artifact: .missing, paused: paused, hasResults: results)
+        }
+        #expect(state() == .notStarted)
+        #expect(state(results: true) == .incomplete)
+        #expect(state(paused: true) == .paused)
+        #expect(state(paused: true, results: true) == .paused)
+        #expect(state(running: true, paused: true) == .running)
+        #expect(state(current: false, paused: true) == .upcoming)
+
+        let started = PhaseDockReadiness(phase: "bible", mutation: .ready, approval: .blocked("Missing"), artifact: .missing, hasResults: true)
+        #expect(!started.starts && !started.approves)
+        #expect(started.message == PhaseDockReadiness.resultsMessage)
+        #expect(PhaseDockReadiness(phase: "bible", mutation: .ready, approval: .blocked("Missing"), artifact: .missing).starts)
+        let order = PhaseWorkOrderPresentation(phase: "bible", artifact: .missing, diagnostic: nil, approvable: false, hasResults: true)
+        #expect(order.title.hasPrefix("Continue") && order.prompt.contains("keep the completed outputs"))
+    }
 }

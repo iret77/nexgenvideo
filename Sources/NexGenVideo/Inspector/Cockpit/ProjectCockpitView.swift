@@ -69,17 +69,22 @@ struct ProjectCockpitView: View {
         let shownStatus = shownPhase.flatMap(headerStatus)
         let futurePhase = shownStatus == .upcoming
         let hostDecisionPending = editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil
+        let paused = shownPhase.flatMap { phase in phase == editor.projectState?.nextPhaseName
+            ? editor.generationBatchCoordinator.pausedBatch(phase: phase, projectID: editor.projectId) : nil }
+        // Finished results stay in view while their batch is paused.
+        let showsPause = shownStatus == .paused && editor.phaseApprovalReadiness.artifact == .missing
+            && !(shownPhase.map { editor.generationBatchCoordinator.hasResults(phase: $0, projectID: editor.projectId) } ?? false)
         // Reviewing the inputs is how the first Render Review document is created.
         let showsReviewInputs = shownPhase == "render_review" && editor.cockpitTab == .renderReview && selectedSurface == nil
         let showsPhasePlaceholder = futurePhase || (shownPhase != "brief"
-            && (shownStatus == .unreadable || (shownStatus == .notStarted && !showsReviewInputs)))
+            && (shownStatus == .unreadable || showsPause || (shownStatus == .notStarted && !showsReviewInputs)))
         let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline && !futurePhase,
             hostDecisionPending: hostDecisionPending,
-            // Paid runs and generation batches keep their progress in the dock.
+            // Paid runs and generation batches, paused ones too, keep their progress in the dock.
             shownPhaseWorking: ((showsReviewInputs && editor.pendingInputReview != nil)
                 || (editor.phaseWork(for: shownPhase) != nil
                     && ProductionCenterContent.showsWorkingState(tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)))
-                && editor.agentService.currentSpendRun == nil && editor.generationBatchCoordinator.activeBatchID == nil)
+                && editor.agentService.currentSpendRun == nil && editor.generationBatchCoordinator.activeBatchID == nil && paused == nil)
         let headerPhase = center == .startProduction ? nil : shownPhase
 
         return GeometryReader { geometry in
@@ -163,11 +168,15 @@ struct ProjectCockpitView: View {
             if showsDock && dockLeads {
                 decisionDock(maximumHeight: dockMaximumHeight, decisionHeight: decisionHeight)
             }
+            if production, center != .startProduction {
+                PhaseFailureBanner(phase: shownPhase)
+                    .padding(AppTheme.Spacing.md)
+            }
             Group {
                 if center == .startProduction {
                     ProductionStartView()
                 } else if production, showsPhasePlaceholder, let phase = shownPhase, let status = shownStatus {
-                    phasePlaceholder(phase, status: status)
+                    phasePlaceholder(phase, status: status, pause: paused?.pause)
                 } else if let surface = selectedSurface {
                     packSurfaceView(surface)
                 } else {
@@ -252,15 +261,18 @@ struct ProjectCockpitView: View {
         return editor.phasePresentation(of: entry, current: state.nextPhaseName)
     }
 
-    private func phasePlaceholder(_ phase: String, status: PipelinePhasePresentation) -> some View {
+    private func phasePlaceholder(_ phase: String, status: PipelinePhasePresentation,
+                                  pause: GenerationBatchCoordinator.Pause?) -> some View {
         let label = PhaseDisplay.label(phase)
         let current = editor.projectState?.nextPhaseName
-        let message = status == .notStarted ? PhaseStartPresentation.message(phase)
+        let message = status == .paused ? pause?.explanation ?? PhaseStartPresentation.message(phase)
+            : status == .notStarted ? PhaseStartPresentation.message(phase)
             : status == .unreadable ? "The saved document cannot be read. Use Repair to recover it before continuing."
             : current.map { "Starts after \(PhaseDisplay.label($0)) is approved." } ?? "The production plan is complete."
-        return WorkspaceStateView(title: status == .notStarted ? "\(label) is next"
+        return WorkspaceStateView(title: status == .paused ? "\(label) is paused"
+            : status == .notStarted ? "\(label) is next"
             : status == .unreadable ? "\(label) can't be read" : "\(label) has not started",
-            message: message, systemImage: status == .unreadable ? "exclamationmark.triangle" : "doc") {
+            message: message, systemImage: status == .unreadable ? "exclamationmark.triangle" : status == .paused ? status.symbol : "doc") {
                 if status == .upcoming, let current {
                     Button("Go to \(PhaseDisplay.label(current))") { editor.revealReviewSurface(for: current) }
                         .buttonStyle(.capsule(.secondary, size: .regular))

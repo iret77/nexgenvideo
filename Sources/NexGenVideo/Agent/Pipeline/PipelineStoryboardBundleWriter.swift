@@ -49,6 +49,7 @@ enum PipelineStoryboardBundleWriter {
         let script = try PlanningWriterIO.script(dataRoot: root)
         var boundAudio = proposal.audio
         var playbackReferences: [CanonicalArtifactReferenceV1] = []
+        var problems: [String] = []
         if access.workflow.packID == "musicvideo" {
             let range = try PlanningWriterIO.read(PlaybackRangeV1.self, at: PlaybackRangeV1.currentPath, dataRoot: root)
             playbackReferences = try PipelinePlaybackRangeWriter.bindingReferences(range, dataRoot: root,
@@ -59,9 +60,15 @@ enum PipelineStoryboardBundleWriter {
                 throw GateBlocked("The playback range has no current original track binding.")
             }
             let expectedAudio = StoryboardTimingV1.AudioBinding(source: track, offsetTicks: 0, durationTicks: range.audioDurationTicks)
-            guard proposal.timebase == range.timebase, proposal.rangeStartTicks == plannedStart,
-                  proposal.rangeDurationTicks == plannedDuration, proposal.audio == nil || proposal.audio == expectedAudio else {
-                throw GateBlocked("Storyboard timing and original song binding must preserve the selected playback range. Multicam source plans retain the full song; its explicit excerpt applies at output assembly.")
+            func line(_ timebase: RationalTimebaseV1, _ start: Int64, _ duration: Int64) -> String {
+                "ticksPerSecond \(timebase.ticksPerSecond), fpsNumerator \(timebase.fpsNumerator), fpsDenominator \(timebase.fpsDenominator), rangeStartTicks \(start), rangeDurationTicks \(duration)"
+            }
+            if proposal.timebase != range.timebase || proposal.rangeStartTicks != plannedStart || proposal.rangeDurationTicks != plannedDuration {
+                problems.append("Storyboard timing must preserve the selected playback range. Received: \(line(proposal.timebase, proposal.rangeStartTicks, proposal.rangeDurationTicks)). "
+                    + "Required: \(line(range.timebase, plannedStart, plannedDuration)). Multicam source plans retain the full song; its explicit excerpt applies at output assembly.")
+            }
+            if let audio = proposal.audio, audio != expectedAudio {
+                problems.append("audio must be the original song with offsetTicks 0 and durationTicks \(range.audioDurationTicks); received \(audio.source.path), offsetTicks \(audio.offsetTicks), durationTicks \(audio.durationTicks). Omit audio; the host binds the song.")
             }
             boundAudio = expectedAudio
         }
@@ -88,18 +95,15 @@ enum PipelineStoryboardBundleWriter {
         }
         var entries = prior?.entries ?? []
         let priorEntries = Dictionary(uniqueKeysWithValues: entries.map { ($0.shotID, $0) })
-        guard Set(proposal.steps.map(\.id)).count == proposal.steps.count else {
-            throw GateBlocked("Storyboard step IDs must be unique.")
-        }
-        let steps = Dictionary(uniqueKeysWithValues: proposal.steps.map { ($0.id, $0) })
+        let steps = Dictionary(proposal.steps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let allocated = Set(nativeIdentities.map(\.shotID))
         guard allocated.count == nativeIdentities.count else { throw GateBlocked("Native shot identities must be unique.") }
         var consumed = Set<String>()
         var shots: [StoryboardTimingV1.PlannedShot] = []
         var retained = Set<String>()
-        for shot in proposal.shots {
-            guard let step = steps[shot.primaryStepID] else { throw GateBlocked("A planned shot has no Storyboard step.") }
-            let actionHash = FileDigest.sha256(of: Data(step.action.utf8))
+        for (index, shot) in proposal.shots.enumerated() {
+            // An unknown step is reported by the bundle check below.
+            let actionHash = FileDigest.sha256(of: Data((steps[shot.primaryStepID]?.action ?? "").utf8))
             let id: String
             if let existingID = shot.id {
                 if allocated.contains(existingID) {
@@ -109,9 +113,11 @@ enum PipelineStoryboardBundleWriter {
                     entries.append(.init(shotID: existingID, primaryStepID: shot.primaryStepID,
                         actionSHA256: actionHash, introducedRevision: revision))
                 } else {
-                    guard let old = priorEntries[existingID], old.retiredRevision == nil,
-                          old.primaryStepID == shot.primaryStepID, old.actionSHA256 == actionHash else {
-                        throw GateBlocked("A changed or retired action needs a new planned-shot identity. Omit its shot ID to create one.")
+                    let isUnchanged = priorEntries[existingID].map {
+                        $0.retiredRevision == nil && $0.primaryStepID == shot.primaryStepID && $0.actionSHA256 == actionHash
+                    } ?? false
+                    if !isUnchanged, steps[shot.primaryStepID] != nil {
+                        problems.append("Shot \(index + 1) has id \(existingID), which is unknown, retired or belongs to another step or action. A changed or retired action needs a new planned-shot identity. Omit its shot ID to create one.")
                     }
                 }
                 id = existingID
@@ -120,7 +126,7 @@ enum PipelineStoryboardBundleWriter {
                 entries.append(.init(shotID: id, primaryStepID: shot.primaryStepID,
                     actionSHA256: actionHash, introducedRevision: revision))
             }
-            guard retained.insert(id).inserted else { throw GateBlocked("A planned shot occurs more than once.") }
+            retained.insert(id)
             shots.append(.init(id: id, primaryStepID: shot.primaryStepID, additionalStepIDs: shot.additionalStepIDs,
                 startTicks: shot.startTicks, durationTicks: shot.durationTicks, cameraID: shot.cameraID,
                 framing: shot.framing, moments: shot.moments))
@@ -167,19 +173,36 @@ enum PipelineStoryboardBundleWriter {
         let previousTiming = prior == nil ? nil
             : try PlanningWriterIO.read(StoryboardTimingV1.self, at: StoryboardTimingV1.currentPath, dataRoot: root)
         let previousRows = try previousTiming.flatMap { try PipelineContinuityStore.storyboardRows($0, dataRoot: root) }
-        let continuity = try PipelineContinuityStore.ledgerFile(.storyboard, supplied: proposal.continuity, previous: previousRows,
-            targetIDs: shots.flatMap(\.moments).map(\.id), projectID: header.projectID, revision: revision)
-        try PipelineContinuityStore.requireSketchesMatch(continuity.rows, previous: previousRows, before: previousTiming, after: shots)
-        timingInputs.append(continuity.reference)
-        let unusedEvents = try StoryboardUnusedEventsV1.file(supplied: proposal.unusedEvents, script: script, board: board,
-            scriptReference: scriptReference, boardReference: boardReference, previousTiming: previousTiming, dataRoot: root)
+        func collecting<T>(_ make: () throws -> T) throws -> T? {
+            do { return try make() } catch let rejected as PlanningProposalRejected {
+                problems += rejected.problems
+            } catch let blocked as GateBlocked {
+                problems.append(blocked.message)
+            }
+            return nil
+        }
+        let ledger = try collecting {
+            let ledger = try PipelineContinuityStore.ledgerFile(.storyboard, supplied: proposal.continuity, previous: previousRows,
+                targetIDs: shots.flatMap(\.moments).map(\.id), projectID: header.projectID, revision: revision)
+            try PipelineContinuityStore.requireSketchesMatch(ledger.rows, previous: previousRows, before: previousTiming, after: shots)
+            return ledger
+        }
+        if let ledger { timingInputs.append(ledger.reference) }
+        let unusedEvents: (file: (path: String, bytes: Data), reference: CanonicalArtifactReferenceV1)? = try collecting {
+            try StoryboardUnusedEventsV1.file(supplied: proposal.unusedEvents, script: script, board: board,
+                scriptReference: scriptReference, boardReference: boardReference, previousTiming: previousTiming, dataRoot: root)
+        } ?? nil
         if let unusedEvents { timingInputs.append(unusedEvents.reference) }
         let timing = StoryboardTimingV1(header: .init(projectID: header.projectID, revision: revision,
             origin: origin, inputs: timingInputs),
             timebase: proposal.timebase, mode: proposal.mode, rangeStartTicks: proposal.rangeStartTicks,
             rangeDurationTicks: proposal.rangeDurationTicks, audio: boundAudio, shots: shots)
-        try StoryboardBundleValidator.validate(storyboard: board, causality: causality, timing: timing,
+        let violations = StoryboardBundleValidator.violations(storyboard: board, causality: causality, timing: timing,
             identity: identity, script: script, priorIdentity: prior, requireVisuals: false)
+        // A wrong shot ID is named above; its broken history would only repeat it.
+        problems = violations.filter { problems.isEmpty || !$0.field.hasPrefix("storyboard.identity.") }.map(\.detail) + problems
+        try PlanningProposalRejected.require("Storyboard", problems)
+        guard let continuity = ledger else { throw GateBlocked("The Storyboard has no continuity rows.") }
         let timingBytes = try PlanningWriterIO.json(timing)
         let versionPaths = [StoryboardV2.versionPath(revision), StoryboardCausalityV2.versionPath(revision),
                             StoryboardIdentityV1.versionPath(revision), StoryboardTimingV1.versionPath(revision)]

@@ -35,17 +35,17 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
 
         @MainActor
         func requireCurrent(editor: EditorViewModel) throws {
-            if let folderID, editor.folder(id: folderID) == nil { throw GenerationRequestError.gate("The destination folder changed. Prepare the request again.") }
-            if let timelineFPS, timelineFPS != editor.timeline.fps { throw GenerationRequestError.gate("The timeline frame rate changed. Prepare the request again.") }
+            if let folderID, editor.folder(id: folderID) == nil { throw GenerationRequestError.outdated("The destination folder changed. Prepare the request again.") }
+            if let timelineFPS, timelineFPS != editor.timeline.fps { throw GenerationRequestError.outdated("The timeline frame rate changed. Prepare the request again.") }
             if let clipID {
                 if let linkedSourcesSHA256 {
                     guard try FileDigest.sha256(of: GenerationPackageV1.canonicalData(
                         GenerationClipReplacement.Snapshot.targets(clipID: clipID, timeline: editor.timeline))) == linkedSourcesSHA256 else {
-                        throw GenerationRequestError.gate("The destination clip or linked sources changed. Prepare the replacement again.")
+                        throw GenerationRequestError.outdated("The destination clip or linked sources changed. Prepare the replacement again.")
                     }
                 }
                 guard let clip = editor.clipFor(id: clipID), try FileDigest.sha256(of: GenerationPackageV1.canonicalData(clip)) == clipSHA256 else {
-                    throw GenerationRequestError.gate("The destination clip changed. Prepare the replacement again.")
+                    throw GenerationRequestError.outdated("The destination clip changed. Prepare the replacement again.")
                 }
             }
         }
@@ -263,7 +263,7 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
         ).matchesCurrentState(of: payload.binding),
               try await PromptComposer.inputFingerprint(projectDir: home) == payload.compilerInputsSHA256,
               editor.workingRoot == home else {
-            throw GenerationRequestError.gate("The project direction changed after generation review. Prepare and review the request again.")
+            throw GenerationRequestError.outdated("The project direction changed after generation review. Prepare and review the request again.")
         }
         if let receipt = payload.generationInput.storyboardCompileReceipt {
             try PipelineStoryboardSketchGeneration.requireCurrentRequest(path: receipt, plan: payload.generationInput.frameReferencePlan,

@@ -5,7 +5,7 @@ import Testing
 @Suite("Workflow progress presentation")
 struct WorkflowProgressPresentationTests {
     private let all: [PipelinePhasePresentation] = [.running, .approved, .outdated, .needsRevision, .checking,
-                                                    .waiting, .ready, .incomplete, .upcoming, .notStarted, .unreadable, .question]
+                                                    .waiting, .ready, .incomplete, .upcoming, .notStarted, .unreadable, .question, .paused]
 
     @Test("Every glyph state differs in shape and in what VoiceOver reads")
     func glyphStatesAreDistinct() {
@@ -104,6 +104,15 @@ struct WorkflowProgressPresentationTests {
         for status in all where status != .question && status != .ready {
             #expect(status.showsHeaderChip, "\(status)")
         }
+    }
+
+    @Test("A paused batch reads as the user's decision in the header, the row and the summary")
+    func pausedPhase() {
+        let paused = PipelinePhasePresentation.paused
+        #expect(paused.glyphState == .needsApproval && paused.rowWord(phase: "bible") == "Paused")
+        #expect(paused.showsHeaderChip && paused.chipText == "Generation paused")
+        #expect(WorkflowProgressSummary.resolve(statuses: [.approved, .paused, .upcoming], currentIndex: 1,
+                                                hostDecisionPending: false).attention == .waitingForYou)
     }
 
     @Test("A clean analysis names no problem; a degraded one names exactly one, most serious first")

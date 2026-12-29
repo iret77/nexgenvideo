@@ -67,7 +67,7 @@
     .DisclosureSection > summary::-webkit-details-marker { display: none; }
     .DisclosureSection > summary::before, .DisclosureSectionLabel::before { content: "›"; width: 12px; flex: none; color: var(--text-2); font-size: var(--meta); font-weight: 600; text-align: center; }
     .DisclosureSection[open] > summary::before { transform: rotate(90deg); }
-    .DisclosureSectionContent { display: grid; gap: 8px; padding-left: 16px; }
+    .DisclosureSectionContent { display: grid; gap: 8px; padding-left: 16px; padding-top: 8px; }
 
     .AgentPanelView { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
     .AgentPanelViewHeader, .ProjectCockpitViewHeader { display: flex; align-items: center; gap: 8px; flex: none; height: calc(40 * var(--pt)); padding: 0 10px; background: var(--raised); box-shadow: inset 0 -1px var(--border-strong); }
@@ -90,7 +90,8 @@
     .AgentActivityHint { display: flex; align-items: baseline; gap: 6px; color: var(--text-3); font-size: var(--meta); }
     .AgentActivityProgressView { padding: 0 12px 6px calc(20px + 18 * var(--pt)); color: var(--text-2); font-variant-numeric: tabular-nums; }
     .AgentActivityProgressView .DisclosureSectionContent { gap: 2px; color: var(--text-2); }
-    .AgentActivityProgressViewWarning { color: var(--warning); margin-bottom: 2px; }
+    .AgentActivityRow > summary { color: var(--text-2); }
+    .AgentActivityProgressViewState { margin-bottom: 2px; }
     .ActivityCardChrome { padding: 14px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
     .AgentDecisionCard, .AgentPhaseRunCard { background: var(--raised); display: grid; }
     .AgentDecisionCard { gap: 12px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 30%, transparent); }
@@ -256,7 +257,7 @@
     .AgentPanelViewExamples .AgentActivityHint[data-task] { margin: 0 12px 6px calc(20px + 18 * var(--pt)); }
   }
   @scope (#mockups > figure[data-mock="F"]) {
-    .DisclosureSectionContent > .AgentResultWidth { display: grid; gap: 12px; padding-top: 8px; }
+    .DisclosureSectionContent > .AgentResultWidth { display: grid; gap: 12px; }
     .DisclosureSectionLabelContent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1; min-width: 0; }
     .DisclosureSectionLabelContent small { font-size: var(--meta); color: var(--muted); }
     .DisclosureSectionLabelContent small:first-of-type { margin-left: auto; color: var(--success); }
@@ -317,7 +318,7 @@ wins and the lines named under “Superseded” are updated with it.</p>
 <tr><th>State</th><th>Sidebar row</th><th>Header chip</th><th>Bar</th></tr>
 <tr><td><b>Not started</b> — the completed state check finds no artifact file and nothing running</td><td>current glyph, “Start”</td><td>Not started</td><td>“Start &lt;Phase&gt;?”, one line on what the phase produces and whether it costs money; secondary “Add direction…”, primary “Start”. No Approve. The center shows the same sentence instead of the missing-artifact text. (C)</td></tr>
 <tr><td><b>AI working</b>, no decision pending</td><td>running arc, “Drafting” / “Revising” / “Working”</td><td>AI working</td><td>Hidden while the pane shows the working state; Stop lives there when the work can be cancelled.</td></tr>
-<tr><td><b>Question from the AI</b> — a structured dialog is pending</td><td><code>PhaseStatusGlyph.needsApproval</code>, “Answer”</td><td>Question from the AI</td><td>The existing dialog card owns the bar: recommendations, own input and, where allowed, cancel stay reachable. Free-text answers that expect prose are multi-line. (D)</td></tr>
+<tr><td><b>Question from the AI</b> — a structured dialog is pending</td><td><code>PhaseStatusGlyph.needsApproval</code>, “Answer”</td><td>Question from the AI</td><td>The existing dialog card owns the bar: recommendations, own input and, where allowed, cancel stay reachable. Every choice question has its own “Other…” field unless it is closed on purpose (a plain yes/no) or the phase owns the decision; own text alone answers the question. Where one answer is possible, typing and choosing replace each other; where several are, own text is added. (#1833) Free-text answers that expect prose are multi-line. (D)</td></tr>
 <tr><td><b>Handing over</b> — an accepted answer is on its way to the AI</td><td>unchanged</td><td>unchanged</td><td>“Sending your answer to the AI…” with a progress indicator and no actions, only while the handover is in flight. If it fails, the bar shows the error with “Retry”, the same action as the composer's error banner today, and keeps the answer.</td></tr>
 <tr><td><b>Approval requested</b> — the AI asked for approval of the shown version</td><td>amber “!”, “Review”</td><td>Ready for review</td><td>“Approve &lt;Phase&gt; v&lt;N&gt;?”, line “Approving makes it the basis for &lt;next phase&gt;.”; secondary “Later” and “Request changes…”, primary “Approve”; Details (i). (A)</td></tr>
 <tr><td><b>Ready for review</b> — the readiness check passes and no request is pending (also after “Later”)</td><td>amber “!”, “Review”</td><td>Ready for review</td><td>No question: “&lt;Phase&gt; v&lt;N&gt; is ready. Edit it yourself or approve it when you are done.”; secondary “Request changes…”, primary “Approve”. Right after “Later” the line reads “Approval postponed. The AI will not ask again until you give new direction.”</td></tr>
@@ -355,6 +356,7 @@ wins and the lines named under “Superseded” are updated with it.</p>
 <li><b>Choices in the document select, the bar confirms.</b> <code>StoryPanelView.storyVariantCard</code> keeps each variant fully readable and comparable in the document; “Choose” on a variant card selects it in the pending dialog, and the dialog card in the bar confirms it once. Paste and file import appear only after the user picked “Write my own”. The same rule applies to the storyboard mode and the required sequence text.</li>
 <li><b>Open points.</b> Read every finding from the shown version’s review report. Above the prose, use an <code>InspectorSection</code> with the finding text and a named <code>InlineActionButtonStyle</code> passage action for each finding. Omit the section when there is no report.</li>
 <li>The <code>ProjectCockpitView</code> header shows the phase name and state <code>ValueChip</code>, plus one version <code>ValueChip</code> for versioned artifacts. The state reduces to its <code>PhaseStatusGlyph</code> with the same accessible label when space is tight. Use <code>ScopeChip</code> to identify the target of a prose instruction.</li>
+<li>Production Design shows the song, its color lines and the reference images side by side; “Full design” opens below both at the full width. Lists such as the color script use that width, running text keeps the reading width. A narrow pane stays one column. (#1834)</li>
 <li>Compose Treatment, Brief notes, Production Design prose and Storyboard text from <code>MarkdownText</code> headings, paragraphs and lists at the available pane width. Use <code>AgentBlocksView</code> key-value rows for metadata and <code>ValueChip</code> for a beat’s verified audio section and time. Read the text and review report separately for the selected V1 plan or V2 treatment. Render legacy Markdown in full. Keep existing pack formats.</li>
 <li>Values read as words without changing what is stored: fields and menus show a display name and keep the stored value (“Single release” for <code>single_release</code>, the catalog or own model name instead of “other”, “Per song section” instead of <code>section</code>). <code>StoryPanelView</code> uses rounded text fields for Mission and Platform, secondary capsule menus for Aspect and Mode, and plain Brief rows for recorded values. Each heading appears once.</li>
 <li>Shot grid, shot inspector, source selection and frame candidate actions keep their layout; only their prose uses the document view.</li>
@@ -366,7 +368,7 @@ Close returns to Inspector. The four <code>AgentActivityTabBar</code> tabs sit b
 Activity shows current work, the pending action and earlier messages. (E)</p>
 <ul>
 <li><b>Now.</b> A streaming agent uses <code>AgentLiveStatusView</code> with the phase verb and Stop task. <code>AgentLiveStatusDetailView</code> shows the latest event. A live host run uses <code>AgentPhaseRunCard</code> with the phase name, Running and the runner’s stage title. Show <code>AgentStageStepper</code> and “Stage N of M” only for a reported total. If the agent is streaming alongside it, show Stop agent and “Keeps running if you stop the agent”. Show “Approval opens when this phase finishes” when a pending approval is locked.</li>
-<li>Use <code>AgentActivityHint</code> for the task and expected result. Keep <code>AgentActivityProgressView</code> outside the card. Its Show activity disclosure owns elapsed time, last progress, provider confirmation when available, and events. After 60 seconds without a signal the warning stays visible even when the disclosure is closed.</li>
+<li>Use <code>AgentActivityHint</code> for the task and expected result. Keep <code>AgentActivityProgressView</code> outside the card. One neutral line always shows the elapsed time and, for the agent’s own turn, “This can take several minutes.” After 60 seconds without a signal it reads “Still running. You don’t need to do anything.” (a provider job: “Waiting for the provider. You don’t need to do anything.”). Silence is never a warning. Show activity owns last progress, last sign of activity, provider confirmation when available, and events.</li>
 <li><b>Waiting for you.</b> With the dock visible, <code>AgentLiveStatusView</code> names its pending action. With the dock offscreen, <code>AgentDecisionCard</code> presents the bound request title, what the user needs to decide and Go to decision. Decisions uses the same rule.</li>
 <li><b>History.</b> Preserve the ordered projection, message IDs, rich messages and reading position. <code>AgentLastResultCard</code> identifies the newest finished result with “Last result” and renders all its facts. Earlier structured messages use <code>AgentResultSummaryView</code>. If a historical entry shows only the first three facts, put the others in a <code>DisclosureSection</code> in their original order. Full message appears only when the projected message has separate content. It opens that content, excluding the structured summary.</li>
 <li><b>Earlier work.</b> During a new task, group finished results under <code>InspectorSectionLabel</code> “Earlier”. Keep the latest result at its position in that group. Use <code>AgentResultOutcomeBadge</code> for the overall outcome. Each <code>AgentResultFactRow</code> starts with its recorded state glyph, followed by a label column as wide as the longest label of the card; a hairline separates the rows. An informational row keeps the glyph column free, and a card without any state has no glyph column. A completed result can contain a warning. Keep paths in help text, use readable values, and omit Next when that phase is running.</li>
@@ -376,8 +378,8 @@ Activity shows current work, the pending action and earlier messages. (E)</p>
 <h2>Working state steps</h2>
 <ul>
 <li>Center working state and AI activity derive the current step from the same run state.</li>
-<li>A tool call that the host rejected stays in Show activity with its result, “&lt;step&gt; · rejected”. “Retried” is added only when a matching second attempt of the same write exists. While the AI continues after a rejection, the Now line names the call that runs next, or “Planning the next step” between calls.</li>
-<li>Show the recovery action for a repair pause or final error. If a running task stops responding, keep the last reported step and the unconfirmed-state warning visible. Offer Stop only for the work it can cancel.</li>
+<li>A tool call that the host rejected stays in Show activity with its result, “&lt;step&gt; · rejected”. “Retried” is added only when a matching second attempt of the same write exists. While the AI continues after a rejection, the Now line names the call that runs next, “Correcting the storyboard” while a rejected save has not succeeded yet, or “Planning the next step” between calls. The technical reason stays in Show activity.</li>
+<li>Show the recovery action for a repair pause or final error. A running agent counts as failed only when its process ends, its connection reports an error, or no sign of life arrives for 10 minutes (<code>AgentActivityTiming.lostAfterSeconds</code>, not yet measured). A partial answer is a sign of life; a tool the app is executing pauses the limit, a merely announced call does not. For Codex silence is never a failure, because it writes long tool inputs without a sign. The failure says what happened and that saved work is kept, and offers Continue, in AI activity and in the center alike. VoiceOver announces only this change. Offer Stop only for the work it can cancel.</li>
 </ul>
 <h2>Inspecting images</h2>
 <p>Open each Production thumbnail on the existing image surface above the decision dock, or within the current Take Review sheet. The inspector follows the selected object. This interaction is specified here. Mock F shows Decisions.</p>
@@ -397,8 +399,10 @@ Activity shows current work, the pending action and earlier messages. (E)</p>
 
 <h2>Generated images in questions and Media</h2>
 <ul>
-<li>A question about generated images names its exact <code>imageBatchID</code>. The host resolves completed outputs from that project's batch receipts, checks their hashes and supplies the strip. It never searches the question's wording for filenames or guesses which image was meant. An unreviewed References image batch must be reviewed before another agent-authored question. Existing dialogs without image batches keep their current controls.</li>
-<li>The strip composes the existing <code>SheetThumbnailView</code>, thumbnail button and <code>Toggle</code>. The host's primary action reads “Keep all N” or “Regenerate N selected”. Every selection is an exact asset identity; the answer records which outputs are kept and which are requested for regeneration. No provider request or canonical Bible write occurs on the dialog click: the agent receives those exact identities and subsequent paid generation retains its normal approval.</li>
+<li>A question about generated images names its exact <code>imageBatchID</code>. The host resolves completed outputs from that project's batch receipts, checks their hashes and supplies the images. It never searches the question's wording for filenames or guesses which image was meant. An unreviewed References image batch must be reviewed before another agent-authored question. Existing dialogs without image batches keep their current controls.</li>
+<li>The images wrap into a grid (<code>LazyVGrid</code>, <code>GeneratedImageQuestionStrip</code>) inside the card's own vertical scroll; there is no horizontal scrolling. The title, the count (“12 images · 3 suggested to regenerate · 1 does not match”), a bounded line with the names of the selected images (at most four, else “all except …” or “and N more”) and the confirm button stay outside the scrolling part. A shortened line has its full list below the images. A selected image carries the same accent frame as an image answer (<code>ChoiceTileFrame</code>). (#1838)</li>
+<li>An image the agent advises to make again shows “Suggested: …” with its reason, a mismatching one its mismatch line. Marked images come first and start selected; after an answer the user's own choice stands. A declined recommendation leaves the image usable; a kept mismatch does not become a reference. The host refuses an intro that names a subject none of whose images is marked. VoiceOver reads the mark with the image. (#1839)</li>
+<li>Each tile composes the existing <code>SheetThumbnailView</code>, thumbnail button and <code>Toggle</code>. The host's primary action reads “Keep all N” or “Regenerate N selected”. Every selection is an exact asset identity; the answer records which outputs are kept and which are requested for regeneration. No provider request or canonical Bible write occurs on the dialog click: the agent receives those exact identities and subsequent paid generation retains its normal approval.</li>
 <li>References shows the same unconfirmed outputs grouped by the typed <code>sheetSubject</code> (kind, original subject name and view) the host takes from the checked request (#1572). The matching section shows the pending count and “Waiting for your decision”. Look images have no subject and remain visibly unassigned instead of acquiring an inferred identity. After confirmation they stay visible while the canonical writer assigns them; persisted reference sheets replace the pending copies.</li>
 <li>The selected character, ensemble, prop or location inspector composes one labelled <code>SheetThumbnailView</code> per row above its visual prompt. Each opens the shared viewer. A board click selects the entity and scrolls that inspector to the chosen sheet.</li>
 <li>Media uses the same viewer in its existing center column. For a selected image the right column uses its existing inspector scroll surface, with a padded, aspect-fitted image up to the shared input-preview maximum height. The separate short preview split is collapsed for images. The preview button, Space and the small secondary <code>CapsuleButtonStyle</code> “Enlarge” action open the viewer; Back or Esc restores Media.</li>
@@ -422,7 +426,7 @@ Activity shows current work, the pending action and earlier messages. (E)</p>
 <h2>Decisions tab</h2>
 <p>The Decisions tab in AI activity answers one question: <em>what have I decided for this project, and where do I change it?</em> Today it lists every recorded choice and host step of the session as equal rows: setup receipts, file names, work-order starts, “Confirmed” without its question, free-text answers next to option values, and no approvals at all. (F)</p>
 <ul>
-<li><b>Grouped by phase.</b> Put the live prompt above recorded answers. When the dock is offscreen, <code>AgentDecisionCard</code> names the outstanding request and navigates to it. When it is visible, use <code>AgentLiveStatusView</code>. Group history in workflow order using <code>DisclosureSection</code>, the phase name, recorded decision count and <code>PhaseStatusGlyph</code> for project state. The current phase starts expanded. Put its recorded answers and Materials inside that disclosure.</li>
+<li><b>Grouped by phase.</b> Put the live prompt above recorded answers. When the dock is offscreen, <code>AgentDecisionCard</code> names the outstanding request and navigates to it. When it is visible, use <code>AgentLiveStatusView</code>. Group history in workflow order using <code>AgentActivityRow</code> without a card: the state glyph, then phase name, version and decision count as its title. Hairlines separate the answers. The current phase starts expanded. Put its recorded answers and Materials inside that disclosure.</li>
 <li><b>One row per question</b>: use <code>AgentResultFactRow</code> for the question and its answer, including a one-off scope note. Below the component’s width threshold, the label sits above the value. The key is the single question (dialog section) and its subject, not the dialog: a later model-only answer replaces the “Video model” row and leaves “Preview” and “Extra footage” from the same earlier dialog standing. Earlier answers to the same question sit behind “Changed 2× · show history”.</li>
 <li><b>One-off choices stay one-off.</b> A model chosen “This Time Only” is a row “Image model for this generation: GPT Image 2.5”; it never replaces the project's preferred model in the list and has no link to change the project default.</li>
 <li><b>Approvals are decisions.</b> Approve, Later, Request changes and Reopen are recorded when the operation succeeds, with what is known at that moment (phase, version where the phase has one, the note or the AI's reason), for both the agent gate and the native bar. They show as rows of their phase: “Approved v2”, “Later”, “Changes requested: &lt;note, two lines&gt;”, “Reopened: &lt;reason&gt;”. Older sessions without these records show no approval rows; the phase header still shows the state from the project.</li>
@@ -436,16 +440,17 @@ Activity shows current work, the pending action and earlier messages. (E)</p>
 </ul>
 
 <h2>Diagnostics tab</h2>
-<p>The Diagnostics tab answers: <em>did anything go wrong or need my attention, and what exactly happened?</em> Today it replays the whole chat transcript (<code>diagnosticReplayTranscript</code>): agent prose, receipts, approvals (“The host recorded the user approval.”), readiness facts with icons, tool rows with internal identifiers (“Requesting phase-gate approval · project_init”) and analysis numbers, all at the same weight. (G)</p>
+<p>The Diagnostics tab answers: <em>did anything go wrong or need my attention, and what exactly happened?</em> (G)</p>
 <ul>
 <li><b>Status.</b> Use ordinary <code>Text</code> for the open, resolved and note counts, as in “No open problems · 1 resolved · 3 notes”. A current service error takes precedence, including before the first answer. Show the existing service error presentation and its recovery action when available above the counts.</li>
-<li><b>Problems.</b> Under <code>InspectorSectionLabel</code>, use <code>AgentResultFactRow</code> entries in transcript order, naming the result or step each entry belongs to and what happened in words. A tool failure and a host rejection of the same call count once (matched by tool call ID). “Resolved” only when a later recorded success exists for the same operation and target (“Treatment saved on retry”); without that evidence the row reads “outcome not recorded”. An action appears only for a concrete job the app can resume (a failed generation batch with its existing retry). The <code>DisclosureSection</code> “Show details” holds the original rejection and the evidence of a successful retry. Rows carry no clock time, because messages record none.</li>
-<li><b>Notes.</b> An <code>AgentResultSummaryView</code> shows each result’s recorded outcome and warning or informational <code>AgentResultFactRow</code> entries under its title (“Audio analysis interpreted”), each in words with the state it was recorded with: warning glyph for warnings, none for info (“Some section boundaries were found by one detector only: 0:58, 1:25, 2:42; 1:51 by alignment only”, “Irregular bars around 0:14–0:19 and 2:50–2:52”, info: “Music understanding was not available”). Whether the user must act before approving comes from the phase's host readiness check and is shown only when that check says so (“Check before approving”); no note claims “no action needed” on its own. Durations, time ranges and tempo arrive as numbers and the host writes them as 3:03, 0:14–1:25 and 112 BPM; every other value is shown as the agent wrote it.</li>
-<li><b>Checks</b>: one collapsed row per result with the recorded check names and counts; expanding keeps every passed fact as recorded (“Project Init ready · 2 passed”); expanding shows today's rows with their icons. Readiness for approval is the host check's verdict, not a count.</li>
-<li><b>Technical log</b>: collapsed at the bottom, “Show technical log”: today's full transcript replay, unchanged, with “Copy log” for support. Agent prose appears only here and in Activity → History.</li>
-<li><b>Work time and usage</b>: one summary line at the bottom (“Work time 12 min · 1.2 M tokens”) that expands to today's breakdown (agent, tool, provider and waiting time, failed attempts, input, output and cache tokens), replacing the “Time in this chat” disclosure at the top.</li>
-<li><b>Implementation</b>: a <code>DiagnosticsProjection</code> over the transcript items, host state records and result facts with their recorded state, plus the service's current error; the log reuses <code>AgentTranscriptTurnView</code>. No new storage.</li>
-<li><b>Acceptance</b>: (1) The Build 174 session: the tab opens with the status line; the audio analysis facts appear as notes under their result with the states recorded (two warnings including the 1:51 alignment-only boundary, one info) and no “music_understanding”; Project Init and Audio Analysis show “2 passed”; no agent prose and no approval receipt is visible before “Show technical log”. (2) A stored message sequence with a rejected treatment save, a successful write to another target and the actual successful re-save: one resolved problem; the same sequence without the re-save: one problem with “outcome not recorded”. (3) A stream error before the first answer shows on top. (4) “Copy log” yields the same content as the replay, including collapsed tool results, artifact paths and fingerprints.</li>
+<li><b>One layout in every tab.</b> Activity, Decisions, Diagnostics and Sessions share the side inset (<code>ActivityPanel.cardInset</code>), <code>InspectorSectionLabel</code>, section spacing and the gap from a toggle to its content. A closed entry is an <code>AgentActivityRow</code> (chevron, state glyph, title); its opened facts are an <code>AgentResultFactList</code>. Cards appear only in Activity (live work, last result, decision), never inside another card. A section without entries is hidden.</li>
+<li><b>One state per result.</b> <code>AgentResultStates</code> gives a result its glyph in Activity, Diagnostics and the technical log.</li>
+<li><b>Problems.</b> One row per problem: paused or blocked generation batches first, with their reason, then the session’s problems in transcript order. A tool failure and a host rejection of the same call count once (matched by tool call ID). “Open” means there is still something to resolve, and the row starts expanded. “Succeeded on retry” needs a later recorded success for the same operation on the same object, such as the same media file, clip or shot. A failure the session says nothing more about reads “Outcome not recorded” and counts as neither. The facts hold the state, the original reason and the evidence of the retry. Rows carry no clock time, because messages record none.</li>
+<li><b>Results.</b> One row per result with its title once. Its facts list the open and informational points first, then the passed checks, each with the state it was recorded with. No note claims “no action needed” on its own. Durations, time ranges and tempo arrive as numbers and the host writes them as 3:03, 0:14–1:25 and 112 BPM; every other value is shown as the agent wrote it.</li>
+<li><b>Model and usage.</b> One row per model with the turns it answered. Its facts: connection (Claude subscription, Anthropic API key, Codex), CLI version where known, model name, exact model ID from the response, selected model, work time and tokens where the connection reports them. The data is stored with each turn. Turns from before that read “Not recorded”; a connection that names no model says so. The current setting never stands in for either. “Session total” holds the agent, tool, provider and waiting time, failed attempts and tokens. No account data is stored or shown.</li>
+<li><b>Technical log.</b> Collapsed at the bottom and built from the same rows: one per message, tool call and recorded state, titled in plain words (“Treatment approved”, “Requesting approval · Project Init”). Tool names, inputs, results, paths and fingerprints appear only in the opened facts. “Copy log” yields the model data and the complete raw data.</li>
+<li><b>Implementation</b>: <code>DiagnosticsProjection</code> for problems and results, <code>AgentSessionModels</code> over the stored <code>AgentTurnModelRecord</code>s, <code>AgentDiagnosticsLog</code> for the log rows, plus the service’s current error.</li>
+<li><b>Acceptance</b>: (1) The audio analysis appears once under Results with its three notes before its two passed checks; no agent prose and no approval receipt is visible while the log is closed. (2) A rejected treatment save, a successful write to another target and the actual successful re-save: one resolved problem; without the re-save: one open problem. (3) A stream error before the first answer shows on top. (4) “Copy log” includes collapsed tool results, artifact paths and fingerprints. (5) A session with a model change lists each model with its turns, also after reopening. (6) 360 and 460 pt width at 100 % and 150 % text size show no clipped text.</li>
 </ul>
 
 <h2>Unchanged</h2>
@@ -1250,7 +1255,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
         <div class="AgentLiveStatusView" data-state="working">
           <div class="AgentLiveStatusViewTitle">
             <span aria-hidden="true">◌</span>
-            <span>Drafting the storyboard</span>
+            <span>Writing the storyboard</span>
           </div>
           <button type="button" class="CapsuleButtonStyle" data-size="small">Stop task</button>
         </div>
@@ -1261,10 +1266,10 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
             <span>Storyboard for Treatment v2, for your review</span>
           </div>
           <div class="AgentActivityProgressView">
+            <div class="AgentActivityProgressViewState">2:35 · This can take several minutes.</div>
             <details class="DisclosureSection" open>
               <summary>Show activity</summary>
               <div class="DisclosureSectionContent">
-                <span>Elapsed 2:35</span>
                 <span>Last progress event 0:04 ago</span>
                 <span>2:31 · Planning the next step</span>
               </div>
@@ -1408,11 +1413,10 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
             <span>Measure the track for Audio Analysis review</span>
           </div>
           <div class="AgentActivityProgressView">
-            <div class="AgentActivityProgressViewWarning">No response for 1:04. The current state cannot be confirmed.</div>
+            <div class="AgentActivityProgressViewState">2:35 · Still running. You don’t need to do anything.</div>
             <details class="DisclosureSection">
               <summary>Show activity</summary>
               <div class="DisclosureSectionContent">
-                <span>Elapsed 2:35</span>
                 <span>Last progress event 1:04 ago</span>
                 <span>0:00 · Audio Analysis started</span>
                 <span>0:00 · Reading the track</span>
@@ -1596,67 +1600,21 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
         <div class="AgentPanelViewInset">
           <p>No open problems · 1 resolved · 3 notes</p>
           <div class="InspectorSectionLabel">Problems</div>
-          <div class="ActivityCardChrome AgentResultWidth">
-            <div class="AgentResultFactRow">
-              <span class="AgentResultFactKind" aria-hidden="true">▤</span>
-              <span class="AgentResultFactLabel">Treatment</span>
-              <span class="AgentResultFactValue">Treatment saved on retry</span>
-              <span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span>
-            </div>
-            <details class="DisclosureSection">
-              <summary>Show details</summary>
-              <div class="DisclosureSectionContent">
-                <span>The first save was rejected. A later write of the same Treatment succeeded.</span>
-              </div>
-            </details>
-          </div>
-          <div class="InspectorSectionLabel">Notes</div>
-          <div class="ActivityCardChrome">
-            <div class="AgentResultWidth">
-              <div class="AgentResultSummaryView">
-                <div class="AgentResultHeader">
-                  <span class="AgentResultOutcomeBadge" data-state="done" role="img" aria-label="Done">✓</span>
-                  <strong>Audio analysis interpreted</strong>
-                </div>
-                <div class="AgentResultFactRow">
-                  <span class="AgentResultFactKind" aria-hidden="true">▥</span>
-                  <span class="AgentResultFactLabel">Sections</span>
-                  <span class="AgentResultFactValue">0:58, 1:25 and 2:42 found by one detector only. 1:51 found by alignment only.</span>
-                  <span class="AgentResultFactState" data-state="needsApproval" role="img" aria-label="Needs attention">⚠</span>
-                </div>
-                <div class="AgentResultFactRow">
-                  <span class="AgentResultFactKind" aria-hidden="true">ⓘ</span>
-                  <span class="AgentResultFactLabel">Irregular bars</span>
-                  <span class="AgentResultFactValue">Around 0:14–0:19 and 2:50–2:52</span>
-                  <span class="AgentResultFactState" data-state="needsApproval" role="img" aria-label="Needs attention">⚠</span>
-                </div>
-                <div class="AgentResultFactRow">
-                  <span class="AgentResultFactKind" aria-hidden="true">ⓘ</span>
-                  <span class="AgentResultFactLabel">Music understanding</span>
-                  <span class="AgentResultFactValue">Not available</span>
-                  <span class="AgentResultFactState" aria-hidden="true"></span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="InspectorSectionLabel">Checks</div>
-          <div class="ActivityCardChrome AgentResultWidth">
-            <details class="DisclosureSection"><summary>Project Init ready · 2 passed</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactKind" aria-hidden="true">♪</span><span class="AgentResultFactLabel">Track</span><span class="AgentResultFactValue">Copied</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div><div class="AgentResultFactRow"><span class="AgentResultFactKind" aria-hidden="true">❞</span><span class="AgentResultFactLabel">Lyrics</span><span class="AgentResultFactValue">Saved</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div></div></details>
-            <details class="DisclosureSection"><summary>Audio analysis interpreted · 2 passed</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactKind" aria-hidden="true">ⓘ</span><span class="AgentResultFactLabel">Tempo</span><span class="AgentResultFactValue">112 BPM</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div><div class="AgentResultFactRow"><span class="AgentResultFactKind" aria-hidden="true">ⓘ</span><span class="AgentResultFactLabel">Key</span><span class="AgentResultFactValue">G major</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div></div></details>
-          </div>
-          <div class="ActivityCardChrome">
-            <details class="DisclosureSection"><summary>Work time 12 min · 1.2 M tokens</summary>
-              <div class="DisclosureSectionContent"><span>Agent 7:00 · Tools 2:00</span><span>Provider generation 1:00 · Waiting for you 2:00</span><span>Failed attempts 1</span><span>Input 200 K · Output 100 K · Cache write 100 K · Cache read 800 K</span></div>
-            </details>
-            <details class="DisclosureSection"><summary>Show technical log</summary>
-              <div class="DisclosureSectionContent"><button class="InlineActionButtonStyle" type="button">Copy log</button><div class="AgentTranscriptTurnView">The transcript replay retains complete tool results, artifact paths and fingerprints.</div></div>
-            </details>
-          </div>
+          <details class="DisclosureSection AgentActivityRow"><summary>✓ Saving the treatment</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactLabel">State</span><span class="AgentResultFactValue">Succeeded on retry</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Reason</span><span class="AgentResultFactValue">A required field was missing.</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Retry</span><span class="AgentResultFactValue">Treatment v1 saved.</span><span class="AgentResultFactState" aria-hidden="true"></span></div></div></details>
+          <div class="InspectorSectionLabel">Results</div>
+          <details class="DisclosureSection AgentActivityRow"><summary>✓ Project Init ready</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Track</span><span class="AgentResultFactValue">Copied</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Lyrics</span><span class="AgentResultFactValue">Saved</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div></div></details>
+          <details class="DisclosureSection AgentActivityRow" open><summary>✓ Audio analysis interpreted</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Sections</span><span class="AgentResultFactValue">0:58, 1:25 and 2:42 found by one detector only. 1:51 found by alignment only.</span><span class="AgentResultFactState" data-state="needsApproval" role="img" aria-label="Needs attention">⚠</span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Irregular bars</span><span class="AgentResultFactValue">Around 0:14–0:19 and 2:50–2:52</span><span class="AgentResultFactState" data-state="needsApproval" role="img" aria-label="Needs attention">⚠</span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Music understanding</span><span class="AgentResultFactValue">Not available</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Tempo</span><span class="AgentResultFactValue">112 BPM</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Key</span><span class="AgentResultFactValue">G major</span><span class="AgentResultFactState" data-state="done" role="img" aria-label="Done">✓</span></div></div></details>
+          <div class="InspectorSectionLabel">Model and usage</div>
+          <details class="DisclosureSection AgentActivityRow"><summary>▣ Not recorded · Turns 1–2</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Model</span><span class="AgentResultFactValue">Not recorded</span><span class="AgentResultFactState" aria-hidden="true"></span></div></div></details>
+          <details class="DisclosureSection AgentActivityRow"><summary>▣ Claude Opus 5.6 · Turns 3–5</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Connection</span><span class="AgentResultFactValue">Claude subscription (Claude Code)</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">CLI version</span><span class="AgentResultFactValue">2.1.358</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Model</span><span class="AgentResultFactValue">Claude Opus 5.6</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Model ID</span><span class="AgentResultFactValue">claude-opus-5-6</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Selected</span><span class="AgentResultFactValue">Claude Opus</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Part of session</span><span class="AgentResultFactValue">Turns 3–5</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Work time</span><span class="AgentResultFactValue">7:00</span><span class="AgentResultFactState" aria-hidden="true"></span></div></div></details>
+          <details class="DisclosureSection AgentActivityRow"><summary>◷ Session total</summary><div class="DisclosureSectionContent"><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Agent</span><span class="AgentResultFactValue">7:00</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Tools</span><span class="AgentResultFactValue">2:00</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Provider generation</span><span class="AgentResultFactValue">1:00</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Waiting for you</span><span class="AgentResultFactValue">2:00</span><span class="AgentResultFactState" aria-hidden="true"></span></div><div class="AgentResultFactRow"><span class="AgentResultFactLabel">Failed attempts</span><span class="AgentResultFactValue">1</span><span class="AgentResultFactState" aria-hidden="true"></span></div></div></details>
+          <div class="InspectorSectionLabel">Technical log</div>
+          <details class="DisclosureSection AgentActivityRow"><summary>☰ All steps</summary><div class="DisclosureSectionContent"><button class="InlineActionButtonStyle" type="button">Copy log</button><span>✓ Treatment approved</span></div></details>
         </div>
       </div>
     </aside>
   </div>
-  <figcaption class="caption">G · Diagnostics after a successful retry. <code>PanelHostingController</code> provides the inspector inset. <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. Ordinary <code>Text</code> reports the counts. <code>InspectorSectionLabel</code> groups Problems, Notes and Checks. The resolved <code>AgentResultFactRow</code> leads with the outcome. Its Show details <code>DisclosureSection</code> holds the rejection and retry evidence. <code>AgentResultSummaryView</code> uses the recorded <code>AgentResultOutcomeBadge</code> and warning and informational facts. Checks, work time and the technical log use <code>DisclosureSection</code> labels inside neutral <code>ActivityCardChrome</code>. There is no current service error in this example. When present, <code>AgentPanelView.errorBanner</code> or its recovery presentation precedes the counts.</figcaption>
+  <figcaption class="caption">G · Diagnostics after a successful retry. <code>PanelHostingController</code> provides the inspector inset. <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. Ordinary <code>Text</code> reports the counts. <code>InspectorSectionLabel</code> groups Problems, Results, Model and usage, and the technical log. Every entry is an <code>AgentActivityRow</code> with an <code>AgentResultFactList</code> inside and no card. There is no current service error in this example. When present, it stands above the counts with its next step.</figcaption>
 </figure>
 </section>
 <script>

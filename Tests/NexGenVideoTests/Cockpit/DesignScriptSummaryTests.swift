@@ -163,6 +163,52 @@ struct DesignScriptSummaryTests {
         #expect(!blocks.isEmpty && !blocks.contains { $0.contains("DIRECTOR") || $0.contains("ASSUMED") })
     }
 
+    @Test func theFullDesignUsesTheWidthBelowBothColumns() async throws {
+        let summary = ProductionDesignSummary.make(design: try design(), sections: sections), song = try analysis()
+        func frames(expanded: Bool, width: CGFloat) async throws -> [String: (text: String, frame: CGRect)] {
+            let host = NSHostingView(rootView: ProductionDesignSummaryView(summary: summary, analysis: song, waveform: nil, images: [],
+                    expanded: .constant(expanded))
+                .environment(\.pipelineAcceptanceProbes, true)
+                .frame(width: width).fixedSize(horizontal: false, vertical: true)
+                .frame(maxHeight: .infinity, alignment: .top))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 2400), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = host
+            window.orderFront(nil)
+            // The column choice follows a measured width, one update after the first layout.
+            for _ in 0..<20 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            var result: [String: (text: String, frame: CGRect)] = [:]
+            var pending: [NSView] = [host]
+            while let view = pending.popLast() {
+                if let probe = view as? AppRelaunchClickProbeView, let id = probe.identifier?.rawValue {
+                    result[id] = (probe.acceptanceText ?? "", probe.convert(probe.bounds, to: host))
+                }
+                pending += view.subviews
+            }
+            return result
+        }
+        _ = NSApplication.shared
+        let wide = try await frames(expanded: true, width: 1100), closed = try await frames(expanded: false, width: 1100)
+        let spine = try #require(wide["production-design.spine"]).frame, toggle = try #require(wide["production-design.full"]).frame
+        let references = try #require(wide["production-design.references.empty"]).frame
+        let blocks = wide.filter { $0.key.hasPrefix("production-design.document.block.") }.map(\.value)
+        let colors = try #require(blocks.first { $0.text.contains("Hard noon.") }).frame
+        let notes = try #require(blocks.first { $0.text.contains("Keep the horizon low.") }).frame
+        #expect(references.minX > spine.maxX, "Song and references stay side by side")
+        #expect(toggle.minY >= spine.maxY && toggle.minY >= references.maxY)
+        #expect(abs(toggle.minX - spine.minX) < 1)
+        #expect(colors.maxX > references.minX, "The color script ends at \(colors.maxX)")
+        #expect(notes.width <= AppTheme.ComponentSize.treatmentReadingMaxWidth + 0.5)
+        #expect(closed["production-design.full"]?.frame.minY == toggle.minY, "Opening moved the content above")
+        let narrow = try await frames(expanded: true, width: 480)
+        let below = try #require(narrow["production-design.references.empty"]).frame, above = try #require(narrow["production-design.spine"]).frame
+        #expect(below.minY >= above.maxY)
+    }
+
     private let treatment = """
     # Noon
 

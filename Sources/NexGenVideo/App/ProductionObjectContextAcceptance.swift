@@ -376,7 +376,7 @@ enum ProductionObjectContextAcceptance {
         var legacy = ChatSession(title: "Earlier production discussion \(UUID().uuidString.prefix(8))", messages: messages)
         legacy.updatedAt = Date(timeIntervalSince1970: 1_000_000)
         guard let encoded = ChatSessionStore.encodeSession(legacy), var payload = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else { throw failure("The old-format conversation cannot be encoded.") }
-        for key in ["isOpen", "claudeSessionId", "draft", "decision", "workTime", "approvalEvidence", "tokenUsage", "toolSearchPinnedTools"] { payload.removeValue(forKey: key) }
+        for key in ["isOpen", "claudeSessionId", "draft", "decision", "workTime", "approvalEvidence", "tokenUsage", "modelRecords", "toolSearchPinnedTools"] { payload.removeValue(forKey: key) }
         let bytes = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
         let chat = package.appendingPathComponent(ChatSessionStore.dirName)
         try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)

@@ -16,6 +16,8 @@ struct StoryImageRequestInput: Sendable, Equatable {
     let view: String?
     let stateID: String?
     let look: String?
+    /// Planned lettering this view does not show.
+    let hiddenLettering: [String]
     /// The project images the request sends along.
     let referencePaths: [String]
 
@@ -34,6 +36,7 @@ struct StoryImageRequestInput: Sendable, Equatable {
         return Self(expected: expected, shotID: text("referenceShotID", in: args), obligationID: text("obligationID", in: args),
             kind: text("kind", in: subject).flatMap(Kind.init(rawValue:)), name: text("name", in: subject), view: text("view", in: subject),
             stateID: text("stateID", in: subject), look: text("look", in: args),
+            hiddenLettering: args["hiddenLettering"] as? [String] ?? [],
             referencePaths: args["referenceProjectPaths"] as? [String] ?? [])
     }
 }
@@ -43,7 +46,7 @@ extension StoryImageRequestInput {
     init(_ request: StoryImageRequestV1) {
         self.init(expected: request.expected, shotID: request.referenceShotID, obligationID: request.obligationID,
             kind: request.kind.flatMap(Kind.init(rawValue:)), name: request.name, view: request.view, stateID: request.stateID,
-            look: request.look, referencePaths: [request.designReference].compactMap { $0 })
+            look: request.look, hiddenLettering: request.hiddenLettering ?? [], referencePaths: [request.designReference].compactMap { $0 })
     }
 }
 
@@ -67,7 +70,7 @@ struct StoryImageRequestCheck: Sendable {
             skipped: skippedObligations(workflow: workflow, dataRoot: dataRoot))
     }
 
-    private static func skippedObligations(workflow: HostWorkflowKey, dataRoot: URL) -> Set<String> {
+    static func skippedObligations(workflow: HostWorkflowKey, dataRoot: URL) -> Set<String> {
         guard let preparation = try? PipelineShotPlanningPromotionStore.requirePreparation(dataRoot: dataRoot),
               let resolutions = try? PipelineShotPlanningPromotionStore.resolutions(preparation: preparation,
                 workflowID: workflow.contractID, dataRoot: dataRoot) else { return [] }
@@ -113,13 +116,44 @@ struct StoryImageRequestCheck: Sendable {
            let demanded = Viewpoint.stated(in: StoryEvidenceV2.ownRequirement(obligation.requirement)), wanted != demanded {
             throw ToolError("Obligation \(obligationID) asks for another view: \"\(obligation.requirement)\"")
         }
-        let depicts = element.flatMap { context.evidence.content(for: $0) }?.text
-        if depicts == nil, let element, element.carriesContent || element.kind == .object && StoryPictureSurface.isCarried(by: input.expected) {
+        let content = element.flatMap { context.evidence.content(for: $0) }
+        if content == nil, let element, element.needsLettering {
+            throw ToolError("Nothing says which lettering belongs to \"\(name)\". Say it once in lettering of compile_prompt, or in blankBecause why it has none, "
+                + "then request the image.")
+        }
+        if content == nil, let element, element.carriesContent || element.kind == .object && StoryPictureSurface.isCarried(by: input.expected) {
             throw ToolError("Nothing says what is on \"\(name)\". Say it once in depicts of compile_prompt, or that it is blank, then request the image.")
         }
-        return .init(expected: input.expected, referenceShotID: shotID, obligationID: obligationID,
+        try Self.requirePlanned(input.hiddenLettering, in: content, name: name)
+        let texts = (content?.texts ?? []).map(\.text).filter { !input.hiddenLettering.contains($0) }
+        return .init(expected: StoryImageRequestV1.expected(input.expected, showing: texts), referenceShotID: shotID, obligationID: obligationID,
             obligationSHA256: try Self.digest(obligation), subject: obligation.subject, name: name, kind: kind.rawValue,
-            stateID: input.stateID ?? (obligation.kind == .stateVariant ? obligation.subject : nil), view: view, depicts: depicts)
+            stateID: input.stateID ?? (obligation.kind == .stateVariant ? obligation.subject : nil), view: view,
+            depicts: content?.text(hiding: input.hiddenLettering),
+            hiddenLettering: input.hiddenLettering.isEmpty ? nil : input.hiddenLettering)
+    }
+
+    static func requirePlanned(_ hidden: [String], in content: StoryEvidenceV2.Content?, name: String) throws {
+        let planned = (content?.texts ?? []).map(\.text)
+        guard let other = hidden.first(where: { !planned.contains($0) }) else { return }
+        throw ToolError("hiddenLettering: \"\(other)\" is no planned text of \"\(name)\". "
+            + (planned.isEmpty ? "It has none, so leave hiddenLettering out." : "It has: " + planned.map { "\"\($0)\"" }.joined(separator: ", ") + "."))
+    }
+
+    /// The submitted prompt orders the planned lettering, word for word.
+    func requireLettering(_ request: StoryImageRequestV1, in prompt: String) throws {
+        guard let shotID = request.referenceShotID, let id = request.obligationID,
+              let element = context.element(of: try obligation(shotID: shotID, id: id)),
+              let content = context.evidence.content(for: element) else { return }
+        let hidden = request.hiddenLettering ?? []
+        let missing = content.texts.filter { !hidden.contains($0.text) && !prompt.contains($0.text) }
+        let extra = content.texts.filter { hidden.contains($0.text) && prompt.contains($0.sentence) }
+        guard missing.isEmpty, extra.isEmpty else {
+            let name = request.name ?? element.subject
+            throw ToolError((missing.isEmpty ? [] : ["The prompt does not order this lettering of \"\(name)\": " + missing.map(\.sentence).joined(separator: "; ") + "."]
+                + (extra.isEmpty ? [] : ["The prompt orders lettering that hiddenLettering leaves out: " + extra.map(\.sentence).joined(separator: "; ") + "."])
+                + ["Compile again with compile_prompt, the same obligation and the same hiddenLettering."]).joined(separator: " "))
+        }
     }
 
     static func digest(_ obligation: ShotPlanningDraftV1.Obligation) throws -> String {

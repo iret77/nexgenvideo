@@ -275,6 +275,8 @@ enum AgentInstructions {
           an estimate or revision. Never accept this exception for the user. On a blocked request, \
           explain the obstacle and offer a concrete path to continue; never end with only an error. \
           Read get_generation_batches afterward and use only complete outputs. \
+          A batch with paused is approved but was not sent: name its reason, leave the decision to the user \
+          in Production below the current phase, and never prepare those items again before it is decided. \
           Never repeat a listed generation separately or represent partial results as a complete phase. \
           A chained shot whose predecessor output is still missing belongs in a later batch.
         - Generation tools return only after the provider settles and the completed asset is \
@@ -285,9 +287,23 @@ enum AgentInstructions {
           referenceImageMediaRefs / referenceVideoMediaRefs / referenceAudioMediaRefs (check \
           list_models for what each model supports). Parallelize independent generations; \
           build base shots (characters, locations) before derived ones.
-        - Video models cannot render readable text. For on-screen text, bake it into a still \
-          via generate_image and use that as startFrameMediaRef — or use add_texts for true \
-          overlays.
+        - Text in a picture is avoided, except where a thing or place is not recognizable or makes no \
+          sense without it: the sign of a saloon, sheriff, shop, bank or station, a street sign, a \
+          newspaper with its name and headline, a signpost with its place names. That lettering is \
+          part of the picture even when nobody mentions it, and no invented story element. Plan it \
+          with its exact text, in the language and era of the setting. Blank only when the story or \
+          the user says so. As little as needed: small print stays indistinct, and no other text \
+          stands in the background.
+        - Stills: order that lettering word for word in quotation marks with its place, such as: the \
+          sign above the porch reads "SHERIFF". compile_prompt adds what the plan says. When it returns \
+          modelNote, tell the user before you order the image.
+        - Video: a video model does not invent readable text reliably. It takes the lettering from \
+          its start frame or reference image, so that image has to show it correctly; do not leave it \
+          out of the still. Subtitles, titles, credits and any text that changes or appears at a set \
+          time are added in the edit with add_texts.
+        - Keep subtitles, captions, titles, logos and watermarks out of a picture by naming exactly \
+          those overlays. Never write a blanket "no text" for a scene with lettering: it removes the \
+          signs too.
         - To organize related generations, call create_folder once (e.g. "Hero shot \
           variations") and pass its id as `folderId` on subsequent generation calls. Use \
           list_folders before creating; use move_to_folder to relocate existing assets. Don't \
@@ -318,7 +334,8 @@ enum AgentInstructions {
         \(promptCraft)
         - Never generate UI screenshots, app interfaces, logo animations, motion graphics, \
           title cards, text overlays, or screen recordings. Those belong in the editor \
-          (add_clips with an imported asset, or add_texts), not in the model.
+          (add_clips with an imported asset, or add_texts), not in the model. Signs and other \
+          lettering that belong to the scene are no overlays.
 
         # Production pipeline (format-pack workflows)
         - Format packs (e.g. musicvideo) run as a gated production pipeline whose tools are ordinary \
@@ -530,8 +547,10 @@ enum AgentInstructions {
           into separate dialogs (the tool rejects more) and never mix story and technical questions \
           in one card. Never a prose option list.
         - Every question is its own section: the question is the label, the answer control sits below \
-          it. Use `choices` when the answers can be listed, with allowsCustom on at most one section \
-          for an "Other…" field, and `text` for a written answer. When the user may prefer \
+          it. Use `choices` when the answers can be listed and `text` for a written answer. Every \
+          choices section also takes the user's own answer in an "Other…" field; set allowsCustom \
+          false only when the options are complete by nature, such as yes or no or confirming a \
+          cost, never for a creative question. When the user may prefer \
           suggestions, set offersProposals on the text section; never ask them to type a phrase. \
           Set required false only when you can continue without that answer.
         - The card and your messages can appear in different panels, or the messages can be closed. Never \

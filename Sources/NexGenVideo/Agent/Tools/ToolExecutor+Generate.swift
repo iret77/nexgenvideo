@@ -2554,6 +2554,10 @@ extension ToolExecutor {
                 throw ToolError("Look at these images with inspect_media and record all results in one record_image_verdict call before asking the user: "
                     + unchecked.map { $0.image.title + " (media \($0.id))" }.joined(separator: "; ") + ".")
             }
+            if let intro = dialog.intro, let name = dialog.generatedImageQuestion?.unmarkedName(in: intro) {
+                throw ToolError("The intro names \(name), but none of its images carries a mark. If you advise making it again, record that with "
+                    + "record_image_verdict as its recommendation or mismatch; the host then marks and preselects it. Otherwise leave the name out of the intro.")
+            }
         } else if editor.projectState?.nextPhaseName == "bible", let batchID = GeneratedImageQuestion.undecidedBatchID(editor: editor) {
             throw ToolError("Review the completed images in batch \(batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
         }
@@ -2729,6 +2733,15 @@ extension ToolExecutor {
             editor: editor,
             shotId: shotId
         )
+        let boundaryRole = try PromptCompiler.boundaryRole(intent: intent, requestedRole: frameRole, shotId: shotId, modality: modality, editor: editor)
+        let shotLettering: StoryContext.Lettering?
+        if modality == .image, shotId != "none", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
+            shotLettering = await Task.detached(priority: .userInitiated) {
+                StoryContext.lettering(shotID: shotId, frameRole: boundaryRole, workflow: workflow, dataRoot: root)
+            }.value
+        } else { shotLettering = nil }
+        let content = planned?.contentDirective ?? shotLettering?.directive
         // Composition runs the engine path (ledger directives + provider builder + PromptLinter) instead of
         // the old local ledger text-append, then the gate mints the token over the result.
         let compiled = try await PromptCompiler.compile(
@@ -2739,11 +2752,11 @@ extension ToolExecutor {
             style: args.string("style") ?? "",
             shotId: shotId, shot: projection, modelCatalog: modelCatalog, frameRole: frameRole,
             beforePublication: promptCompilationCheckpoint, steering: try Self.promptSteering(args["steering"]),
-            subjects: planned?.subjects ?? [], content: planned?.contentDirective,
+            subjects: planned?.subjects ?? [], content: content,
             requestInputs: requestInputs)
         let source = FinishedPromptGate.source(binding: compiled.binding, modality: modality, isStoryboardSketch: false,
             recipe: PromptCompiler.rememberedRecipe(token: compiled.token, text: compiled.text, modelId: modelId))
-        let review = FinishedPromptGate.review(compiled.text, modality: modality, modelID: modelId, source: source, content: planned?.contentDirective)
+        let review = FinishedPromptGate.review(compiled.text, modality: modality, modelID: modelId, source: source, content: content)
         let rewriteOf = args.string("rewriteOf")
         guard review.refusals.isEmpty else {
             return try refusePrompt(review, source: source, rewriteOf: rewriteOf, editor: editor, origin: origin)
@@ -2755,7 +2768,10 @@ extension ToolExecutor {
             "shotId": compiled.binding.shotId,
             "notes": compiled.notes,
         ]
-        if let content = planned?.content { body["depicts"] = content.text }
+        if let planned, let depicts = planned.content?.text(hiding: planned.hiddenLettering) { body["depicts"] = depicts }
+        if modality == .image, planned?.showsLettering ?? (shotLettering?.texts.isEmpty == false), let note = letteringModelNote(modelId) {
+            body["modelNote"] = note
+        }
         if !review.readingTasks.isEmpty { body["readingTasks"] = review.readingTasks }
         guard let json = Self.jsonString(body) else { return .error("Failed to encode compiled prompt") }
         return .ok(json)

@@ -14,6 +14,7 @@ struct AgentDecisionHistoryView: View {
     @State private var techniques: [ProductionTechniqueDecisionV1] = []
     @Environment(\.dismiss) private var dismiss
     @Environment(\.interfaceScale) private var scale
+    @Environment(\.projectPalette) private var palette
     @State private var width: CGFloat = 0
     @State private var expandedPhases: Set<String> = []
     @State private var initialized = false
@@ -59,52 +60,54 @@ struct AgentDecisionHistoryView: View {
         let projection = DecisionHistoryProjection(messages: messages, techniques: techniques)
         let phases = phaseOrder + projection.answers.compactMap(\.phase).filter { !phaseOrder.contains($0) }
         let ordered = phases.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        let others = ordered.filter { phase in
+            phase != currentPhase && (approvedPhases.contains(phase) || projection.answers.contains { $0.phase == phase })
+        }
         return ScrollView {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                 if projection.answers.isEmpty {
                     Text("No recorded decisions in this session.").foregroundStyle(AppTheme.Text.secondaryColor)
                 }
                 if let currentPhase, ordered.contains(currentPhase) {
                     phaseGroup(currentPhase, answers: projection.answers.filter { $0.phase == currentPhase })
                 }
-                if !approvedPhases.isEmpty { InspectorSectionLabel(title: String(localized: "Approved")) }
-                ForEach(ordered.filter { $0 != currentPhase }, id: \.self) { phase in
-                    let answers = projection.answers.filter { $0.phase == phase }
-                    if !answers.isEmpty || approvedPhases.contains(phase) { phaseGroup(phase, answers: answers) }
+                if others.contains(where: approvedPhases.contains) { InspectorSectionLabel(title: String(localized: "Approved")) }
+                ForEach(others, id: \.self) { phase in
+                    phaseGroup(phase, answers: projection.answers.filter { $0.phase == phase })
                 }
                 let legacy = projection.answers.filter { $0.phase == nil }
                 if !legacy.isEmpty {
                     InspectorSectionLabel(title: String(localized: "Earlier in this session"))
                     let columns = factColumns(legacy)
-                    ForEach(legacy) { answer in answerView(answer, columns: columns) }
+                    answerList(legacy, columns: columns)
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .padding(.horizontal, AppTheme.Spacing.mdLg)
+            .padding(AppTheme.ActivityPanel.cardInset)
         }
         .reviewAcceptanceProbe("agent.decisions.list", text: "\(projection.answers.count)")
     }
 
     private func phaseGroup(_ phase: String, answers: [DecisionHistoryProjection.Answer]) -> some View {
-        DisclosureSection(probe: "agent.decisions.phase.\(phase)",
+        let state = phaseGlyphs[phase] ?? (approvedPhases.contains(phase) ? .done : .notStarted)
+        let version = approvedPhases.contains(phase)
+            ? answers.last { $0.value.hasPrefix("Approved v") }.map { String($0.value.dropFirst("Approved ".count)) } : nil
+        let count = answers.count == 1 ? String(localized: "1 decision") : String(localized: "\(answers.count) decisions")
+        let title = [PhaseDisplay.label(phase), version, count].compactMap { $0 }.joined(separator: " · ")
+        return AgentActivityRow(probe: "agent.decisions.phase.\(phase)", titleProbe: "agent.decisions.phase.title", title: title,
+            glyph: state.rowGlyph(accent: palette.accent), accessibilityTitle: title,
             isExpanded: Binding(get: { expandedPhases.contains(phase) }, set: {
                 if $0 { expandedPhases.insert(phase) } else { expandedPhases.remove(phase) }
             })) {
-            let columns = factColumns(answers)
-            ForEach(answers) { answer in answerView(answer, columns: columns) }
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
-                PhaseStatusGlyph(state: phaseGlyphs[phase] ?? (approvedPhases.contains(phase) ? .done : .notStarted))
-                Text(PhaseDisplay.label(phase)).fixedSize(horizontal: false, vertical: true)
-                if approvedPhases.contains(phase), let version = answers.last(where: { $0.value.hasPrefix("Approved v") }) {
-                    Text(String(version.value.dropFirst("Approved ".count)))
-                        .interfaceFont(size: AppTheme.Typography.metadata).foregroundStyle(AppTheme.Text.mutedColor)
-                }
-                Text(answers.count == 1 ? String(localized: "1 decision") : String(localized: "\(answers.count) decisions")).interfaceFont(size: AppTheme.Typography.metadata)
-                    .foregroundStyle(AppTheme.Text.mutedColor).fixedSize(horizontal: false, vertical: true)
-            }
+            answerList(answers, columns: factColumns(answers))
         }
-        .modifier(ActivityCardChrome(fill: AppTheme.Background.surfaceColor, border: AppTheme.Border.subtleColor))
+    }
+
+    private func answerList(_ answers: [DecisionHistoryProjection.Answer], columns: AgentResultFactColumns) -> some View {
+        ForEach(answers) { answer in
+            if answer.id != answers.first?.id { AgentCardHairline() }
+            answerView(answer, columns: columns)
+        }
     }
 
     private func fact(_ answer: DecisionHistoryProjection.Answer) -> AgentResultSummary.Fact {
@@ -149,5 +152,12 @@ struct AgentDecisionHistoryView: View {
                 }
             }
         }
+    }
+}
+
+private extension PhaseStatusGlyph.State {
+    /// The state as the glyph of an activity row; nil while the phase runs.
+    func rowGlyph(accent: Color) -> AgentResultGlyph? {
+        self == .running ? nil : AgentResultGlyph(symbol: symbol ?? "circle", color: tint(accent: accent), label: accessibilityLabel)
     }
 }

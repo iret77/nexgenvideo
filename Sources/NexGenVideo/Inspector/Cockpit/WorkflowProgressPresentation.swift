@@ -8,7 +8,7 @@ extension PipelinePhasePresentation {
         case .running: .running
         case .approved: .done
         case .outdated, .needsRevision, .unreadable: .failed
-        case .ready, .question: .needsApproval
+        case .ready, .question, .paused: .needsApproval
         case .checking, .waiting, .incomplete, .notStarted: .current
         case .upcoming: .notStarted
         }
@@ -21,6 +21,7 @@ extension PipelinePhasePresentation {
         case .unreadable: String(localized: "Failed")
         case .ready: String(localized: "Review")
         case .question: String(localized: "Answer")
+        case .paused: String(localized: "Paused")
         case .incomplete: String(localized: "Incomplete")
         case .checking: String(localized: "Checking…")
         case .waiting: String(localized: "Waiting")
@@ -36,8 +37,8 @@ extension PipelinePhasePresentation {
         }
     }
 
-    /// A step that waits for the user has no header chip: its question or decision at the point of work says so.
-    var showsHeaderChip: Bool { glyphState != .needsApproval }
+    /// A question or a result to review says so at the point of work; a pause also names itself in the header.
+    var showsHeaderChip: Bool { self == .paused || glyphState != .needsApproval }
 
     /// The state chip beside the shown phase's name.
     var chipText: String {
@@ -82,7 +83,9 @@ extension EditorViewModel {
             settled: readiness.settled, saving: false) : nil
         if isCurrent, !running, agentService.pendingDialog != nil { return .question }
         return .resolve(phase: phase, isCurrent: isCurrent, isRunning: running, checking: layout?.checking == true,
-                        waiting: layout?.waiting == true, ready: isCurrent && readiness.approval.isReady, artifact: layout?.stable?.artifact ?? .unknown)
+                        waiting: layout?.waiting == true, ready: isCurrent && readiness.approval.isReady, artifact: layout?.stable?.artifact ?? .unknown,
+                        paused: isCurrent && generationBatchCoordinator.pausedBatch(phase: phase.phase, projectID: projectId) != nil,
+                        hasResults: isCurrent && generationBatchCoordinator.hasResults(phase: phase.phase, projectID: projectId))
     }
 }
 
@@ -148,7 +151,7 @@ struct WorkflowProgressSummary: Equatable {
     static func resolve(statuses: [PipelinePhasePresentation], currentIndex: Int?,
                         hostDecisionPending: Bool) -> Self {
         let total = statuses.count
-        let attention: Attention? = if hostDecisionPending || statuses.contains(.ready) {
+        let attention: Attention? = if hostDecisionPending || statuses.contains(.ready) || statuses.contains(.paused) {
             .waitingForYou
         } else if statuses.contains(.running) {
             .aiWorking

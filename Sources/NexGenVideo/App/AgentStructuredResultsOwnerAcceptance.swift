@@ -185,6 +185,10 @@ enum AgentStructuredResultsOwnerAcceptance {
             for number in 1...3 {
                 let messageID = try structuredMessageID(for: runtime.calls[number - 1].id, messages: saved.messages)
                 let prefix = "agent.structured." + messageID.uuidString.lowercased()
+                let row = "agent.log.message." + messageID.uuidString
+                let logWindow = try await containing(row, driver: driver)
+                try await driver.reveal(row, in: logWindow)
+                try await driver.click(row, in: logWindow)
                 let target = try await containing(prefix + ".0", driver: driver)
                 let values = try requireValues(rendered[number - 1])
                 for (index, value) in values.enumerated() {
@@ -289,7 +293,10 @@ enum AgentStructuredResultsOwnerAcceptance {
         try await driver.click("agent.diagnostics", in: panel)
         let overview = try await containing("agent.diagnostics.overview", driver: driver)
         try await driver.reveal("agent.diagnostics.log", in: overview)
-        try await driver.click("agent.diagnostics.log", in: overview)
+        // The log keeps its state across tabs, so a second visit finds it open.
+        if driver.text("agent.diagnostics.log", in: overview) == "collapsed" {
+            try await driver.click("agent.diagnostics.log", in: overview)
+        }
         _ = try await containing("agent.diagnostics.transcript", driver: driver)
     }
 

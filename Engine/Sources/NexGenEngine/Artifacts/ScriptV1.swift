@@ -66,40 +66,58 @@ public struct ScriptV1: Codable, Sendable, Equatable {
 
 public enum ScriptValidatorV1 {
     public static func validate(_ value: ScriptV1, treatmentBeatIDs: Set<String>, sourceBytes: [String: Data] = [:]) throws {
-        try PlanningValidation.require(value.schema == ScriptV1.schemaVersion, "script.schema")
-        try value.header.validate()
-        try PlanningValidation.text(value.summary, "script.summary")
-        try PlanningValidation.require(!value.scenes.isEmpty && !treatmentBeatIDs.isEmpty, "script.scenes")
-        try PlanningValidation.unique(value.scenes.map(\.id), "script.sceneIDs")
-        try PlanningValidation.unique(value.events.map(\.id), "script.eventIDs")
+        try collect(value, treatmentBeatIDs: treatmentBeatIDs, sourceBytes: sourceBytes).throwFirst()
+    }
+
+    /// Every rule the Script breaks, in the order `validate` checks them.
+    public static func violations(_ value: ScriptV1, treatmentBeatIDs: Set<String>, sourceBytes: [String: Data] = [:]) -> [PlanningViolationV1] {
+        collect(value, treatmentBeatIDs: treatmentBeatIDs, sourceBytes: sourceBytes).violations
+    }
+
+    private static func collect(_ value: ScriptV1, treatmentBeatIDs: Set<String>, sourceBytes: [String: Data]) -> PlanningViolationCollector {
+        var found = PlanningViolationCollector()
+        found.require(value.schema == ScriptV1.schemaVersion, "script.schema", "The Script has another schema version.")
+        found.attempt("The Script header") { try value.header.validate() }
+        found.text(value.summary, "script.summary", "summary")
+        found.require(!value.scenes.isEmpty && !treatmentBeatIDs.isEmpty, "script.scenes",
+                      value.scenes.isEmpty ? "scenes is empty; the Script needs at least one scene." : "The approved Treatment has no beats.")
+        found.unique(value.scenes.map(\.id), "script.sceneIDs", "The scene IDs")
+        found.unique(value.events.map(\.id), "script.eventIDs", "The event IDs of the whole Script")
         var covered = Set<String>()
         for scene in value.scenes {
-            try PlanningValidation.identifier(scene.id, "script.scene.id")
-            try PlanningValidation.text(scene.title, "script.scene.title")
-            try PlanningValidation.text(scene.adaptation, "script.scene.adaptation")
-            try PlanningValidation.require(!scene.events.isEmpty, "script.scene.events")
+            let name = "Scene \(PlanningViolationCollector.quoted(scene.id))"
+            found.identifier(scene.id, "script.scene.id", "\(name): id")
+            found.text(scene.title, "script.scene.title", "\(name): title")
+            found.text(scene.adaptation, "script.scene.adaptation", "\(name): adaptation")
+            found.require(!scene.events.isEmpty, "script.scene.events", "\(name): events is empty; a scene needs at least one event.")
             for event in scene.events {
-                try PlanningValidation.identifier(event.id, "script.event.id")
-                try PlanningValidation.text(event.action, "script.event.action")
-                try PlanningValidation.unique(event.treatmentBeatIDs, "script.event.beatIDs")
-                try PlanningValidation.require(!event.treatmentBeatIDs.isEmpty
-                    && Set(event.treatmentBeatIDs).isSubset(of: treatmentBeatIDs), "script.event.beatCoverage")
+                let label = "\(name), event \(PlanningViolationCollector.quoted(event.id))"
+                found.identifier(event.id, "script.event.id", "\(label): id")
+                found.text(event.action, "script.event.action", "\(label): action")
+                found.unique(event.treatmentBeatIDs, "script.event.beatIDs", "\(label): treatmentBeatIDs")
+                let unknown = Set(event.treatmentBeatIDs).subtracting(treatmentBeatIDs).sorted()
+                found.require(!event.treatmentBeatIDs.isEmpty, "script.event.beatCoverage", "\(label): treatmentBeatIDs is empty; every event serves at least one Treatment beat.")
+                found.require(unknown.isEmpty, "script.event.beatCoverage", "\(label): \(PlanningViolationCollector.list(unknown)) is no beat of the approved Treatment.")
                 covered.formUnion(event.treatmentBeatIDs)
                 for anchor in event.sourceAnchors {
-                    try PlanningValidation.hash(anchor.excerptSHA256, "script.source.excerptSHA256")
+                    let source = "\(label), source \(PlanningViolationCollector.quoted(anchor.sourceID)) (startByte \(anchor.startByte), endByte \(anchor.endByte))"
+                    found.require((try? PlanningValidation.hash(anchor.excerptSHA256, "script.source.excerptSHA256")) != nil,
+                                  "script.source.excerptSHA256", "\(source): excerptSHA256 is no SHA-256 with 64 lowercase hexadecimal characters.")
                     guard let bytes = sourceBytes[anchor.sourceID], anchor.startByte >= 0,
                           anchor.endByte > anchor.startByte, anchor.endByte <= bytes.count else {
-                        throw ProductionPlanningError.invalid("script.source.byteRange")
+                        found.require(false, "script.source.byteRange", "\(source): the range lies in no bound source. startByte is 0 or later, endByte is after it and at most \(sourceBytes[anchor.sourceID].map { String($0.count) } ?? "the length of a known source").")
+                        continue
                     }
                     let excerpt = bytes.subdata(in: anchor.startByte..<anchor.endByte)
-                    try PlanningValidation.require(value.header.inputs.contains {
-                        $0.id == anchor.sourceID && $0.sha256 == FileDigest.sha256(of: bytes)
-                    }, "script.source.binding")
-                    try PlanningValidation.require(String(data: excerpt, encoding: .utf8) != nil, "script.source.utf8Range")
-                    try PlanningValidation.require(FileDigest.sha256(of: excerpt) == anchor.excerptSHA256, "script.source.excerpt")
+                    found.require(value.header.inputs.contains { $0.id == anchor.sourceID && $0.sha256 == FileDigest.sha256(of: bytes) },
+                                  "script.source.binding", "\(source): the source is not bound as an input with its current bytes.")
+                    found.require(String(data: excerpt, encoding: .utf8) != nil, "script.source.utf8Range", "\(source): the range cuts through a UTF-8 character.")
+                    found.require(FileDigest.sha256(of: excerpt) == anchor.excerptSHA256, "script.source.excerpt", "\(source): excerptSHA256 does not match the bytes of the range.")
                 }
             }
         }
-        try PlanningValidation.require(covered == treatmentBeatIDs, "script.treatmentCoverage")
+        found.require(covered == treatmentBeatIDs, "script.treatmentCoverage",
+                      "The events must cover every Treatment beat. Missing: \(PlanningViolationCollector.list(treatmentBeatIDs.subtracting(covered).sorted())).")
+        return found
     }
 }

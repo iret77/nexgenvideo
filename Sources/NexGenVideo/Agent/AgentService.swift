@@ -1,3 +1,4 @@
+import Accessibility
 import Foundation
 import NexGenEngine
 import Observation
@@ -374,10 +375,160 @@ final class AgentService {
     private(set) var activityBaselineMessageID: UUID?
     private var activityTask: AgentTurnActivity?
     private(set) var stoppedAgent = false
+    /// The last sign that the running agent works, also while it writes one long answer.
+    private(set) var activityLifeSignAt: Date?
+    /// True once a running turn gave no sign of life for the whole limit.
+    private(set) var agentIsUnresponsive = false
+    private var endedTurnFailure: String?
+    @ObservationIgnored
+    private var responseWatch: Task<Void, Never>?
+    @ObservationIgnored
+    private var responseCheckedAt: Date?
+    @ObservationIgnored
+    private var responseCountsFrom: Date?
+    @ObservationIgnored
+    private var activeModelRecordID: UUID?
+
+    private static let responseCheckInterval: TimeInterval = 5
+    private static let sleptAfterSeconds: TimeInterval = 60
+
+    func recordLifeSign(at now: Date = Date()) {
+        guard activitySessionID == currentSessionId, isStreaming else { return }
+        if agentIsUnresponsive { agentIsUnresponsive = false }
+        if let last = activityLifeSignAt, now.timeIntervalSince(last) < 1 { return }
+        activityLifeSignAt = now
+    }
+
+    /// Tools the app is executing right now, by the chat that called them; an announced call is not yet one.
+    @ObservationIgnored
+    private var runningHostTools: [UUID: UUID] = [:]
+
+    func hostToolStarted(for sessionID: UUID?) -> UUID? {
+        guard let sessionID else { return nil }
+        let id = UUID()
+        runningHostTools[id] = sessionID
+        return id
+    }
+
+    func hostToolEnded(_ id: UUID?) {
+        if let id { runningHostTools[id] = nil }
+    }
+
+    /// Codex writes long tool inputs without a sign; its process and connection report their own end.
+    private var silenceProvesFailure: Bool {
+        switch backend {
+        case .claudeCode, .anthropicAPI: true
+        case .codexAppServer: false
+        }
+    }
+
+    func checkAgentResponds(at now: Date = Date()) {
+        guard isStreaming, activitySessionID == currentSessionId, let startedAt = activityStartedAt else { return }
+        let slept = responseCheckedAt.map { now.timeIntervalSince($0) > Self.sleptAfterSeconds } ?? false
+        responseCheckedAt = now
+        if slept || runningHostTools.values.contains(where: { $0 == activitySessionID }) { responseCountsFrom = now }
+        guard silenceProvesFailure, !agentIsUnresponsive else { return }
+        let signal = [activityLifeSignAt, responseCountsFrom].compactMap { $0 }.max()
+        guard AgentActivityTiming(startedAt: startedAt, lastEventAt: activityLastEventAt, lifeSignAt: signal)
+            .isLost(at: now) else { return }
+        agentIsUnresponsive = true
+        announceTurnFailure()
+    }
+
+    private func watchAgentResponds() {
+        responseWatch?.cancel()
+        responseCheckedAt = nil
+        responseCountsFrom = nil
+        responseWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Self.responseCheckInterval))
+                guard !Task.isCancelled, let self, self.isStreaming else { return }
+                self.checkAgentResponds()
+            }
+        }
+    }
+
+    private func noteTurnEnded() {
+        responseWatch?.cancel()
+        responseWatch = nil
+        agentIsUnresponsive = false
+        guard activitySessionID == currentSessionId, case .upstream(let message)? = streamError else { return }
+        endedTurnFailure = message
+        announceTurnFailure()
+    }
+
+    private func announceTurnFailure() {
+        guard let turnFailure else { return }
+        AccessibilityNotification.Announcement(turnFailure).post()
+    }
+
+    /// What stopped the current turn, in words for the user; nil while it works and for problems outside a turn.
+    var turnFailure: String? {
+        guard activitySessionID == currentSessionId else { return nil }
+        if isStreaming {
+            guard agentIsUnresponsive else { return nil }
+            let minutes = AgentActivityTiming.lostAfterSeconds / 60
+            return String(localized: "The agent stopped responding: no sign of activity for \(minutes) minutes. Saved work is kept.")
+        }
+        guard let endedTurnFailure, case .upstream(let message)? = streamError, message == endedTurnFailure else { return nil }
+        return message + String(localized: " Saved work is kept.")
+    }
+
+    /// The phase a failed turn was working on.
+    var failedTurnPhase: String? { turnFailure == nil ? nil : activityTask?.phase }
+
+    var canContinueInterruptedTurn: Bool {
+        turnFailure != nil && !isComposerBlocked && !hasPendingHostFollowUp && (isStreaming || endedTurnFailure != Self.refusalMessage)
+    }
+
+    @discardableResult
+    func continueInterruptedTurn() -> Bool {
+        guard canContinueInterruptedTurn else { return false }
+        let task = activityTask
+        // The files of the interrupted request go along, resolved for this Mac.
+        let files = messages.last { message in
+            message.role == .user && message.blocks.contains { if case .text = $0 { return true }; return false }
+        }?.mentions ?? []
+        if isStreaming { cancel() }
+        let names = files.map { "@" + $0.displayName }.joined(separator: ", ")
+        return send(
+            text: "The previous turn ended before the work was finished. Read the project state, keep everything already saved and continue the same task."
+                + (files.isEmpty ? "" : " Files of this task: " + names),
+            mentions: files, hidden: true, taskActivity: task
+        )
+    }
+
+    var currentModelRecords: [AgentTurnModelRecord] {
+        sessions.first { $0.id == currentSessionId }?.modelRecords ?? []
+    }
+
+    private func beginModelRecord(inputMessageID: UUID, sessionID: UUID) {
+        guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        var record = AgentTurnModelRecord(inputMessageID: inputMessageID, connection: backend.runtimeID.rawValue)
+        switch backend {
+        case .claudeCode:
+            record.clientVersion = claudeStatus?.version
+            record.requestedModel = claudeCodeModel.displayName
+        case .anthropicAPI:
+            record.requestedModel = effectiveModel?.id
+        case .codexAppServer:
+            record.clientVersion = CodexAppServerContract.cliVersion
+        }
+        activeModelRecordID = inputMessageID
+        sessions[index].modelRecords = (sessions[index].modelRecords ?? []).filter { $0.inputMessageID != inputMessageID } + [record]
+    }
+
+    private func updateModelRecord(sessionID: UUID?, _ change: (inout AgentTurnModelRecord) -> Void) {
+        guard let activeModelRecordID,
+              let index = sessions.firstIndex(where: { $0.id == sessionID }),
+              let record = sessions[index].modelRecords?.lastIndex(where: { $0.inputMessageID == activeModelRecordID }) else { return }
+        change(&sessions[index].modelRecords![record])
+    }
 
     func recordActivity(_ label: String? = nil) {
         guard activitySessionID == currentSessionId, isStreaming else { return }
         let now = Date()
+        recordLifeSign(at: now)
         activityLastEventAt = now
         if let label {
             activityEvents = AgentActivityEvent.appending(.init(at: now, label: label), to: activityEvents)
@@ -387,6 +538,7 @@ final class AgentService {
     func recordToolActivity(id: String, tool: String, inputJSON: String) {
         guard activitySessionID == currentSessionId, isStreaming else { return }
         let now = Date()
+        recordLifeSign(at: now)
         activityLastEventAt = now
         activityEvents = AgentActivityEvent.startingCall(id: id, tool: tool, inputJSON: inputJSON, at: now, in: activityEvents)
     }
@@ -394,6 +546,7 @@ final class AgentService {
     func completeToolActivity(id: String?, tool: String, failed: Bool, continuesTurn: Bool, detail: String?) {
         guard activitySessionID == currentSessionId, isStreaming else { return }
         let now = Date()
+        recordLifeSign(at: now)
         activityLastEventAt = now
         activityEvents = AgentActivityEvent.completingCall(id: id, tool: tool, failed: failed,
             continuesTurn: continuesTurn, detail: detail, at: now, in: activityEvents)
@@ -404,8 +557,12 @@ final class AgentService {
             captureDiagnosticTranscript()
             guard ProcessInfo.processInfo.environment["NGV_DIAGNOSTIC_REPLAY"] == nil else { return }
             if oldValue, !isStreaming, let started = activityStartedAt {
-                addWorkTime(Date().timeIntervalSince(started), to: .turn, sessionID: activitySessionID)
+                let seconds = Date().timeIntervalSince(started)
+                addWorkTime(seconds, to: .turn, sessionID: activitySessionID)
+                updateModelRecord(sessionID: activitySessionID) { $0.seconds = seconds }
+                activeModelRecordID = nil
             }
+            if oldValue, !isStreaming { noteTurnEnded() }
             if oldValue, !isStreaming {
                 // A turn finished: flush its messages into the active chat and mark the document edited
                 // (`onSessionsChanged`) so ⌘S / the close-warning actually persists the transcript AND
@@ -715,8 +872,15 @@ final class AgentService {
         for section in dialog.sections {
             guard case .choices(let options, _) = section.kind,
                   let choice = options.first(where: { $0.rangeRef == rangeId }) else { continue }
-            dialogChoiceSelections[section.id] = [choice.id]
+            chooseDialogOption(choice.id, in: section.id)
         }
+    }
+
+    /// Selects one answer from outside the card; like a click in the card it replaces a typed answer it excludes.
+    func chooseDialogOption(_ optionID: String, in sectionID: String) {
+        guard let dialog = pendingDialog, let section = dialog.sections.first(where: { $0.id == sectionID }) else { return }
+        dialogChoiceSelections[sectionID] = [optionID]
+        if dialog.typingExcludesChoosing(section) { dialogDraft.customValues[sectionID] = nil }
     }
 
     /// The range id currently selected via a projected choice, if any — the timeline draws it as the
@@ -877,7 +1041,8 @@ final class AgentService {
                     dialog,
                     editor: editor
                 )
-                let selectedOptionIDs = result.selectedOptionIDs.isEmpty ? dialogChoiceSelections : result.selectedOptionIDs
+                let selectedOptionIDs = result.selectedOptionIDs.isEmpty
+                    ? dialog.submittedSelections(dialogChoiceSelections, customValues: result.customValues) : result.selectedOptionIDs
                 try editor.pipelineAgentHarness.recordAgentDecision(
                     dialog,
                     result: result,
@@ -2207,6 +2372,52 @@ final class AgentService {
             category: .provider)
     }
 
+    /// Whether an existing chat still waits for this batch.
+    func awaitsGenerationBatch(_ batchID: String) -> Bool {
+        guard let sessionID = generationBatchOrigins[batchID]?.origin.chatSessionID else { return false }
+        return sessions.contains { $0.id == sessionID }
+    }
+
+    private func forgetGenerationBatchOrigins(of sessionID: UUID) {
+        for (batchID, stored) in generationBatchOrigins where stored.origin.chatSessionID == sessionID {
+            generationBatchOrigins.removeValue(forKey: batchID)
+            _ = workIntervals.end("batch-wait:\(batchID)")
+            _ = workIntervals.end("batch-run:\(batchID)")
+            resumeToolCalls(from: stored.origin)
+        }
+    }
+
+    /// The chat stops describing an approved batch as waiting for approval.
+    func noteGenerationBatchPaused(_ batchID: String) {
+        guard let note = pausedBatchNote(batchID) else { return }
+        closeWorkInterval("batch-run:\(batchID)")
+        trackDecisionWait("batch-wait:\(batchID)", sessionID: generationBatchOrigins[batchID]?.origin.chatSessionID)
+        replaceGenerationBatchMarker(batchID, with: note)
+    }
+
+    func noteGenerationBatchContinued(_ batchID: String) {
+        noteGenerationBatchStarted(batchID)
+        replaceGenerationBatchMarker(batchID, with: "Generation batch \(batchID) is approved and running. Wait for its host result.")
+    }
+
+    private func replaceGenerationBatchMarker(_ batchID: String, with text: String) {
+        guard let stored = generationBatchOrigins[batchID],
+              replacePendingSpendToolResult(.ok(text), origin: stored.origin, marker: stored.marker) else { return }
+        generationBatchOrigins[batchID]?.marker = text
+    }
+
+    /// What the agent has to know about a paused batch: its reason, who decides, and where.
+    func pausedBatchNote(_ batchID: String) -> String? {
+        guard let pause = editor?.generationBatchCoordinator.pausedBatches[batchID] else { return nil }
+        let decision = pause.needsNewRequests
+            ? "Continuing cannot succeed. The user chooses Prepare again, and the host then asks you for a new batch."
+            : "The user chooses Continue approved requests or Cancel remaining requests."
+        return "Generation batch \(batchID) is approved but paused; its next request was not sent. Reason: \(pause.reasonSentence) \(decision) "
+            + "The decision is open in Production, below the current phase, and in AI activity under Generation batches. "
+            + "Until then only get_generation_batches and get_project_state are available here. If the user asks, name this reason and this decision. "
+            + "Do not prepare or generate these items again, and do not suggest a new chat or a restart."
+    }
+
     /// The batch settled or was declined. Its completed items end the one-time choices their jobs reserved; every
     /// other item releases them.
     func completeGenerationBatch(_ batchID: String, message: String, completedItemIDs: Set<String> = []) {
@@ -2744,26 +2955,28 @@ final class AgentService {
         Task { @MainActor [weak self] in self?.resumePendingSpendFollowUp() }
     }
 
+    @discardableResult
     private func replacePendingSpendToolResult(
         _ result: ToolResult,
         origin: ToolCallOrigin,
         marker: String = AgentService.spendSuspensionText
-    ) {
-        guard let sessionID = origin.chatSessionID else { return }
+    ) -> Bool {
+        guard let sessionID = origin.chatSessionID else { return false }
         if sessionID == currentSessionId {
-            guard Self.replacePendingSpendToolResult(result, in: &messages, marker: marker) else { return }
+            guard Self.replacePendingSpendToolResult(result, in: &messages, marker: marker) else { return false }
             syncMessagesIntoCurrentSession()
             onSessionsChanged?()
-            return
+            return true
         }
         guard let sessionIndex = sessions.firstIndex(where: { $0.id == sessionID }),
               Self.replacePendingSpendToolResult(
                   result,
                   in: &sessions[sessionIndex].messages,
                   marker: marker
-              ) else { return }
+              ) else { return false }
         sessions[sessionIndex].updatedAt = Date()
         onSessionsChanged?()
+        return true
     }
 
     private static func replacePendingSpendToolResult(
@@ -2915,6 +3128,11 @@ final class AgentService {
         total.add(usage)
         guard !total.isEmpty else { return }
         sessions[index].tokenUsage = total
+        updateModelRecord(sessionID: sessionID) { record in
+            var tokens = record.tokens ?? AgentTokenUsage()
+            tokens.add(usage)
+            record.tokens = tokens
+        }
     }
 
     func recordToolTime(_ seconds: Double, failed: Bool, origin: ToolCallOrigin) {
@@ -3107,6 +3325,12 @@ final class AgentService {
         guard let key = origin.suspensionKey,
               let suspension = suspendedToolOrigins[key] else { return nil }
         if tool == .getProjectState, case .externalMCP = origin, case .gate = suspension { return nil }
+        if case .hostDecision = suspension {
+            for (batchID, stored) in generationBatchOrigins where stored.origin.suspensionKey == key {
+                guard let note = pausedBatchNote(batchID) else { continue }
+                return tool == .getGenerationBatches || tool == .getProjectState ? nil : note
+            }
+        }
         let requestedState = args.string("state").flatMap {
             GateState(rawValue: $0)
         }
@@ -3911,6 +4135,10 @@ final class AgentService {
             let owner = generationBatchOrigins[batch.id]?.origin.chatSessionID
             if owner == id || (owner == nil && isCurrent) { return .actionRequired }
         }
+        if let paused = editor?.generationBatchCoordinator.pausedBatches,
+           generationBatchOrigins.contains(where: { $0.value.origin.chatSessionID == id && paused[$0.key] != nil }) {
+            return .actionRequired
+        }
         if let approval = pendingGateApproval,
            approval.sessionId == id || (approval.sessionId == nil && isCurrent) {
             return .actionRequired
@@ -4022,6 +4250,7 @@ final class AgentService {
             pendingGateFollowUp = nil
             resumeToolCalls(from: followUp.origin)
         }
+        forgetGenerationBatchOrigins(of: id)
         let evidence = sessions.first { $0.id == id }?.approvalEvidence ?? []
         sessions.removeAll { $0.id == id }
         if !evidence.isEmpty, !sessions.isEmpty {
@@ -4516,6 +4745,10 @@ final class AgentService {
             case .codexAppServer:
                 runtimeContextSignature = nil
             }
+        case .modelReported(let modelID):
+            updateModelRecord(sessionID: sessionID) { $0.report(modelID) }
+        case .lifeSign:
+            recordLifeSign()
         case .providerRequest(let prefixDigest):
             // Every request answers with its own assistant message, also after a paused turn.
             pendingProviderPrefixDigest = prefixDigest
@@ -4645,7 +4878,13 @@ final class AgentService {
         activityBaselineMessageID = messages.last?.id
         activityTask = taskActivity
         stoppedAgent = false
+        activityLifeSignAt = nil
+        agentIsUnresponsive = false
+        endedTurnFailure = nil
+        activeModelRecordID = nil
+        runningHostTools = runningHostTools.filter { $0.value != currentSessionId }
         isStreaming = true
+        watchAgentResponds()
         let boundSessionID = currentSessionId
         pendingProviderPrefixDigest = nil
         currentTask = Task { [weak self] in
@@ -4721,6 +4960,7 @@ final class AgentService {
         }
         var fence = AgentRuntimeEventFence()
         fence.begin(sessionID: sessionID, turnID: turnID)
+        beginModelRecord(inputMessageID: inputMessage.id, sessionID: sessionID)
         do {
             let stream = try adapter.send(.init(
                 sessionID: sessionID,
@@ -4738,7 +4978,7 @@ final class AgentService {
                 guard !Task.isCancelled,
                       currentSessionId == sessionID,
                       fence.accepts(envelope) else { continue }
-                recordActivity()
+                if envelope.event != .lifeSign { recordActivity() }
                 if envelope.event == .terminal(.completed(.endTurn)) || envelope.event == .terminal(.completed(.toolUse)) {
                     completedNormally = true
                 }
@@ -4757,7 +4997,7 @@ final class AgentService {
                 addTokenUsage(finished, sessionID: sessionID)
             }
             guard fence.receivedTerminal || Task.isCancelled else {
-                streamError = .upstream("The agent runtime ended without a terminal state.")
+                streamError = .upstream("The agent stopped before the work was finished.")
                 return
             }
             if completedNormally, !Task.isCancelled { didComplete() }

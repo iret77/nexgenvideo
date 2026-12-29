@@ -113,7 +113,7 @@ struct GenerationPackageInputs: Codable, Sendable, Equatable {
                 try Task.checkCancellation()
                 do { return try ProjectLocalFile.requireHash(receipt.submittedSHA256, at: path, dataRoot: home) }
                 catch {
-                    throw GenerationRequestError.gate("Archived input for ‘\(receipt.displayName ?? "Unnamed reference")’ is missing or changed. Prepare the request again.")
+                    throw GenerationRequestError.outdated("Archived input for ‘\(receipt.displayName ?? "Unnamed reference")’ is missing or changed. Prepare the request again.")
                 }
             }
         }.value
@@ -147,7 +147,7 @@ struct GenerationPackageInputs: Codable, Sendable, Equatable {
                 }), let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home),
                     let planned = try? ProjectLocalFile.resolve(binding.path, dataRoot: root),
                     planned.standardizedFileURL.resolvingSymlinksInPath() == asset.url.standardizedFileURL.resolvingSymlinksInPath() else {
-                    throw GenerationRequestError.gate("Reference ‘\(label)’ no longer matches its approved project path. Prepare the request again.")
+                    throw GenerationRequestError.outdated("Reference ‘\(label)’ no longer matches its approved project path. Prepare the request again.")
                 }
             }
             return asset
@@ -165,11 +165,11 @@ struct GenerationPackageInputs: Codable, Sendable, Equatable {
         }
         guard let type = ClipType(rawValue: reference.type),
               ClipType(fileExtension: url.pathExtension.lowercased()) == type else {
-            throw GenerationRequestError.gate("Project reference ‘\(label)’ has the wrong media type. Revise the request.")
+            throw GenerationRequestError.outdated("Project reference ‘\(label)’ has the wrong media type. Revise the request.")
         }
         if type == .image {
             guard let image = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(image) > 0 else {
-                throw GenerationRequestError.gate("Project reference ‘\(label)’ is not a readable image. Revise the request.")
+                throw GenerationRequestError.outdated("Project reference ‘\(label)’ is not a readable image. Revise the request.")
             }
         }
         return MediaAsset(id: reference.assetID, url: url, type: type, name: label,
@@ -184,13 +184,13 @@ struct GenerationPackageInputs: Codable, Sendable, Equatable {
             for (source, receipt) in zip(sources, receipts) {
                 try Task.checkCancellation()
                 guard (try? FileDigest.sha256(of: source.url)) == receipt.sourceSHA256 else {
-                    throw GenerationRequestError.gate("Reference ‘\(receipt.displayName ?? "Unnamed reference")’ is missing or changed. Restore its reviewed bytes or prepare the request again.")
+                    throw GenerationRequestError.outdated("Reference ‘\(receipt.displayName ?? "Unnamed reference")’ is missing or changed. Restore its reviewed bytes or prepare the request again.")
                 }
             }
         }.value
         let current = try resolvedSources(package: package, editor: editor)
         guard current.map(\.url) == sources.map(\.url) else {
-            throw GenerationRequestError.gate("The reference selection changed during review. Prepare the request again.")
+            throw GenerationRequestError.outdated("The reference selection changed during review. Prepare the request again.")
         }
     }
 
@@ -235,7 +235,7 @@ extension GenerationPackageInputs {
                     && $0.sha256 == reference.sourceSHA256
                     && reference.assetID == "pipeline-reference:\($0.path)"
             }) else {
-                throw GenerationRequestError.gate("Reference ‘\(reference.displayName ?? "Unnamed reference")’ no longer matches its approved project path. Prepare the request again.")
+                throw GenerationRequestError.outdated("Reference ‘\(reference.displayName ?? "Unnamed reference")’ no longer matches its approved project path. Prepare the request again.")
             }
             return binding.path
         }

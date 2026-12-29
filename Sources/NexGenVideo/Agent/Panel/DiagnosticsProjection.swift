@@ -7,7 +7,10 @@ struct DiagnosticsProjection {
         let detail: String
         let retryEvidence: String?
         let order: Int
+        /// The session does not show whether the failed call was made good; it counts as neither open nor resolved.
+        var unclear = false
         var resolved: Bool { retryEvidence != nil }
+        var isOpen: Bool { !resolved && !unclear }
     }
     struct Result: Identifiable {
         let id: String
@@ -17,7 +20,8 @@ struct DiagnosticsProjection {
     let notes: [Result]
     let checks: [Result]
 
-    init(messages: [AgentMessage]) {
+    /// `batches` are the paused and blocked generation batches; they lead the list.
+    init(messages: [AgentMessage], batches: [Problem] = []) {
         struct Call {
             let id: String
             let name: String
@@ -26,7 +30,8 @@ struct DiagnosticsProjection {
             var failed: Bool?
             var detail = ""
             var resultOrder: Int? = nil
-            var target: String? { AgentActivityEvent.target(tool: name, inputJSON: input) }
+            /// Its result is a saved document, so only a later save of the same target makes a failure good.
+            var saves: Bool { AgentActivityEvent.saves(tool: name) }
         }
         var calls: [Call] = []
         var states: [(index: Int, record: AgentHostStateRecord)] = []
@@ -53,14 +58,19 @@ struct DiagnosticsProjection {
         }
         var problems: [Problem] = []
         var seen: Set<String> = []
+        func succeeded(_ later: Call, after call: Call) -> Bool {
+            later.failed == false && (later.resultOrder ?? -1) > (call.resultOrder ?? Int.max)
+        }
         for call in calls where call.failed == true {
             guard seen.insert(call.id).inserted else { continue }
             let retry = calls.first { later in
-                (later.resultOrder ?? -1) > (call.resultOrder ?? Int.max) && later.name == call.name && later.failed == false
-                    && call.target != nil && later.target == call.target
+                succeeded(later, after: call) && later.name == call.name
+                    && AgentActivityEvent.repeats(tool: call.name, input: call.input, later: later.input)
             }
+            // Work that went on past a failed read, check or question shows nothing about that call itself.
+            let unclear = retry == nil && !call.saves && calls.contains { succeeded($0, after: call) }
             problems.append(Problem(id: call.id, title: ToolRunPresentation.label(for: call.name, inputJSON: call.input),
-                detail: call.detail, retryEvidence: retry.map { $0.detail.isEmpty ? String(localized: "A later call to the same operation and target succeeded.") : $0.detail }, order: call.index))
+                detail: call.detail, retryEvidence: retry.map { $0.detail.isEmpty ? String(localized: "A later call to the same operation and target succeeded.") : $0.detail }, order: call.index, unclear: unclear))
         }
         for item in states where [.writeBlocked, .writeRejected, .writeOutcomeUnavailable, .persistedPhaseRecordFailed, .approvalFailed].contains(item.record.state) {
             let record = item.record
@@ -68,12 +78,13 @@ struct DiagnosticsProjection {
             guard seen.insert(id).inserted else { continue }
             let retry = states.first { later in
                 later.index > item.index && later.record.phase == record.phase && later.record.toolName == record.toolName
-                    && record.artifactPath != nil && later.record.artifactPath == record.artifactPath
+                    && (record.artifactPath == nil || later.record.artifactPath == record.artifactPath)
                     && [.persisted, .checked, .approved].contains(later.record.state)
             }
             problems.append(Problem(id: id, title: PhaseDisplay.label(record.phase),
                 detail: record.note ?? String(localized: "The host did not record a successful operation."),
-                retryEvidence: retry.map { $0.record.note ?? String(localized: "A later operation on the same artifact succeeded.") }, order: item.index))
+                retryEvidence: retry.map { $0.record.note ?? String(localized: "A later operation on the same artifact succeeded.") }, order: item.index,
+                unclear: retry == nil && record.state == .writeOutcomeUnavailable))
         }
         let failedIDs = Set(calls.filter { $0.failed == true }.map(\.id))
         let results: [Result] = messages.flatMap { message in
@@ -84,7 +95,7 @@ struct DiagnosticsProjection {
                 return Result(id: id, summary: summary)
             }
         }
-        self.problems = problems.sorted { $0.order < $1.order }
+        self.problems = batches + problems.sorted { $0.order < $1.order }
         notes = results.compactMap { result in
             let facts = result.summary.facts.filter { [.info, .attention, .missing, .failed].contains($0.state) }
             return facts.isEmpty ? nil : Result(id: result.id, summary: .init(title: result.summary.title,
@@ -98,11 +109,13 @@ struct DiagnosticsProjection {
     }
 
     var status: String {
-        let open = problems.filter { !$0.resolved }.count
+        let open = problems.filter(\.isOpen).count
         let resolved = problems.filter(\.resolved).count
         let count = notes.reduce(0) { $0 + $1.summary.facts.count }
         let prefix = open == 0 ? String(localized: "No open problems") : String(localized: "\(open) open problems")
+        let unclear = problems.filter(\.unclear).count
         return prefix + String(localized: " · \(resolved) resolved · \(count) notes")
+            + (unclear == 0 ? "" : String(localized: " · \(unclear) without a recorded outcome"))
     }
 
     static func log(messages: [AgentMessage]) -> String {

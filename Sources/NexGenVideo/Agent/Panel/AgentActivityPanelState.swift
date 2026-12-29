@@ -229,6 +229,45 @@ enum AgentResultState {
     }
 }
 
+/// The state of every finished result of a session, so each tab shows the same glyph for the same result.
+struct AgentResultStates {
+    let newestID: UUID?
+    let decisionOpen: Bool
+    let workRunning: Bool
+    private let outcomes: [String: (result: UUID, outcome: AgentResultSummary.Outcome?)]
+
+    init(results: [AgentLastResult], decisionOpen: Bool, workRunning: Bool) {
+        let shown = results.filter { $0.summary != nil || $0.prose != nil }
+        newestID = shown.last?.message.id
+        self.decisionOpen = decisionOpen
+        self.workRunning = workRunning
+        var outcomes: [String: (result: UUID, outcome: AgentResultSummary.Outcome?)] = [:]
+        for result in shown {
+            let call = result.message.blocks.compactMap { block -> String? in
+                guard case .toolUse(let id, let name, _) = block, AgentTranscriptProjection.isResultSummary(name) else { return nil }
+                return id
+            }.last
+            if let call { outcomes[call] = (result.message.id, result.summary?.outcome) }
+        }
+        self.outcomes = outcomes
+    }
+
+    func glyph(for result: AgentLastResult) -> AgentResultGlyph {
+        glyph(outcome: result.summary?.outcome, resultID: result.message.id)
+    }
+
+    /// `outcome` is what the call itself reported; the finished result knows whether its approval was given since.
+    func glyph(callID: String, outcome: AgentResultSummary.Outcome) -> AgentResultGlyph {
+        let known = outcomes[callID]
+        return glyph(outcome: known?.outcome ?? outcome, resultID: known?.result)
+    }
+
+    private func glyph(outcome: AgentResultSummary.Outcome?, resultID: UUID?) -> AgentResultGlyph {
+        AgentResultState.glyph(outcome: outcome, isNewest: resultID != nil && resultID == newestID,
+            decisionOpen: decisionOpen, workRunning: workRunning)
+    }
+}
+
 /// The Activity tab's one input place. A running task keeps it; an open decision owns the input in Production instead.
 enum AgentActivityComposer: Equatable {
     case input

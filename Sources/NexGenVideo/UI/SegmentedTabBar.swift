@@ -26,6 +26,7 @@ struct SegmentedTabBar: View {
                 tabs(fillsScrollViewport: true).fixedSize(horizontal: true, vertical: false)
             }
             .scrollIndicators(.automatic)
+            .scrollIndicatorsFlash(onAppear: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .workspaceHeaderContent()

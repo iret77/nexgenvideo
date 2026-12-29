@@ -28,14 +28,95 @@ struct AgentActivityEvent: Equatable {
             ?? events.last { $0.callID == nil && !$0.rejected }?.label
     }
 
+    /// The step shown to the user: a rejected save the agent has not repeated yet reads as its correction.
+    static func shownStep(_ events: [Self]) -> String? {
+        if let running = events.last(where: { $0.callID != nil && !$0.rejected && !$0.completed }) { return running.label }
+        if let save = events.last(where: { $0.savedObject != nil }), save.rejected, let object = save.savedObject {
+            return String(localized: "Correcting \(object)")
+        }
+        return currentStep(events)
+    }
+
+    private var savedObject: String? {
+        guard let operation else { return nil }
+        if operation == "Write" || operation == "Edit" { return String(localized: "the file") }
+        return switch ToolName(rawValue: operation) {
+        case .writeAnalysisInterpretation: String(localized: "the audio analysis")
+        case .writeBrief: String(localized: "the brief")
+        case .writeProductionDesign: String(localized: "the production design")
+        case .writeTreatment: String(localized: "the treatment")
+        case .writeScript: String(localized: "the script")
+        case .writeStoryboardBundle: String(localized: "the storyboard")
+        case .writeShotPlanningDraft: String(localized: "the shot plan")
+        case .writeBible: String(localized: "the references")
+        case .writeShotlist: String(localized: "the shot list")
+        default: nil
+        }
+    }
+
+    /// The identity of a call as one comparable string; nil when its arguments name no object.
     static func target(tool: String, inputJSON: String) -> String? {
-        guard let data = inputJSON.data(using: .utf8),
-              let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let explicit = ["file_path", "path", "artifact_path", "output_path", "target_path", "shot_id", "phase"]
-            .compactMap { key in (args[key] as? String).map { key + "=" + $0 } }
-        if !explicit.isEmpty { return explicit.joined(separator: "|") }
+        guard let args = arguments(inputJSON) else { return nil }
         let base = ToolRunPresentation.baseName(for: tool)
-        return ToolName(rawValue: base)?.isCanonicalArtifactWriter == true ? base : nil
+        let selecting = selectors(base, args)
+        if selecting.isEmpty, isDocumentWriter(base) { return base }
+        guard namesObject(selecting), let data = try? JSONSerialization.data(withJSONObject: selecting, options: .sortedKeys) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static let fileTools: Set<String> = ["write", "edit", "multiedit", "notebookedit"]
+    /// What a file tool writes; every other argument selects where.
+    private static let fileContentKeys: Set<String> = ["content", "old_string", "new_string", "replace_all", "edits", "new_source", "cell_type"]
+    /// A document writer replaces one project document, so all but these is its content.
+    private static let documentSelectorKeys: Set<String> = [
+        "path", "artifact_path", "output_path", "target_path", "shot_id", "phase", "project_dir",
+    ]
+    /// Arguments that change how a call works, never what it works on; any argument not listed selects.
+    private static let freeKeys: Set<String> = [
+        "maxFrames", "wordTimestamps", "coordinateGrid", "limit", "reason", "rationale", "notes", "expected_fingerprint",
+    ]
+    private static let objectKeys: Set<String> = ["id", "gate", "key", "phase", "query", "target_phase", "technique", "trackIndex", "trackIndexes", "url"]
+    private static let objectSuffixes = ["Id", "Ids", "ID", "_id", "_ids", "Ref", "Refs", "_ref", "path", "Path", "Paths"]
+
+    private static func isDocumentWriter(_ base: String) -> Bool { ToolName(rawValue: base)?.isCanonicalArtifactWriter == true }
+
+    /// Whether the tool's result is a saved document.
+    static func saves(tool: String) -> Bool {
+        let base = ToolRunPresentation.baseName(for: tool)
+        return isDocumentWriter(base) || fileTools.contains(base.lowercased())
+    }
+
+    private static func selectors(_ base: String, _ args: [String: Any]) -> [String: Any] {
+        if isDocumentWriter(base) { return args.filter { documentSelectorKeys.contains($0.key) } }
+        let ignored = fileTools.contains(base.lowercased()) ? fileContentKeys : freeKeys
+        return args.filter { !ignored.contains($0.key) }
+    }
+
+    private static func namesObject(_ value: Any, key: String = "") -> Bool {
+        if let object = value as? [String: Any] { return object.contains { namesObject($0.value, key: $0.key) } }
+        if let list = value as? [Any] { return list.contains { namesObject($0, key: key) } }
+        return objectKeys.contains(key) || objectSuffixes.contains { key.hasSuffix($0) }
+    }
+
+    /// Whether a later call of one tool repeats an earlier one; a differing or missing selecting argument means it does not.
+    static func repeats(tool: String, input: String, later: String) -> Bool {
+        guard let old = arguments(input), let new = arguments(later) else { return input == later }
+        let base = ToolRunPresentation.baseName(for: tool)
+        let before = selectors(base, old), after = selectors(base, new)
+        let shared = after.filter { before[$0.key] != nil }
+        if isDocumentWriter(base) {
+            // Its selectors are optional, so an omitted one is no other document.
+            return NSDictionary(dictionary: before.filter { after[$0.key] != nil }).isEqual(to: shared)
+        }
+        guard NSDictionary(dictionary: before).isEqual(to: shared) else { return false }
+        if saves(tool: base), !namesObject(before) { return NSDictionary(dictionary: old).isEqual(to: new) }
+        // An added argument completes the call only when both already name the same object; a phase holds many.
+        let objects = before.filter { !["phase", "target_phase"].contains($0.key) }
+        return after.count == shared.count || (!saves(tool: base) && namesObject(objects))
+    }
+
+    private static func arguments(_ inputJSON: String) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: Data(inputJSON.utf8))) as? [String: Any]
     }
 
     static func startingCall(id: String, tool: String, inputJSON: String, at: Date, in events: [Self]) -> [Self] {
@@ -72,17 +153,21 @@ struct AgentActivityEvent: Equatable {
 }
 
 struct AgentActivityTiming: Equatable {
-    static let unconfirmedAfterSeconds = 60
+    static let quietAfterSeconds = 60
+    /// No failure limit has been measured yet, so this stays above every silence a working agent has shown.
+    static let lostAfterSeconds = 600
 
     let startedAt: Date
     let lastEventAt: Date?
     var providerConfirmedAt: Date? = nil
+    var lifeSignAt: Date? = nil
 
-    var lastSignalAt: Date? { [lastEventAt, providerConfirmedAt].compactMap { $0 }.max() }
+    var lastSignalAt: Date? { [lastEventAt, providerConfirmedAt, lifeSignAt].compactMap { $0 }.max() }
 
     func elapsed(at now: Date) -> Int { Self.seconds(from: startedAt, to: now) }
     func silence(at now: Date) -> Int { Self.seconds(from: lastSignalAt ?? startedAt, to: now) }
-    func isUnconfirmed(at now: Date) -> Bool { silence(at: now) >= Self.unconfirmedAfterSeconds }
+    func isQuiet(at now: Date) -> Bool { silence(at: now) >= Self.quietAfterSeconds }
+    func isLost(at now: Date) -> Bool { silence(at: now) >= Self.lostAfterSeconds }
 
     static func seconds(from start: Date, to end: Date) -> Int { max(0, Int(end.timeIntervalSince(start))) }
 
@@ -91,10 +176,24 @@ struct AgentActivityTiming: Equatable {
     }
 }
 
+/// What running work tells the user about its duration; silence alone is never shown as a problem.
+enum AgentActivityWork: Equatable {
+    case agent, provider, host
+
+    func note(quiet: Bool) -> String? {
+        switch (self, quiet) {
+        case (.agent, false): String(localized: "This can take several minutes.")
+        case (.provider, true): String(localized: "Waiting for the provider. You don't need to do anything.")
+        case (.agent, true), (.host, true): String(localized: "Still running. You don't need to do anything.")
+        case (.provider, false), (.host, false): nil
+        }
+    }
+}
+
 struct AgentActivityProgressView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.projectPalette) private var palette
     let timing: AgentActivityTiming
+    let work: AgentActivityWork
     let completed: Int
     let total: Int
     var scope: String = "in this operation"
@@ -117,25 +216,19 @@ struct AgentActivityProgressView: View {
                     .reviewAcceptanceProbe("agent.live.stage", text: count)
             }
             SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
-                let unconfirmed = timing.isUnconfirmed(at: context.date)
+                let quiet = timing.isQuiet(at: context.date)
+                let elapsed = AgentActivityTiming.clock(timing.elapsed(at: context.date))
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                    if unconfirmed {
-                        Text("No response for \(AgentActivityTiming.clock(timing.silence(at: context.date))). The current state cannot be confirmed.")
-                            .foregroundStyle(AppTheme.Status.warningColor)
-                            .reviewAcceptanceProbe("agent.activity.unconfirmed")
-                    }
+                    Text([elapsed, work.note(quiet: quiet)].compactMap { $0 }.joined(separator: " · "))
+                        .accessibilityLabel([String(localized: "Elapsed \(elapsed)"), work.note(quiet: quiet)]
+                            .compactMap { $0 }.joined(separator: ". "))
+                        .reviewAcceptanceProbe("agent.activity.state", text: quiet ? "quiet" : "working")
                     DisclosureSection("Show activity", probe: "agent.activity.disclosure") {
                         log(at: context.date)
                     }
                 }
                 .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
-                .onChange(of: unconfirmed) { _, isUnconfirmed in
-                    let announcement = isUnconfirmed
-                        ? "No recent response. The current state cannot be confirmed."
-                        : "Response received"
-                    AccessibilityNotification.Announcement(announcement).post()
-                }
             }
         }
         .interfaceFont(size: AppTheme.Typography.ui)
@@ -155,9 +248,11 @@ struct AgentActivityProgressView: View {
 
     private func entries(at now: Date) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-            Text("Elapsed \(AgentActivityTiming.clock(timing.elapsed(at: now)))")
             if let lastEventAt = timing.lastEventAt {
                 Text("Last progress event \(Self.ago(lastEventAt, at: now)) ago")
+            }
+            if let sign = timing.lifeSignAt, sign > timing.lastEventAt ?? timing.startedAt {
+                Text("Last sign of activity \(Self.ago(sign, at: now)) ago")
             }
             if let confirmed = timing.providerConfirmedAt {
                 Text("Provider reports running · \(Self.ago(confirmed, at: now)) ago")

@@ -93,6 +93,66 @@ struct ImageVerdictGateTests {
         return path
     }
 
+    @Test func aRecommendationNeverBlocksItsImageAndStaysDeclined() async throws {
+        try await project { root in
+            let digest = try hash(sheet, root)
+            var advised = try ImageVerdictFixture.verdict(sha256: digest, subject: front)
+            advised.recommendation = .init(reason: "Horizon tilts.")
+            try record(advised, root)
+            try check(try bible(sheets: ["front": sheet]), root)
+            let home = FrameInventory.projectHome(of: root)
+            let output = GeneratedImageQuestion.Output(image: .init(id: advised.mediaID, home: home, root: root, path: sheet, title: "Anna", group: "Anna",
+                sha256: digest, object: .mediaAsset(advised.mediaID)), subject: nil, verdict: .match, recommendation: advised.recommendation)
+            try GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: [output]).recordAnswered(dataRoot: root)
+            try record(advised, root)
+            let stored = try ImageVerdictDocument.load(dataRoot: root).verdicts
+            #expect(stored.map(\.recommendation) == [.init(reason: "Horizon tilts.", answered: true)])
+            try check(try bible(sheets: ["front": sheet]), root)
+        }
+    }
+
+    @Test func aNewLookJudgesWhatItsRequestOrders() {
+        func ordered(_ request: StoryImageRequestV1, _ kind: ImageVerdictV1.Kind) -> [ImageVerdictV1.Check] {
+            ImageVerdictV1.Check.allCases.filter { $0.isOrdered(by: request, for: kind) }
+        }
+        var sign = StoryImageRequestV1(expected: "The shop sign from the front.", referenceShotID: "s001", obligationID: "sign", kind: "prop")
+        #expect(ordered(sign, .prop) == [.background])
+        sign.depicts = "The board reads \"SALOON\""
+        #expect(ordered(sign, .prop) == [.depictedContent, .background])
+        #expect(ordered(sign, .location) == [.depictedContent])
+        #expect(ordered(StoryImageRequestV1(expected: "A wet street."), .character).isEmpty)
+    }
+
+    @Test func aSketchIsJudgedForItsPlannedLetteringUnlessItsPlaceIsNotInView() throws {
+        let sketch = StoryImageRequestV1.planned("Cleo waits.", showing: StoryContext.Lettering(texts: ["SALOON", "SHERIFF"],
+            answers: ["“Poster”, where in view: Cleo."], described: ["Cleo"]))
+        #expect(sketch.lettering == ["SALOON", "SHERIFF", "Cleo"] && sketch.expected.contains("“SALOON”"))
+        func isOrdered(_ request: StoryImageRequestV1, hiding hidden: [String] = []) -> Bool {
+            ImageVerdictV1.Check.depictedContent.isOrdered(by: request, for: .sketch, hiding: hidden)
+        }
+        #expect(isOrdered(sketch) && isOrdered(sketch, hiding: ["SALOON", "SHERIFF"]))
+        #expect(!isOrdered(sketch, hiding: ["SALOON", "SHERIFF", "Cleo"]))
+        #expect(StoryImageRequestV1.planned("Cleo waits.", showing: StoryContext.Lettering()).lettering == nil)
+        // A request saved before lettering was stored asks for nothing new.
+        let stored = #"{"schema":"story-image-request/v1","expected":"Cleo waits. Lettering, where in view: “SALOON”."}"#
+        let old = try JSONDecoder().decode(StoryImageRequestV1.self, from: Data(stored.utf8))
+        #expect(!isOrdered(old))
+    }
+
+    @Test func aLookRecordedBeforeTheBackgroundCheckStillCounts() async throws {
+        try await project { root in
+            var old = try ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: front)
+            old.checks[ImageVerdictV1.Check.background.rawValue] = nil
+            try record(old, root)
+            let file = root.appendingPathComponent(ImageVerdictDocument.path)
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(!text.contains("recommendation") && !text.contains("background"))
+            try check(try bible(sheets: ["front": sheet]), root)
+            old.checks[ImageVerdictV1.Check.background.rawValue] = .mismatch
+            #expect(!old.matches)
+        }
+    }
+
     @Test func aGeneratedImageBoundFromTheMediaFolderNeedsItsLook() async throws {
         try await project { root in
             let generated = try await media("generated", generated: true, root), own = try await media("own", generated: false, root)

@@ -66,7 +66,7 @@ enum ImageVerdictFixture {
 
     private static func checks(mismatch: Bool, state: Bool = false) -> [String: ImageVerdictV1.Outcome] {
         var result = Dictionary(uniqueKeysWithValues: ImageVerdictV1.Check.allCases.map {
-            ($0.rawValue, $0.mustApply(to: .sketch) ? ImageVerdictV1.Outcome.match : .notApplicable)
+            ($0.rawValue, $0.mustApply(to: .sketch) || $0 == .depictedContent || $0 == .background ? ImageVerdictV1.Outcome.match : .notApplicable)
         })
         if state { result[ImageVerdictV1.Check.state.rawValue] = .match }
         if mismatch { result[ImageVerdictV1.Check.oneSidedDetails.rawValue] = .mismatch }

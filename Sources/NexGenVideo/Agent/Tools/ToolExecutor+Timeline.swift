@@ -492,6 +492,7 @@ extension ToolExecutor {
                let request = try? ImageVerdictBasis.current(of: asset, editor: editor, dataRoot: root).request {
                 meta["expected"] = request.expected
                 meta["depicts"] = request.depicts
+                meta["lettering"] = request.lettering
                 meta["referenceShotID"] = request.referenceShotID
                 meta["obligationID"] = request.obligationID
                 meta["look"] = request.look

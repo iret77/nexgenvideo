@@ -14,13 +14,18 @@ extension ToolExecutor {
         guard requests.allSatisfy({ $0["look"] == nil }) else { throw ToolError("look names an image of Production Design. Leave it out in this phase.") }
         guard phase == "bible" else {
             return try requests.map { request in
-                try expectedLine(request, phase: phase, editor: editor, dataRoot: root).map { StoryImageRequestV1(expected: StoryContext.collapsed($0)) }
+                try plannedRequest(request, phase: phase, editor: editor, dataRoot: root)
             }
         }
         let inputs = try requests.map { try StoryImageRequestInput.parse($0) }
+        let prompts = requests.map { $0.bool("rawPrompt") == true ? nil : $0.string("prompt") }
         let records = try await Task.detached(priority: .userInitiated) {
             let check = try StoryImageRequestCheck.load(workflow: workflow, dataRoot: root)
-            return try inputs.map { try check.resolve($0) }
+            return try zip(inputs, prompts).map { input, prompt in
+                let record = try check.resolve(input)
+                if let prompt { try check.requireLettering(record, in: prompt) }
+                return record
+            }
         }.value
         try requireOpen(root, editor: editor)
         return records
@@ -36,17 +41,24 @@ extension ToolExecutor {
 
     /// A sketch shows what its moment says, a planned frame its start or end state; for any other image the agent says it.
     /// Nil only for a frame without a valid compiled prompt, which the generation refuses.
-    private func expectedLine(_ request: [String: Any], phase: String, editor: EditorViewModel, dataRoot: URL) throws -> String? {
+    private func plannedRequest(_ request: [String: Any], phase: String, editor: EditorViewModel, dataRoot: URL) throws -> StoryImageRequestV1? {
+        let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
         if let sketch = try storyboardSketchRequest(request, phase: phase, editor: editor) {
-            return try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false).timing.shots
+            let intent = try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false).timing.shots
                 .flatMap(\.moments).first { $0.id == sketch.selection.momentID }?.intent
+            let lettering = StoryContext.lettering(shotID: sketch.selection.shotID, momentID: sketch.selection.momentID,
+                workflow: workflow, dataRoot: dataRoot)
+            return intent.map { StoryImageRequestV1.planned($0, showing: lettering) }
         }
-        guard let shotID = request.string("shotId"), shotID != "none" else { return try StoryImageRequestInput.parse(request).expected }
+        guard let shotID = request.string("shotId"), shotID != "none" else {
+            return try StoryImageRequestV1(expected: StoryContext.collapsed(StoryImageRequestInput.parse(request).expected))
+        }
         guard let token = request.string("compileToken"), let prompt = request.string("prompt"),
               let model = PromptCompiler.rememberedModelID(token: token, text: prompt),
               let role = PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: model)?.frameRole,
               let shot = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot).shots.first(where: { $0.id == shotID }) else { return nil }
-        return role == "end" ? shot.endState.summary : shot.startState.summary
+        return StoryImageRequestV1.planned(role == "end" ? shot.endState.summary : shot.startState.summary,
+            showing: StoryContext.lettering(shotID: shotID, frameRole: role, workflow: workflow, dataRoot: dataRoot))
     }
 
     /// The Shot Planning obligation a free image fulfils.
@@ -57,8 +69,14 @@ extension ToolExecutor {
         let projectID: String
         let name: String
         let content: StoryEvidenceV2.Content?
+        /// Planned lettering this view does not show.
+        var hiddenLettering: [String] = []
 
-        var contentDirective: String? { content.map { $0.isBlank ? "\(name) is blank" : "On \(name): \($0.text)" } }
+        var contentDirective: String? {
+            content.flatMap { $0.directive(name: name, isPlace: element?.kind == .location, hiding: hiddenLettering) }
+        }
+
+        var showsLettering: Bool { content?.texts.contains { !hiddenLettering.contains($0.text) } == true }
 
         func sha256() throws -> String {
             FileDigest.sha256(of: try PlanningWriterIO.json(value) + Data((content?.text ?? "").utf8))
@@ -81,42 +99,81 @@ extension ToolExecutor {
     /// What the plan leaves open on an object, the agent decides once, before the first prompt that shows it.
     func compiledObligation(_ args: [String: Any], editor: EditorViewModel) async throws -> ImageObligation? {
         let given = args.string("depicts").map(StoryContext.collapsed).flatMap { $0.isEmpty ? nil : $0 }
+        let lettering = try args["lettering"].map {
+            try Self.decodePlanningArgument([StoryContentClaim.Lettering].self, value: $0, field: "lettering")
+        }
+        let because = args.string("blankBecause").flatMap(StoryEvidenceV2.Content.BlankReason.init(rawValue:))
+        let hidden = args["hiddenLettering"] as? [String] ?? []
         let found = try await imageObligation(args, editor: editor)
-        guard let planned = found, let element = planned.element else {
-            guard given == nil else {
-                throw ToolError("depicts belongs to a planned object. Name its obligation with referenceShotID and obligationID, or leave depicts out.")
+        guard var planned = found, let element = planned.element else {
+            guard given == nil, lettering == nil, because == nil, hidden.isEmpty else {
+                throw ToolError("depicts, lettering, blankBecause and hiddenLettering belong to a planned object or location. Name its obligation with referenceShotID "
+                    + "and obligationID, or leave them out.")
             }
             return found
         }
+        planned.hiddenLettering = hidden
         if let settled = planned.content {
-            guard given.map(settled.says) ?? true else {
-                throw ToolError("\"\(element.subject)\" shows the same in every image: \"\(settled.text)\". Leave depicts out. "
+            let isSame = given.map { settled.says($0) || settled.shows.hasPrefix($0 + "; ") } ?? true
+            guard isSame, lettering.map({ $0.map { StoryContext.collapsed($0.text) } == settled.texts.map(\.text) }) ?? true, because == nil || settled.isBlank else {
+                throw ToolError("\"\(element.subject)\" shows the same in every image: \"\(settled.text)\". Leave depicts, lettering and blankBecause out. "
                     + "Only a change in Shot Planning changes it.")
             }
+            try StoryImageRequestCheck.requirePlanned(hidden, in: settled, name: element.subject)
             return planned
         }
-        guard let depicts = given else {
+        guard given != nil || lettering != nil || because != nil else {
+            guard !element.needsLettering else {
+                throw ToolError("Shot Planning does not say which lettering belongs to \"\(element.subject)\". Say it now, once for every image: in lettering the exact text and "
+                    + "place of each sign, headline or place name people need to recognize it, or in blankBecause and blankReason why it has none.")
+            }
             guard !element.carriesContent else {
                 throw ToolError("depicts: say what is on \"\(element.subject)\", or \"\(StoryEvidenceV2.Content.blank)\". It then holds for every image of it.")
             }
             return planned
         }
-        guard depicts.count <= StoryContentClaim.maximumLength else {
-            throw ToolError("depicts: use at most \(StoryContentClaim.maximumLength) characters.")
+        if let given {
+            guard given.count <= StoryContentClaim.maximumLength else {
+                throw ToolError("depicts: use at most \(StoryContentClaim.maximumLength) characters.")
+            }
+            try FinishedPromptGate.requireShownViews(in: given, label: "depicts")
         }
-        try FinishedPromptGate.requireShownViews(in: depicts, label: "depicts")
+        let claim = StoryContentClaim(entityID: element.entityID, shows: given, lettering: lettering, blankBecause: because,
+            blankReason: args.string("blankReason"), userQuote: args.string("userQuote"))
+        let chats = Self.userChats(editor), projectID = planned.projectID
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
             throw ToolError(String(localized: "Reopen the project, then try again."), kind: .reopenProject)
         }
         // compile_prompt is a durable write, so the executor already holds the pipeline lease here.
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         try await Task.detached(priority: .userInitiated) {
-            try StoryEvidenceStore.decide(.init(entityID: element.entityID, shows: depicts, source: .agent), for: element,
-                projectID: planned.projectID, access: .init(dataRoot: root, declaration: declaration, phase: "bible"))
+            let earlier = try StoryEvidenceStore.load(projectID: projectID, dataRoot: root).contents
+            let content = try StoryUserTexts.load(dataRoot: root, chats: chats).content(claim, earlier: earlier, label: "compile_prompt")
+            try StoryImageRequestCheck.requirePlanned(hidden, in: content, name: element.subject)
+            try StoryEvidenceStore.decide(content, for: element,
+                projectID: projectID, access: .init(dataRoot: root, declaration: declaration, phase: "bible"))
         }.value
         try requireOpen(root, editor: editor)
         editor.onPipelineChanged?()
-        return try await imageObligation(args, editor: editor)
+        var decided = try await imageObligation(args, editor: editor)
+        decided?.hiddenLettering = hidden
+        return decided
+    }
+
+    /// Nil when the model's knowledge card lists readable text as a strength.
+    func letteringModelNote(_ modelID: String) -> String? {
+        guard let index = try? modelIndex(), let listing = index.listing(modelID) else { return nil }
+        let tag = ModelKnowledgeTag.textRendering
+        if listing.card?.tags.contains(tag) == true { return nil }
+        let task = listing.primaryTask ?? .imageConcept, name = ProjectModelRouting.displayName(modelID, index: index)
+        let able = index.listings(serving: task).filter { $0.card?.tags.contains(tag) == true && index.isRunnable($0.id) && isModelEnabled($0.id) }
+        let finding = listing.card == nil ? "The catalog has no knowledge card for \(name), so nothing says whether it renders readable text."
+            : "The knowledge card of \(name) does not list readable text as a strength."
+        guard let best = Self.fitOrder(able.map(\.id), task: task, needs: [tag], index: index).first else {
+            return finding + " No other model the user can run now lists it either. Tell the user before you order the image."
+        }
+        return finding + " \(ProjectModelRouting.displayName(best, index: index)) (\(ModelCatalog.deriveLogicalId(best))) does. Tell the user before you order the image and "
+            + "propose that model with propose_model; the choice stays with them."
     }
 
     private func requireOpen(_ dataRoot: URL, editor: EditorViewModel) throws {

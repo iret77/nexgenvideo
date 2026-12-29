@@ -24,6 +24,13 @@ struct GenerationExecutionAuthorityStore: Sendable {
         let dataFilename: String
     }
 
+    /// Why approved requests wait for the user. It lives beside the record, so journals keep their bytes and older versions ignore it.
+    struct PauseRecord: Codable, Sendable, Equatable {
+        let reason: String
+        let detail: String
+        let needsNewRequests: Bool
+    }
+
     private struct HostIdentity: Codable, Sendable, Equatable {
         let schema: String
         let id: String
@@ -167,6 +174,28 @@ struct GenerationExecutionAuthorityStore: Sendable {
         let folder = try batchFolder(projectKey: projectKey, batchID: batchID)
         guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("record.json").path) else { return nil }
         return try load(projectKey: projectKey, batchID: batchID)
+    }
+
+    private static let pauseFile = "pause.json"
+
+    func recordPause(_ pause: PauseRecord, projectKey: String, batchID: String) throws {
+        let folder = try batchFolder(projectKey: projectKey, batchID: batchID)
+        try GenerationPackageV1.canonicalData(pause).write(to: folder.appendingPathComponent(Self.pauseFile), options: .atomic)
+    }
+
+    func clearPause(projectKey: String, batchID: String) throws {
+        let file = try batchFolder(projectKey: projectKey, batchID: batchID).appendingPathComponent(Self.pauseFile)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        try FileManager.default.removeItem(at: file)
+    }
+
+    /// Only the reason is lost with an unreadable record: unsent requests wait for the user after a reopen either way.
+    func pause(projectKey: String, batchID: String) throws -> PauseRecord? {
+        let file = try batchFolder(projectKey: projectKey, batchID: batchID).appendingPathComponent(Self.pauseFile)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return (try? JSONDecoder().decode(PauseRecord.self, from: Data(contentsOf: file)))
+            ?? PauseRecord(reason: GenerationBatchCoordinator.Pause.Reason.requestRefused.rawValue,
+                detail: String(localized: "The recorded reason cannot be read."), needsNewRequests: false)
     }
 
     func all(projectKey: String) throws -> [Record] {

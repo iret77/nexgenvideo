@@ -4,7 +4,7 @@ Use write_brief to bind the director intent and existing story source or the exp
 
 The host binds final_resolution to the project resolution from Project Settings: never ask for it, never offer resolution options and omit it from write_brief. A change goes through Project Settings.
 
-Use short show_dialog questions only for unanswered choices, with at most three sections and useful custom answers. Preserve already valid answers on resume. Establish mission and platform, aspect ratio, concept type, visual medium, concrete style, tone and figures. Check contradictions among concept, figures, medium, target and executable model choices without inventing another startup interview.
+Use short show_dialog questions only for unanswered choices, with at most three sections; every choice also takes the user's own answer. Preserve already valid answers on resume. Establish mission and platform, aspect ratio, concept type, visual medium, concrete style, tone and figures. Check contradictions among concept, figures, medium, target and executable model choices without inventing another startup interview.
 
 Concrete visual_medium_notes are required for stylized media. Keep the user's chosen visual language instead of silently replacing it with generic animation or realism. Resolve image models from the actual enabled catalog; only executable offerings are choices. Distinguish the Bible image model and the Frames model when the chosen workflow needs different strengths. The video model is chosen in the project's model preferences and per shot, never in the Brief. Confirm their real reference/ratio/duration/audio capabilities. Do not infer capability from a provider name or assume a premium model is automatically preferable.
 

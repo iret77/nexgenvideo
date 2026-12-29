@@ -41,6 +41,7 @@ struct AgentSurfaceState: Equatable {
         var phaseHasFailed = false
         var hasHostFollowUp = false
         var isStreaming = false
+        var agentIsUnresponsive = false
         var hasTurnFailure = false
         var isCheckingBackend = false
         var needsBackendRecovery = false
@@ -87,7 +88,7 @@ struct AgentSurfaceState: Equatable {
         } else if input.phaseHasFailed {
             statusOwner = .phaseFailure
         } else if input.isStreaming {
-            statusOwner = .stream
+            statusOwner = input.agentIsUnresponsive ? .turnFailure : .stream
         } else if input.hasTurnFailure {
             statusOwner = .turnFailure
         } else if input.hasHostFollowUp {

@@ -2,10 +2,8 @@ import Foundation
 
 // Decoding for the NDJSON lines emitted by `claude -p --output-format stream-json`.
 //
-// We consume only the *complete* line types (`system/init`, `assistant`, `user`, `result`).
-// The `stream_event` partial deltas (emitted with --include-partial-messages) are deliberately
-// ignored here: the complete lines carry whole content blocks, which keeps the mapping to the
-// editor's AgentMessage model unambiguous. Live token streaming can layer on later.
+// Only the *complete* line types (`system/init`, `assistant`, `user`, `result`) carry content.
+// Every other typed line, above all the `stream_event` partials, is a life sign without content.
 
 /// A completed content block inside an assistant message.
 enum ClaudeBlock: Sendable, Equatable {
@@ -25,6 +23,8 @@ enum ClaudeStreamEvent: Sendable {
     case toolResult(toolUseId: String, blocks: [ToolResult.Block], isError: Bool)
     /// `result` — the turn finished, with optional cost and error.
     case turnFinished(isError: Bool, errorMessage: String?, costUSD: Double?)
+    /// The CLI is alive and working; carries nothing to show.
+    case lifeSign
 
     var requiresAuthentication: Bool {
         guard case .turnFinished(true, let text?, _) = self else { return false }
@@ -104,10 +104,13 @@ struct ClaudeCodeAuthenticationEventBuffer {
 }
 
 enum ClaudeStreamDecoder {
+    /// Partials arrive many times a second, so they skip the JSON parse.
+    static func isPartialMessage(_ line: String) -> Bool { line.hasPrefix(#"{"type":"stream_event""#) }
 
-    /// Decode one NDJSON line. Returns `[]` for blank, unparseable, or non-surfaced lines so the
-    /// caller stays resilient to interleaved stderr noise and partial-message events.
+    /// Decode one NDJSON line. Returns `[]` for blank or unparseable lines, so the caller stays
+    /// resilient to interleaved stderr noise, and one life sign for a typed line without content.
     static func decode(line: String) -> [ClaudeStreamEvent] {
+        if isPartialMessage(line) { return [.lifeSign] }
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let data = trimmed.data(using: .utf8),
@@ -117,6 +120,11 @@ enum ClaudeStreamDecoder {
     }
 
     static func decode(object obj: [String: Any]) -> [ClaudeStreamEvent] {
+        let events = content(obj)
+        return events.isEmpty && obj["type"] is String ? [.lifeSign] : events
+    }
+
+    private static func content(_ obj: [String: Any]) -> [ClaudeStreamEvent] {
         switch obj["type"] as? String {
         case "system":
             if obj["subtype"] as? String == "init", let sid = obj["session_id"] as? String {

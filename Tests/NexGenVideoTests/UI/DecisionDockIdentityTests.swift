@@ -218,6 +218,51 @@ struct DecisionDockIdentityTests {
                 "Only \(choice.frame.height) pt remain for the images.")
     }
 
+    /// Every image is reached by scrolling the card vertically; the counts and the choice stay outside the scrolling part.
+    @Test func reviewImagesWrapIntoTheCardsOwnScroll() async throws {
+        let home = URL(fileURLWithPath: "/fixture/project")
+        let outputs: [GeneratedImageQuestion.Output] = (1...12).map { index in
+            .init(image: ProductionImage(id: "image-\(index)", home: home, root: home, path: "media/\(index).png",
+                title: "Harbor · view \(index)", group: "Location"), subject: nil, verdict: .match,
+                recommendation: index == 12 ? .init(reason: "Horizon tilts.") : nil)
+        }
+        var dialog = AgentDialog(id: "image-question", title: "Which images stay?", symbol: "photo", intro: nil,
+            costHint: nil, confirmLabel: "Continue", textField: nil, sections: [], imageBatchID: "batch")
+        let question = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: outputs)
+        dialog.generatedImageQuestion = question
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let offered: CGFloat = 420
+        let host = NSHostingView(rootView: AgentDialogCard(dialog: dialog, preselected: [GeneratedImageQuestion.selectionKey: question.preselected],
+                onSubmit: { _ in }, onComplete: {}, onCancel: {})
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .environment(EditorViewModel())
+            .environment(\.generationDecisionMaximumHeight, offered)
+            .environment(\.pipelineAcceptanceProbes, true))
+        window.contentView = host
+        window.orderFront(nil)
+        func shown(_ id: String) -> AppRelaunchClickProbeView? { AgentActivityColumnAcceptance.shown(in: host, id: id).first }
+        for _ in 0..<500 where shown("agent.dialog.images.selected") == nil || shown("agent.dialog.image.suggested.image-12") == nil {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let scroll = try #require(shown("agent.dialog.images")?.enclosingScrollView)
+        let suggested = try #require(shown("agent.dialog.image.suggested.image-12"), "The recommended image is not among the first.")
+        #expect(suggested.enclosingScrollView === scroll, "The images scroll inside a second area.")
+        #expect(suggested.acceptanceText == "Suggested: Horizon tilts.")
+        let document = try #require(scroll.documentView)
+        #expect(document.frame.width <= scroll.contentView.bounds.width + 0.5)
+        #expect(document.frame.height > scroll.contentView.bounds.height)
+        for (id, text) in [("summary", "12 images · 1 suggested to regenerate"), ("selected", "Regenerate: Harbor · view 12")] {
+            let line = try #require(shown("agent.dialog.images." + id))
+            #expect(line.acceptanceText == text)
+            #expect(line.enclosingScrollView == nil, "\(id) scrolls away with the images.")
+        }
+    }
+
     private func openProduction(_ harness: ToolHarness, at home: URL) throws {
         _ = try harness.openProject(dataRoot: CurrentProductionProjectFixture.create(at: home, name: "demo"))
     }

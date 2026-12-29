@@ -10,7 +10,7 @@ enum PositivePhrasing {
         "no people": "empty environment, only architecture and props visible",
         "no figures": "empty environment, only setting visible",
         "no humans": "empty environment, only setting visible",
-        "no text": "clean untyped surfaces",
+        "no text": SlopStripper.sceneLetteringOnly,
         "no watermarks": "clean unmarked image",
         "no signature": "clean unsigned image",
         "no hands": "framing tight on the object so the holder stays out of frame",
