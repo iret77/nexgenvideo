@@ -55,7 +55,12 @@ enum ManualGenerationAcceptance {
             let intent = "A single red circle on a pale wall, static wide composition."
             try await driver.fill("generation.media.intent", value: intent, in: window)
             try await driver.click("generation.media.review", in: window)
-            try await driver.wait("compiled image package for native review") { driver.state("generation.media.approve", in: window) == true }
+            var refusal: String?
+            try await driver.wait("compiled image package for native review") {
+                refusal = driver.text("generation.media.error", in: window)
+                return refusal != nil || driver.state("generation.media.approve", in: window) == true
+            }
+            if let refusal { throw GateBlocked("The panel refused the image request: " + refusal) }
             try await driver.click("generation.media.package.details", in: window)
             let promptCopyBefore = NSPasteboard.general.changeCount
             try await driver.click("generation.media.package.copy-prompt", in: window)

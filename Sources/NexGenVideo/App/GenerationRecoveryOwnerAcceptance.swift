@@ -170,6 +170,7 @@ enum GenerationRecoveryOwnerAcceptance {
         try JSONEncoder().encode(GenerationRecoveryHTTP.billingRequests).write(to: directory.appendingPathComponent(stage + "-billing.json"), options: .atomic)
         guard GenerationRecoveryHTTP.unexpected.isEmpty else { throw GateBlocked("Unexpected recovery transport request: " + GenerationRecoveryHTTP.unexpected.joined(separator: ", ")) }
         try JSONEncoder().encode(GenerationRecoveryHTTP.requests).write(to: directory.appendingPathComponent(stage + "-http.json"), options: .atomic)
+        try driver.writeProgress()
         let progressName = "generation-recovery-" + stage + ".json"
         guard let progress = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent(progressName))) as? [String: Any],
               progress["failure"] is NSNull,
