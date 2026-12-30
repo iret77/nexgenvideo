@@ -56,7 +56,7 @@ struct ShowFormattersTests {
         try YAMLArtifactStore(dataRoot: dataRoot).save(StoryboardV2(header: header, summary: "A jump.", steps: [
             .init(id: "run", sceneID: "roof", eventIDs: [], function: .story, action: "Mara runs."),
         ]), to: StoryboardV2.currentPath)
-        try JSONArtifactStore(dataRoot: dataRoot).save(StoryboardTimingV1(header: header, timebase: .init(ticksPerSecond: 24),
+        try JSONArtifactStore(dataRoot: dataRoot).save(StoryboardTimingV1(header: header, timebase: .init(ticksPerSecond: 24, fpsNumerator: 24),
             mode: .generic, rangeDurationTicks: 48, shots: [
                 .init(id: "s1", primaryStepID: "run", additionalStepIDs: ["jump"], startTicks: 0, durationTicks: 48,
                       framing: .init(scale: "wide", composition: "centered", cameraView: "front"), moments: []),
