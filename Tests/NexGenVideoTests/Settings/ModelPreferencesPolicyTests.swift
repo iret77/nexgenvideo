@@ -492,7 +492,10 @@ struct ModelPreferencesPolicyTests {
             defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: base) }
             let root = try editor.openCoreBrief(at: base.appendingPathComponent("proj", isDirectory: true))
             let model = "fal-ai/nano-banana"
-            let prefs = ModelPreferences(defaults: defaults, setupSource: { ModelSetupFixture.index() },
+            // The image setup leaves the model out, so only the Brief can enable it.
+            let images = ["setup/image", model].map { ModelSetupFixture.listing($0, family: $0, generation: "1", tasks: [.imageConcept]) }
+            let prefs = ModelPreferences(defaults: defaults,
+                                         setupSource: { ModelSetupFixture.index(images, unrunnable: [model]) },
                                          routeProtection: { ModelRouteProtection.projectModelIDs(dataRoot: root) })
             let catalog = ModelCatalog()
             catalog.setDiscovered([.fal: FalModelRegistry.discoveredEntries(availableModelIds: [model])])

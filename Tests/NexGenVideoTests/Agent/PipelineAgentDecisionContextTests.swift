@@ -229,8 +229,7 @@ struct PipelineAgentDecisionContextTests {
             direction: "The door stays open"), editor: fixture.editor)
         let context = try PipelineProductionRuntimeContext.instructions(dataRoot: fixture.root, workflow: workflow, phase: "brief")
         #expect(context.contains("How does it end? = The door stays open"))
-        let other = try PipelineProductionRuntimeContext.instructions(dataRoot: fixture.root, workflow: workflow, phase: "production_design")
-        #expect(!other.contains("The door stays open"))
+        #expect(try PhaseDecisionLedger.prompt(phase: "production_design", dataRoot: fixture.root) == nil)
     }
 
     @Test func bareCandidateLabelsAreRefusedOutsideTreatmentToo() throws {

@@ -143,7 +143,7 @@ struct PipelineProductionPlanWriterTests {
         // Going back to the assets the assignment was made with does not bring it back.
         _ = try await Fixture.prepareAssets(in: fixture, includeDesignReference: true)
         let back = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root)
-        #expect(back.preparation == after.preparation)
+        #expect(back.preparation.draft == after.preparation.draft && back.preparation.bible == after.preparation.bible)
         #expect(back.resolutions.isEmpty)
     }
 

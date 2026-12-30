@@ -256,7 +256,7 @@ struct PipelineContinuityTests {
 
         // A sketch keeps proving the state it was made for.
         let sketched = try await ProductionPlanningAcceptanceFixture.attachSketches(in: context)
-        #expect(throws: GateBlocked.self) { try write([opening("moment-1"), opening("moment-2")], board: sketched, in: context) }
+        #expect(throws: PlanningProposalRejected.self) { try write([opening("moment-1"), opening("moment-2")], board: sketched, in: context) }
 
         #expect(throws: GateBlocked.self) { try PipelineContinuityStore.requirements(for: .moment("moment-2"), dataRoot: root) }
         try saveBible(tornSheets: [:], project: complete.storyboard.header.projectID, root: root)

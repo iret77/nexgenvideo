@@ -337,6 +337,7 @@ struct AnthropicRuntimeAdapterTests {
         let setup = ["fal-ai/flux/schnell", "fal-ai/qwen-image"]
         let catalog = ModelCatalog()
         catalog.load(entries: try setup.map { id in try #require(FalModelRegistry.model(for: id)?.entry) })
+        catalog.setDiscovered([.fal: FalModelRegistry.discoveredEntries(availableModelIds: Set(setup))])
         let editor = EditorViewModel()
         let tools = ToolHarness(editor: editor, executor: ToolExecutor(
             editor: editor,
