@@ -118,12 +118,22 @@ enum ProductionDecisionOwnerAcceptance {
                 guard noReason.isError, service.pendingGateApproval == nil else { throw GateBlocked("A rewind without a reason reached the user.") }
                 let gatesBefore = try Data(contentsOf: root.appendingPathComponent(PipelineLayout.gatesFile))
                 _ = await context.executor.execute(name: "rewind", args: ["target_phase": "treatment", "change": "Follow the singer.", "reason": "Her return needs a clearer setup."], origin: .direct)
-                try await driver.wait("rewind explains both actions and keeps generated media") {
-                    guard service.pendingGateApproval?.isRewind == true, let host = window.contentView else { return false }
-                    let text = WorkspaceUIAcceptance.renderedAccessibilityText(in: host).joined(separator: " ")
-                    return text.contains("Follow the singer.") && text.contains("Her return needs a clearer setup.")
-                        && text.contains("approve Treatment again") && text.contains("Nothing generated is lost.")
-                        && text.contains("Keep Treatment to leave all approvals in place")
+                do {
+                    try await driver.wait("rewind explains both actions and keeps generated media") {
+                        guard service.pendingGateApproval?.isRewind == true, let host = window.contentView else { return false }
+                        let text = WorkspaceUIAcceptance.renderedAccessibilityText(in: host).joined(separator: " ")
+                        return text.contains("Follow the singer.") && text.contains("Her return needs a clearer setup.")
+                            && text.contains("approve Treatment again") && text.contains("Nothing generated is lost.")
+                            && text.contains("Keep Treatment to leave all approvals in place")
+                    }
+                } catch {
+                    try? driver.observe("rewind question as shown", fields: [
+                        "title": driver.text("agent.gate.title", in: window) ?? "",
+                        "pendingSummary": service.pendingGateApproval?.reopenSummary ?? "",
+                        "bindingIsCurrent": service.pendingGateApproval.map(service.gateBindingIsCurrent) ?? false,
+                        "rendered": window.contentView.map { WorkspaceUIAcceptance.renderedAccessibilityText(in: $0) } ?? []])
+                    driver.failure(error)
+                    throw error
                 }
                 try driver.capture("rewind", target: window)
                 try await driver.click("agent.gate.decline", in: window)
