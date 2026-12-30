@@ -83,13 +83,17 @@ enum ProductionGeneratedImagesAcceptance {
             return paths
         }
         func settled() -> Bool {
-            let realized = question.outputs.filter { driver.text("agent.dialog.image.regenerate." + $0.id, in: window) != nil }
-            guard let first = realized.first,
+            // The lazy grid also builds the next tile below the fold, whose image loads only once it scrolls into view.
+            let shown = question.outputs.filter {
+                ProductionImageViewerAcceptance.probe("agent.dialog.image." + $0.id, window)?.visibleRect.isEmpty == false
+            }
+            guard let first = shown.first,
                   let grid = ProductionImageViewerAcceptance.probe("agent.dialog.image." + first.id, window)?.enclosingScrollView?.documentView,
                   (editor.agentService.dialogChoiceSelections[GeneratedImageQuestion.selectionKey] ?? []).isEmpty
             else { return false }
-            return Set(realized.map(\.image.path)).isSubset(of: loadedPaths(in: grid))
+            return Set(shown.map(\.image.path)).isSubset(of: loadedPaths(in: grid))
         }
+        try await driver.wait("every review tile on screen decoded", settled)
         try await driver.waitForPresentation(of: window, control: "agent.dialog.confirm", ready: settled)
     }
 

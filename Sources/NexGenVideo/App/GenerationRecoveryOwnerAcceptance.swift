@@ -196,6 +196,8 @@ enum GenerationRecoveryOwnerAcceptance {
                 })
             let generation = try await GenerationController.prepare(request, editor: editor).get()
             let package = try await GenerationController.prepareReviewPackage(generation, editor: editor, quoteLoader: services.quoteLoader)
+            guard let references = generation.references else { throw GateBlocked("The prepared audio request has no input snapshot.") }
+            try await GenerationPackageInputs.persist(package: package, snapshot: references, editor: editor)
             items.append(.init(id: UUID().uuidString, purpose: "Audio request " + String(number), package: package))
         }
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: items[0].package.payload.binding.projectKey, phase: nil, items: items))

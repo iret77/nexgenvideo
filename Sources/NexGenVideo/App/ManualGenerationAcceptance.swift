@@ -14,13 +14,16 @@ enum ManualGenerationAcceptance {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel(); MusicvideoGenerationHTTP.clear() }
         let discovery = try await ManualGenerationDiscovery.images(session: session, catalog: catalog)
+        let sourceModels = RunwayModelRegistry.discoveredEntries(availableModelIds: ["aleph2"])
+        catalog.applyDiscovered(sourceModels, for: .runway)
+        catalog.setProviderDiscoveryState(.ready(modelCount: sourceModels.count), for: .runway)
         let defaultsName = "ManualGenerationAcceptance." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: defaultsName), let imageModel = catalog.image.first(where: { $0.id == "fal-ai/flux/dev" }) else {
             throw GateBlocked("The actual native generation catalog fixture is unavailable.")
         }
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let services = GenerationPanelServices(catalog: catalog, preferences: ModelPreferences(defaults: defaults),
-            activation: { .init(active: [.init(provider: .fal, transport: .api)]) },
+            activation: { .init(active: [.init(provider: .fal, transport: .api), .init(provider: .runway, transport: .api)]) },
             quoteLoader: { _, _ in throw GenerationBackendError.transport("The isolated HTTP simulator has no live price.") })
         let sourceOnly = try require(catalog.video.first { services.target($0.id, sourceVideo: true).binding != nil
             && services.target($0.id, sourceVideo: false).binding == nil }, "No actual source-only offering exists for this native scenario.")

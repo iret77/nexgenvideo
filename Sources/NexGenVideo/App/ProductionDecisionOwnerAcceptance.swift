@@ -85,6 +85,7 @@ enum ProductionDecisionOwnerAcceptance {
                 guard let sessionID = service.currentSessionId else { throw GateBlocked("The app chat has no active session.") }
                 let chatRequest = await context.executor.execute(name: "approve_gate", args: rootArgs, origin: .inAppChat(sessionID: sessionID))
                 guard !chatRequest.isError, let chatID = service.pendingGateApproval?.id else { throw GateBlocked("The app chat could not request approval.") }
+                try await driver.wait("chat changes can be requested") { driver.state("agent.gate.changes", in: window) == true }
                 try await driver.click("agent.gate.changes", in: window)
                 let chatNote = "Keep the wide shot.\n\nLet the cut follow the last beat."
                 try await driver.fill("production.note.field", value: chatNote, in: window)
