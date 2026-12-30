@@ -209,7 +209,7 @@ struct MusicvideoPackTests {
     func packSatisfiesContract() {
         let pack: Pack = MusicvideoPack()
         #expect(pack.name == "musicvideo")
-        #expect(pack.version == "0.7.7")
+        #expect(pack.version == "0.7.8")
         #expect(pack.manifest.minAppVersion == "0.8.1")
     }
 

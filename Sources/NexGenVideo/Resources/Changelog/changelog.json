@@ -3,7 +3,7 @@
   "entries": [
     {
       "version": "0.8.1",
-      "date": "2026-12-28",
+      "date": "2026-12-30",
       "sections": [
         {
           "heading": "Production",
@@ -41,7 +41,7 @@
         {
           "heading": "Music Video",
           "items": [
-            "Music Video 0.7.7 requires NexGenVideo 0.8.1. Projects made with Music Video 0.7.4 or later open with their own pack version.",
+            "Music Video 0.7.8 requires NexGenVideo 0.8.1. Projects made with Music Video 0.7.4 or later open with their own pack version.",
             "New Project offers Install Format Pack when the plugin library is unreachable or a download fails. A project installs only the pack version it needs, and an unsuitable pack is refused before the download.",
             "Sung phrases and music reviews must match the shots they name, and only frames in which a shot is visible count.",
             "A damaged format pack is reinstalled in the version the project uses."

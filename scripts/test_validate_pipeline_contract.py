@@ -266,7 +266,7 @@ class MusicvideoPipelineContractValidatorTests(unittest.TestCase):
             validate_pipeline_contract.validate_pack_manifest(self.pack_manifest, self.repository)
 
     def test_actual_musicvideo_v2_pack_uses_the_approved_phase_order(self):
-        self.assertEqual(self.pack["version"], "0.7.7")
+        self.assertEqual(self.pack["version"], "0.7.8")
         self.assertEqual(self.pack["projectSchema"], "musicvideo/3.0.0")
         self.assertEqual(self.contract["contractID"], "musicvideo.pipeline.v2")
         self.assertEqual([phase["id"] for phase in self.contract["phases"]], [
