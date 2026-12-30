@@ -1395,7 +1395,7 @@ struct WorkflowToolsTests {
                 selections: ["anchor": ["library-media"]])
             saved.decision = decision
             service.sessions.append(saved)
-            func reopen() async throws {
+            @MainActor func reopen() async throws {
                 let index = try #require(service.sessions.firstIndex { $0.id == saved.id })
                 service.sessions[index].decision = decision
                 service.selectSession(saved.id)
