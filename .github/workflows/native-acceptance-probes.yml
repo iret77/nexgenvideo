@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: Viewer shortcut tests or the reviewed Release test selection
+        description: Native detail tests (image viewer, generation review, reopen question) or the reviewed Release test selection
         type: choice
         options: [viewer-shortcuts, release-test-plan]
         default: viewer-shortcuts
@@ -53,13 +53,13 @@ jobs:
           swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --build-tests
           scripts/stage_test_runtime.sh debug
           mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
-      - name: Verify Command zero in the image viewer and the editor
+      - name: Verify the viewer shortcuts, the generation review and the reopen question
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
         run: |
           python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
-            --scope app-swift-testing --filter ProductionImageShortcutTests \
+            --scope app-swift-testing --filter "ProductionImageShortcutTests|GenerationReviewCatalogTests|theDockHandsOutTheReopenQuestionItShows" \
             --evidence "$RUNNER_TEMP/viewer-shortcuts"
       - uses: actions/upload-artifact@v4
         if: always()

@@ -108,7 +108,6 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 if change == 'python':
                     proof['interfaces']['WNOWAIT'] = False
                     (root / 'native-test-python.json').write_text(json.dumps(proof))
-                if change == 'attempt': environment['GITHUB_RUN_ATTEMPT'] = '2'
                 def changed_output(command, **kwargs):
                     return 'c' * 40 if change == 'source' and command == ['git', 'rev-parse', 'HEAD'] else output(command, **kwargs)
                 query = subprocess.CompletedProcess([], 0, str(binary) + '\n', '')
@@ -116,7 +115,11 @@ class ReleaseRecoveryTests(unittest.TestCase):
                         patch.object(checkpoint.subprocess, 'run', return_value=query), \
                         patch.object(checkpoint.subprocess, 'check_output', side_effect=changed_output):
                     selected = root.parent / 'foreign-checkpoint' if change == 'path' else root / 'checkpoints'
-                    with self.assertRaises(ValueError): checkpoint.native_test_products(selected, scratch, '/cache', 'plan')
+                    if change == 'attempt':
+                        checkpoint.native_test_products(selected, scratch, '/cache', 'plan')
+                        os.environ['GITHUB_RUN_ATTEMPT'] = '2'
+                    with self.assertRaises(ValueError):
+                        checkpoint.native_test_products(selected, scratch, '/cache', 'available' if change == 'attempt' else 'plan')
 
     def test_compiler_upload_requires_exact_execution_identity_and_digest(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -321,10 +324,10 @@ class ReleaseRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest, archive = self.signed(root)
-            checkpoint.verify_manifest(manifest, SOURCE, 123)
+            checkpoint.verify_manifest(manifest, SOURCE, 123, 1)
             for key, value in (("sourceSHA", "b" * 40), ("runID", 999), ("attempt", 2), ("repository", "other/repo")):
                 with self.subTest(key=key), self.assertRaises(ValueError):
-                    checkpoint.verify_manifest(dict(manifest, **{key: value}), SOURCE, 123)
+                    checkpoint.verify_manifest(dict(manifest, **{key: value}), SOURCE, 123, 1)
             run = {"id": 123, "head_sha": SOURCE, "repository": {"full_name": checkpoint.REPOSITORY},
                    "path": ".github/workflows/release.yml", "event": "workflow_dispatch", "run_attempt": 1,
                    "actor": {"login": "iret77"}, "status": "completed"}
@@ -600,8 +603,8 @@ class ReleaseRecoveryTests(unittest.TestCase):
 
     def test_each_entered_apple_phase_requires_its_own_intent_bound_payload_identity(self):
         producer = {"id": 123, "head_sha": SOURCE}
-        job = {"steps": [{"name": "Submit App notarization exactly once", "conclusion": "success"},
-                         {"name": "Submit DMG notarization exactly once", "conclusion": "cancelled"}]}
+        job = {"run_attempt": 1, "steps": [{"name": "Submit App notarization exactly once", "conclusion": "success"},
+                                          {"name": "Submit DMG notarization exactly once", "conclusion": "cancelled"}]}
         intents = {role: {"schema": "release-notary-intent/v1", "repository": "iret77/nexgenvideo",
             "sourceSHA": SOURCE, "producerSourceSHA": SOURCE, "runID": "123", "attempt": "1", "role": role,
             "sha256": digit * 64, "existingSubmissionID": ""} for role, digit in (("app", "a"), ("dmg", "d"))}
@@ -631,7 +634,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             manifest, _ = self.signed(Path(directory))
             for mode in checkpoint.NOTARY_MODES:
-                checkpoint.verify_manifest(dict(manifest, notaryMode=mode), SOURCE, 123)
+                checkpoint.verify_manifest(dict(manifest, notaryMode=mode), SOURCE, 123, 1)
             broken = {"other-run": dict(manifest, nativeEvidence=dict(manifest["nativeEvidence"], runID=124)),
                       "other-source": dict(manifest, nativeEvidence=dict(manifest["nativeEvidence"], sourceSHA="b" * 40)),
                       "extra-evidence": dict(manifest, nativeEvidence=dict(manifest["nativeEvidence"], suite={})),
@@ -640,7 +643,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
                       "embedded-tests": self.embedded(manifest)}
             for name, value in broken.items():
                 with self.subTest(name), self.assertRaises(ValueError):
-                    checkpoint.verify_manifest(value, SOURCE, 123)
+                    checkpoint.verify_manifest(value, SOURCE, 123, 1)
 
     def test_continuation_accepts_a_parallel_signer_only_with_its_recorded_steps_and_sealed_tests(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -649,7 +652,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
             run = {"id": 123, "head_sha": SOURCE, "repository": {"full_name": checkpoint.REPOSITORY},
                    "path": ".github/workflows/release.yml", "event": "workflow_dispatch", "run_attempt": 1,
                    "actor": {"login": "iret77"}, "status": "completed"}
-            tests = {"name": "release-tests", "head_sha": SOURCE, "conclusion": "success", "labels": ["macrunner"]}
+            tests = {"name": "release-tests", "head_sha": SOURCE, "run_attempt": 1, "conclusion": "success", "labels": ["macrunner"]}
             for name, value, jobs, accepted in (
                     ("recorded", manifest, [tests, self.signer()], True),
                     ("unrecorded", manifest, [tests, self.signer(checkpoint.SIGNING_STEPS[:2])], False),
@@ -803,7 +806,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
                     patch.dict(os.environ, RUNNER_TEMP=temp, GITHUB_SHA=SOURCE), \
                     patch.object(checkpoint.subprocess, 'check_output', side_effect=[SOURCE, b'']), \
                     patch.object(checkpoint, 'api', return_value={'total_count': 3, 'artifacts': artifacts}), \
-                    patch.object(checkpoint, 'verify_manifest', side_effect=lambda value, source, run_id: value), \
+                    patch.object(checkpoint, 'verify_manifest', side_effect=lambda value, source, run_id, attempt: value), \
                     patch.object(checkpoint, 'download', side_effect=lambda item, path: path.write_bytes(data[item['id']])):
                 if variant == 'valid':
                     result = checkpoint.internal_image_evidence(run, {'jobs': jobs}, SOURCE)
@@ -945,7 +948,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
             'tests-of-another-job': (seal_change(('tests', 'origin', 'jobID'), 99), 'tests differ from the signed build run'),
             'no-build-run': (seal_change(('signedManifestRunID',), None), 'names no signed build run'),
             'image-run-as-builder': (image_run_as_builder, 'contradicts what the image run'),
-            'foreign-source': (run_change(head_sha='b' * 40), run), 'second-attempt': (run_change(run_attempt=2), run),
+            'foreign-source': (run_change(head_sha='b' * 40), run), 'attempt-without-jobs': (run_change(run_attempt=2), 'Incomplete release job inventory'),
             'foreign-workflow': (run_change(path='.github/workflows/ci.yml'), run),
             'foreign-branch': (run_change(head_branch='main'), foreign),
             'foreign-actor': (run_change(actor={'login': 'someone'}), foreign),

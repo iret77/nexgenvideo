@@ -120,8 +120,8 @@ enum ProductionDecisionOwnerAcceptance {
                 _ = await context.executor.execute(name: "rewind", args: ["target_phase": "treatment", "change": "Follow the singer.", "reason": "Her return needs a clearer setup."], origin: .direct)
                 do {
                     try await driver.wait("rewind explains both actions and keeps generated media") {
-                        guard service.pendingGateApproval?.isRewind == true, let host = window.contentView else { return false }
-                        let text = WorkspaceUIAcceptance.renderedAccessibilityText(in: host).joined(separator: " ")
+                        guard service.pendingGateApproval?.isRewind == true,
+                              let text = driver.text("agent.gate.line", in: window) else { return false }
                         return text.contains("Follow the singer.") && text.contains("Her return needs a clearer setup.")
                             && text.contains("approve Treatment again") && text.contains("Nothing generated is lost.")
                             && text.contains("Keep Treatment to leave all approvals in place")
@@ -131,7 +131,7 @@ enum ProductionDecisionOwnerAcceptance {
                         "title": driver.text("agent.gate.title", in: window) ?? "",
                         "pendingSummary": service.pendingGateApproval?.reopenSummary ?? "",
                         "bindingIsCurrent": service.pendingGateApproval.map(service.gateBindingIsCurrent) ?? false,
-                        "rendered": window.contentView.map { WorkspaceUIAcceptance.renderedAccessibilityText(in: $0) } ?? []])
+                        "line": driver.text("agent.gate.line", in: window) ?? ""])
                     driver.failure(error)
                     throw error
                 }

@@ -101,7 +101,7 @@ def baseline(producer):
                        'Verify release tests did not mutate tracked source', 'Retain the Release test result for the candidate seal'))
     sealer = job_named(jobs, 'candidate-seal', run_id, head, SEAL_LABELS)
     files, seal_origin = acquire(run, sealer, 'release-candidate-seal', {'release-candidate-seal.json'})
-    seal = verify_record(files['release-candidate-seal.json'], head, run_id)
+    seal = verify_record(files['release-candidate-seal.json'], head, run_id, sealer['run_attempt'])
     tests = seal['tests']
     files, origin = acquire(run, tester, TESTS_RESULT, {'suite.json'})
     suite = files['suite.json']

@@ -22,6 +22,7 @@ from retained_app_test_products import api, checksum, command, download, require
 from scene_history_evidence import scoped_files, scoped_success
 from production_spatial_ui_evidence import validate_cases
 from spatial_evaluated_geometry_evidence import verify as verify_geometry
+from release_attempts import job_history
 from release_checkpoint import internal_image_evidence
 import notarization_proof
 from verified_pr_source_checks import prepare
@@ -76,15 +77,14 @@ def original_item(run, job, name):
 def acquire_image(root, inputs, product):
     producer = int(inputs['run_id'])
     expected = inputs['expected_dmg_sha256']
-    run = api(f'actions/runs/{producer}/attempts/1')
-    require(run['id'] == producer and run['run_attempt'] == 1 and run['head_sha'] == product
+    run = api(f'actions/runs/{producer}')
+    require(run['id'] == producer and run['head_sha'] == product
             and run['repository']['full_name'] == 'iret77/nexgenvideo' and run['actor']['login'] == 'iret77'
             and run['path'] == '.github/workflows/release.yml' and run['head_branch'] == BASE
             and run['event'] == 'workflow_dispatch' and run['status'] == 'completed', 'Unknown private image producer')
-    inventory = api(f'actions/runs/{producer}/attempts/1/jobs?per_page=100')
-    require(inventory['total_count'] == len(inventory['jobs']), 'Incomplete internal producer inventory')
+    inventory = {'jobs': job_history(api, run)[-1]}
     pending = [j for j in inventory['jobs'] if j['name'] == 'acceptance-pending']
-    require(len(pending) == 1 and pending[0]['conclusion'] == 'failure' and pending[0]['run_attempt'] == 1
+    require(len(pending) == 1 and pending[0]['conclusion'] == 'failure' and pending[0]['run_attempt'] == run['run_attempt']
             and pending[0]['run_id'] == producer and pending[0]['head_sha'] == product, 'Unexpected release gate result')
     mounted = internal_image_evidence(run, inventory, product)
     verify_mounted_identity(mounted, expected, product)

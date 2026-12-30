@@ -28,6 +28,8 @@ def job(name, identifier, run_id=RUN, labels=('macrunner',), conclusion='success
 
 
 class Producer:
+    earlier = ()
+
     def __init__(self, *, tests_run=RUN):
         self.artifacts, self.payloads, self.runs = {}, {}, {}
         manifest = {'sourceSHA': SOURCE, 'runID': tests_run, 'appTreeSHA256': 'e' * 64,
@@ -75,11 +77,13 @@ class Producer:
             return self.item(int(path.rsplit('/', 1)[1]))
         parts = path.split('/')
         run_id = int(parts[2].split('?')[0])
+        earlier = self.earlier if run_id == RUN else ()
         if len(parts) == 3:
-            return {'id': run_id, 'head_sha': SOURCE, 'run_attempt': 1, 'path': '.github/workflows/release.yml',
+            return {'id': run_id, 'head_sha': SOURCE, 'run_attempt': 1 + len(earlier), 'path': '.github/workflows/release.yml',
                     'event': 'workflow_dispatch', 'repository': {'full_name': seal.REPOSITORY}}
         if parts[3] == 'attempts':
-            return {'total_count': len(self.jobs[run_id]), 'jobs': self.jobs[run_id]}
+            jobs = [*earlier, self.jobs[run_id]][int(parts[4]) - 1]
+            return {'total_count': len(jobs), 'jobs': jobs}
         name = path.split('name=', 1)[1].split('&', 1)[0]
         matches = [{'id': key} for key, value in self.artifacts.items() if value['run'] == run_id and value['name'] == name]
         return {'total_count': len(matches), 'artifacts': matches}
@@ -108,7 +112,8 @@ def archived(records):
 
 class CandidateSealTests(unittest.TestCase):
     def seal(self, producer, root):
-        environment = {'GITHUB_REPOSITORY': seal.REPOSITORY, 'GITHUB_JOB': 'candidate-seal', 'GITHUB_RUN_ATTEMPT': '1',
+        environment = {'GITHUB_REPOSITORY': seal.REPOSITORY, 'GITHUB_JOB': 'candidate-seal',
+                       'GITHUB_RUN_ATTEMPT': str(1 + len(producer.earlier)),
                        'GITHUB_RUN_ID': str(RUN), 'GITHUB_SHA': SOURCE}
         with patch.dict(os.environ, environment), patch.object(seal, 'api', side_effect=producer.api), \
                 patch.object(seal, 'download', side_effect=producer.download):
@@ -122,7 +127,7 @@ class CandidateSealTests(unittest.TestCase):
             self.assertEqual(record['product']['notaryMode'], 'dmg-only')
             self.assertEqual(record['dmgSHA256'], DMG)
             saved = json.loads((Path(directory) / 'seal/release-candidate-seal.json').read_text())
-            self.assertEqual(seal.verify_record(saved, SOURCE, RUN), saved)
+            self.assertEqual(seal.verify_record(saved, SOURCE, RUN, 1), saved)
 
     def test_the_hosted_mac_that_stands_in_for_macrunner_seals_too(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -135,6 +140,36 @@ class CandidateSealTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             record = self.seal(Producer(tests_run=400), Path(directory))
             self.assertEqual(record['tests']['origin']['runID'], 400)
+
+    def rerun(self, seal_conclusion):
+        """Attempt 1 passed its tests but not its image; attempt 2 repeats the image and lists the tests again."""
+        producer = Producer()
+        gate, release, sealer, tests = producer.jobs[RUN]
+        for number, item in enumerate((gate, tests), start=1):
+            item.update(runner_id=number, runner_name=f'mac-{number}')
+        producer.earlier = [[copy.deepcopy(gate), dict(copy.deepcopy(release), id=20, conclusion='failure'),
+                             dict(copy.deepcopy(sealer), id=40, conclusion=seal_conclusion), copy.deepcopy(tests)]]
+        gate.update(id=101, run_attempt=2)
+        tests.update(id=103, run_attempt=2)
+        for item in (release, sealer):
+            item.update(run_attempt=2, runner_id=9, runner_name='mac-9', started_at='2026-11-26T10:10:00Z')
+        producer.binding['release-workspace-producer.json']['runAttempt'] = '2'
+        return producer
+
+    def test_a_rerun_seals_the_new_image_with_the_tests_that_already_passed(self):
+        for conclusion in ('skipped', 'failure'):
+            with self.subTest(conclusion), tempfile.TemporaryDirectory() as directory:
+                record = self.seal(self.rerun(conclusion), Path(directory))
+                self.assertEqual((record['attempt'], record['tests']['origin']['jobID']), (2, 3))
+                seal.verify_record(record, SOURCE, RUN, 2)
+                with self.assertRaises(ValueError): seal.verify_record(record, SOURCE, RUN, 1)
+
+    def test_a_rerun_neither_seals_twice_nor_takes_the_image_of_an_earlier_attempt(self):
+        stale = self.rerun('skipped')
+        stale.binding['release-workspace-producer.json']['runAttempt'] = '1'
+        for producer, reason in ((self.rerun('success'), 'already sealed'), (stale, 'final DMG product differ')):
+            with self.subTest(reason), tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, reason):
+                self.seal(producer, Path(directory))
 
     def test_any_failed_or_foreign_part_voids_the_candidate(self):
         def failed_tests(producer): producer.jobs[RUN][-1]['steps'][0]['conclusion'] = 'failure'
@@ -166,15 +201,15 @@ class CandidateSealTests(unittest.TestCase):
             record = self.seal(Producer(), Path(directory))
         for change in ({'runID': RUN + 1}, {'harnessSourceSHA': 'b' * 40}, {'notaryMode': 'none'}):
             with self.subTest(change=sorted(change)), self.assertRaises(ValueError):
-                seal.verify_record(dict(record, **change), SOURCE, RUN)
+                seal.verify_record(dict(record, **change), SOURCE, RUN, 1)
         broken = copy.deepcopy(record)
         broken['tests']['suite']['completed'] = False
         with self.assertRaises(ValueError):
-            seal.verify_record(broken, SOURCE, RUN)
+            seal.verify_record(broken, SOURCE, RUN, 1)
         broken = copy.deepcopy(record)
         broken.pop('product')
         with self.assertRaises(ValueError):
-            seal.verify_record(broken, SOURCE, RUN)
+            seal.verify_record(broken, SOURCE, RUN, 1)
 
 
 if __name__ == '__main__':

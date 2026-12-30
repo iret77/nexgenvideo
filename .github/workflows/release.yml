@@ -581,6 +581,12 @@ jobs:
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-native-test-python
+      - name: Refuse a re-run that cannot continue
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_attempts.py
+
       - uses: ./.github/actions/setup-xcode-27
 
       - name: Bind original internal test inputs
@@ -753,6 +759,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-test-evidence
+          overwrite: true
           path: |
             ${{ runner.temp }}/release-test-evidence
             release-test.log
@@ -803,6 +810,10 @@ jobs:
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-native-test-python
+      - name: Refuse a re-run that cannot continue
+        if: github.run_attempt > 1
+        run: python3 scripts/release_attempts.py
+
       - uses: ./.github/actions/setup-xcode-27
 
       - name: Build file dialog XCTest

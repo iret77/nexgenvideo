@@ -393,7 +393,8 @@ class InternalTestSelectionTests(unittest.TestCase):
         inventory = dict(passed=['One'], skipped=[])
 
         def baseline(tests):
-            jobs = [dict(id=19, name='release-tests', conclusion='success'), dict(id=20, name='candidate-seal', conclusion='success')]
+            jobs = [dict(id=19, name='release-tests', conclusion='success'),
+                    dict(id=20, name='candidate-seal', conclusion='success', run_attempt=1)]
             records = [({'release-candidate-seal.json': record}, sealed), ({'suite.json': tests}, result)]
             with patch.object(selection, 'release_run', return_value=(run, jobs)), patch.object(selection, 'completed'), \
                     patch.object(selection, 'job_named', side_effect=lambda jobs, name, *_: next(j for j in jobs if j['name'] == name)), \
