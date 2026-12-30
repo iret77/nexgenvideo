@@ -3729,7 +3729,7 @@ struct GenerationReviewCatalogTests {
             catalog.load(entries: ModelCatalog.launchEntries.filter { $0.id != Self.model })
         }
         #expect(!shown.approve)
-        #expect(shown.error?.contains("available") == true, "\(shown.error ?? "no message")")
+        #expect(shown.error?.contains("no longer available") == true, "\(shown.error ?? "no message")")
     }
 
     /// Presses Review Request and changes the catalog while the price is looked up.

@@ -1452,7 +1452,9 @@ struct GenerationView: View {
         }
     }
 
-    private func flashDropError(_ message: String) {
+    private func flashDropError(_ text: String) {
+        // The switch to another model reports what it dropped; why the review is gone stays in front of it.
+        let message = dropError == Self.missingModel && text != Self.missingModel ? Self.missingModel + " " + text : text
         dropErrorTask?.cancel()
         dropError = message
         dropErrorTask = Task { @MainActor in
@@ -2134,7 +2136,7 @@ struct GenerationView: View {
                     guard reviewAttemptID == attemptID else { return }
                     if catalogIsLoading, remaining > 0 { continue }
                     reviewAttemptID = nil
-                    flashDropError(error.localizedDescription)
+                    flashDropError(isUsable(request.modelId) ? error.localizedDescription : Self.missingModel)
                     return
                 }
             }
@@ -2142,6 +2144,7 @@ struct GenerationView: View {
     }
 
     private static let changedInputs = "The inputs changed. Review the request again."
+    private static let missingModel = "The chosen model is no longer available. Choose a model and review the request again."
 
     private func discardOutdatedReview() {
         let wasPreparing = isPreparingReview && reviewAttemptID != nil
@@ -2151,7 +2154,7 @@ struct GenerationView: View {
         reviewedDraft = nil
         guard wasPreparing || hadReview, let reviewModelID else { return }
         if !isUsable(reviewModelID) {
-            flashDropError("The chosen model is no longer available. Choose a model and review the request again.")
+            flashDropError(Self.missingModel)
         } else if wasPreparing {
             flashDropError(Self.changedInputs)
         }
