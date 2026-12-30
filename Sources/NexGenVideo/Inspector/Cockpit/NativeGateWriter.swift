@@ -374,6 +374,10 @@ enum NativeGateWriter {
             requirement: context.requirement,
             workflow: context.workflow
         )
+        if context.phase == "shotlist", context.workflow.packID == "musicvideo" {
+            try PipelineMusicvideoProductionWriterV2.requireSungMouths(
+                projection: ProductionPlanningLineageV2.projection(dataRoot: context.dataRoot), dataRoot: context.dataRoot)
+        }
     }
 
     /// Reset `phase` and every following phase to unapproved. Port of `gates.rewind_to` /
@@ -594,8 +598,7 @@ enum NativeGateWriter {
     private static func requireBriefResolution(dataRoot: URL, phase: String, editor: EditorViewModel?) throws {
         guard let editor, phase != "render",
               editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) })?.standardizedFileURL == dataRoot.standardizedFileURL,
-              let block = try BriefResolutionBinding.currentBlock(phase: phase, dataRoot: dataRoot, editor: editor,
-                  models: ModelCatalog.shared.video) else { return }
+              let block = try BriefResolutionBinding.currentBlock(phase: phase, dataRoot: dataRoot, editor: editor) else { return }
         throw WriteError.failed(block)
     }
 
@@ -675,7 +678,9 @@ enum NativeGateWriter {
             var message = (error as? PhaseArtifactFailure).map {
                 PipelineReadinessPresentation.message(for: $0.requirement, phase: context.phase)
             } ?? artifactMessage(context: context, stage: stage, error: error)
-            if error is PipelineStoryboardSketchAssignments.Incomplete { message = error.localizedDescription }
+            if error is PipelineStoryboardSketchAssignments.Incomplete || error is PipelineMusicvideoProductionWriterV2.UnsungMouth {
+                message = error.localizedDescription
+            }
             if let missing = error as? BibleAnchorCoverageV1.Missing { message = PipelineReadinessPresentation.message(for: missing, phase: context.phase) }
             if case .phaseAccess = stage {
                 let current = context.order.first { !gates.get($0).approved }

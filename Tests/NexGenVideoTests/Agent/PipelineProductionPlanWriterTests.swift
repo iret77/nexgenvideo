@@ -140,6 +140,11 @@ struct PipelineProductionPlanWriterTests {
 
         _ = try await Fixture.prepareAssets(in: fixture)
         #expect(try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root).resolutions.isEmpty)
+        // Going back to the assets the assignment was made with does not bring it back.
+        _ = try await Fixture.prepareAssets(in: fixture, includeDesignReference: true)
+        let back = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root)
+        #expect(back.preparation == after.preparation)
+        #expect(back.resolutions.isEmpty)
     }
 
     @Test func actualNativeBibleVariantUsesItsBaseIdentityAndDistinctStateID() async throws {

@@ -49,24 +49,32 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
             return !selected.contains(id)
         }
 
+        /// Whether a recorded look was made for the element this image was requested for.
+        private func names(_ verdict: ImageVerdictV1) -> Bool {
+            guard let subject else { return true }
+            let element = GenerationBatchFacts.words(subject.name)
+            return verdict.subject.kind.rawValue == subject.kind.rawValue
+                && (GenerationBatchFacts.words(verdict.subject.name) == element || GenerationBatchFacts.words(verdict.subject.entityID) == element)
+        }
+
+        /// Whether a recorded look decides about this image: its element in the requested view, or a fault in any view.
+        func isDecided(by verdict: ImageVerdictV1) -> Bool {
+            verdict.mediaID == id && verdict.sha256 == image.sha256 && names(verdict)
+                && (subject == nil || verdict.faultsImage || verdict.subject.view == subject?.view)
+        }
+
         /// Reads what the recorded looks say about this image as the view it was requested for.
         mutating func judge(by review: ImageVerdictReview, phase: String?) throws {
             // Two outputs can have the same bytes and serve different views; the media ID tells them apart.
-            let own = review.document.verdicts.filter { $0.mediaID == id && $0.sha256 == image.sha256 }
-            let asked = own.filter { verdict in
-                guard let subject else { return false }
-                return verdict.subject.kind.rawValue == subject.kind.rawValue
-                    && verdict.subject.name.localizedCaseInsensitiveCompare(subject.name) == .orderedSame
-            }
-            let judged = asked.isEmpty ? own : asked, view = asked.isEmpty ? nil : subject?.view
-            guard let found = try review.deciding(judged, view: view) else {
+            let judged = review.document.verdicts.filter { isDecided(by: $0) }
+            guard let found = try review.deciding(judged) else {
                 if ImageVerdictV1.Kind.precedesQuestion(in: phase) { verdict = .missing }
                 return
             }
             verdict = found.matches ? .match : .mismatch(line: found.mismatch ?? "The check is incomplete.", answered: found.answered)
-            if !asked.isEmpty { entityID = found.subject.entityID }
+            if subject != nil { entityID = found.subject.entityID }
             guard found.matches else { return }
-            let recommended = try judged.filter { try (view == nil || $0.subject.view == view) && $0.matches && review.isCurrent($0) }
+            let recommended = try judged.filter { try $0.matches && review.isCurrent($0) }
                 .compactMap(\.recommendation)
             recommendation = recommended.first { !$0.answered } ?? recommended.first
         }
@@ -205,18 +213,33 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         }
     }
 
-    /// The newest finished batch, when the user has not decided about its images yet.
+    /// The images the user has decided about, by batch. A decision counts in whichever of the project's chats it was made.
+    @MainActor
+    private static func answeredImages(editor: EditorViewModel) -> [String: Set<String>] {
+        let service = editor.agentService
+        var answered: [String: Set<String>] = [:]
+        for message in service.sessions.flatMap(\.messages) + service.messages {
+            guard let decision = message.userPresentation?.choiceRecord?.generatedImageDecision else { continue }
+            answered[decision.batchID, default: []].formUnion(decision.kept + decision.regenerate)
+        }
+        return answered
+    }
+
+    private static func completedImageIDs(of snapshot: GenerationBatchStore.Snapshot) -> Set<String> {
+        let items = Set(snapshot.batch.payload.items.filter { $0.package.payload.modality == "image" }.map(\.id))
+        return Set(snapshot.journal.executions.filter { $0.state == .complete && items.contains($0.itemID) }.flatMap(\.outputAssetIDs))
+    }
+
+    /// The newest finished batch with an image the user has not decided about yet.
     @MainActor
     static func undecidedBatchID(editor: EditorViewModel) -> String? {
-        // A decision counts in whichever of the project's chats it was made.
-        let service = editor.agentService
-        let decided = Set((service.sessions.flatMap(\.messages) + service.messages)
-            .compactMap { $0.userPresentation?.choiceRecord?.generatedImageDecision?.batchID })
-        let newest = finished(editor: editor).filter { !decided.contains($0.batch.id) }.max { $0.journal.approvedAt < $1.journal.approvedAt }
-        guard let newest, newest.batch.payload.items.contains(where: { item in
-            item.package.payload.modality == "image"
-                && newest.journal.executions.contains { $0.itemID == item.id && $0.state == .complete && !$0.outputAssetIDs.isEmpty }
-        }) else { return nil }
+        let answered = answeredImages(editor: editor)
+        let newest = finished(editor: editor).filter { snapshot in
+            guard let decided = answered[snapshot.batch.id] else { return true }
+            // An image delivered after the decision still needs its own.
+            return !completedImageIDs(of: snapshot).isSubset(of: decided)
+        }.max { $0.journal.approvedAt < $1.journal.approvedAt }
+        guard let newest, !completedImageIDs(of: newest).isEmpty else { return nil }
         return newest.batch.id
     }
 
@@ -230,7 +253,7 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         let shown = assets.filter { $0.generationInput != nil }.map { (id: $0.id, url: $0.url) }
         let missing = try await uncheckedIDs(shown, dataRoot: dataRoot)
         guard editor.workingRoot == home, editor.projectId == key, editor.projectState?.nextPhaseName == phase else {
-            throw ToolError("The project changed while its images were read. Read get_project_state and ask again.")
+            throw ToolError("The project changed while its images were read. Ask again.")
         }
         return assets.filter { missing.contains($0.id) }
     }
@@ -247,10 +270,14 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
 
     /// The refusal for images that reach the user only after their recorded look.
     static func requireLooks(_ missing: [(title: String, id: String)]) throws {
-        guard missing.isEmpty else {
-            throw ToolError("Look at these images with inspect_media and record all results in one record_image_verdict call "
-                + "before asking the user; use the view named with an image exactly: " + missing.map { $0.title + " (media \($0.id))" }.joined(separator: "; ") + ".")
-        }
+        if let request = lookRequest(missing) { throw ToolError(request) }
+    }
+
+    static func lookRequest(_ missing: [(title: String, id: String)]) -> String? {
+        guard !missing.isEmpty else { return nil }
+        let images = missing.map { $0.title + " (media \($0.id))" }.joined(separator: "; ")
+        return "Look at these images with inspect_media and record all results in one record_image_verdict call "
+            + "before asking the user; use the name and view given with an image exactly: \(images)."
     }
 
     @concurrent
@@ -258,33 +285,35 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         try GenerationBatchOutput.images(of: GenerationBatchStore.load(id: batchID, home: home), home: home)
     }
 
-    /// The finished images that are missing or no longer match their record.
+    /// The finished images that are missing or no longer match their record, and whether the batch as a whole can be read.
     @concurrent
-    private static func damagedOutputs(of snapshot: GenerationBatchStore.Snapshot, home: URL) async -> Set<String> {
-        let recorded = try? GenerationBatchStore.load(id: snapshot.batch.id, home: home)
+    private static func damagedOutputs(of snapshot: GenerationBatchStore.Snapshot, home: URL) async -> (images: Set<String>, isReadable: Bool) {
+        // Reading the batch restores missing files; one damaged file fails it, so each image is checked on its own.
+        let isReadable = (try? GenerationBatchStore.load(id: snapshot.batch.id, home: home)) != nil
         let items = Set(snapshot.batch.payload.items.filter { $0.package.payload.modality == "image" }.map(\.id))
         var damaged: Set<String> = []
         for execution in snapshot.journal.executions where execution.state == .complete && items.contains(execution.itemID) {
             for id in execution.outputAssetIDs {
-                let receipt = recorded.flatMap { recorded in
-                    try? GenerationBatchOutput.load(authorization: .init(batchID: snapshot.batch.id, itemID: execution.itemID), assetID: id,
-                        home: home, snapshot: recorded)
-                }
+                let receipt = try? GenerationBatchOutput.load(authorization: .init(batchID: snapshot.batch.id, itemID: execution.itemID),
+                    assetID: id, home: home, snapshot: snapshot)
                 if receipt == nil { damaged.insert(id) }
             }
         }
-        return damaged
+        return (damaged, isReadable)
     }
 
-    /// What the user is told about a finished batch that cannot be reviewed because images are damaged; nil while all are intact.
+    /// What the user is told about a finished batch that cannot be reviewed because files are damaged; nil while all are intact.
     @MainActor
     static func damage(editor: EditorViewModel, batchID: String) async -> String? {
         guard let home = editor.workingRoot, let snapshot = finished(editor: editor).first(where: { $0.batch.id == batchID }) else { return nil }
-        let damaged = await damagedOutputs(of: snapshot, home: home)
+        let (damaged, isReadable) = await damagedOutputs(of: snapshot, home: home)
         let names = snapshot.batch.payload.items.filter { item in
             snapshot.journal.executions.contains { $0.itemID == item.id && !damaged.isDisjoint(with: $0.outputAssetIDs) }
         }.map { item in item.sheetSubject.map { $0.name + " · " + $0.view } ?? item.title ?? String(localized: "Untitled image") }
-        guard !names.isEmpty else { return nil }
+        guard !names.isEmpty else {
+            return isReadable ? nil
+                : String(localized: "The images are intact, but other files saved with them are missing or changed. Restore those files to review the images.")
+        }
         return names.count > maximumSummaryNames
             ? String(localized: "\(names.count) images are missing or changed. Restore the original files or make them again.")
             : String(localized: "Missing or changed: \(names.joined(separator: ", ")). Restore the original file or make the image again.")
@@ -293,7 +322,8 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
     @MainActor
     private static func unreviewable(editor: EditorViewModel, batchID: String, otherwise failure: any Error) async -> any Error {
         guard let damage = await Self.damage(editor: editor, batchID: batchID) else { return failure }
-        return ToolError(damage + " This batch cannot be reviewed while an image is damaged, and nothing in it is approved. "
+        return ToolError(damage + " This batch cannot be reviewed while its files are damaged, and nothing in it is approved. "
+            + "Cause: \(failure.localizedDescription) "
             + "Ask the user how to continue with show_dialog without imageBatchID.")
     }
 
@@ -317,12 +347,14 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
             throw ToolError("The project or its images changed while they were read. Read get_generation_batches and ask again.")
         }
         let dataRoot = DataRootResolver.dataRoot(of: home)
+        // Once some images are decided, only the ones delivered since are asked about; a fully decided batch can be shown again.
+        let open = completedImageIDs(of: snapshot).subtracting(answeredImages(editor: editor)[batchID] ?? [])
         var outputs: [Output] = []
         for item in snapshot.batch.payload.items where item.package.payload.modality == "image" {
             guard let execution = snapshot.journal.executions.first(where: { $0.itemID == item.id }), execution.state == .complete else { continue }
             let shortTitle = item.sheetSubject != nil ? item.title : lookTitle(.init(batchID: batchID, itemID: item.id),
                 packageID: item.package.id, dataRoot: dataRoot) ?? item.title
-            for id in execution.outputAssetIDs {
+            for id in execution.outputAssetIDs where open.isEmpty || open.contains(id) {
                 guard let receipt = receipts[id], case .project(let path) = receipt.asset.source else {
                     throw await unreviewable(editor: editor, batchID: batchID,
                         otherwise: ToolError("The completed image has no verified project-local output receipt."))
@@ -352,12 +384,38 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         }, regenerating: regenerating)
     }
 
+    /// The same images with what the recorded looks say now; a reopened question can carry older marks.
+    func rejudged() throws -> Self {
+        guard let home = outputs.first?.image.home, let dataRoot = DataRootResolver.dataRoot(of: home) else { return self }
+        let review = try ImageVerdictReview.load(dataRoot: dataRoot)
+        let judged = try outputs.map { output -> Output in
+            var output = output
+            output.verdict = nil
+            output.entityID = nil
+            output.recommendation = nil
+            try output.judge(by: review, phase: phase)
+            return output
+        }
+        return .init(batchID: batchID, projectKey: projectKey, phase: phase, outputs: judged, regenerating: regenerating)
+    }
+
+    /// The images no recorded look clears or marks.
+    var unchecked: [(title: String, id: String)] {
+        outputs.filter { $0.verdict == .missing }.map { (title: $0.image.title, id: $0.id) }
+    }
+
+    /// The user's choice for each image whose mark is the same as in `earlier`; a changed mark starts from its own preselection.
+    func carrying(_ selected: Set<String>, from earlier: Self) -> Set<String> {
+        let same = Set(outputs.filter { now in earlier.outputs.contains { $0.id == now.id && $0.mark == now.mark } }.map(\.id))
+        return selected.intersection(same).union(preselected.subtracting(same))
+    }
+
     /// Remembers that the user decided with these marks shown: a later look cannot turn a mismatch into a match, and a declined
     /// recommendation is not preselected again.
     func recordAnswered(dataRoot: URL) throws {
-        let shown = outputs.compactMap { output -> (id: String, sha256: String?, line: String)? in
+        let shown = outputs.compactMap { output -> (output: Output, line: String)? in
             guard case .mismatch(let line, _) = output.verdict else { return nil }
-            return (output.id, output.image.sha256, line)
+            return (output, line)
         }
         let suggested = outputs.filter { $0.recommendation != nil }
         guard !shown.isEmpty || !suggested.isEmpty else { return }
@@ -365,12 +423,12 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         for index in document.verdicts.indices {
             let verdict = document.verdicts[index]
             guard !verdict.matches else {
-                if suggested.contains(where: { $0.id == verdict.mediaID && $0.image.sha256 == verdict.sha256 }) {
+                if suggested.contains(where: { $0.isDecided(by: verdict) }) {
                     document.verdicts[index].recommendation?.answered = true
                 }
                 continue
             }
-            if shown.contains(where: { $0.id == verdict.mediaID && $0.sha256 == verdict.sha256 && $0.line == verdict.mismatch }) { document.verdicts[index].answered = true }
+            if shown.contains(where: { $0.output.isDecided(by: verdict) && $0.line == verdict.mismatch }) { document.verdicts[index].answered = true }
         }
         try document.save(dataRoot: dataRoot)
     }

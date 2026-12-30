@@ -53,7 +53,8 @@ enum ProductionPlanningAcceptanceFixture {
                            documentFixture: Bool = false,
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            stopBeforeTreatment: Bool = false,
-                           directorStyle: String? = nil) async throws -> Context {
+                           directorStyle: String? = nil,
+                           finalResolution: VideoResolution = .res1080p) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
@@ -62,7 +63,9 @@ enum ProductionPlanningAcceptanceFixture {
         diagnosticStage("scaffold.after")
         do {
             diagnosticStage("startup.timeline.before")
-            try JSONEncoder().encode(Timeline()).write(to: home.appendingPathComponent(Project.timelineFilename))
+            // The host binds the Brief to this size; Shot List refuses a video model that delivers less.
+            let timeline = finalResolution == .res720p ? Timeline(width: 1280, height: 720) : Timeline()
+            try JSONEncoder().encode(timeline).write(to: home.appendingPathComponent(Project.timelineFilename))
             diagnosticStage("startup.timeline.after")
             diagnosticStage("startup.media-manifest.before")
             try JSONEncoder().encode(MediaManifest()).write(to: home.appendingPathComponent(Project.manifestFilename))
@@ -178,7 +181,30 @@ enum ProductionPlanningAcceptanceFixture {
     static func writeTreatment(in context: Context, documentFixture: Bool = false) async throws {
         let brief = try YAMLArtifactStore(dataRoot: context.dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
         guard brief.conceptType == .abstract else { throw GateBlocked("Choose the fixture's abstract visual concept in Brief before writing its independent compositions.") }
+        try recordStoryChoice(in: context)
         try await run("write_treatment", args: treatmentArguments(documentFixture: documentFixture), in: context)
+    }
+
+    /// The first treatment needs the user's choice of a recorded story variant; an existing choice or treatment stays.
+    static func recordStoryChoice(in context: Context) throws {
+        let root = context.dataRoot
+        guard try TreatmentStore.checkedVersions(dataRoot: root).isEmpty else { return }
+        if let recorded = try TreatmentVariants.load(dataRoot: root),
+           recorded.isChosen(in: try PhaseDecisionLedger.current(phase: "treatment", dataRoot: root)) { return }
+        let songUse = context.editor.declaredPluginName == "musicvideo" ? "The images follow the measured sections." : nil
+        let variants = TreatmentVariants(schema: TreatmentVariants.schemaVersion, variants: [
+            .init(id: "contrast", title: "Contrast", logline: "A warm circle and a cool square share one light.",
+                  approach: "Abstract compositions with hard side light.", songUse: songUse, keyImages: ["A lit circle"]),
+            .init(id: "drift", title: "Drift", logline: "Shapes cross an empty stage.",
+                  approach: "Abstract movement in soft light.", songUse: songUse, keyImages: ["An empty stage"]),
+        ])
+        try variants.save(dataRoot: root)
+        let dialog = AgentDialog(id: "fixture-story-choice", title: "Choose a story variant", symbol: "film", intro: nil, costHint: nil,
+            confirmLabel: "Continue", textField: nil, sections: [.init(id: TreatmentVariants.sectionID, label: "Which variant?",
+                kind: .choices(options: variants.variants.map { .init(id: $0.id, label: $0.title) }, multiSelect: false),
+                allowsCustom: true)], workflowDecision: .treatmentVariant)
+        try PhaseDecisionLedger.record(dialog, result: AgentDialogResult(selectedLabels: [TreatmentVariants.sectionID: ["Contrast"]],
+            toggles: [:], direction: "", selectedOptionIDs: [TreatmentVariants.sectionID: ["contrast"]]), phase: "treatment", dataRoot: root)
     }
 
     static func treatmentArguments(documentFixture: Bool = false) throws -> [String: Any] {
@@ -358,8 +384,9 @@ enum ProductionPlanningAcceptanceFixture {
 
     /// `withPerformer` shows one Bible character in the first shot and blocks it at the approved Design image.
     static func makePromotion(withLookObligation: Bool = false, withPerformer: Bool = false, attachingSketches: Bool = true,
-                              agentService: AgentService? = nil, presentation: Presentation = .nativeWindow) async throws -> Context {
-        let context = try await makeScript(agentService: agentService, presentation: presentation)
+                              agentService: AgentService? = nil, presentation: Presentation = .nativeWindow,
+                              finalResolution: VideoResolution = .res1080p) async throws -> Context {
+        let context = try await makeScript(agentService: agentService, presentation: presentation, finalResolution: finalResolution)
         var ready = false
         defer { if !ready { context.document.close() } }
         try await approve("script", in: context)

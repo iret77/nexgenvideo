@@ -171,7 +171,7 @@ final class ModelCatalog {
         indexBuilds[key]?.isFinished = true
         indexes[key] = index
         latestIndex = index
-        preferences.invalidateSetups()
+        preferences.catalogChanged()
         NotificationCenter.default.post(name: .modelCatalogChanged, object: nil)
     }
 

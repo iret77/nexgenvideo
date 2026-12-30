@@ -339,37 +339,47 @@ struct GenerationExecutionAuthorityStore: Sendable {
     @discardableResult
     func hydrate(_ record: Record, into home: URL) throws -> [GenerationBatchOutput] {
         let folder = try batchFolder(projectKey: record.projectKey, batchID: record.batch.id)
+        // A conflicting file fails the restore, but only after every other file is back.
+        var failure: (any Error)?
         for retained in record.retainedFiles {
-            let source = try safeResolve("retained/" + retained.relativePath, under: folder)
-            let destination = try safeResolve(retained.relativePath, under: home)
-            try copyImmutable(source: source, destination: destination, sha256: retained.sha256)
+            do {
+                let source = try safeResolve("retained/" + retained.relativePath, under: folder)
+                let destination = try safeResolve(retained.relativePath, under: home)
+                try copyImmutable(source: source, destination: destination, sha256: retained.sha256)
+            } catch { failure = failure ?? error }
         }
         let outputFolder = folder.appendingPathComponent("outputs", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: outputFolder.path) else { return [] }
         var receipts: [GenerationBatchOutput] = []
-        for archiveURL in try FileManager.default.contentsOfDirectory(at: outputFolder, includingPropertiesForKeys: nil)
-            where archiveURL.pathExtension == "json" {
-            let bytes = try Data(contentsOf: archiveURL)
-            let archive = try JSONDecoder().decode(OutputArchive.self, from: bytes)
-            guard archive.schema == "generation-execution-output/v1",
-                  bytes == (try GenerationPackageV1.canonicalData(archive)),
-                  !archive.dataFilename.contains("/"), !archive.dataFilename.hasPrefix(".") else {
-                throw GenerationRequestError.storage("A durable generation output record is unreadable.")
+        if FileManager.default.fileExists(atPath: outputFolder.path) {
+            for archiveURL in try FileManager.default.contentsOfDirectory(at: outputFolder, includingPropertiesForKeys: nil)
+                where archiveURL.pathExtension == "json" {
+                do { receipts.append(try restoreOutput(archiveURL, into: home)) } catch { failure = failure ?? error }
             }
-            let source = outputFolder.appendingPathComponent(archive.dataFilename)
-            guard try FileDigest.sha256(of: source) == archive.receipt.sha256,
-                  case .project(let path) = archive.receipt.asset.source else {
-                throw GenerationRequestError.storage("A durable generation output changed after recording.")
-            }
-            let destination = try safeResolve(path, under: home)
-            try copyImmutable(source: source, destination: destination, sha256: archive.receipt.sha256)
-            let authorization = GenerationBatchAuthorization(batchID: archive.receipt.batchID, itemID: archive.receipt.itemID)
-            let receiptDestination = try safeResolve(
-                GenerationBatchOutput.receiptPath(authorization: authorization, assetID: archive.receipt.asset.id), under: home)
-            try writeImmutable(try GenerationPackageV1.canonicalData(archive.receipt), destination: receiptDestination)
-            receipts.append(archive.receipt)
         }
+        if let failure { throw failure }
         return receipts
+    }
+
+    private func restoreOutput(_ archiveURL: URL, into home: URL) throws -> GenerationBatchOutput {
+        let bytes = try Data(contentsOf: archiveURL)
+        let archive = try JSONDecoder().decode(OutputArchive.self, from: bytes)
+        guard archive.schema == "generation-execution-output/v1",
+              bytes == (try GenerationPackageV1.canonicalData(archive)),
+              !archive.dataFilename.contains("/"), !archive.dataFilename.hasPrefix(".") else {
+            throw GenerationRequestError.storage("A durable generation output record is unreadable.")
+        }
+        let source = archiveURL.deletingLastPathComponent().appendingPathComponent(archive.dataFilename)
+        guard try FileDigest.sha256(of: source) == archive.receipt.sha256,
+              case .project(let path) = archive.receipt.asset.source else {
+            throw GenerationRequestError.storage("A durable generation output changed after recording.")
+        }
+        let destination = try safeResolve(path, under: home)
+        try copyImmutable(source: source, destination: destination, sha256: archive.receipt.sha256)
+        let authorization = GenerationBatchAuthorization(batchID: archive.receipt.batchID, itemID: archive.receipt.itemID)
+        let receiptDestination = try safeResolve(
+            GenerationBatchOutput.receiptPath(authorization: authorization, assetID: archive.receipt.asset.id), under: home)
+        try writeImmutable(try GenerationPackageV1.canonicalData(archive.receipt), destination: receiptDestination)
+        return archive.receipt
     }
 
     func removeForTesting(projectKey: String, batchID: String) throws {

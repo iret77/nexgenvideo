@@ -223,13 +223,41 @@ enum BriefResolutionBinding {
         return boundArgs
     }
 
-    /// The preferred shot model must reach the project resolution, because no upscale route follows it.
-    static func routeBlock(_ resolution: VideoResolution, model: VideoModelConfig?) -> String? {
-        guard let model, let offered = model.resolutions, !offered.isEmpty else { return nil }
+    /// The most lines a model delivers when that is less than `resolution`, because no upscale route follows; nil when it
+    /// reaches the resolution or does not state what it offers.
+    static func shortfall(_ resolution: VideoResolution, offered: [String]?) -> Int? {
+        guard let offered, !offered.isEmpty else { return nil }
         let heights = offered.compactMap(Self.lines)
         guard heights.count == offered.count, let most = heights.max(), let needed = Self.lines(resolution.rawValue), most < needed else { return nil }
-        return "\(model.displayName) delivers up to \(most)p, but the project is \(resolution.rawValue). "
-            + "Choose another video model or a lower resolution in Project Settings."
+        return most
+    }
+
+    /// Which model a shot uses is open until Shot List, so a preferred model that falls short is named and never refuses the Brief.
+    static func preferenceNote(_ resolution: VideoResolution, model: VideoModelConfig?) -> String? {
+        guard let model, let most = shortfall(resolution, offered: model.resolutions) else { return nil }
+        return "\(model.displayName), the preferred video model, delivers up to \(most)p, but the project is \(resolution.rawValue). "
+            + "Shot List refuses it for a generated shot. Tell the user once: another video model or a lower resolution in "
+            + "Project Settings. The Brief stays valid."
+    }
+
+    /// Refuses a plan whose video model cannot reach the Brief's resolution. A shot keeps the model it already has in the plan in place.
+    static func requireRoutes(in proposal: PipelineProductionPlanWriter.Proposal, candidates: [PipelineProductionPlanWriter.CandidateInput],
+                              brief: VideoResolution, inPlace: () -> PipelineProductionPlanWriter.Proposal?) throws {
+        let short = proposal.shots.enumerated().compactMap { index, input -> (input: PipelineProductionPlanWriter.ShotProposal, message: String)? in
+            guard input.execution.sourceMode != .imported, ShotDeliveryModeResolverV1.resolve(input.execution) == .providerVideo,
+                  let most = shortfall(brief, offered: PipelineProductionPlanWriter.selectedCandidate(input, in: candidates)?
+                      .target?.binding?.resolvedVideoCapabilities?.resolutions) else { return nil }
+            return (input, "Shot \(index + 1): the selected video model delivers up to \(most)p, but the Brief asks for \(brief.rawValue). Choose another video model.")
+        }
+        guard !short.isEmpty else { return }
+        let kept = inPlace()?.shots ?? []
+        let refused = short.filter { item in
+            !kept.contains {
+                $0.execution.id == item.input.execution.id && $0.selectedModelID == item.input.selectedModelID
+                    && $0.selectedOffering == item.input.selectedOffering
+            }
+        }
+        guard refused.isEmpty else { throw GateBlocked(refused.map { $0.message }.joined(separator: "\n")) }
     }
 
     private static func lines(_ resolution: String) -> Int? {
@@ -251,14 +279,20 @@ enum BriefResolutionBinding {
     }
 
     @MainActor
-    static func currentBlock(phase: String, dataRoot: URL, editor: EditorViewModel, models: [VideoModelConfig]) throws -> String? {
+    static func currentBlock(phase: String, dataRoot: URL, editor: EditorViewModel) throws -> String? {
         let url = PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let brief = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
-        if let conflict = mismatch(brief: brief.finalResolution, briefIsOpen: phase == "brief",
-            width: editor.timeline.width, height: editor.timeline.height) { return conflict }
-        guard phase == "brief" else { return nil }
-        return routeBlock(brief.finalResolution, model: preferredModel(editor: editor, models: models))
+        return mismatch(brief: brief.finalResolution, briefIsOpen: phase == "brief",
+            width: editor.timeline.width, height: editor.timeline.height)
+    }
+
+    /// Why no planned video may be ordered now: the project and its approved Brief name different resolutions.
+    @MainActor
+    static func orderBlock(editor: EditorViewModel) throws -> String? {
+        guard editor.declaredProductionContract != nil || editor.declaredPluginBinding != nil,
+              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        return try currentBlock(phase: "render", dataRoot: root, editor: editor)
     }
 
     @MainActor

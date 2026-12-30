@@ -606,7 +606,8 @@ extension ToolExecutor {
                     generation,
                     editor: editor,
                     onSuccess: { asset in awaiter.resolve(.succeeded(asset)) },
-                    onFailure: { awaiter.resolve(.failed(nil)) }
+                    onFailure: { awaiter.resolve(.failed(nil)) },
+                    quoteLoader: self.generationQuoteLoader
                 )
                 switch submission {
                 case .failure(let error):
@@ -2553,8 +2554,7 @@ extension ToolExecutor {
         var dialog = try AgentDialog.parse(args)
         if let batchID = dialog.imageBatchID {
             dialog.generatedImageQuestion = try await GeneratedImageQuestion.load(editor: editor, batchID: batchID)
-            try GeneratedImageQuestion.requireLooks((dialog.generatedImageQuestion?.outputs ?? []).filter { $0.verdict == .missing }
-                .map { (title: $0.image.title, id: $0.id) })
+            try GeneratedImageQuestion.requireLooks(dialog.generatedImageQuestion?.unchecked ?? [])
             if let intro = dialog.intro, let name = dialog.generatedImageQuestion?.unmarkedName(in: intro) {
                 throw ToolError("The intro names \(name), but none of its images carries a mark. If you advise making it again, record that with "
                     + "record_image_verdict as its recommendation or mismatch; the host then marks and preselects it. Otherwise leave the name out of the intro.")
@@ -2945,7 +2945,9 @@ extension ToolExecutor {
                 return try await self.routeThroughController(
                     request,
                     editor: editor,
-                    preflight: preflight,
+                    preflight: { [weak editor] in
+                        preflight() ?? editor.flatMap { range?.staleReason(editor: $0) }
+                    },
                     success: successCopy
                 )
             }

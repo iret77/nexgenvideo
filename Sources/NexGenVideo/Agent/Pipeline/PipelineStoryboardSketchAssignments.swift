@@ -66,7 +66,8 @@ enum PipelineStoryboardSketchAssignments {
                           proof.momentID == moment.id, proof.image == entry.asset.image else { throw changed() }
                     let request = try PipelineStoryboardSketchEvidence.requireCurrentRequest(proof, dataRoot)
                     if bible == nil { bible = .some(try? loadBible(dataRoot: dataRoot)) }
-                    guard try anchorsCurrent(proof, request: request, bible: bible ?? nil, dataRoot: dataRoot) else { continue }
+                    guard try anchorsCurrent(proof, request: request, bible: bible ?? nil, dataRoot: dataRoot),
+                          try !wasRequestedDifferently(entry, proof: proof, shown: shown[moment.id], dataRoot: dataRoot) else { continue }
                     proofs[entry.asset.proof.path] = proof
                 } catch {
                     problems[moment.id] = "The sketch image or its proof is missing or changed. Replace this sketch."
@@ -87,6 +88,16 @@ enum PipelineStoryboardSketchAssignments {
         return recorded == (isResolved(recorded) ? shown?.sha256 : shown?.rowSHA256)
     }
 
+    /// Whether the request of a generated sketch stated another state or holder than the moment shows now. It decides only where
+    /// the assignment recorded no resolved value; an image without such a request gives no evidence of a change.
+    private static func wasRequestedDifferently(_ entry: Entry, proof: StoryboardSketchProofV1, shown: Shown?, dataRoot: URL) throws -> Bool {
+        guard entry.shownSHA256.map(isResolved) != true, let shown,
+              case .generated(_, _, _, _, let receiptRef, _) = proof.source else { return false }
+        let receipt = try PlanningWriterIO.read(PipelineStoryboardSketchGeneration.GenerationReceipt.self, at: receiptRef.path, dataRoot: dataRoot)
+        let compiled = try ProductionCompiledPromptStore.load(receipt.compiled, dataRoot: dataRoot)
+        return shown.isContradicted(by: try ProductionCompiledPromptStore.imageSetting(compiled.sourceIR))
+    }
+
     /// What a moment shows: its continuity row with the states and holders the Bible resolves for it.
     struct Shown: Equatable, Sendable {
         private struct Element: Encodable {
@@ -96,9 +107,21 @@ enum PipelineStoryboardSketchAssignments {
             let holding: ContinuityRowV1.Holding?
         }
 
+        /// One element in a declared state, as a request words it.
+        private struct Statement: Equatable {
+            let element: String
+            /// The element with its state.
+            let state: String
+            /// The holder with the full stop, or the full stop alone.
+            let ending: String
+        }
+
         let sha256: String
         /// The row alone, as earlier builds recorded it.
         let rowSHA256: String
+        private let statements: [Statement]
+        private let entityNames: [String]
+        private static let holdings = ["; held by ", "; worn by ", "; placed at "]
 
         init(_ row: ContinuityRowV1, canon: ContinuityCanonV1) throws {
             let appearances = row.appearances(role: nil)
@@ -108,6 +131,31 @@ enum PipelineStoryboardSketchAssignments {
             }
             sha256 = resolvedPrefix + FileDigest.sha256(of: try PlanningWriterIO.json(elements))
             rowSHA256 = FileDigest.sha256(of: try PlanningWriterIO.json(appearances))
+            statements = appearances.compactMap { item -> Statement? in
+                guard item.stateID.flatMap({ canon.states[$0] }) != nil,
+                      let text = ContinuityTextV1.lines([item], canon: canon).first else { return nil }
+                let line = StoryboardSketchContext.shortened(text, detail: .full)
+                let holder = canon.holder(of: item).map { canon.name(of: $0) }
+                let ending = holder.flatMap { name in Self.holdings.map { $0 + name + "." }.first { line.hasSuffix($0) } } ?? "."
+                return Statement(element: canon.name(of: item.shownEntityID) + ": ", state: String(line.dropLast(ending.count)), ending: ending)
+            }
+            entityNames = canon.bible.map { StoryboardSketchContext.entities($0).map(\.name) } ?? []
+        }
+
+        /// Whether a sketch request with this setting stated one of these elements in another state or with another holder.
+        /// A holder name the Bible no longer knows may be a renamed one and proves nothing.
+        func isContradicted(by setting: String) -> Bool {
+            guard let label = setting.range(of: StoryboardSketchContext.continuityLabel) else { return false }
+            let recorded = setting[label.upperBound...]
+            return statements.contains { statement in
+                guard let state = recorded.range(of: statement.state) else {
+                    return recorded.hasPrefix(statement.element) || recorded.contains(". " + statement.element)
+                }
+                let rest = recorded[state.upperBound...]
+                guard !rest.hasPrefix(statement.ending) else { return false }
+                guard let holding = Self.holdings.first(where: { rest.hasPrefix($0) }) else { return true }
+                return entityNames.contains { rest.hasPrefix(holding + $0 + ".") }
+            }
         }
     }
 

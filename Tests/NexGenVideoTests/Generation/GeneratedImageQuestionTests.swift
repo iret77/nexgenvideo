@@ -213,6 +213,22 @@ struct GeneratedImageQuestionTests {
         #expect(try judged([("view 1", true, "Horizon tilts.")]).recommendation?.reason == "Horizon tilts.")
     }
 
+    @Test func aLookForAnotherElementOrViewNeverConfirmsAnImage() throws {
+        let made = question().outputs[0]
+        func verdict(_ name: String, _ entityID: String, _ view: String) throws -> GeneratedImageQuestion.Verdict? {
+            let look = try ImageVerdictFixture.verdict(media: made.id, sha256: try #require(made.image.sha256),
+                subject: .init(kind: .location, entityID: entityID, name: name, view: view))
+            var output = made
+            try output.judge(by: .init(document: .init(schema: ImageVerdictDocument.schemaVersion, project: "fixture", verdicts: [look]),
+                draft: nil, dataRoot: URL(fileURLWithPath: "/fixture/project")), phase: "bible")
+            return output.verdict
+        }
+        #expect(try verdict("Old Location", "old", "profile") == .missing)
+        #expect(try verdict("Old Location", "old", "view 1") == .missing)
+        #expect(try verdict("The pier", "location", "profile") == .missing)
+        #expect(try verdict("The pier", "location", "view 1") == .match)
+    }
+
     @Test func recommendedImagesComeFirstMarkedAndSelected() {
         let question = advisedQuestion()
         #expect(question.preselected == ["image-2", "image-6", "image-7", "image-8"])

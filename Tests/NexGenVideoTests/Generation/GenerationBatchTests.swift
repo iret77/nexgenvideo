@@ -1095,8 +1095,9 @@ struct GenerationBatchTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: addresses.path).isEmpty)
     }
 
-    @Test("a job finished with fewer results keeps them, counts the rest as failed and is closed", arguments: [false, true])
-    func aPartlyDeliveredJobIsClosed(firstDownloadFails: Bool) async throws {
+    @Test("a job finished with fewer results keeps them, counts the rest as failed and is closed",
+          arguments: [(false, false), (true, false), (true, true)])
+    func aPartlyDeliveredJobIsClosed(firstDownloadFails: Bool, reopened: Bool) async throws {
         let (root, editor, authorization) = try await runningJob("job-delivered", outputs: 2)
         let home = try #require(editor.workingRoot)
         let addresses = AppPaths.pendingGenerationDownloads.appendingPathComponent(try #require(editor.projectId))
@@ -1125,6 +1126,12 @@ struct GenerationBatchTests {
             let open = try stored(authorization, editor).journal.executions[0]
             #expect(open.state == .blocked && open.outputAssetIDs.isEmpty)
             #expect(open.detail?.hasPrefix("The result exists; only its download failed") == true)
+            #expect(open.undeliveredAssetIDs == [planned[1]])
+            if reopened {
+                // The media manifest holds finished items only.
+                editor.mediaAssets.removeAll()
+                GenerationPendingDownload.restore([try stored(authorization, editor)], editor: editor)
+            }
             RecordedJobURLProtocol.download.answer = (200, bytes)
             editor.generationService.retryDownloads([try asset(0)], editor: editor)
             #expect(await waitUntil { (try? GenerationBatchStore.recordedState(of: batchItem, editor: editor)) == .complete })
@@ -1136,7 +1143,7 @@ struct GenerationBatchTests {
         #expect(execution.detail == "The provider delivered 1 of 2 results. The others failed.")
         #expect(editor.generationBatchCoordinator.continuation(for: ended) == nil)
         #expect(try Data(contentsOf: asset(0).url) == bytes)
-        #expect(try asset(1).generationStatus.isFailed && !asset(1).hasFailedDownload)
+        if !reopened { #expect(try asset(1).generationStatus.isFailed && !asset(1).hasFailedDownload) }
         #expect(try GenerationBatchStore.all(home: home).first?.journal == ended.journal)
         let shown = GenerationBatchPresentation(snapshot: ended, facts: nil, progresses: false, library: Set(planned))
         #expect(shown.waiting == nil)
@@ -2872,6 +2879,87 @@ struct GenerationBatchTests {
         await #expect { _ = try await GeneratedImageQuestion.load(editor: editor, batchID: batch.id) } throws: {
             $0.localizedDescription.contains("without imageBatchID")
         }
+    }
+
+    @Test func anImageDeliveredAfterTheDecisionIsAskedAboutAndDamageIsNamedPerImage() async throws {
+        let (root, editor, source) = try await fixture()
+        defer { cleanup(root) }
+        var items = Array(source.payload.items.prefix(2))
+        items[0].title = "Harbour"
+        items[1].title = "Lighthouse"
+        let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: source.payload.projectKey, phase: nil, items: items))
+        let home = try #require(editor.workingRoot)
+        var snapshot = try await GenerationBatchStore.approve(batch, editor: editor)
+        var assets: [MediaAsset] = []
+        for (index, item) in items.enumerated() {
+            let transaction = "delivery-\(index)"
+            var input = item.package.payload.generationInput
+            input.spendTransactionId = transaction
+            input.generationPackageID = item.package.id
+            let asset = MediaAsset(id: "delivered-\(index)", url: home.appendingPathComponent(Project.mediaDirectoryName + "/delivered-\(index).png"),
+                type: .image, name: item.purpose, duration: 1, generationInput: input)
+            assets.append(asset)
+            let entry = asset.toManifestEntry(projectURL: home)
+            snapshot = try GenerationBatchStore.update(snapshot, editor: editor) {
+                try $0.beginSubmission(itemID: item.id, packageID: item.package.id, transactionID: transaction, placeholders: [entry], batch: batch)
+                try $0.recordProviderRequest(itemID: item.id, transactionID: transaction, requestID: "job-\(index)", resumable: true)
+            }
+        }
+        func deliver(_ index: Int) async throws {
+            try FileManager.default.createDirectory(at: assets[index].url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("image \(index)".utf8).write(to: assets[index].url)
+            editor.mediaAssets.append(assets[index])
+            try await GenerationBatchOutput.record(asset: assets[index], authorization: .init(batchID: batch.id, itemID: items[index].id), editor: editor)
+            snapshot = try GenerationBatchStore.update(snapshot, editor: editor) {
+                try $0.finish(itemID: items[index].id, outputAssetIDs: [assets[index].id], batch: batch)
+            }
+        }
+        func asked() async throws -> [String] {
+            let question = try await GeneratedImageQuestion.load(editor: editor, batchID: batch.id)
+            return (question?.outputs ?? []).map(\.id)
+        }
+        func decide(kept: [String], regenerate: [String]) {
+            let record = AgentChoiceRecord(selections: [], attachmentNames: [], confirmed: true,
+                generatedImageDecision: .init(batchID: batch.id, kept: kept, regenerate: regenerate))
+            editor.agentService.sessions.append(ChatSession(title: "Decision", messages: [AgentMessage(role: .user, blocks: [.text("Decide")],
+                userPresentation: .init(choiceRecord: record, typedText: nil))], isOpen: false))
+        }
+
+        try await deliver(0)
+        snapshot = try GenerationBatchStore.update(snapshot, editor: editor) {
+            try $0.stop(itemID: items[1].id, state: .blocked, detail: "The download failed.")
+        }
+        #expect(try await asked() == ["delivered-0"])
+        decide(kept: [], regenerate: ["delivered-0"])
+        #expect(GeneratedImageQuestion.undecidedBatchID(editor: editor) == nil)
+
+        // The late image needs its own decision; the decided one is not asked about again.
+        try await deliver(1)
+        #expect(GeneratedImageQuestion.undecidedBatchID(editor: editor) == batch.id)
+        #expect(try await asked() == ["delivered-1"])
+        decide(kept: ["delivered-1"], regenerate: [])
+        #expect(GeneratedImageQuestion.undecidedBatchID(editor: editor) == nil)
+        #expect(try await asked() == ["delivered-0", "delivered-1"])
+
+        // One replaced file is named alone, and a missing one comes back from the archive.
+        try Data("replaced".utf8).write(to: assets[0].url)
+        try FileManager.default.removeItem(at: assets[1].url)
+        let named = try #require(await GeneratedImageQuestion.damage(editor: editor, batchID: batch.id))
+        #expect(named.contains("Harbour"))
+        #expect(!named.contains("Lighthouse"))
+        #expect(try Data(contentsOf: assets[1].url) == Data("image 1".utf8))
+
+        // A damaged archive with intact images names no image and suggests no new one.
+        try Data("image 0".utf8).write(to: assets[0].url)
+        #expect(await GeneratedImageQuestion.damage(editor: editor, batchID: batch.id) == nil)
+        let store = try GenerationExecutionAuthorityStore.live()
+        let key = GenerationBatchOutput.receiptKey(authorization: .init(batchID: batch.id, itemID: items[0].id), assetID: "delivered-0")
+        try Data("damaged".utf8).write(to: store.root.appendingPathComponent(store.hostID).appendingPathComponent(batch.payload.projectKey)
+            .appendingPathComponent(batch.id).appendingPathComponent("outputs/\(key).png"))
+        let archive = try #require(await GeneratedImageQuestion.damage(editor: editor, batchID: batch.id))
+        #expect(archive.contains("intact"))
+        #expect(!archive.contains("Harbour") && !archive.contains("again"))
+        await #expect(throws: (any Error).self) { _ = try await GeneratedImageQuestion.load(editor: editor, batchID: batch.id) }
     }
 
     @Test(arguments: [GenerationSpendEvent.Kind.charged, .settled, .released])

@@ -7,7 +7,8 @@ import Testing
 @Suite("Final production tool preserves the approved shot compilation", .serialized)
 struct ProductionFinalPromptCompilationTests {
     @Test func nextFinalShotReturnsTheExactApprovedPromptAndBinding() async throws {
-        let original = try await ProductionPlanningAcceptanceFixture.makePromotion(withLookObligation: true, presentation: .editorSession)
+        let original = try await ProductionPlanningAcceptanceFixture.makePromotion(withLookObligation: true, presentation: .editorSession,
+            finalResolution: .res720p)
         defer { original.document.close() }
         #expect(original.document.windowControllers.isEmpty)
         let catalog = ModelCatalog()
@@ -64,6 +65,14 @@ struct ProductionFinalPromptCompilationTests {
         let shots = try proposed(seconds: nil)
         let written = try await ProductionPlanningAcceptanceFixture.run("write_shotlist", args: arguments(shots), in: context)
         #expect(written.contains("ordered_lengths"))
+        // A model below the Brief's resolution is refused for a new choice and kept for a shot that already has it.
+        let choices = candidates.map(PipelineProductionPlanWriter.CandidateInput.init)
+        let plan = PipelineProductionPlanWriter.Proposal(expectedDraftFingerprint: inputs.proposal.expectedDraftFingerprint,
+            expectedAssetGraphFingerprint: inputs.proposal.expectedAssetGraphFingerprint, shots: shots)
+        #expect { try BriefResolutionBinding.requireRoutes(in: plan, candidates: choices, brief: .res1080p, inPlace: { inputs.proposal }) }
+            throws: { $0.localizedDescription.contains("Shot 1: the selected video model delivers up to 720p, but the Brief asks for 1080p.") }
+        try BriefResolutionBinding.requireRoutes(in: plan, candidates: choices, brief: .res1080p, inPlace: { plan })
+        try BriefResolutionBinding.requireRoutes(in: plan, candidates: choices, brief: .res720p, inPlace: { nil })
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
         for (timing, shot) in zip(projection.timings, projection.shots) {
             #expect(timing.durationTicks == 4 * second)

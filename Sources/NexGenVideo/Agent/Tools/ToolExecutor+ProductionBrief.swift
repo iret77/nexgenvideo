@@ -8,11 +8,6 @@ extension ToolExecutor {
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         let workflow = try resolvedWorkflow(dataRoot: root, declaration: declaration)
         let args = try BriefResolutionBinding.bind(args, width: editor.timeline.width, height: editor.timeline.height)
-        if let bound = (args["final_resolution"] as? String).flatMap(VideoResolution.init(rawValue:)),
-           let block = BriefResolutionBinding.routeBlock(bound,
-               model: BriefResolutionBinding.preferredModel(editor: editor, models: modelCatalog.video)) {
-            throw ToolError("brief rejected — \(block) There is no upscale route. Tell the user, then re-call write_brief after their change. Nothing was written.")
-        }
         let access = try PipelinePlanningWriteAccess(dataRoot: root, declaration: declaration, phase: "brief")
         guard try PipelineStorySourceWriter.confirmedSelection(dataRoot: root, workflowID: workflow.contractID) != nil else {
             throw ToolError("Choose existing story material or Develop from scratch in the native story card first.")
@@ -41,16 +36,16 @@ extension ToolExecutor {
             result = written
         }
         guard let result else { throw ToolError("The Brief could not be published.") }
-        return result
+        guard let bound = (args["final_resolution"] as? String).flatMap(VideoResolution.init(rawValue:)),
+              let note = BriefResolutionBinding.preferenceNote(bound,
+                  model: BriefResolutionBinding.preferredModel(editor: editor, models: modelCatalog.video)) else { return result }
+        return ToolResult(content: result.content + [.text(note)], isError: false)
     }
 
     /// Render orders nothing while the project and its approved Brief name different resolutions.
     func requireRenderResolution(_ editor: EditorViewModel) throws {
-        guard editor.declaredProductionContract != nil || editor.declaredPluginBinding != nil,
-              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              editor.projectState?.nextPhaseName == "render",
-              let block = try BriefResolutionBinding.currentBlock(phase: "render", dataRoot: root, editor: editor,
-                  models: modelCatalog.video) else { return }
+        guard editor.projectState?.nextPhaseName == "render",
+              let block = try BriefResolutionBinding.orderBlock(editor: editor) else { return }
         throw ToolError("\(block) Tell the user; nothing was ordered.")
     }
 }

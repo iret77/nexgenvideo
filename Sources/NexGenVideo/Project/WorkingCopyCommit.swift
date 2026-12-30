@@ -1,12 +1,26 @@
+import CryptoKit
 import Darwin
 import Foundation
 
 /// Applies several files and folders of a working copy as one step. Renaming the staged change to `name` decides it;
 /// a change the app was interrupted in is completed on the next access, an undecided one never takes effect.
+/// A change that can't be installed while the app runs is taken back completely.
 enum WorkingCopyCommit {
     static let name = ".ngv-commit"
+    /// A decided change that is being taken back.
+    static let revertName = ".ngv-commit.revert"
     private static let recordName = "commit.json"
     private static let lock = NSRecursiveLock()
+    /// Working copies whose decided change failed to install in this process. Guarded by `lock`.
+    nonisolated(unsafe) private static var abandoned: Set<String> = []
+
+    enum CommitError: LocalizedError {
+        /// The record or the content it names is damaged, so neither state can be proven complete.
+        case unrecoverable
+
+        var errorDescription: String? { "The last change to this project was interrupted and can't be completed." }
+        var recoverySuggestion: String? { "The saved project is unchanged." }
+    }
 
     struct Change {
         /// `nil` removes the file.
@@ -23,20 +37,14 @@ enum WorkingCopyCommit {
     }
 
     private struct Record: Codable {
-        struct File: Codable {
-            let name: String
-            let item: String
-        }
-
-        struct Folder: Codable {
+        struct Item: Codable {
             let path: String
             let item: String
-            let fileNumber: UInt64
+            /// Of the new content; nil removes what is at `path`.
+            let digest: String?
         }
 
-        var files: [File] = []
-        var removed: [String] = []
-        var folders: [Folder] = []
+        var items: [Item] = []
     }
 
     static func isInternal(_ component: String) -> Bool { component.hasPrefix(name) }
@@ -44,16 +52,21 @@ enum WorkingCopyCommit {
     static func perform(_ change: Change, in root: URL) throws {
         let staged = try stage(change, in: root)
         do {
-            try decide(staged)
+            try lock.withLock {
+                try decide(staged)
+                let decided = root.appendingPathComponent(name, isDirectory: true)
+                do {
+                    for item in try record(in: decided).items { try install(item, from: decided, in: root) }
+                    try retire(decided, in: root)
+                } catch {
+                    abandoned.insert(root.standardizedFileURL.path)
+                    try? finishInterrupted(in: root)
+                    throw error
+                }
+            }
         } catch {
             staged.discard()
             throw error
-        }
-        do {
-            try finishInterrupted(in: root)
-        } catch {
-            // Already decided: the next access completes it or reports why it can't.
-            Log.project.error("working-copy change is waiting to be completed: \(error.localizedDescription)")
         }
     }
 
@@ -63,21 +76,18 @@ enum WorkingCopyCommit {
         try fm.createDirectory(at: staged.directory, withIntermediateDirectories: false)
         do {
             var record = Record()
-            for (index, file) in change.files.enumerated() {
-                guard let data = file.data else {
-                    record.removed.append(file.name)
-                    continue
-                }
-                let item = "file-\(index)"
-                try data.write(to: staged.directory.appendingPathComponent(item))
-                record.files.append(.init(name: file.name, item: item))
-            }
             for (index, folder) in change.folders.enumerated() {
                 let item = "folder-\(index)"
                 let content = staged.directory.appendingPathComponent(item, isDirectory: true)
                 try folder.fill(content)
-                guard let number = fileNumber(of: content) else { throw CocoaError(.fileWriteUnknown) }
-                record.folders.append(.init(path: folder.path, item: item, fileNumber: number))
+                guard let digest = try digest(of: content) else { throw CocoaError(.fileNoSuchFile) }
+                record.items.append(.init(path: folder.path, item: item, digest: digest))
+            }
+            for (index, file) in change.files.enumerated() {
+                let item = "file-\(index)"
+                let content = staged.directory.appendingPathComponent(item)
+                try file.data?.write(to: content)
+                record.items.append(.init(path: file.name, item: item, digest: try digest(of: content)))
             }
             try JSONEncoder().encode(record).write(to: staged.directory.appendingPathComponent(recordName), options: .atomic)
             return staged
@@ -95,36 +105,48 @@ enum WorkingCopyCommit {
         }
     }
 
-    /// Repeatable at every point: each step checks whether an earlier run already did it.
+    /// Repeatable at every point: content is recognized by its digest, never by where an earlier run stopped.
+    /// Nothing is moved unless every item is accounted for.
     static func finishInterrupted(in root: URL) throws {
         try lock.withLock {
             let fm = FileManager.default
             let decided = root.appendingPathComponent(name, isDirectory: true)
+            let reverting = root.appendingPathComponent(revertName, isDirectory: true)
+            let key = root.standardizedFileURL.path
+            if fm.fileExists(atPath: decided.path), abandoned.contains(key) {
+                try fm.moveItem(at: decided, to: reverting)
+            }
+            abandoned.remove(key)
+            if fm.fileExists(atPath: reverting.path) {
+                for item in try record(in: reverting).items.reversed() { try takeBack(item, into: reverting, in: root) }
+                try retire(reverting, in: root)
+            }
             guard fm.fileExists(atPath: decided.path) else { return }
-            guard let data = try? Data(contentsOf: decided.appendingPathComponent(recordName)),
-                  let record = try? JSONDecoder().decode(Record.self, from: data) else {
-                try quarantine(decided, of: root)
-                return
+            let pending = try record(in: decided).items.filter { item in
+                let current = try digest(of: root.appendingPathComponent(item.path))
+                guard current != item.digest else { return false }
+                guard let expected = item.digest else { return true }
+                guard try digest(of: decided.appendingPathComponent(item.item)) == expected else { throw CommitError.unrecoverable }
+                return true
             }
-            for folder in record.folders {
-                try install(decided.appendingPathComponent(folder.item, isDirectory: true),
-                    at: root.appendingPathComponent(folder.path, isDirectory: true), fileNumber: folder.fileNumber)
-            }
-            for file in record.files {
-                let item = decided.appendingPathComponent(file.item)
-                guard fm.fileExists(atPath: item.path) else { continue }
-                guard rename(item.path, root.appendingPathComponent(file.name).path) == 0 else { throw failure() }
-            }
-            for name in record.removed {
-                let destination = root.appendingPathComponent(name)
-                if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-            }
-            // Renamed first, so a half-deleted change is never read as a decided one.
-            let finished = root.appendingPathComponent("\(Self.name)-\(UUID().uuidString)", isDirectory: true)
-            try fm.moveItem(at: decided, to: finished)
-            try? fm.removeItem(at: finished)
+            for item in pending { try install(item, from: decided, in: root) }
+            try retire(decided, in: root)
         }
     }
+
+    /// Whether a change is neither installed nor taken back, after one more attempt.
+    static func isUnsettled(_ root: URL) -> Bool {
+        do {
+            try finishInterrupted(in: root)
+            return false
+        } catch {
+            Log.project.error("working-copy change is not settled: \(error.localizedDescription)")
+            return true
+        }
+    }
+
+    /// Keeps changes from being installed while `work` replaces the whole working copy.
+    static func exclusively<Output>(_ work: () throws -> Output) rethrows -> Output { try lock.withLock(work) }
 
     /// Leftovers of changes that were never decided or are already applied.
     static func removeLeftovers(in root: URL) {
@@ -137,27 +159,79 @@ enum WorkingCopyCommit {
         }
     }
 
-    // Without its record nothing of the change was applied. Its files are kept for salvage instead of blocking the project.
-    private static func quarantine(_ decided: URL, of root: URL) throws {
-        let store = AppPaths.ensure(root.deletingLastPathComponent().appendingPathComponent(".quarantine", isDirectory: true))
-        try FileManager.default.moveItem(at: decided,
-            to: store.appendingPathComponent("\(root.lastPathComponent)-\(UUID().uuidString)", isDirectory: true))
-        Log.project.error("set aside an unreadable working-copy change")
+    private static func record(in directory: URL) throws -> Record {
+        let url = directory.appendingPathComponent(recordName)
+        guard FileManager.default.fileExists(atPath: url.path) else { throw CommitError.unrecoverable }
+        let data = try Data(contentsOf: url)
+        guard let record = try? JSONDecoder().decode(Record.self, from: data) else { throw CommitError.unrecoverable }
+        return record
     }
 
-    private static func install(_ item: URL, at destination: URL, fileNumber number: UInt64) throws {
+    // Renamed first, so a half-deleted change is never read as a decided one.
+    private static func retire(_ directory: URL, in root: URL) throws {
+        let finished = root.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.moveItem(at: directory, to: finished)
+        try? FileManager.default.removeItem(at: finished)
+    }
+
+    /// Puts the new content in place and keeps the previous one with the change.
+    private static func install(_ entry: Record.Item, from directory: URL, in root: URL) throws {
         let fm = FileManager.default
-        guard fileNumber(of: destination) != number, fm.fileExists(atPath: item.path) else { return }
-        guard fm.fileExists(atPath: destination.path) else {
-            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard rename(item.path, destination.path) == 0 else { throw failure() }
+        let item = directory.appendingPathComponent(entry.item), destination = root.appendingPathComponent(entry.path)
+        let exists = fm.fileExists(atPath: destination.path)
+        if entry.digest == nil {
+            if exists { try move(destination, to: item) }
+        } else if exists {
+            guard renameatx_np(AT_FDCWD, destination.path, AT_FDCWD, item.path, UInt32(RENAME_SWAP)) == 0 else { throw failure() }
+        } else {
+            try move(item, to: destination)
+        }
+    }
+
+    private static func takeBack(_ entry: Record.Item, into directory: URL, in root: URL) throws {
+        let fm = FileManager.default
+        let item = directory.appendingPathComponent(entry.item), destination = root.appendingPathComponent(entry.path)
+        guard let new = entry.digest else {
+            if fm.fileExists(atPath: item.path), !fm.fileExists(atPath: destination.path) { try move(item, to: destination) }
             return
         }
-        guard renameatx_np(AT_FDCWD, destination.path, AT_FDCWD, item.path, UInt32(RENAME_SWAP)) == 0 else { throw failure() }
+        let held = try digest(of: item)
+        guard held != new, try digest(of: destination) == new else { return }
+        if held == nil {
+            try move(destination, to: item)
+        } else {
+            guard renameatx_np(AT_FDCWD, destination.path, AT_FDCWD, item.path, UInt32(RENAME_SWAP)) == 0 else { throw failure() }
+        }
     }
 
-    private static func fileNumber(of url: URL) -> UInt64? {
-        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? NSNumber)?.uint64Value
+    private static func move(_ source: URL, to destination: URL) throws {
+        guard rename(source.path, destination.path) == 0 else { throw failure() }
+    }
+
+    /// Content of a file or folder; nil when nothing is there.
+    private static func digest(of url: URL) throws -> String? {
+        let fm = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
+        guard isDirectory.boolValue else { return try sha256(of: url) }
+        var lines: [String] = []
+        for path in try fm.subpathsOfDirectory(atPath: url.path).sorted() where (path as NSString).lastPathComponent != ".DS_Store" {
+            let child = url.appendingPathComponent(path)
+            var isFolder: ObjCBool = false
+            guard fm.fileExists(atPath: child.path, isDirectory: &isFolder) else { throw CocoaError(.fileReadNoSuchFile) }
+            let content = try isFolder.boolValue ? "" : sha256(of: child)
+            lines.append(path + "\0" + content)
+        }
+        return Data(SHA256.hash(data: Data(lines.joined(separator: "\n").utf8))).base64EncodedString()
+    }
+
+    // Neither cached nor cancellable: a cancelled task must still be able to take a change back.
+    private static func sha256(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty { hasher.update(data: data) }
+        return Data(hasher.finalize()).base64EncodedString()
     }
 
     private static func failure() -> POSIXError { POSIXError(.init(rawValue: errno) ?? .EIO) }

@@ -16,6 +16,8 @@ struct MediaManifest: Codable, Sendable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        // Saving would drop what a newer app wrote.
+        guard version <= Self.currentVersion else { throw ProjectWorkingCopy.PersistError.newerProject }
         entries = try c.decodeIfPresent([MediaManifestEntry].self, forKey: .entries) ?? []
         folders = try c.decodeIfPresent([MediaFolder].self, forKey: .folders) ?? []
         songAnchorAssetId = try c.decodeIfPresent(String.self, forKey: .songAnchorAssetId)

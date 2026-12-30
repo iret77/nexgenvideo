@@ -311,14 +311,18 @@ enum ProjectPackMigration {
     ) throws -> String? {
         var setAside: String?
         if let request = request(for: projectURL), let key = ProjectIdentity.existingKey(for: projectURL),
-           ProjectWorkingCopy.holdsUnsavedWork(key: key),
-           ProjectPluginSettings.bindingResolution(projectURL: projectURL) == .bound(request.source),
-           ProjectPluginSettings.bindingResolution(projectURL: ProjectWorkingCopy.home(key)) == .bound(request.target) {
-            if upgradeKind(source: request.source, target: request.target) == .bindingOnly {
+           ProjectWorkingCopy.holdsUnsavedWork(key: key) {
+            try ProjectPluginSettings.validateProductionContractForOpen(projectURL: projectURL)
+            let recovery = ProjectWorkingCopy.home(key)
+            if ProjectPluginSettings.bindingResolution(projectURL: projectURL) == .bound(request.source),
+               ProjectPluginSettings.bindingResolution(projectURL: recovery) == .bound(request.target),
+               upgradeKind(source: request.source, target: request.target) == .bindingOnly {
                 try ProjectWorkingCopy.transact(key: key) { staging in
                     try ProjectPluginSettings.setActivePlugin(request.source, projectURL: staging)
                 }
-            } else {
+            }
+            // Anything the saved project can't continue on without the request would block every later open.
+            if !continuesSavedProject(recovery, projectURL: projectURL, key: key) {
                 let name = projectURL.deletingPathExtension().lastPathComponent + " (Unsaved Upgrade)"
                 try ProjectWorkingCopy.setAside(key: key, named: name, trash: trash)
                 setAside = name
@@ -326,6 +330,15 @@ enum ProjectPackMigration {
         }
         cancel(projectURL: projectURL)
         return setAside
+    }
+
+    private static func continuesSavedProject(_ recovery: URL, projectURL: URL, key: String) -> Bool {
+        let binding = ProjectPluginSettings.bindingResolution(projectURL: recovery)
+        let contract = ProjectPluginSettings.productionContractResolution(projectURL: recovery)
+        return (binding != .unreadable && contract != .unreadable
+            && binding == ProjectPluginSettings.bindingResolution(projectURL: projectURL)
+            && contract == ProjectPluginSettings.productionContractResolution(projectURL: projectURL))
+            || ProjectWorkingCopy.holdsUnsavedProductionStart(recovery, packageURL: projectURL, key: key)
     }
 
     enum PackRepair: Equatable {

@@ -122,6 +122,8 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         var placeholders: [MediaManifestEntry]
         var outputAssetIDs: [String]
         var detail: String?
+        /// Ordered results the provider did not deliver with its finished job. Missing in older journals.
+        var undeliveredAssetIDs: [String]? = nil
 
         /// Results a finished job was ordered for and did not deliver.
         var undeliveredCount: Int { state == .complete ? placeholders.count - outputAssetIDs.count : 0 }
@@ -187,7 +189,8 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
                 }
             } else if !execution.placeholders.isEmpty { throw invalidState() }
             guard Set(execution.outputAssetIDs).count == execution.outputAssetIDs.count,
-                  execution.outputAssetIDs.allSatisfy({ !$0.isEmpty }) else { throw invalidState() }
+                  execution.outputAssetIDs.allSatisfy({ !$0.isEmpty }),
+                  Set(execution.undeliveredAssetIDs ?? []).isSubset(of: execution.placeholders.map(\.id)) else { throw invalidState() }
             switch execution.state {
             case .queued, .canceled:
                 guard execution.transactionID == nil, execution.providerRequestID == nil,
@@ -239,6 +242,15 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         executions[index].providerRequestID = requestID
         executions[index].providerRequestResumable = resumable
         executions[index].state = .running
+        revision += 1
+    }
+
+    mutating func recordUndelivered(itemID: String, assetIDs: [String]) throws {
+        let index = try index(of: itemID)
+        guard (executions[index].undeliveredAssetIDs ?? []) != assetIDs else { return }
+        guard [.submitting, .running, .blocked].contains(executions[index].state),
+              Set(assetIDs).isSubset(of: executions[index].placeholders.map(\.id)) else { throw invalidState() }
+        executions[index].undeliveredAssetIDs = assetIDs.isEmpty ? nil : assetIDs
         revision += 1
     }
 

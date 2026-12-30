@@ -210,11 +210,11 @@ enum GenerationController {
             reviewedPackage = package
         }
 
-        func attachBatch(_ item: GenerationBatchAuthorization, editor: EditorViewModel) throws {
+        func attachBatch(_ item: GenerationBatchAuthorization, editor: EditorViewModel, bible: ApprovedBibleCheck? = nil) throws {
             guard !submitted, batchItem == nil, let reviewedPackage else {
                 throw GenerationRequestError.gate("Only an unsubmitted reviewed request can join an approved batch.")
             }
-            try item.requireQueued(package: reviewedPackage, editor: editor)
+            try item.requireQueued(package: reviewedPackage, editor: editor, bible: bible)
             batchItem = item
         }
     }
@@ -595,10 +595,15 @@ enum GenerationController {
         do {
             try generation.claimSubmission()
             if let item = generation.batchItem, let package = generation.reviewedPackage {
-                try item.requireQueued(package: package, editor: editor)
+                try item.requireQueued(package: package, editor: editor, bible: try await item.confirmedBible(editor: editor))
             }
             if let error = generation.preflight?() { return .failure(.optionsInvalid(error)) }
             guard editor.workingRoot == requestHome else { return .failure(.gate("The prepared request belongs to another project.")) }
+            // The project size may have changed since the request was prepared, a resumed batch included.
+            if request.composerModality == .video, generation.binding.shotId != "none",
+               let block = try BriefResolutionBinding.orderBlock(editor: editor) {
+                return .failure(.gate("\(block) Nothing was sent."))
+            }
             try generation.scope?.requireCurrent(editor: editor)
             try generation.destination.requireCurrent(editor: editor)
             try generation.replacementTarget?.requireCurrent(editor: editor, modality: generation.request.modality)

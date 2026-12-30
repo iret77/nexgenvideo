@@ -84,6 +84,64 @@ struct PipelineAgentDecisionContextTests {
         #expect(changed.map(\.answer) == ["No", "No"])
     }
 
+    @Test func theSameQuestionIsRecognizedUnderAnotherSectionID() throws {
+        let fixture = try makeCore()
+        defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
+        let harness = fixture.editor.pipelineAgentHarness
+        func ask(_ id: String, _ question: String, _ options: [String]?) throws -> AgentDialog {
+            var section: [String: Any] = ["id": id, "label": question, "type": options == nil ? "text" : "choices"]
+            if let options { section["options"] = options.map { ["id": $0, "label": "The door is \($0)"] } }
+            return try AgentDialog.parse(["title": "Story", "sections": [section]])
+        }
+        func answers() throws -> [PhaseDecisionLedger.Answer] { try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root) }
+        try harness.recordPhaseAnswer(try ask("ending", "How does it end?", ["open", "shut"]), result: AgentDialogResult(
+            selectedLabels: ["ending": ["The door is open"]], toggles: [:], direction: "", selectedOptionIDs: ["ending": ["open"]]),
+            editor: fixture.editor)
+        harness.reset()
+        for repeated in [try ask("story_end", "How does it end?", ["open", "shut"]), try ask("story_end", "How does it end", nil)] {
+            #expect(throws: ToolError.self) { try harness.guardAgentDecision(repeated, editor: fixture.editor) }
+        }
+        try harness.guardAgentDecision(try ask("story_end", "How does it end?", ["burning", "gone"]), editor: fixture.editor)
+        try harness.guardAgentDecision(try ask("story_end", "How does it start?", ["open", "shut"]), editor: fixture.editor)
+        try harness.recordPhaseAnswer(try ask("story_end", "How does it end?", ["open", "shut"]), result: AgentDialogResult(
+            selectedLabels: ["story_end": ["The door is shut"]], toggles: [:], direction: "", selectedOptionIDs: ["story_end": ["shut"]]),
+            editor: fixture.editor)
+        #expect(try answers().map(\.answer) == ["The door is shut"])
+
+        let card = AgentDialog(id: "light", title: "What light?", symbol: "film", intro: nil, costHint: nil,
+            confirmLabel: "Continue", textField: .init(placeholder: "The light", multiline: false), sections: [])
+        try harness.recordPhaseAnswer(card, result: AgentDialogResult(selectedLabels: [:], toggles: [:], direction: "Cold dawn"),
+            editor: fixture.editor)
+        #expect(throws: ToolError.self) { try harness.guardAgentDecision(card, editor: fixture.editor) }
+        #expect(PhaseDecisionLedger.repeated(try ask("light", "What light?", nil), in: try answers())?.answer == "Cold dawn")
+    }
+
+    @Test func askingForSuggestionsLeavesTheQuestionOpen() throws {
+        let fixture = try makeCore()
+        defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
+        let open = try AgentDialog.parse(["title": "Story", "sections": [
+            ["id": "place", "label": "Where does it happen?", "type": "text", "offersProposals": true]]])
+        let suggestion = AgentDialog.proposalChoice
+        try PhaseDecisionLedger.record(open, result: AgentDialogResult(selectedLabels: ["place": [suggestion.label]], toggles: [:],
+            direction: "", selectedOptionIDs: ["place": [suggestion.id]]), phase: "brief", dataRoot: fixture.root)
+        let offered = try AgentDialog.parse(["title": "Story", "sections": [
+            ["id": "place_options", "label": "Where does it happen?", "type": "choices", "options": [
+                ["id": "pier", "label": "An empty pier"], ["id": "roof", "label": "A hotel roof"]]]]])
+        #expect(PhaseDecisionLedger.repeated(offered, in: try PhaseDecisionLedger.current(phase: "brief", dataRoot: fixture.root)) == nil)
+    }
+
+    @Test func anUnreadableTreatmentNeverOffersItsAuthorAgain() throws {
+        let fixture = try makeCore()
+        defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
+        let harness = fixture.editor.pipelineAgentHarness
+        #expect(try harness.openTreatmentPath(dataRoot: fixture.root) == nil)
+        let directory = fixture.root.appendingPathComponent(PipelineLayout.treatmentDir)
+        try? FileManager.default.removeItem(at: directory)
+        try Data("not a directory".utf8).write(to: directory)
+        #expect(throws: (any Error).self) { try harness.openTreatmentPath(dataRoot: fixture.root) }
+        #expect(throws: (any Error).self) { try harness.guardFirstTreatment(origin: .agentProposal, dataRoot: fixture.root) }
+    }
+
     private func treatmentPath(_ first: String, _ second: String) throws -> AgentDialog {
         try AgentDialog.parse(["title": "Treatment", "intro": "Paste your treatment next.", "workflowDecision": "treatment_path", "sections": [
             ["id": "treatment_path", "label": "Treatment?", "type": "choices", "allowsCustom": true, "options": [
@@ -163,7 +221,7 @@ struct PipelineAgentDecisionContextTests {
     @Test func recordedAnswersReachTheAgentAgain() throws {
         let fixture = try makeCore()
         defer { fixture.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: fixture.home) }
-        let workflow = HostWorkflowKey.core(.current)
+        let workflow = try HostWorkflowKey.core(.current)
         #expect(try PhaseDecisionLedger.prompt(phase: "brief", dataRoot: fixture.root) == nil)
         let card = AgentDialog(id: "ending", title: "How does it end?", symbol: "film", intro: nil, costHint: nil,
             confirmLabel: "Continue", textField: .init(placeholder: "The ending", multiline: false), sections: [])
@@ -192,6 +250,14 @@ struct PipelineAgentDecisionContextTests {
             try fixture.editor.pipelineAgentHarness.guardAgentDecision(try choice(labels), editor: fixture.editor)
         }
         #expect(!PipelineAgentHarness.offersBareCandidates(try choice(["Variant A", "Variant B"], media: true)))
+        // The buttons show only the short label.
+        #expect(PipelineAgentHarness.offersBareCandidates(try choice(["Variant A — A courier at night", "Variant B — A locked room"])))
+        let hidden = AgentDialog(id: "pick", title: "Pick", symbol: "film", intro: nil, costHint: nil, confirmLabel: "Continue",
+            textField: nil, sections: [.init(id: "pick", label: "Which one?", kind: .choices(options: [
+                .init(id: "0", label: "Cold tungsten night", shortLabel: "Variant A"),
+                .init(id: "1", label: "Warm dawn haze", shortLabel: "Variant B"),
+            ], multiSelect: false))])
+        #expect(throws: ToolError.self) { try fixture.editor.pipelineAgentHarness.guardAgentDecision(hidden, editor: fixture.editor) }
     }
 
     @Test func existingStoryboardIsNotOfferedForCreationAgain() async throws {

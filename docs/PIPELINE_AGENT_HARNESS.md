@@ -89,7 +89,8 @@ image that nothing shows to be generated. Shot List approval requires a verified
 A sketch request and its assignment record the shot's story steps and what the moment shows: its continuity
 row with the states and holders the Bible resolves. When one of them changes, the moment opens again. A request
 of an earlier build without these values is compiled again before it is sent or assigned; an assignment of an
-earlier build is judged by what it recorded. A sketch that cannot be read is marked at its own moment and leaves
+earlier build is judged by what it recorded, and a generated sketch also by the states and holders its request
+stated; without such evidence it stays. A sketch that cannot be read is marked at its own moment and leaves
 the rest of the Board in view.
 
 Every generated still that is not a frame gets one recorded look in `image-verdicts.v1.json`, written by
@@ -115,7 +116,8 @@ The sketch pass relies on the approved Bible. `ApprovedBibleCheck` runs its full
 actor, and holds until a file it read changes. Later steps only confirm by file stamps that nothing changed;
 after a change the full check runs again, and what it finds is the step's refusal. Preparing a batch confirms
 this away from the main actor before its first request and once more before the user reviews the batch, not for
-every request. When the batch is sent, each request is confirmed again right before it goes out.
+every request. When the batch is sent, each request is confirmed again right before it goes out,
+also away from the main actor.
 
 From the second run on for the same storyboard moment, shot frame, reference obligation and view, or shot
 video, a request carries `retake`: the newest result, the finding, one cause (wording, reference, model or

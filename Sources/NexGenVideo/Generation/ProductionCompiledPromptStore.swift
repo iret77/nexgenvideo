@@ -43,6 +43,8 @@ enum ProductionCompiledPromptStore {
         return try imageIR(payload: payload)
     }
 
+    static func imageSetting(_ data: Data) throws -> String { try JSONDecoder().decode(ImageIR.self, from: data).setting }
+
     static func imageReferenceText(_ data: Data) throws -> String {
         try JSONDecoder().decode(ImageIR.self, from: data).directives.last { $0.hasPrefix(PromptComposer.sketchReferencePrefix) } ?? ""
     }

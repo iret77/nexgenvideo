@@ -987,12 +987,6 @@ final class GenerationBatchCoordinator {
                     }
                     switch state.state {
                     case .queued:
-                        if let lease {
-                            // Checked once for the whole batch; each request then confirms that nothing changed before it is sent.
-                            try await editor.pipelineAgentHarness.prepareApprovedBible(tool: .generateImage, dataRoot: lease.root,
-                                declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
-                            guard isCurrent() else { return }
-                        }
                         let generation = try await GenerationController.restoreApprovedBatchItem(authorization, editor: editor)
                         guard isCurrent() else { return }
                         let result = try await GenerationController.submitPrepared(generation, editor: editor, quoteLoader: quoteLoader).get()

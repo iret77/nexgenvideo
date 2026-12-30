@@ -265,7 +265,8 @@ enum ProductionV2SectionAcceptance {
             let runtime = ProductionV2RecordingRuntime()
             recordedPhases = { runtime.phases }
             original = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: runtime.service(),
-                presentation: .nativeWindow, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle)
+                presentation: .nativeWindow, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
+                finalResolution: .res720p)
         }
         let editor = original.editor
         generation.configure(editor: editor)

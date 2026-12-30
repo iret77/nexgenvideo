@@ -1044,8 +1044,13 @@ final class GenerationService {
     ) async {
         let runId = String(UUID().uuidString.prefix(8))
         guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
-        do { try authorization.batchItem?.consume(authorization: authorization, editor: editor) }
-        catch {
+        do {
+            if let batchItem = authorization.batchItem {
+                let bible = try await batchItem.confirmedBible(editor: editor)
+                guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
+                try batchItem.consume(authorization: authorization, editor: editor, bible: bible)
+            }
+        } catch {
             return failBeforeSubmission(placeholders, error.localizedDescription,
                 authorization: authorization, editor: editor, onFailure: onFailure)
         }
@@ -2143,6 +2148,8 @@ final class GenerationService {
         onComplete: (@MainActor (MediaAsset) -> Void)?,
         onFailure: (@MainActor () -> Void)?
     ) async {
+        recordUndelivered(resultCount: images.count, placeholders: placeholders, completedAssetIDs: [],
+            batchItem: batchItem, editor: editor)
         var finalized: [MediaAsset] = []
         for (i, placeholder) in placeholders.enumerated() {
             guard i < images.count else {
@@ -2200,6 +2207,8 @@ final class GenerationService {
         guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
         keepAddresses(outputMedia.map { if case .remoteURL(let value) = $0 { value } else { nil } },
             placeholders: placeholders, completedAssetIDs: completedAssetIDs, editor: editor)
+        recordUndelivered(resultCount: outputMedia.count, placeholders: placeholders, completedAssetIDs: completedAssetIDs,
+            batchItem: batchItem, editor: editor)
         var finalized: [MediaAsset] = []
         for (index, placeholder) in placeholders.enumerated() {
             if completedAssetIDs.contains(placeholder.id) { continue }
@@ -2598,8 +2607,17 @@ final class GenerationService {
         return URL(fileURLWithPath: path)
     }
 
+    /// Before the first result is saved: a job with a failed download is settled later, maybe in another session.
+    private func recordUndelivered(resultCount: Int, placeholders: [MediaAsset], completedAssetIDs: Set<String>,
+                                   batchItem: GenerationBatchAuthorization?, editor: EditorViewModel) {
+        guard let batchItem else { return }
+        let missing = placeholders.dropFirst(resultCount).map(\.id).filter { !completedAssetIDs.contains($0) }
+        do { try batchItem.recordUndelivered(missing, editor: editor) } catch {
+            Log.generation.error("undelivered results not recorded batch=\(batchItem.batchID): \(Log.detail(error))")
+        }
+    }
+
     private func markUndelivered(_ placeholder: MediaAsset) {
-        placeholder.isUndelivered = true
         placeholder.generationStatus = .failed(String(localized: "The provider delivered fewer results than ordered."))
     }
 
@@ -2635,6 +2653,8 @@ final class GenerationService {
             Log.generation.notice("backend returned \(urlStrings.count) URL(s) for \(placeholders.count) placeholder(s); marking extras as failed")
         }
         keepAddresses(urlStrings, placeholders: placeholders, completedAssetIDs: completedAssetIDs, editor: editor)
+        recordUndelivered(resultCount: urlStrings.count, placeholders: placeholders, completedAssetIDs: completedAssetIDs,
+            batchItem: batchItem, editor: editor)
 
         var finalized: [MediaAsset] = []
         for (i, placeholder) in placeholders.enumerated() {

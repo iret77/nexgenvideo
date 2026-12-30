@@ -484,6 +484,60 @@ struct ModelPreferencesPolicyTests {
         }
     }
 
+    @Test("an image model named in the Brief becomes usable in the open project that asked before")
+    func briefModelReachesTheOpenProject() throws {
+        try ModelSetupFixture.withDefaults { defaults in
+            let base = FileManager.default.temporaryDirectory.appendingPathComponent("brief-model-" + UUID().uuidString, isDirectory: true)
+            let editor = EditorViewModel()
+            defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: base) }
+            let root = try editor.openCoreBrief(at: base.appendingPathComponent("proj", isDirectory: true))
+            let model = "fal-ai/nano-banana"
+            let prefs = ModelPreferences(defaults: defaults, setupSource: { ModelSetupFixture.index() },
+                                         routeProtection: { ModelRouteProtection.projectModelIDs(dataRoot: root) })
+            let catalog = ModelCatalog()
+            catalog.setDiscovered([.fal: FalModelRegistry.discoveredEntries(availableModelIds: [model])])
+            @MainActor func offered() -> Bool {
+                catalog.imageOfferingEvaluation(
+                    preferredModelID: model, aspectRatio: "16:9", resolution: nil, quality: nil, referenceCount: 0,
+                    numImages: 1, background: nil, outputFormat: nil, outputCompression: nil, hasMask: false,
+                    activation: ProviderActivation(active: [.init(provider: .fal, transport: .api)]),
+                    isEnabled: { prefs.isEnabled($0, in: editor) }
+                ).offerings.contains { $0.model.id == model }
+            }
+            @MainActor func write(_ image: FrameImageModel?) throws {
+                let coordinator = editor.pipelinePhaseRunCoordinator
+                let lease = try #require(coordinator.beginMutation(projectRoot: root, label: "brief"))
+                defer { coordinator.endMutation(projectRoot: root, id: lease) }
+                try PipelineBriefArtifactWriter.write(try Brief(project: "demo", generated: "2026-12-30", mission: .demo,
+                    targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "section", bibleImageModel: image,
+                    budgetEur: 50, conceptType: .abstract, visualMedium: .liveActionRealistic, figures: .none,
+                    lyricsIntegration: .ignored), dataRoot: root)
+            }
+            try write(nil)
+            #expect(!offered() && !prefs.isEnabled(model))
+            try write(.falNanoBanana)
+            #expect(offered(), "the image request offers the model the Brief just named")
+            #expect(prefs.isEnabled(model))
+            let revision = prefs.revision
+            try write(.falNanoBanana)
+            #expect(prefs.revision == revision, "work that keeps the models leaves the setups alone")
+            try write(nil)
+            #expect(!offered() && !prefs.isEnabled(model))
+        }
+    }
+
+    @Test("a new catalog renews the models projects protect")
+    func catalogRenewsProtection() throws {
+        try ModelSetupFixture.withDefaults { defaults in
+            let source = ModelSetupSource()
+            let prefs = source.preferences(defaults)
+            #expect(!prefs.isEnabled("seedance/2.0"))
+            source.protectedIDs = ["seedance/2.0"]
+            prefs.catalogChanged()
+            #expect(prefs.isEnabled("seedance/2.0"))
+        }
+    }
+
     @Test("an existing route keeps its catalog route live although setups leave the model out")
     func protectedRouteStaysLive() async throws {
         let name = "model-setups." + UUID().uuidString

@@ -76,7 +76,6 @@ final class PhaseApprovalReadinessModel {
         let streaming: Bool
         let timeline: Timeline?
         let size: [Int]
-        let videoModel: String?
         let media: [Medium]?
 
         @MainActor init?(phase: String?, editor: EditorViewModel) {
@@ -93,7 +92,6 @@ final class PhaseApprovalReadinessModel {
             streaming = editor.agentService.isStreaming
             timeline = phase == "render" ? editor.timeline : nil
             size = [editor.timeline.width, editor.timeline.height]
-            videoModel = phase == "brief" ? editor.projectModelPreferences.shotVideoModelID : nil
             media = phase == "render" ? editor.mediaAssets.map { Medium(id: $0.id, url: $0.url) } : nil
         }
     }

@@ -26,8 +26,8 @@ enum PhaseStartPresentation {
     private static func cost(_ phase: String) -> String {
         switch phase {
         case "production_design": "Generated visual references cost money."
-        case "storyboard": "Generated sketches cost money."
         case "bible": "Generated reference images cost money."
+        case "shotlist": "Generated sketches cost money."
         case "frames": "Generated frames cost money."
         case "render": "Every generated shot costs money."
         default: "It usually needs no paid generation."

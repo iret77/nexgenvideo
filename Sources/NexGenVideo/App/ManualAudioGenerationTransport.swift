@@ -42,7 +42,7 @@ actor ManualAudioGenerationTransport: MCPStatusClient {
                 "required": .array([.string("media_id"), .string("type")])]))]
     }
 
-    nonisolated static func entries() throws -> [CatalogEntry] {
+    nonisolated static func entries(provider: GenerationProvider = .higgsfield) throws -> [CatalogEntry] {
         let listing = #"""
         {"items":[
           {"id":"native-acceptance-video-sfx","name":"Acceptance video SFX","output_type":"audio","tags":["audio","sfx"],"durations":[2,4,8],"medias":[{"name":"medias","type":"video","roles":["video"]}]},
@@ -52,7 +52,7 @@ actor ManualAudioGenerationTransport: MCPStatusClient {
         let parsed = MCPModelDiscovery.parseListing(listing)
         let entries = MCPModelDiscovery.catalogEntries(models: parsed.items, toolsByModality: [.audio: generation.name],
             toolSchemasByModality: [.audio: generation.inputSchema],
-            allowsLocalMedia: MCPMediaUpload.supportsUploadContract(tools), provider: .higgsfield)
+            allowsLocalMedia: MCPMediaUpload.supportsUploadContract(tools), provider: provider)
         guard entries.count == 2 else { throw GateBlocked("The isolated audio discovery contract is not executable.") }
         return entries
     }

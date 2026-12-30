@@ -20,7 +20,7 @@ enum PipelineTreatmentWriterV2 {
                       access: PipelinePlanningWriteAccess) throws -> TreatmentCausalityV2 {
         guard access.phase == "treatment" else { throw GateBlocked("Treatment has a different phase owner.") }
         let root = access.dataRoot
-        let revision = TreatmentStore.nextVersion(dataRoot: root)
+        let revision = (try TreatmentStore.checkedVersions(dataRoot: root).last ?? 0) + 1
         guard treatment.meta.version == revision else { throw GateBlocked("Treatment revisions cannot overwrite history.") }
         guard !treatment.meta.summaryOneline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw GateBlocked("summary_oneline is empty. Say in one line what the film shows.")

@@ -154,6 +154,8 @@ extension PipelineProductionPlanWriter {
             let proposal = try replacingTechnical(change, snapshot: snapshot)
             try validateNativeProjection(proposal, snapshot: snapshot)
             try validateNativeRoutes(proposal, snapshot: snapshot)
+            try BriefResolutionBinding.requireRoutes(in: proposal, candidates: snapshot.candidates.map(CandidateInput.init),
+                brief: snapshot.brief.finalResolution, inPlace: { snapshot.proposal })
             try PipelineProductionCutHandles.requireExtraFootage(in: proposal, candidates: snapshot.candidates.map(CandidateInput.init),
                 brief: snapshot.brief, timing: snapshot.timing, draft: snapshot.draft, inPlace: { snapshot.proposal })
             return Evaluation(proposal: proposal, deficits: [])

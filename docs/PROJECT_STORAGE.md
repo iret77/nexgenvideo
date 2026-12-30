@@ -50,10 +50,13 @@ The engine and editor never write into the `.ngv` package during editing. Instea
 Timeline, media list and editor state are written to the working copy together, and choosing a song
 adds the song folder to the same step. The change is staged in the copy, decided by one rename and
 then applied; a crash before the rename leaves the previous state, a crash after it is completed on
-the next access. Staged changes never enter the package.
+the next access. A change that fails while the app runs is taken back completely; until that succeeds,
+nothing else is written. Staged changes never enter the package. When an interrupted change is damaged
+and neither state can be proven complete, the whole working copy moves to the Trash as a project of its
+own, and the saved project opens again.
 
 Choosing a song is one undoable step. The song file it retires stays in the working copy, outside the
-media list and the saved package, while undo can bring its clip back.
+media list and the saved package, while undo can bring its clip back. Save As takes it along into the new working copy.
 
 ## Project identity
 
@@ -124,8 +127,10 @@ Recovery copy, while closing without saving cancels the upgrade. The upgrade is 
 Recovery copy changed after the transaction copied it.
 
 Cancelling an interrupted upgrade returns a version-only upgrade's Recovery copy, with its unsaved
-work, to the previous version. Converted work can't go back, so it moves to the Trash as a project
-with its own identity before the Recovery copy is removed. The saved project stays unchanged.
+work, to the previous version. Work that can't continue on the saved project, because it was converted
+or its format settings are damaged, moves to the Trash as a project with its own identity before the
+Recovery copy is removed. A Recovery copy that changed meanwhile stays. The saved project stays
+unchanged.
 
 When the pinned version is damaged, NexGenVideo offers to reinstall exactly that version. When it
 can't run in this NexGenVideo, it offers an upgrade only from a pack that declares one for the project;

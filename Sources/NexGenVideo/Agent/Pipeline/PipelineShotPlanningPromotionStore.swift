@@ -104,15 +104,15 @@ enum PipelineShotPlanningPromotionStore {
         bible: Bible, workflowID: String, dataRoot: URL) throws -> [(path: String, bytes: Data)] {
         guard let previous = try? PlanningWriterIO.read(Ledger.self, at: ledgerPath, dataRoot: dataRoot),
               previous.schema == "obligation-resolution-ledger/v1", previous.projectID == preparation.projectID,
-              previous.workflowID == workflowID, previous.preparation != preparation,
-              let oldDraft = try? decode(ShotPlanningDraftV1.self, reference: previous.preparation.draft, dataRoot: dataRoot),
-              let oldGraph = try? decode(AssetGraphV1.self, reference: previous.preparation.graph, dataRoot: dataRoot) else { return [] }
+              previous.workflowID == workflowID, previous.preparation != preparation else { return [] }
+        let oldDraft = try? decode(ShotPlanningDraftV1.self, reference: previous.preparation.draft, dataRoot: dataRoot)
+        let oldGraph = try? decode(AssetGraphV1.self, reference: previous.preparation.graph, dataRoot: dataRoot)
         let timing = try PlanningWriterIO.storyboard(dataRoot: dataRoot).timing
         var ledger = Ledger(schema: previous.schema, projectID: preparation.projectID, workflowID: workflowID,
             preparation: preparation, resolutions: [])
         var files: [(path: String, bytes: Data)] = []
         for resolution in previous.resolutions {
-            guard let shot = draft.shots.first(where: { $0.shotID == resolution.shotID }),
+            guard let oldDraft, let oldGraph, let shot = draft.shots.first(where: { $0.shotID == resolution.shotID }),
                   let obligation = shot.obligations.first(where: { $0.id == resolution.obligationID }),
                   oldDraft.shots.first(where: { $0.shotID == shot.shotID })?.obligations.first(where: { $0.id == obligation.id }) == obligation,
                   let receipt = try? decode(ResolutionReceipt.self, reference: resolution.confirmationReceipt, dataRoot: dataRoot),
@@ -141,7 +141,8 @@ enum PipelineShotPlanningPromotionStore {
             ledger.resolutions.append(.init(shotID: shot.shotID, obligationID: obligation.id, outcome: outcome,
                 confirmationReceipt: written.reference))
         }
-        if !files.isEmpty { files.append((ledgerPath, try PlanningWriterIO.json(ledger))) }
+        // Written even when nothing is kept, so going back to the earlier preparation does not bring dropped assignments back.
+        files.append((ledgerPath, try PlanningWriterIO.json(ledger)))
         return files
     }
 

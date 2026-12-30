@@ -653,6 +653,7 @@ final class AgentService {
             dialogChoiceSelections = [:]
             dialogDraft = AgentDialogDraft()
             dialogSubmissionError = nil
+            dialogLookRequest = nil
             submittingDialogID = nil
             if pendingDialog == nil { activeIntakeDraftKey = nil }
         }
@@ -834,6 +835,9 @@ final class AgentService {
     }
 
     private(set) var dialogSubmissionError: String?
+    /// What the agent has to look at before the pending image question can be answered.
+    @ObservationIgnored
+    private var dialogLookRequest: String?
     private(set) var submittingDialogID: String?
 
     @MainActor
@@ -921,23 +925,55 @@ final class AgentService {
             dialogSubmissionError = "Choose one story source: a file or pasted text."
             return
         }
-        guard let question = dialog.generatedImageQuestion, let editor else {
+        guard let editor, dialog.generatedImageQuestion != nil || !dialog.imageChoices.isEmpty else {
             submitVerifiedDialog(dialog, result: result)
             return
         }
         submittingDialogID = dialog.id
         let context = IdentityIntakeContext(editor: editor, service: self)
+        let selected = result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []
         Task { [weak self] in
-            var failure: String?
+            var failure: String?, current: GeneratedImageQuestion?, unchecked: [(title: String, id: String)] = []
             do {
-                try await question.validate(editor: editor, selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? [])
+                if let question = dialog.generatedImageQuestion {
+                    try await question.validate(editor: editor, selected: selected)
+                    current = try question.rejudged()
+                    unchecked = current?.unchecked ?? []
+                } else {
+                    let assets = dialog.imageChoices.compactMap { id in editor.mediaAssets.first { $0.id == id } }
+                    guard assets.count == dialog.imageChoices.count else {
+                        throw ToolError(String(localized: "An image of this question is no longer in Media. Close the question so the AI can ask again."))
+                    }
+                    unchecked = try await GeneratedImageQuestion.unchecked(assets, editor: editor).map { (title: $0.name, id: $0.id) }
+                }
             } catch { failure = error.localizedDescription }
             guard let self, self.submittingDialogID == dialog.id else { return }
             let isCurrent = context.matches(self)
             self.submittingDialogID = nil
             guard isCurrent else { return }
-            if let failure { self.dialogSubmissionError = failure } else { self.submitVerifiedDialog(dialog, result: result) }
+            if let failure { self.dialogSubmissionError = failure; return }
+            var verified = dialog
+            if let current, let shown = dialog.generatedImageQuestion {
+                verified.generatedImageQuestion = current
+                if !unchecked.isEmpty || current.outputs.map(\.mark) != shown.outputs.map(\.mark) {
+                    self.pendingDialog = verified
+                    editor.generatedImageQuestion = current
+                    self.dialogChoiceSelections[GeneratedImageQuestion.selectionKey] = current.carrying(selected, from: shown)
+                    self.dialogSubmissionError = String(localized: "The checks of these images changed. Review the marks and confirm again.")
+                    self.requireLooks(at: unchecked)
+                    return
+                }
+            }
+            guard unchecked.isEmpty else { self.requireLooks(at: unchecked); return }
+            self.submitVerifiedDialog(verified, result: result)
         }
+    }
+
+    /// An image without a current look cannot be decided; closing the question hands the look to the agent.
+    private func requireLooks(at unchecked: [(title: String, id: String)]) {
+        dialogLookRequest = GeneratedImageQuestion.lookRequest(unchecked)
+        guard dialogLookRequest != nil else { return }
+        dialogSubmissionError = String(localized: "Some images are not checked yet. Close the question so the AI can check them and ask again.")
     }
 
     private func submitVerifiedDialog(_ dialog: AgentDialog, result: AgentDialogResult) {
@@ -2233,12 +2269,14 @@ final class AgentService {
         var activity = dialog.flatMap { dialogActivities.removeValue(forKey: $0.id) }
         if dialog?.purpose == .mediaOrganization { activity?.mediaOrganizationFinished = true }
         if dialog?.purpose == .captionRevision { activity?.captionRevisionFinished = true }
+        let lookRequest = dialogLookRequest
         dialogSubmissionError = nil
         pendingDialog = nil
         if dialog?.purpose == .captionRevision, origin == .direct { return }
         if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision].contains(dialog.purpose) {
             sendDialogTurn(
-                text: editor.flatMap { $0.pipelineAgentHarness.treatmentDismissal(dialog, editor: $0) } ?? dialog.dismissalMessage,
+                text: lookRequest.map { dialog.lookDismissal($0) }
+                    ?? editor.flatMap { $0.pipelineAgentHarness.treatmentDismissal(dialog, editor: $0) } ?? dialog.dismissalMessage,
                 mentions: [],
                 hidden: true,
                 origin: origin,
@@ -5256,13 +5294,22 @@ final class AgentService {
         dialogSubmissionError = nil
         suspendToolCalls(from: saved.origin)
         var restored = saved.dialog.withHostWording
+        var selections = saved.selections
         if let question = restored.generatedImageQuestion, let home = editor?.workingRoot {
-            restored.generatedImageQuestion = question.rebased(to: home)
-            editor?.generatedImageQuestion = restored.generatedImageQuestion
+            let shown = question.rebased(to: home)
+            // Unreadable checks leave the old marks; submitting reads them again and names the reason.
+            let current = (try? shown.rejudged()) ?? shown
+            let key = GeneratedImageQuestion.selectionKey, selected = current.carrying(selections[key] ?? [], from: shown)
+            if selections[key] != nil || !selected.isEmpty { selections[key] = selected }
+            restored.generatedImageQuestion = current
+            editor?.generatedImageQuestion = current
         }
         pendingDialog = restored
         dialogDraft = saved.draft
-        dialogChoiceSelections = saved.selections
+        dialogChoiceSelections = selections
+        requireLooks(at: restored.generatedImageQuestion?.unchecked ?? [])
+        // The workflow contract may still be loading, so the Treatment tab opens directly.
+        if restored.workflowDecision == .treatmentVariant { editor?.revealCockpit(.treatment) }
     }
 
     private func persistComposerDraft() {

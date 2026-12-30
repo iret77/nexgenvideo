@@ -429,9 +429,15 @@ final class EditorViewModel {
         workingCopyReloadGeneration != nil && workingCopyReloadGeneration == activeWorkingCopyGeneration
     }
 
+    /// A failed change that couldn't be taken back yet. Writing on top of it would mix two states.
+    var workingCopyChangeIsUnsettled: Bool {
+        activeWorkingCopyKey.map { WorkingCopyCommit.isUnsettled(ProjectWorkingCopy.home($0)) } ?? false
+    }
+
     var workingCopyWriteBlockReason: String? {
         if recoveryDiscardTask != nil { return "Wait for the saved project to finish reloading before saving." }
         if needsSavedProjectReload { return "The saved project could not be reloaded. Retry reload or close and reopen the project before saving." }
+        if workingCopyChangeIsUnsettled { return "The last change couldn't be written. Check the disk, then try again." }
         return nil
     }
 

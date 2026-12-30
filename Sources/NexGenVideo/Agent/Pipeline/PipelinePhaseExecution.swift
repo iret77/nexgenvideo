@@ -195,6 +195,7 @@ final class PipelinePhaseRunCoordinator {
         let key = key(for: projectRoot)
         guard mutations[key]?.id == id else { return }
         mutations.removeValue(forKey: key)
+        NotificationCenter.default.post(name: .projectPipelineChanged, object: nil)
         let waiters = mutationWaiters.removeValue(forKey: key) ?? []
         for waiter in waiters { waiter.continuation.resume(returning: true) }
     }
@@ -233,6 +234,10 @@ final class PipelinePhaseRunCoordinator {
             Task { @MainActor [weak self] in self?.releaseWaits { $0.id == id } }
         }
         guard ended else { throw CancellationError() }
+    }
+
+    func isWaiting(owner: UUID) -> Bool {
+        mutationWaiters.values.contains { $0.contains { $0.owner == owner } }
     }
 
     func releaseWaits(owner: UUID) {
@@ -324,6 +329,7 @@ final class PipelinePhaseRunCoordinator {
             if self?.jobs[key]?.runID == runID {
                 self?.jobs.removeValue(forKey: key)
             }
+            NotificationCenter.default.post(name: .projectPipelineChanged, object: nil)
             return outcome
         }
         jobs[key] = Job(runID: runID, phase: phase, task: task)

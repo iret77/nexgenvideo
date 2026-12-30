@@ -1,6 +1,7 @@
 import AVFoundation
 import Darwin
 import Foundation
+import ImageIO
 import NexGenEngine
 
 @MainActor
@@ -70,6 +71,7 @@ enum PipelineProductionSequenceReviewStore {
         let durationFrames: Int
         let soundtrackEndTicks: Int64?
         let musicRequirements: [ProductionMusicCoverageRequirementV2]
+        let visibleShotFrames: [String: [Range<Int>]]
     }
 
     private struct InputReviewHead: Codable, Sendable {
@@ -443,8 +445,9 @@ enum PipelineProductionSequenceReviewStore {
     }
 
     nonisolated private static func requireObservedShots(_ review: ProductionSequenceReviewV2, inputs: Inputs) throws {
-        guard let missed = try ProductionMusicCoverageObservationV2.outsideRequiredShots(review.musicCoverage,
-            requirements: inputs.musicRequirements, edl: inputs.edl).first else { return }
+        guard let missed = ProductionMusicCoverageObservationV2.outsideRequiredShots(review.musicCoverage,
+            requirements: inputs.musicRequirements, visibleFrames: inputs.visibleShotFrames,
+            framesPerSecond: inputs.edl.timebase.framesPerSecond).first else { return }
         let shots = missed.shotIDs.compactMap { id in inputs.shotIDs.firstIndex(of: id).map { "Shot \($0 + 1)" } }.joined(separator: ", ")
         throw GateBlocked("The observed frames for \(missed.roleID) do not show \(shots) long enough. Enter the frames of \(shots) in the film review.")
     }
@@ -604,9 +607,75 @@ enum PipelineProductionSequenceReviewStore {
             let relative = min(end.partialValue, outputEnd.partialValue) - output.startTicks
             soundtrackEnd = relative > 0 ? relative : nil
         } else { soundtrackEnd = nil }
+        var visibleShotFrames: [String: [Range<Int>]] = [:]
+        if !musicRequirements.isEmpty {
+            let shots = Dictionary(clips.compactMap { clip in clip.shotID.map { (clip.clipID, $0) } }, uniquingKeysWith: { first, _ in first })
+            let pictures = timeline.tracks.filter { !$0.hidden }.flatMap(\.clips).filter { $0.mediaType == .video || $0.mediaType == .image }
+            let opaque = Set(pictures.filter { clip in urls[clip.mediaRef].map { isOpaque($0, type: clip.mediaType) } ?? false }.map(\.mediaRef))
+            visibleShotFrames = Self.visibleShotFrames(timeline: timeline, shotIDs: shots, opaqueMedia: opaque, film: firstFrame..<endFrame)
+        }
         try sourceFence.requireUnchanged()
         return Inputs(projectID: projection.header.projectID, fingerprint: fingerprint, assembly: assemblyRef,
-            projection: projectionRef, references: refs, sources: sourceSnapshots, edl: edl, shotIDs: projection.shots.map(\.id), durationFrames: frames, soundtrackEndTicks: soundtrackEnd, musicRequirements: musicRequirements)
+            projection: projectionRef, references: refs, sources: sourceSnapshots, edl: edl, shotIDs: projection.shots.map(\.id), durationFrames: frames, soundtrackEndTicks: soundtrackEnd, musicRequirements: musicRequirements,
+            visibleShotFrames: visibleShotFrames)
+    }
+
+    /// The film frames in which the picture of each placed shot can be seen, relative to the film start.
+    nonisolated static func visibleShotFrames(timeline: Timeline, shotIDs: [String: String], opaqueMedia: Set<String>,
+                                              film: Range<Int>) -> [String: [Range<Int>]] {
+        var result: [String: [Range<Int>]] = [:]
+        var above: [Clip] = []
+        // The first track is the topmost picture.
+        for track in timeline.tracks where !track.hidden {
+            for clip in track.clips where clip.mediaType.isVisual {
+                guard let shotID = shotIDs[clip.id] else { continue }
+                let covers = above.filter { $0.startFrame < clip.endFrame && $0.endFrame > clip.startFrame }
+                var start: Int?
+                let end = min(clip.endFrame, film.upperBound)
+                for frame in max(clip.startFrame, film.lowerBound)..<max(end, clip.startFrame, film.lowerBound) {
+                    let visible = isOnCanvas(clip, at: frame) && !covers.contains { fillsCanvas($0, at: frame) }
+                    if visible { start = start ?? frame }
+                    else if let first = start {
+                        result[shotID, default: []].append(first - film.lowerBound..<frame - film.lowerBound)
+                        start = nil
+                    }
+                }
+                if let start { result[shotID, default: []].append(start - film.lowerBound..<end - film.lowerBound) }
+            }
+            above += track.clips.filter { ($0.mediaType == .video || $0.mediaType == .image) && opaqueMedia.contains($0.mediaRef) }
+        }
+        return result
+    }
+
+    nonisolated private static func isOnCanvas(_ clip: Clip, at frame: Int) -> Bool {
+        guard clip.opacityAt(frame: frame) > 0 else { return false }
+        let picture = clip.transformAt(frame: frame)
+        guard picture.width > 0, picture.height > 0 else { return false }
+        guard picture.rotation == 0 else { return true }
+        let origin = picture.topLeft
+        return origin.x < 1 && origin.y < 1 && origin.x + picture.width > 0 && origin.y + picture.height > 0
+    }
+
+    /// Only a picture that certainly hides everything below it counts, so a logo or a keyed layer never removes a shot.
+    nonisolated private static func fillsCanvas(_ clip: Clip, at frame: Int) -> Bool {
+        guard clip.contains(timelineFrame: frame), clip.opacityAt(frame: frame) >= 1, clip.blendMode == .normal,
+              clip.cropAt(frame: frame).isIdentity,
+              !(clip.effects ?? []).contains(where: { $0.enabled && $0.type == "key.chroma" }) else { return false }
+        let picture = clip.transformAt(frame: frame), origin = picture.topLeft, tolerance = 0.005
+        return picture.rotation == 0 && origin.x <= tolerance && origin.y <= tolerance
+            && origin.x + picture.width >= 1 - tolerance && origin.y + picture.height >= 1 - tolerance
+    }
+
+    nonisolated private static func isOpaque(_ url: URL, type: ClipType) -> Bool {
+        if type == .image {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return false }
+            return properties[kCGImagePropertyHasAlpha] as? Bool != true
+        }
+        guard let format = AVURLAsset(url: url).tracks(withMediaType: .video).first?.formatDescriptions.first,
+              CFGetTypeID(format as CFTypeRef) == CMFormatDescriptionGetTypeID() else { return false }
+        return CMFormatDescriptionGetExtension(format as! CMFormatDescription,
+            extensionKey: kCMFormatDescriptionExtension_ContainsAlphaChannel) as? Bool != true
     }
 
     nonisolated static func expectsAudibleAudio(timeline: Timeline, outputStartTicks: Int64, outputDurationTicks: Int64,

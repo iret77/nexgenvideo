@@ -737,8 +737,6 @@ struct AgentPanelView: View {
         case .backendRecovery:
             AppDivider()
             backendRecoveryDock.layoutPriority(2)
-        case .none:
-            EmptyView()
         }
     }
 
@@ -798,7 +796,7 @@ struct AgentPanelView: View {
         let task = service.composerTask
         let blocker = AgentActivityComposer.sendBlocker(
             hasText: AgentService.hasWorkOrderDirection(service.draft, mentions: service.mentions),
-            isStreaming: service.isStreaming, canStream: service.canStream)
+            decision: service.composerBlocker, isStreaming: service.isStreaming, canStream: service.canStream)
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             if let staged = service.pendingFunction, staged.replyToMessageID == nil {
                 HStack(spacing: AppTheme.Spacing.xs) {
@@ -812,7 +810,7 @@ struct AgentPanelView: View {
                 draft: $service.draft,
                 mentions: $service.mentions,
                 composerHeight: $service.composerHeight,
-                initiallyFocused: service.composerShouldFocus,
+                initiallyFocused: service.composerShouldFocus && !service.isComposerBlocked,
                 isSending: false,
                 canSend: activityCanSend(task),
                 onSend: submitActivity,

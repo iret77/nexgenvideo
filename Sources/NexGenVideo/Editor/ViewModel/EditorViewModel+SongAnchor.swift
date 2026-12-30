@@ -82,7 +82,8 @@ private struct ProjectSongState {
     let ownsAsset: Bool
     let anchorClip: Clip?
     let items: [Item]
-    let songs: URL
+    /// Folder in the undo stash that holds this state's song files.
+    let songs: String
 }
 
 extension EditorViewModel {
@@ -204,7 +205,7 @@ extension EditorViewModel {
             originalFilename: destinationFilename
         )
         let touched = [song.id] + [previousAnchorId].compactMap { $0 }.filter { $0 != song.id }
-        let previousState = projectSongState(of: touched, songs: Self.previousSongs(in: prepared.undoStash))
+        let previousState = projectSongState(of: touched, songs: Self.previousSongs)
         song.duration = prepared.duration
         song.originalFilename = destinationFilename
         let ownsSongAsset = existing == nil
@@ -249,14 +250,15 @@ extension EditorViewModel {
                 existing.originalFilename = previousOriginalFilename
                 existing.duration = previousDuration ?? existing.duration
             }
-            prepared.discard(removeDurableCopy: prepared.durableCopy.created)
+            // The change on disk may still name the new song.
+            prepared.discard(removeDurableCopy: prepared.durableCopy.created && !workingCopyChangeIsUnsettled)
             if let error = error as? SongAnchorError { throw error }
             throw SongAnchorError.preparationFailed(error.localizedDescription)
         }
 
-        let chosenState = projectSongState(of: touched, songs: Self.chosenSongs(in: prepared.undoStash))
+        let chosenState = projectSongState(of: touched, songs: Self.chosenSongs)
         parkMedia(droppedFrom: previousState, to: chosenState, in: prepared.undoStash)
-        registerProjectSongUndo(restoring: previousState, otherSongs: chosenState.songs, stash: prepared.undoStash, dataRoot: dataRoot)
+        registerProjectSongUndo(restoring: previousState, otherSongs: chosenState.songs, stash: prepared.undoStash.lastPathComponent)
 
         refreshMissingMediaCache()
         searchIndex.schedule(song)
@@ -272,13 +274,16 @@ extension EditorViewModel {
 
     // MARK: - Undo
 
-    private nonisolated static func previousSongs(in stash: URL) -> URL { stash.appendingPathComponent("previous", isDirectory: true) }
-    private nonisolated static func chosenSongs(in stash: URL) -> URL { stash.appendingPathComponent("chosen", isDirectory: true) }
+    private nonisolated static let previousSongs = "previous"
+    private nonisolated static let chosenSongs = "chosen"
+    private nonisolated static func undoStash(_ name: String, in root: URL) -> URL {
+        root.appendingPathComponent(Project.mediaDirectoryName, isDirectory: true).appendingPathComponent(name, isDirectory: true)
+    }
     private nonisolated static func parked(_ url: URL, in stash: URL) -> URL {
         stash.appendingPathComponent("media", isDirectory: true).appendingPathComponent(url.lastPathComponent)
     }
 
-    private func projectSongState(of ids: [String], songs: URL) -> ProjectSongState {
+    private func projectSongState(of ids: [String], songs: String) -> ProjectSongState {
         ProjectSongState(
             timeline: timeline,
             anchorAssetId: mediaManifest.songAnchorAssetId,
@@ -304,6 +309,13 @@ extension EditorViewModel {
         )
     }
 
+    /// Where the item's file is in the working copy open now; Save As continues in another one.
+    private func mediaURL(of item: ProjectSongState.Item) -> URL? {
+        guard let asset = item.asset else { return nil }
+        guard let root = workingRoot, case .project(let path)? = item.entry?.source else { return asset.url }
+        return root.appendingPathComponent(path)
+    }
+
     private func applyProjectSongState(_ state: ProjectSongState) {
         timeline = state.timeline
         selectedTimelineMarkerIds.formIntersection(state.timeline.markers.map(\.id))
@@ -315,6 +327,7 @@ extension EditorViewModel {
             guard let asset = item.asset else { continue }
             asset.originalFilename = item.originalFilename
             asset.duration = item.duration
+            if let url = mediaURL(of: item), url != asset.url { asset.url = url }
             mediaAssets.insert(asset, at: min(item.assetIndex, mediaAssets.count))
         }
         for item in state.items.sorted(by: { $0.entryIndex < $1.entryIndex }) {
@@ -330,30 +343,31 @@ extension EditorViewModel {
         mediaManifest.songAnchorClip = state.anchorClip
     }
 
-    private func registerProjectSongUndo(restoring target: ProjectSongState, otherSongs: URL, stash: URL, dataRoot: URL) {
+    private func registerProjectSongUndo(restoring target: ProjectSongState, otherSongs: String, stash: String) {
         let opensGroup = undoManager?.groupingLevel == 0
         if opensGroup { undoManager?.beginUndoGrouping() }
         undoManager?.registerUndo(withTarget: self) { vm in
-            vm.restoreProjectSong(target, otherSongs: otherSongs, stash: stash, dataRoot: dataRoot)
+            vm.restoreProjectSong(target, otherSongs: otherSongs, stash: stash)
         }
         undoManager?.setActionName(Self.chooseSongActionName)
         if opensGroup { undoManager?.endUndoGrouping() }
     }
 
-    private func restoreProjectSong(_ target: ProjectSongState, otherSongs: URL, stash: URL, dataRoot: URL) {
+    private func restoreProjectSong(_ target: ProjectSongState, otherSongs: String, stash stashName: String) {
         let current = projectSongState(of: target.items.map(\.id), songs: otherSongs)
         do {
             if let reason = workingCopyWriteBlockReason { throw SongAnchorError.preparationFailed(reason) }
-            guard workingRoot?.standardizedFileURL == FrameInventory.projectHome(of: dataRoot).standardizedFileURL else {
+            guard let root = workingRoot, let dataRoot = DataRootResolver.dataRoot(of: root) else {
                 throw SongAnchorError.projectChanged
             }
+            let stash = Self.undoStash(stashName, in: root)
             _ = try ProjectPackGate.requireLiveMutation(
-                projectURL: FrameInventory.projectHome(of: dataRoot),
+                projectURL: root,
                 declaredPack: declaredPluginName,
                 declaredBinding: declaredPluginBinding,
                 declaredProductionContract: declaredProductionContract
             )
-            let audio = try Self.stageSongs(from: target.songs, dataRoot: dataRoot)
+            let audio = try Self.stageSongs(from: stash.appendingPathComponent(target.songs, isDirectory: true), dataRoot: dataRoot)
             var returned: [URL] = []
             do {
                 try returnMedia(for: target, from: stash, returned: &returned)
@@ -361,7 +375,10 @@ extension EditorViewModel {
                 try commitProjectSong(audio: audio, dataRoot: dataRoot)
             } catch {
                 applyProjectSongState(current)
-                for url in returned { try? FileManager.default.moveItem(at: url, to: Self.parked(url, in: stash)) }
+                // The change on disk may still name the returned song.
+                if !workingCopyChangeIsUnsettled {
+                    for url in returned { try? FileManager.default.moveItem(at: url, to: Self.parked(url, in: stash)) }
+                }
                 try? FileManager.default.removeItem(at: audio)
                 throw error
             }
@@ -372,8 +389,8 @@ extension EditorViewModel {
             Task { @MainActor [weak self] in self?.undoManager?.removeAllActions() }
             return
         }
-        parkMedia(droppedFrom: current, to: target, in: stash)
-        registerProjectSongUndo(restoring: current, otherSongs: target.songs, stash: stash, dataRoot: dataRoot)
+        if let root = workingRoot { parkMedia(droppedFrom: current, to: target, in: Self.undoStash(stashName, in: root)) }
+        registerProjectSongUndo(restoring: current, otherSongs: target.songs, stash: stashName)
         refreshMissingMediaCache()
         if let song = mediaAssets.first(where: { $0.id == target.anchorAssetId }) {
             searchIndex.schedule(song)
@@ -387,7 +404,7 @@ extension EditorViewModel {
     private func returnMedia(for state: ProjectSongState, from stash: URL, returned: inout [URL]) throws {
         let fm = FileManager.default
         for item in state.items {
-            guard let url = item.asset?.url, item.fileExists, !fm.fileExists(atPath: url.path) else { continue }
+            guard let url = mediaURL(of: item), item.fileExists, !fm.fileExists(atPath: url.path) else { continue }
             try fm.moveItem(at: Self.parked(url, in: stash), to: url)
             returned.append(url)
         }
@@ -397,7 +414,7 @@ extension EditorViewModel {
     private func parkMedia(droppedFrom previous: ProjectSongState, to current: ProjectSongState, in stash: URL) {
         let fm = FileManager.default
         for item in previous.items {
-            guard let url = item.asset?.url, fm.fileExists(atPath: url.path),
+            guard let url = mediaURL(of: item), fm.fileExists(atPath: url.path),
                   current.items.contains(where: { $0.id == item.id && $0.asset == nil }),
                   let root = workingRoot?.resolvingSymlinksInPath(),
                   url.resolvingSymlinksInPath().path.hasPrefix(root.path + "/"),
@@ -504,7 +521,7 @@ extension EditorViewModel {
             ".song-\(UUID().uuidString).partial",
             isDirectory: true
         )
-        let undoStash = mediaDirectory.appendingPathComponent(".song-undo-\(UUID().uuidString).partial", isDirectory: true)
+        let undoStash = mediaDirectory.appendingPathComponent(ProjectWorkingCopy.songUndoPrefix + "\(UUID().uuidString).partial", isDirectory: true)
         var durableCopy: DurableMediaCopy?
         do {
             try fm.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
@@ -514,15 +531,15 @@ extension EditorViewModel {
                 : nil
             try fm.copyItem(at: audioDirectory, to: staging)
             try removeSongs(in: staging)
-            for directory in [previousSongs(in: undoStash), chosenSongs(in: undoStash)] {
-                try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            for directory in [previousSongs, chosenSongs] {
+                try fm.createDirectory(at: undoStash.appendingPathComponent(directory, isDirectory: true), withIntermediateDirectories: true)
             }
             for song in currentSongs {
-                try fm.copyItem(at: song, to: previousSongs(in: undoStash).appendingPathComponent(song.lastPathComponent))
+                try fm.copyItem(at: song, to: undoStash.appendingPathComponent(previousSongs).appendingPathComponent(song.lastPathComponent))
             }
             let stagedSong = staging.appendingPathComponent(destinationFilename)
             try fm.copyItem(at: source, to: stagedSong)
-            try fm.copyItem(at: stagedSong, to: chosenSongs(in: undoStash).appendingPathComponent(destinationFilename))
+            try fm.copyItem(at: stagedSong, to: undoStash.appendingPathComponent(chosenSongs).appendingPathComponent(destinationFilename))
 
             let copy = try await DurableMediaStore.copy(
                 source,

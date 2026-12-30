@@ -268,23 +268,22 @@ struct AgentResultStates {
     }
 }
 
-/// The Activity tab's one input place. A running task keeps it; an open decision owns the input in Production instead.
+/// The Activity tab's one input place. Running tasks and open decisions keep it; only sending waits.
 enum AgentActivityComposer: Equatable {
     case input
     case backendRecovery
-    case none
 
     static func resolve(dockOwner: AgentSurfaceState.DockOwner) -> Self {
-        switch dockOwner {
-        case .composer: .input
-        case .backendRecovery: .backendRecovery
-        case .spendApproval, .gateApproval, .dialog, .repairRecovery, .storyChoice, .handover: .none
-        }
+        dockOwner == .backendRecovery ? .backendRecovery : .input
     }
 
     /// Why typed text cannot be sent yet; nil while the field is empty or Send works.
-    static func sendBlocker(hasText: Bool, isStreaming: Bool, canStream: Bool) -> String? {
+    static func sendBlocker(hasText: Bool, decision: AgentService.ComposerBlocker?, isStreaming: Bool, canStream: Bool) -> String? {
         guard hasText else { return nil }
+        if let decision {
+            return decision == .hostFollowUp ? decision.reason
+                : String(localized: "Resolve the open decision before sending this reply.")
+        }
         if isStreaming { return String(localized: "Wait for the current task to finish before sending this reply.") }
         if !canStream { return String(localized: "Connect the agent before sending this reply.") }
         return nil

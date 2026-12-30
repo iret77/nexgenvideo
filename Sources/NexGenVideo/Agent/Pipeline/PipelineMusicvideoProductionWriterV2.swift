@@ -120,6 +120,34 @@ enum PipelineMusicvideoProductionWriterV2 {
         return prepared
     }
 
+    /// A plan stored before the writer checked its sung words is checked before it is approved or paid for. One with a recorded
+    /// take passes, because a new plan would no longer accept that take.
+    nonisolated static func requireSungMouths(projection: ProductionPlanProjectionV1, dataRoot: URL) throws {
+        guard let plan = try PipelineMusicvideoPromptContextV2.current(projection: projection, dataRoot: dataRoot) else { return }
+        try requireSungMouths(plan: plan, dataRoot: dataRoot)
+    }
+
+    nonisolated static func requireSungMouths(plan: MusicvideoProductionExtensionV2, dataRoot: URL) throws {
+        let timing = try JSONDecoder().decode(StoryboardTimingV1.self, from: Data(contentsOf:
+            ProjectLocalFile.requireHash(plan.storyboardTiming.sha256, at: plan.storyboardTiming.path, dataRoot: dataRoot)))
+        for segment in plan.performanceSegments {
+            guard let mouth = try MusicvideoProductionExtensionStoreV2.unsungMouths(segment.draft, analysis: plan.analysis, timing: timing,
+                                                                                   dataRoot: dataRoot).first else { continue }
+            if try PipelineProductionRenderWriter.hasRecordedTake(planRevision: plan.header.revision, dataRoot: dataRoot) { return }
+            throw UnsungMouth(start: mouth.timelineStartSeconds, end: mouth.timelineEndSeconds)
+        }
+    }
+
+    struct UnsungMouth: LocalizedError {
+        let start: Double
+        let end: Double
+
+        var errorDescription: String? {
+            String(format: "The Shot List shows a singing mouth from %.2f to %.2f s of the song, but no word is sung there while its shots are on screen. Revise this phrase in the Shot List.",
+                start, end)
+        }
+    }
+
     nonisolated private static func normalized(_ draft: MusicPerformanceSegmentDraftV1,
                                               analysis: CanonicalArtifactReferenceV1) throws -> MusicPerformanceSegmentDraftV1 {
         guard draft.lyricsAlignmentPath == nil || (draft.lyricsAlignmentPath == analysis.path && draft.lyricsAlignmentSHA256 == analysis.sha256) else {

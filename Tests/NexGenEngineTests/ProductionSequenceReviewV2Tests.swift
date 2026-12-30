@@ -109,31 +109,22 @@ struct ProductionSequenceReviewV2Tests {
         }
     }
 
-    @Test func aMusicObservationCountsOnlyInsideTheShotsOfItsRequirement() throws {
-        let source = ref("source", "reviews/sequence/sources/source.mov")
-        func clip(_ id: String, start: Int) -> ProductionSequenceEDLV2.Clip {
-            .init(trackID: "video", clipID: id, shotID: id, mediaID: "media", source: source, startFrame: start,
-                durationFrames: 30, sourceStartFrame: 0, speed: 1)
-        }
-        // The film starts at timeline frame 30.
-        let edl = ProductionSequenceEDLV2(projectID: "film", timelineSHA256: String(repeating: "0", count: 64),
-            timebase: .init(ticksPerSecond: 600, fpsNumerator: 30), outputStartTicks: 600, outputDurationTicks: 1_800,
-            clips: [clip("first", start: 30), clip("singer", start: 60), clip("last", start: 90)], cutFrames: [30, 60])
-        func check(_ start: Int, _ end: Int, minimum: Double, delivery: Bool = true) throws {
-            try ProductionMusicCoverageObservationV2.validate(
+    @Test func aMusicObservationCountsOnlyWhereItsShotsAreVisible() {
+        func missed(_ start: Int, _ end: Int, minimum: Double, singer: [Range<Int>] = [30..<60]) -> Bool {
+            !ProductionMusicCoverageObservationV2.outsideRequiredShots(
                 [.init(id: "mouth", visible: true, startFrame: start, endFrame: end, evidence: "The mouth is visible.")],
                 requirements: [.init(id: "mouth", roleID: "singer", shotIDs: ["singer"], checks: ["Check the mouth."], minimumContinuousSeconds: minimum)],
-                edl: edl, durationFrames: 90, rejectBlocking: delivery)
+                visibleFrames: ["first": [0..<30], "singer": singer, "last": [60..<90]], framesPerSecond: 30).isEmpty
         }
-        try check(30, 60, minimum: 1)
-        try check(0, 90, minimum: 1)
-        try check(59, 60, minimum: 0)
-        for (start, end, minimum) in [(0, 30, 0.0), (60, 90, 0.0), (15, 45, 1.0)] {
-            #expect(throws: ProductionPlanningError.invalid("sequenceReview.musicObservationShots")) {
-                try check(start, end, minimum: minimum)
-            }
-        }
-        try check(0, 30, minimum: 0, delivery: false)
+        #expect(!missed(30, 60, minimum: 1))
+        #expect(!missed(0, 90, minimum: 1))
+        #expect(!missed(59, 60, minimum: 0))
+        #expect(missed(0, 30, minimum: 0))
+        #expect(missed(60, 90, minimum: 0))
+        #expect(missed(15, 45, minimum: 1))
+        #expect(missed(0, 90, minimum: 0, singer: []))
+        #expect(missed(0, 90, minimum: 1, singer: [30..<44, 46..<62]))
+        #expect(!missed(0, 90, minimum: 1, singer: [45..<60, 30..<45]))
     }
 
     private func fixture(adjacent: Bool = true, whole: Bool = true, findings: [SequenceReviewFindingV1] = [],

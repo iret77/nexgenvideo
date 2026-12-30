@@ -308,6 +308,12 @@ enum LocalPackImport {
         }
     }
 
+    nonisolated static func restartText(for pack: String, wasInstalled: Bool) -> (title: String, detail: String) {
+        let detail = "Your projects keep their current format versions."
+        guard wasInstalled else { return (title: "Restart to use \(pack)", detail: detail) }
+        return (title: "\(pack) is already installed", detail: "Restart to use it. " + detail)
+    }
+
     @discardableResult
     static func install(_ url: URL, offerNewProject: Bool = true) -> Bool {
         guard AppState.shared.permitsNewProjectWork else { return false }
@@ -333,8 +339,9 @@ enum LocalPackImport {
             let alert = NSAlert()
             alert.alertStyle = .informational
             if record.isUpdatePendingRestart {
-                alert.messageText = "Restart to use \(record.displayName) \(record.version)"
-                alert.informativeText = "Your projects keep their current format versions."
+                let text = restartText(for: "\(record.displayName) \(record.version)", wasInstalled: wasInstalled)
+                alert.messageText = text.title
+                alert.informativeText = text.detail
                 alert.addButton(withTitle: "Restart")
                 alert.addButton(withTitle: "Later")
                 if alert.runModal() == .alertFirstButtonReturn {

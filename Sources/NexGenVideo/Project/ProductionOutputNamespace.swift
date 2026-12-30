@@ -78,14 +78,14 @@ enum ProductionOutputNamespace {
         guard !FileManager.default.fileExists(atPath: destination.path) else { throw NamespaceError.invalidOutput }
     }
 
-    /// Copies `source` under a leaf that names its content. A copy an interrupted run left there is taken over once its hash matches.
+    /// Copies `source` under a leaf that names its content. A copy an interrupted run left there is taken over once its hash matches; other bytes move aside.
     static func publishCopy(of source: URL, sha256: String, area: String, leaf: String, dataRoot: URL) throws -> String {
         guard areas.contains(area), isValidRelativePath(leaf) else { throw NamespaceError.invalidOutput }
         let path = area + "/" + (try load(dataRoot: dataRoot)).id + "/" + leaf
         let destination = try outputLocation(path, dataRoot: dataRoot)
         let files = FileManager.default
-        let leftover = files.fileExists(atPath: destination.path)
-        if leftover, try FileDigest.sha256(of: destination) == sha256 { return path }
+        let leftover = try files.fileExists(atPath: destination.path) ? FileDigest.sha256(of: destination) : nil
+        if leftover == sha256 { return path }
         _ = try ProjectLocalFile.ensureDirectory((path as NSString).deletingLastPathComponent, dataRoot: dataRoot)
         let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
             appropriateFor: destination.deletingLastPathComponent(), create: true)
@@ -93,7 +93,11 @@ enum ProductionOutputNamespace {
         let copy = staging.appendingPathComponent(destination.lastPathComponent)
         try files.copyItem(at: source, to: copy)
         guard try FileDigest.sha256(of: copy) == sha256 else { throw NamespaceError.changedSource }
-        if leftover { _ = try files.replaceItemAt(destination, withItemAt: copy) } else { try files.moveItem(at: copy, to: destination) }
+        if let leftover {
+            // Its origin is unknown, so its bytes stay beside the output.
+            let kept = "\(destination.deletingPathExtension().lastPathComponent).\(leftover.prefix(12)).\(destination.pathExtension)"
+            _ = try files.replaceItemAt(destination, withItemAt: copy, backupItemName: kept, options: .withoutDeletingBackupItem)
+        } else { try files.moveItem(at: copy, to: destination) }
         return path
     }
 

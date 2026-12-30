@@ -45,7 +45,8 @@ struct PipelinePhaseExecutionTests {
         let coordinator = PipelinePhaseRunCoordinator()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let capture = try #require(coordinator.beginMutation(projectRoot: root, label: PipelineRenderReviewWriter.nativeCaptureLabel))
-        let stopped = UUID(), other = UUID()
+        defer { coordinator.endMutation(projectRoot: root, id: capture) }
+        let stopped = UUID(), other = UUID(), closed = UUID()
         let finished = LockedCounter()
         func wait(_ owner: UUID) -> Task<Bool, Never> {
             Task {
@@ -53,17 +54,29 @@ struct PipelinePhaseExecutionTests {
                 do { try await coordinator.waitUntilMutationEnds(projectRoot: root, owner: owner); return true } catch { return false }
             }
         }
+        func reaches(_ waiting: Bool, _ owner: UUID) async -> Bool {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+            while coordinator.isWaiting(owner: owner) != waiting {
+                guard ContinuousClock.now < deadline else { return false }
+                await Task.yield()
+            }
+            return true
+        }
         let stoppedWait = wait(stopped), otherWait = wait(other)
-        for _ in 0..<20 { await Task.yield() }
+        try #require(await reaches(true, stopped))
+        try #require(await reaches(true, other))
         coordinator.releaseWaits(owner: stopped)
+        try #require(!coordinator.isWaiting(owner: stopped))
+        #expect(coordinator.isWaiting(owner: other), "the other chat keeps waiting")
         #expect(await stoppedWait.value == false)
-        #expect(finished.value == 1, "the other chat keeps waiting")
+        #expect(finished.value == 1)
         #expect(coordinator.holdsMutation(projectRoot: root, id: capture))
         #expect(coordinator.beginMutation(projectRoot: root, label: "Shot List edit") == nil)
 
-        let cancelled = wait(UUID())
-        for _ in 0..<20 { await Task.yield() }
+        let cancelled = wait(closed)
+        try #require(await reaches(true, closed))
         cancelled.cancel()
+        try #require(await reaches(false, closed))
         #expect(await cancelled.value == false)
         #expect(coordinator.holdsMutation(projectRoot: root, id: capture))
 

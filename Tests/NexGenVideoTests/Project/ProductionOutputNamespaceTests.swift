@@ -46,6 +46,10 @@ struct ProductionOutputNamespaceTests {
         #expect(path == expected)
         #expect(try Data(contentsOf: destination) == bytes)
         #expect(try Data(contentsOf: source) == bytes)
+        let folder = destination.deletingLastPathComponent()
+        let beside = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent != "take.mov" }.map { try Data(contentsOf: $0) }
+        #expect(beside == (leftover == "paid vi" ? [Data("paid vi".utf8)] : []))
     }
 
     @Test func aChangedSourceLeavesNoOutput() throws {

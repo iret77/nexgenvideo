@@ -201,19 +201,24 @@ struct AgentActivityPanelStateTests {
         #expect(titles == ["Requesting approval · \(PhaseDisplay.label("project_init"))", "\(PhaseDisplay.label("project_init")) approved"])
     }
 
-    @Test("the activity input is the one input place: kept while a task runs, handed to an open decision")
+    @Test("the activity input is the one input place: kept while a task runs or a decision is open, only sending waits")
     func oneInputPlace() {
         for running in [AgentSurfaceState.Input(isStreaming: true), .init(phaseIsRunning: true), .init(hasBatchRun: true), .init()] {
             #expect(AgentActivityComposer.resolve(dockOwner: AgentSurfaceState.resolve(running).dockOwner) == .input)
         }
         for decision in [AgentSurfaceState.Input(hasDialog: true, isStreaming: true), .init(hasGateApproval: true),
                          .init(hasSpendApproval: true)] {
-            #expect(AgentActivityComposer.resolve(dockOwner: AgentSurfaceState.resolve(decision).dockOwner) == .none)
+            #expect(AgentActivityComposer.resolve(dockOwner: AgentSurfaceState.resolve(decision).dockOwner) == .input)
         }
-        #expect(AgentActivityComposer.sendBlocker(hasText: true, isStreaming: true, canStream: true)
+        #expect(AgentActivityComposer.sendBlocker(hasText: true, decision: .gateApproval, isStreaming: true, canStream: true)
+            == "Resolve the open decision before sending this reply.")
+        #expect(AgentActivityComposer.sendBlocker(hasText: true, decision: .hostFollowUp, isStreaming: false, canStream: true)
+            == "Your answer is being handed to the AI.")
+        #expect(AgentActivityComposer.sendBlocker(hasText: false, decision: .dialog, isStreaming: false, canStream: true) == nil)
+        #expect(AgentActivityComposer.sendBlocker(hasText: true, decision: nil, isStreaming: true, canStream: true)
             == "Wait for the current task to finish before sending this reply.")
-        #expect(AgentActivityComposer.sendBlocker(hasText: false, isStreaming: true, canStream: true) == nil)
-        #expect(AgentActivityComposer.sendBlocker(hasText: true, isStreaming: false, canStream: true) == nil)
+        #expect(AgentActivityComposer.sendBlocker(hasText: false, decision: nil, isStreaming: true, canStream: true) == nil)
+        #expect(AgentActivityComposer.sendBlocker(hasText: true, decision: nil, isStreaming: false, canStream: true) == nil)
     }
 
     @Test("a running batch names what it makes and counts the request in progress, without canceled requests")

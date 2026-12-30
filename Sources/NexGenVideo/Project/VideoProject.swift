@@ -189,6 +189,8 @@ final class VideoProject: NSDocument {
         if let manifestData = try optionalData(Project.manifestFilename, in: root) {
             do {
                 manifest = try JSONDecoder().decode(MediaManifest.self, from: manifestData)
+            } catch let error as ProjectWorkingCopy.PersistError {
+                throw error
             } catch {
                 Log.project.error("read manifest decode failed bytes=\(manifestData.count) error=\(error)")
                 throw CocoaError(.fileReadCorruptFile)
@@ -696,6 +698,7 @@ final class VideoProject: NSDocument {
                        let activeKey = editorViewModel.openWorkingCopyKey,
                        activeKey == editorViewModel.workingCopyKey,
                        oldKey != activeKey {
+                        ProjectWorkingCopy.moveSongUndoFiles(from: oldKey, to: activeKey)
                         ProjectWorkingCopy.discard(key: oldKey)
                     }
                 }

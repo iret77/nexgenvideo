@@ -46,10 +46,10 @@ struct BriefResolutionBindingTests {
         _ = try await harness.runOK("write_brief", args: ["project_dir": root.path, "mission": "single_release",
             "target_platform": "YouTube", "aspect_ratio": "16:9", "project_mode": "section", "concept_type": "narrative",
             "visual_medium": "live_action_realistic", "figures": "artist_only", "lyrics_integration": "literal"])
-        #expect(try BriefResolutionBinding.currentBlock(phase: "brief", dataRoot: root, editor: editor, models: []) == nil)
+        #expect(try BriefResolutionBinding.currentBlock(phase: "brief", dataRoot: root, editor: editor) == nil)
         editor.timeline.width = 1920
         editor.timeline.height = 1080
-        let block = try #require(try BriefResolutionBinding.currentBlock(phase: "brief", dataRoot: root, editor: editor, models: []))
+        let block = try #require(try BriefResolutionBinding.currentBlock(phase: "brief", dataRoot: root, editor: editor))
         let readiness = await NativeGateWriter.controlReadiness(projectDir: try #require(editor.workingRoot), phase: "brief",
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract, editor: editor,
@@ -57,13 +57,62 @@ struct BriefResolutionBindingTests {
         #expect(readiness.approval.blocker == block)
     }
 
-    @Test func preferredModelBelowTheProjectResolutionIsNamed() throws {
+    @Test func aPreferredModelBelowTheProjectResolutionIsNamedAndTheBriefIsWritten() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("brief-model-\(UUID().uuidString)", isDirectory: true)
+        let harness = ToolHarness()
+        let editor = harness.editor
+        let root = try editor.openCoreBrief(at: home)
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
         let catalog = ModelCatalog()
         catalog.load(entries: FalModelRegistry.models.map(\.entry))
         let capped = try #require(catalog.video.first { $0.resolutions == ["480p", "720p"] })
-        #expect(BriefResolutionBinding.routeBlock(.res1080p, model: capped)?.contains("up to 720p") == true)
-        #expect(BriefResolutionBinding.routeBlock(.res720p, model: capped) == nil)
-        #expect(BriefResolutionBinding.routeBlock(.res1080p, model: nil) == nil)
+        #expect(BriefResolutionBinding.preferenceNote(.res1080p, model: capped)?.contains("up to 720p") == true)
+        #expect(BriefResolutionBinding.preferenceNote(.res720p, model: capped) == nil)
+        #expect(BriefResolutionBinding.preferenceNote(.res1080p, model: nil) == nil)
+
+        editor.projectModelPreferences = ProjectModelPreferences([.videoFromText: capped.id])
+        let executor = ToolExecutor(editor: editor, enforceHardGates: false, modelCatalog: catalog)
+        let result = await executor.execute(name: "write_brief", args: ["project_dir": root.path, "mission": "single_release",
+            "target_platform": "YouTube", "aspect_ratio": "16:9", "project_mode": "section", "concept_type": "narrative",
+            "visual_medium": "live_action_realistic", "figures": "artist_only", "lyrics_integration": "literal"])
+        #expect(!result.isError, "\(ToolHarness.textOf(result))")
+        let note = try #require(BriefResolutionBinding.preferenceNote(.res1080p, model: capped))
+        #expect(result.content.last == .text(note))
+        #expect(try BriefResolutionBinding.currentBlock(phase: "brief", dataRoot: root, editor: editor) == nil)
+        #expect(try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile).finalResolution == .res1080p)
+    }
+
+    /// A request prepared before the project size changed is not sent, also when a paused batch continues.
+    @Test func aPreparedPlannedVideoIsRefusedAfterTheProjectSizeChanged() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("brief-order-\(UUID().uuidString)", isDirectory: true)
+        let harness = ToolHarness()
+        let editor = harness.editor
+        let root = try editor.openCoreBrief(at: home)
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
+        _ = try await harness.runOK("write_brief", args: ["project_dir": root.path, "mission": "single_release",
+            "target_platform": "YouTube", "aspect_ratio": "16:9", "project_mode": "section", "concept_type": "narrative",
+            "visual_medium": "live_action_realistic", "figures": "artist_only", "lyrics_integration": "literal"])
+        let made = try await GenerationPackageFixture.unreviewed(editor: EditorViewModel())
+        func send(shotID: String) async -> String? {
+            let request = GenerationRequest(modality: .video, modelId: made.request.modelId, intent: "",
+                placement: made.request.placement, origin: .agentTool, target: made.target, submission: made.request.submission)
+            let prepared = GenerationController.PreparedGeneration(request: request, submission: made.submission, target: made.target,
+                compiledPrompt: made.compiledPrompt, notes: [], home: editor.workingRoot, scope: nil,
+                binding: PromptBinding(projectKey: "fixture", shotId: shotID, shotFingerprint: "fixture"),
+                compilerInputsSHA256: made.compilerInputsSHA256, destination: made.destination, recipe: nil, repairPlanID: nil,
+                references: nil, preflight: nil)
+            guard case .failure(let error) = await GenerationController.submitPrepared(prepared, editor: editor,
+                quoteLoader: { _, _ in throw NSError(domain: "not-priced", code: 1) }) else { return nil }
+            return error.localizedDescription
+        }
+        let agreeing = try #require(await send(shotID: "shot-1"))
+        #expect(!agreeing.contains("The project is now"))
+        editor.timeline.width = 1280
+        editor.timeline.height = 720
+        let changed = try #require(await send(shotID: "shot-1"))
+        #expect(changed.contains("The project is now 720p, but the approved Brief says 1080p."))
+        let free = try #require(await send(shotID: "none"))
+        #expect(!free.contains("The project is now"))
     }
 
     @Test func resolutionQuestionsAreRecognizedWithoutCatchingOtherChoices() throws {

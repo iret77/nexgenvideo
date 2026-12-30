@@ -70,12 +70,18 @@ struct PhaseArtifactReadStateTests {
     }
 
     @Test func theStartQuestionNamesWhatThePhaseCosts() {
-        let paid = ["production_design", "storyboard", "bible", "frames", "render"]
-        for phase in ["project_init", "analysis", "brief", "treatment", "script", "shot_planning", "shotlist", "sanity", "render_review"] + paid {
+        let generators: Set<String> = ["generate_image", "generate_video", "generate_audio"]
+        for phase in ProductionWorkflowV2.musicvideoPhases {
+            let generates = !ProductionWorkflowV2.phaseBound(phase).union(ProductionWorkflowV2.supporting(phase)).isDisjoint(with: generators)
             let message = PhaseStartPresentation.message(phase)
-            #expect(message.contains("money") == paid.contains(phase), "\(phase)")
-            #expect(message.contains("needs no paid generation") != paid.contains(phase), "\(phase)")
+            #expect(message.contains("money") == generates, "\(phase)")
+            #expect(message.contains("needs no paid generation") != generates, "\(phase)")
         }
+    }
+
+    @Test func sketchesCostMoneyWhereTheyAreGenerated() {
+        #expect(PhaseStartPresentation.message("shotlist").contains("Generated sketches cost money."))
+        #expect(!PhaseStartPresentation.message("storyboard").contains("cost money"))
     }
 
     @Test func aPhaseWithResultsOrAPausedBatchHasStarted() throws {

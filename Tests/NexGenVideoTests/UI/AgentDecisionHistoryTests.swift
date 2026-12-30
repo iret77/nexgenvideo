@@ -161,6 +161,9 @@ struct AgentDecisionHistoryTests {
             confirmLabel: "Continue", textField: nil, sections: [], purpose: purpose))
         #expect(!service.sendWorkOrder(reply, direction: service.draft, mentions: []))
         #expect(service.messages.count == 1)
+        #expect(AgentActivityComposer.resolve(dockOwner: AgentSurfaceState.resolve(.init(hasDialog: true)).dockOwner) == .input)
+        #expect(AgentActivityComposer.sendBlocker(hasText: true, decision: service.composerBlocker, isStreaming: false, canStream: true)
+            == "Resolve the open decision before sending this reply.")
         service.draft += " with the lamp"
         service.abandonDialog()
         #expect(service.pendingDialog == nil)

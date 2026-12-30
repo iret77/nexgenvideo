@@ -678,7 +678,7 @@ final class PipelineAgentHarness {
         }
         if dialog.purpose == .chatClarification, dialog.workflowDecision == nil, Self.offersBareCandidates(dialog) {
             throw ToolError(
-                "The options only name candidates; the user cannot see what they stand for. Say in each label what it shows or decides, or give each option its mediaRef. Story variants belong in the Treatment workspace: record them with record_story_variants, then ask with workflowDecision=treatment_variant."
+                "The options only name candidates; the user cannot see what they stand for. The card shows each option's shortLabel, or its label up to a dash. Say there what it shows or decides, or give each option its mediaRef. Story variants belong in the Treatment workspace: record them with record_story_variants, then ask with workflowDecision=treatment_variant."
             )
         }
         if phase == "treatment", dialog.workflowDecision == .treatmentPath {
@@ -814,19 +814,22 @@ final class PipelineAgentHarness {
         }
     }
 
-    /// Options such as "Variant A" or "B · Prisoner" name a draft without saying what it is.
+    /// Options such as "Variant A" or "B · Prisoner" name a draft without saying what it is. The card shows the short label.
     static func offersBareCandidates(_ dialog: AgentDialog) -> Bool {
         dialog.sections.contains { section in
             guard case .choices(let options, _) = section.kind else { return false }
             return options.filter { option in
                 option.mediaRef == nil && option.rangeRef == nil
-                    && bareCandidateLabels.contains { option.label.range(of: $0, options: .regularExpression) != nil }
+                    && [option.label, option.shortLabel].contains { text in
+                        bareCandidateLabels.contains { text.range(of: $0, options: .regularExpression) != nil }
+                    }
             }.count > 1
         }
     }
 
     private static let bareCandidateLabels = [
         #"(?i)^\s*(?:the\s+)?(?:story\s+)?(?:variant|option|draft|concept|proposal|idea|treatment|story|variante|entwurf|konzept|vorschlag|idee)\s*#?\s*(?:[a-h]|\d{1,2}|one|two|three|four)\s*$"#,
+        #"(?i)^\s*[a-h]\s*$"#,
         #"(?i)^\s*(?:(?:variant|option|draft|concept|proposal|idea|treatment|story|variante|entwurf|konzept|vorschlag|idee)\s+)?(?:[a-h]|\d{1,2})(?:\s*·\s*|\s*[:.)]\s+|\s+[-–—]\s+)(?!\d)\S+(?:\s+\S+)?\s*$"#,
     ]
 
@@ -853,9 +856,34 @@ final class PipelineAgentHarness {
     }
 
     /// The recorded path of the open Treatment, as the workspace shows it; nil once a treatment exists or none is recorded.
-    func openTreatmentPath(dataRoot: URL) -> TreatmentCreationPath? {
-        guard TreatmentStore.versions(dataRoot: dataRoot).isEmpty else { return nil }
-        return try? effectiveTreatmentCreationPath(variants: try TreatmentVariants.load(dataRoot: dataRoot), dataRoot: dataRoot)
+    func openTreatmentPath(dataRoot: URL) throws -> TreatmentCreationPath? {
+        guard try TreatmentStore.checkedVersions(dataRoot: dataRoot).isEmpty else { return nil }
+        return try effectiveTreatmentCreationPath(variants: TreatmentVariants.load(dataRoot: dataRoot), dataRoot: dataRoot)
+    }
+
+    /// The first treatment follows the user's recorded answers: their own text, or the story variant they chose.
+    func guardFirstTreatment(origin: TreatmentOrigin, dataRoot: URL) throws {
+        guard try TreatmentStore.checkedVersions(dataRoot: dataRoot).isEmpty else { return }
+        let variants = try TreatmentVariants.load(dataRoot: dataRoot)
+        let usersText = origin == .userSupplied || origin == .userRevision
+        switch try effectiveTreatmentCreationPath(variants: variants, dataRoot: dataRoot) {
+        case nil:
+            throw ToolError("The user has not chosen who writes the treatment. Present show_dialog with workflowDecision=treatment_path first.")
+        case .userSupplied:
+            guard usersText else {
+                throw ToolError("The user chose to write the treatment. Write their text with origin user_supplied, or stop and wait for it.")
+            }
+        case .agentProposal, .custom:
+            guard !usersText else {
+                throw ToolError("The user did not choose to write the treatment. Use origin agent_proposal after they chose a story variant.")
+            }
+            guard let variants else {
+                throw ToolError("Record 2–3 story variants with record_story_variants, then ask with workflowDecision=treatment_variant before writing the treatment.")
+            }
+            guard variants.isChosen(in: try PhaseDecisionLedger.current(phase: "treatment", dataRoot: dataRoot)) else {
+                throw ToolError("The user has not chosen one of the recorded story variants. Ask with workflowDecision=treatment_variant, then write the chosen one.")
+            }
+        }
     }
 
     /// The user hands the writing to the AI in the Treatment workspace, whatever path was recorded before.
@@ -869,7 +897,7 @@ final class PipelineAgentHarness {
               try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: PipelinePhaseAccess.prepare(dataRoot: root,
                 declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract).order).nextPhase == "treatment",
-              TreatmentStore.versions(dataRoot: root).isEmpty else {
+              try TreatmentStore.checkedVersions(dataRoot: root).isEmpty else {
             throw ToolError("This Treatment is no longer waiting for a writer.")
         }
         let result = AgentDialogResult(selectedLabels: ["treatment_path": [labels["agent_proposal"] ?? "agent_proposal"]],
@@ -882,10 +910,10 @@ final class PipelineAgentHarness {
     func treatmentDismissal(_ dialog: AgentDialog, editor: EditorViewModel) -> String? {
         guard dialog.purpose == .chatClarification, editor.projectState?.nextPhaseName == "treatment",
               let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              TreatmentStore.versions(dataRoot: root).isEmpty else { return nil }
+              (try? TreatmentStore.checkedVersions(dataRoot: root))?.isEmpty == true else { return nil }
         let asksForTreatment = dialog.fileIntake != nil || dialog.requestsText
         guard dialog.workflowDecision == .treatmentPath
-            || (dialog.workflowDecision == nil && asksForTreatment && openTreatmentPath(dataRoot: root) == .userSupplied) else { return nil }
+            || (dialog.workflowDecision == nil && asksForTreatment && (try? openTreatmentPath(dataRoot: root)) == .userSupplied) else { return nil }
         return "The user closed the \u{201C}\(dialog.title)\u{201D} card without answering. Do not ask for a treatment, a story text or a file in the chat. The Treatment workspace offers Let AI Write It. Stop and wait for the user."
     }
 
@@ -943,7 +971,8 @@ final class PipelineAgentHarness {
         guard try TreatmentStore.checkedVersions(dataRoot: dataRoot).isEmpty else {
             throw ToolError("A treatment already exists. Offer continue, revise, or restart instead of new variants.")
         }
-        switch try effectiveTreatmentCreationPath(variants: try TreatmentVariants.load(dataRoot: dataRoot), dataRoot: dataRoot) {
+        // Damaged variants do not block the set that replaces them.
+        switch try effectiveTreatmentCreationPath(variants: try? TreatmentVariants.load(dataRoot: dataRoot), dataRoot: dataRoot) {
         case .agentProposal, .custom: return prepared.packName
         case .userSupplied: throw ToolError("The user supplies this treatment; do not propose variants.")
         case nil: throw ToolError("Present the Treatment path choice with workflowDecision=treatment_path before recording variants.")

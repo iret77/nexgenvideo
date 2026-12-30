@@ -104,7 +104,7 @@ struct ProductionReferenceRoleTests {
     }
 
     private func makeProject() async throws -> Fixture {
-        let original = try await Planning.makeScript(presentation: .editorSession)
+        let original = try await Planning.makeScript(presentation: .editorSession, finalResolution: .res720p)
         let editor = original.editor, root = original.dataRoot
         do {
             let providers = Providers()

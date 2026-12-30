@@ -111,6 +111,66 @@ struct ImageVerdictGateTests {
         }
     }
 
+    @Test func anAnswerDeclinesOnlyTheRecommendationForItsElementAndView() async throws {
+        try await project { root in
+            let digest = try hash(sheet, root)
+            for subject in [front, ImageVerdictV1.Subject(kind: front.kind, entityID: front.entityID, name: front.name, view: "profile"),
+                            ImageVerdictV1.Subject(kind: front.kind, entityID: "other", name: "Other", view: front.view)] {
+                var advised = try ImageVerdictFixture.verdict(sha256: digest, subject: subject)
+                advised.recommendation = .init(reason: "Horizon tilts.")
+                try record(advised, root)
+            }
+            let output = GeneratedImageQuestion.Output(image: .init(id: "fixture-media", home: root, root: root, path: sheet, title: "Anna", group: "Anna",
+                sha256: digest, object: .mediaAsset("fixture-media")),
+                subject: .init(kind: .character, name: front.name, view: try #require(front.view)), verdict: .match,
+                recommendation: .init(reason: "Horizon tilts."))
+            try GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: [output]).recordAnswered(dataRoot: root)
+            #expect(try ImageVerdictDocument.load(dataRoot: root).verdicts.map { $0.recommendation?.answered } == [true, false, false])
+        }
+    }
+
+    @Test func aReopenedImageQuestionShowsTheCurrentLooksAndKeepsTheUsersChoice() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("reopened-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("Reopened.ngv")
+        try Fixtures.prepareProjectPackage(at: package)
+        let service = AgentService(refreshBackendStatusOnInit: false)
+        let editor = EditorViewModel(agentService: service)
+        editor.projectURL = package
+        defer {
+            editor.releaseWorkingCopy()
+            if let key = ProjectIdentity.existingKey(for: package) { ProjectWorkingCopy.discard(key: key) }
+        }
+        let home = try #require(editor.workingRoot), root = home.appendingPathComponent(DataRootResolver.pipelineDirname)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try YAMLArtifactStore(dataRoot: root).save(ProjectMeta(project: "fixture", mode: .generic), to: PipelineLayout.projectFile)
+        func output(_ id: String) -> GeneratedImageQuestion.Output {
+            .init(image: .init(id: id, home: home, root: home, path: "media/\(id).png", title: "Anna · front", group: "Anna",
+                sha256: String(repeating: "a", count: 64), object: .mediaAsset(id)),
+                subject: .init(kind: .character, name: "Anna", view: "front"), verdict: .match)
+        }
+        try record(ImageVerdictFixture.verdict(media: "judged", sha256: String(repeating: "a", count: 64), subject: front, mismatch: "Wrong cheek."), root)
+
+        var dialog = AgentDialog(id: "images", title: "Review sheets", symbol: "photo", intro: nil, costHint: nil, confirmLabel: "Continue",
+            textField: nil, sections: [], imageBatchID: "batch")
+        dialog.generatedImageQuestion = .init(batchID: "batch", projectKey: "project", phase: "bible", outputs: [output("judged"), output("unseen")])
+        var session = ChatSession(title: "Sheets")
+        session.decision = .init(dialog: dialog, origin: .inAppChat(sessionID: session.id), draft: AgentDialogDraft(),
+            selections: [GeneratedImageQuestion.selectionKey: ["unseen"]])
+        let chat = home.appendingPathComponent(ChatSessionStore.dirName)
+        try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)
+        try #require(ChatSessionStore.encodeSession(session)).write(to: chat.appendingPathComponent("\(session.id.uuidString).json"))
+
+        service.loadSessions(from: home)
+        let restored = try #require(service.pendingDialog?.generatedImageQuestion)
+        #expect(restored.outputs.map(\.verdict) == [.mismatch(line: "Wrong cheek.", answered: false), .missing])
+        #expect(service.dialogChoiceSelections[GeneratedImageQuestion.selectionKey] == ["judged", "unseen"])
+        #expect(service.dialogSubmissionError == "Some images are not checked yet. Close the question so the AI can check them and ask again.")
+        let request = try #require(GeneratedImageQuestion.lookRequest(restored.unchecked))
+        #expect(service.pendingDialog?.lookDismissal(request).contains("(media unseen)") == true)
+        service.abandonDialog()
+    }
+
     @Test func aNewLookJudgesWhatItsRequestOrders() {
         func ordered(_ request: StoryImageRequestV1, _ kind: ImageVerdictV1.Kind) -> [ImageVerdictV1.Check] {
             ImageVerdictV1.Check.allCases.filter { $0.isOrdered(by: request, for: kind) }

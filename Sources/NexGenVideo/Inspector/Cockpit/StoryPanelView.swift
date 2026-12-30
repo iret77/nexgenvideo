@@ -30,8 +30,11 @@ extension EditorViewModel {
     /// Approval counts for the treatment the user sees, not for a newer one that is still being read.
     func shownTreatmentBlock(phase: String) -> String? {
         guard phase == "treatment", let shown = storyPanelDrafts.shownTreatment,
-              let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let current = TreatmentStore.versions(dataRoot: root).last, shown.version != current else { return nil }
+              let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        guard let versions = try? TreatmentStore.checkedVersions(dataRoot: root) else {
+            return String(localized: "The treatment can't be read. Reload it, then approve.")
+        }
+        guard let current = versions.last, shown.version != current else { return nil }
         return String(localized: "A newer treatment is still opening. Read it, then approve.")
     }
 
@@ -57,6 +60,7 @@ struct StoryPanelView: View {
     @State private var storyVariants: TreatmentVariants?
     @State private var treatmentPath: PipelineAgentHarness.TreatmentCreationPath?
     @State private var treatmentPathError: String?
+    @State private var treatmentPathReadError: CockpitError?
     @State private var expandedStoryVariants: Set<String> = []
     @State private var expandedBriefGroups: Set<String> = []
     @State private var materials = TreatmentMaterials()
@@ -461,6 +465,9 @@ struct StoryPanelView: View {
         case .loaded(nil):
             if let work = editor.phaseWork(for: "treatment") {
                 PhaseWorkingView(work: work)
+            } else if let treatmentPathReadError {
+                CockpitStateView.error(treatmentPathReadError, title: "Couldn't load the treatment",
+                                       subject: "the treatment") { Task { await loadTreatment() } }
             } else if let storyVariants {
                 storyVariantCards(storyVariants)
             } else {
@@ -669,12 +676,22 @@ struct StoryPanelView: View {
     }
 
     private func loadStoryVariants() {
-        let loaded = editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) }
-            .flatMap { try? TreatmentVariants.load(dataRoot: $0) }
+        let root = editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) }
+        var loaded: TreatmentVariants?
+        var path: PipelineAgentHarness.TreatmentCreationPath?
+        treatmentPathReadError = nil
+        if let root {
+            do {
+                loaded = try TreatmentVariants.load(dataRoot: root)
+                path = try editor.pipelineAgentHarness.openTreatmentPath(dataRoot: root)
+            } catch {
+                // A read error never offers the choice of the author again.
+                treatmentPathReadError = .decode(String(localized: "Couldn't read the story variants or who writes the treatment."))
+            }
+        }
         if loaded != storyVariants { expandedStoryVariants = [] }
         storyVariants = loaded
-        treatmentPath = editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) }
-            .flatMap { editor.pipelineAgentHarness.openTreatmentPath(dataRoot: $0) }
+        treatmentPath = path
     }
 
     private func loadTreatment() async {

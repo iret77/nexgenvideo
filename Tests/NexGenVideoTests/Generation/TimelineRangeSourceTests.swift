@@ -4,7 +4,7 @@ import NexGenEngine
 import Testing
 @testable import NexGenVideo
 
-@Suite("Audio for a timeline range reaches the provider once")
+@Suite("Audio for a timeline range reaches the provider once", .serialized)
 @MainActor
 struct TimelineRangeSourceTests {
     private struct Fixture {
@@ -37,50 +37,89 @@ struct TimelineRangeSourceTests {
         return .init(directory: directory, root: root, editor: editor)
     }
 
-    @Test func anApprovedRangeIsSubmittedExactlyOnceWithItsRenderedBytes() async throws {
+    enum Change: CaseIterable, Sendable { case none, outsideTheRange, inTheRange, sourceFile, whilePricing }
+
+    /// Runs the agent's tool, approves its card and waits for the run; `change` happens after the range was rendered.
+    private func score(prompt intent: String?, change: Change) async throws
+        -> (calls: [[String: Value]], uploads: [Data], prompt: String?, imported: [Data], spend: [GenerationSpendEvent]) {
         let fixture = try await fixture()
         defer { fixture.cleanup() }
-        let editor = fixture.editor
+        let editor = fixture.editor, service = editor.agentService
         let transport = ManualAudioGenerationTransport(output: try ManualAudioGenerationTransport.wave())
-        editor.generationService.reconciliation.mcpClient = { $0 == .higgsfield ? transport : nil }
+        editor.generationService.reconciliation.mcpClient = { $0 == .ace ? transport : nil }
         editor.generationService.reconciliation.mcpReferenceUploader = { url, type in try await transport.upload(url, type: type) }
-        let catalog = ModelCatalog(); catalog.load(entries: try ManualAudioGenerationTransport.entries())
+        // A local app is active through its address alone, so the route needs no key or account.
+        let endpoint = ProviderMCP.configuredEndpoint(.ace)?.absoluteString
+        ProviderMCP.setEndpoint("http://127.0.0.1:9/mcp", for: .ace)
+        ModelCatalog.shared.applyDiscovered(try ManualAudioGenerationTransport.entries(provider: .ace), for: .ace)
+        ModelCatalog.shared.setProviderDiscoveryState(.ready(modelCount: 2), for: .ace)
         let suite = "Timeline range " + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let services = GenerationPanelServices(catalog: catalog, preferences: ModelPreferences(defaults: defaults),
-            activation: { .init(active: [.init(provider: .higgsfield, transport: .mcp)]) },
-            quoteLoader: { _, _ in GenerationPackageFixture.money() })
-        editor.generationPanelServicesOverride = services
-        let model = try #require(catalog.audio.first { $0.id == "native-acceptance-video-sfx" })
-
-        let library = editor.mediaAssets.map(\.id)
-        let range = try await TimelineRangeSource.render(startFrame: 30, endFrame: 90, seconds: 2, editor: editor)
-        defer { range.discard() }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            ModelCatalog.shared.applyDiscovered([], for: .ace)
+            ModelCatalog.shared.setProviderDiscoveryState(.inactive, for: .ace)
+            ProviderMCP.setEndpoint(endpoint, for: .ace)
+        }
+        let executor = ToolExecutor(editor: editor, enforceHardGates: false, catalogReadiness: { true }, modelAvailability: ModelAvailabilityGate(),
+            generationQuoteLoader: { [weak editor] _, _ in
+                if change == .whilePricing { editor?.timeline.tracks[0].clips[0].trimStartFrame = 12 }
+                return GenerationPackageFixture.money()
+            }, spendApprovalDefaults: defaults)
+        let model = "native-acceptance-video-sfx"
+        var args: [String: Any] = ["shotId": "none", "model": model, "videoSourceStartFrame": 30, "videoSourceEndFrame": 90]
+        var prompt: String?
+        if let intent {
+            let compiled = await executor.execute(name: "compile_prompt", args: ["intent": intent, "shotId": "none", "model": model])
+            let text = ToolHarness.textOf(compiled)
+            try #require(!compiled.isError, "\(text)")
+            let body = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+            prompt = body["compiledPrompt"] as? String
+            args["prompt"] = try #require(prompt)
+            args["compileToken"] = try #require(body["compileToken"] as? String)
+        }
+        let library = Set(editor.mediaAssets.map(\.id))
+        let card = await executor.execute(name: "generate_audio", args: args)
+        try #require(!card.isError, "\(ToolHarness.textOf(card))")
+        #expect(card.turnDisposition == .suspendTurn)
         // Nothing enters the library while the user decides.
-        #expect(editor.mediaAssets.map(\.id) == library)
-        let reference = try await range.importToLibrary(editor: editor)
-        #expect(editor.mediaManifest.entries.contains { $0.id == reference.id })
+        #expect(Set(editor.mediaAssets.map(\.id)) == library)
+        switch change {
+        case .none, .whilePricing: break
+        case .outsideTheRange: editor.timeline.tracks[0].clips.append(Fixtures.clip(id: "later", mediaRef: "missing", start: 300, duration: 30))
+        case .inTheRange: editor.timeline.tracks[0].clips[0].trimStartFrame = 12
+        case .sourceFile:
+            let source = try #require(editor.mediaResolver.resolveURL(for: editor.timeline.tracks[0].clips[0].mediaRef))
+            let handle = try FileHandle(forWritingTo: source)
+            try handle.seekToEnd(); try handle.write(contentsOf: Data([0])); try handle.close()
+        }
+        let option = try #require(service.pendingSpendApproval?.options.first { $0.target.provider == .ace })
+        await service.approveSpend(option, recordSelection: false)
+        #expect(service.spendApprovalError == nil)
+        for _ in 0..<3_000 where service.spendApprovalIsRunning { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(!service.spendApprovalIsRunning)
+        let imported = try editor.mediaAssets.filter { !library.contains($0.id) && $0.type == .video }.map { try Data(contentsOf: $0.url) }
+        return (await transport.calls, await transport.uploads.map(\.bytes), prompt, imported, editor.generationLog.spendEvents)
+    }
 
-        let request = GenerationRequest(modality: .audio, modelId: model.id, intent: "A brief soft mechanical click", durationSeconds: 2,
-            placement: .timelineAt(startFrame: 30, spanSeconds: 2, actionName: "Add Sound Effects"), origin: .panel,
-            target: services.target(model.id),
-            submission: .audio { prompt in
-                var input = GenerationInput(prompt: prompt, model: model.id, duration: 2, aspectRatio: "")
-                input.referenceVideoAssetIds = [reference.id]
-                return .make(genInput: input, model: model,
-                    params: .init(prompt: prompt, voice: nil, lyrics: nil, styleInstructions: nil,
-                        instrumental: false, durationSeconds: 2), references: [reference])
-            })
-        let prepared = try await GenerationController.prepare(request, editor: editor).get()
-        let outcome = try await GenerationController.submitPrepared(prepared, editor: editor, quoteLoader: services.quoteLoader).get()
-        await editor.generationService.waitForGeneration(placeholderId: outcome.placeholderId)
+    @Test(arguments: [nil, "A brief soft mechanical click"] as [String?])
+    func anApprovedRangeIsSubmittedExactlyOnceWithItsRenderedBytes(intent: String?) async throws {
+        let run = try await score(prompt: intent, change: .none)
+        #expect(run.calls.count == 1)
+        #expect(run.calls.first?["prompt"] == .string(run.prompt ?? ""))
+        #expect(run.imported.count == 1)
+        #expect(run.uploads == run.imported)
+    }
 
-        let calls = await transport.calls, uploads = await transport.uploads
-        #expect(calls.count == 1)
-        #expect(uploads.map { FileDigest.sha256(of: $0.bytes) } == [range.sha256])
-        #expect(prepared.references?.receipts.map(\.assetID) == [reference.id])
-        #expect(prepared.references?.receipts.map(\.sourceSHA256) == [range.sha256])
+    @Test func onlyAChangeInTheRangeRefusesTheApprovedRequest() async throws {
+        #expect(try await score(prompt: nil, change: .outsideTheRange).calls.count == 1)
+        for change in [Change.inTheRange, .sourceFile] {
+            let run = try await score(prompt: nil, change: change)
+            #expect(run.calls.isEmpty && run.uploads.isEmpty && run.imported.isEmpty && run.spend.isEmpty)
+        }
+        let late = try await score(prompt: nil, change: .whilePricing)
+        #expect(late.calls.isEmpty && late.uploads.isEmpty)
+        #expect(late.spend.last?.kind == .released && late.spend.last?.note?.contains("timeline range changed") == true)
     }
 
     @Test func aRangeChangedAfterApprovalIsRefusedAndNotImported() async throws {

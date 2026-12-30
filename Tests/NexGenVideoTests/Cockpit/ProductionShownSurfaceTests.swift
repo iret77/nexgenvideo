@@ -17,6 +17,20 @@ struct ProductionShownSurfaceTests {
         }
     }
 
+    @Test("an empty Treatment keeps its surface with Let AI Write It")
+    func emptyTreatmentKeepsItsWayOn() {
+        func replaced(_ phase: String, _ status: PipelinePhasePresentation, _ tab: CockpitTab, pack: Bool = false) -> Bool {
+            ProductionCenterContent.replacesSurface(phase: phase, status: status, tab: tab, showsPackSurface: pack)
+        }
+        #expect(!replaced("treatment", .notStarted, .treatment))
+        #expect(replaced("treatment", .unreadable, .treatment))
+        #expect(replaced("treatment", .notStarted, .treatment, pack: true))
+        #expect(replaced("script", .notStarted, .script))
+        #expect(!replaced("render_review", .notStarted, .renderReview))
+        #expect(!replaced("brief", .unreadable, .story))
+        #expect(!replaced("script", .ready, .script))
+    }
+
     @Test("only the shown Storyboard in Production can offer approval")
     func storyboardReviewRequiresVisibleDocument() async throws {
         let package = FileManager.default.temporaryDirectory

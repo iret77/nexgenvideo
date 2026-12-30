@@ -21,6 +21,36 @@ struct PipelineProductionSequenceReviewStoreTests {
             outputStartTicks: 1200, outputDurationTicks: 600, timebase: clock))
     }
 
+    @Test func onlyThePictureSeenInTheFilmCountsForItsShot() {
+        func visible(cover: Clip? = nil, hidden: Bool = false, opaque: Set<String> = ["take", "cover"],
+                     _ change: (inout Clip) -> Void = { _ in }) -> [Range<Int>] {
+            var shot = Clip(id: "shot-clip", mediaRef: "take", startFrame: 40, durationFrames: 60)
+            change(&shot)
+            var timeline = Timeline()
+            timeline.tracks = [Track(type: .video, clips: cover.map { [$0] } ?? []), Track(type: .video, hidden: hidden, clips: [shot])]
+            return PipelineProductionSequenceReviewStore.visibleShotFrames(timeline: timeline, shotIDs: ["shot-clip": "singer"],
+                opaqueMedia: opaque, film: 30..<90)["singer"] ?? []
+        }
+        func cover(_ change: (inout Clip) -> Void = { _ in }) -> Clip {
+            var clip = Clip(id: "cover-clip", mediaRef: "cover", startFrame: 50, durationFrames: 20)
+            change(&clip)
+            return clip
+        }
+        #expect(visible() == [10..<60])
+        #expect(visible(hidden: true).isEmpty)
+        #expect(visible { $0.opacity = 0 }.isEmpty)
+        #expect(visible { $0.transform.centerX = 2 }.isEmpty)
+        #expect(visible { $0.opacityTrack = KeyframeTrack(keyframes: [Keyframe(frame: 0, value: 1.0, interpolationOut: .hold),
+            Keyframe(frame: 20, value: 0.0, interpolationOut: .hold)]) } == [10..<30])
+        #expect(visible(cover: cover()) == [10..<20, 40..<60])
+
+        #expect(visible(cover: cover { $0.transform.width = 0.4 }) == [10..<60])
+        #expect(visible(cover: cover { $0.opacity = 0.5 }) == [10..<60])
+        #expect(visible(cover: cover { $0.blendMode = .screen }) == [10..<60])
+        #expect(visible(cover: cover { $0.effects = [Effect(type: "key.chroma")] }) == [10..<60])
+        #expect(visible(cover: cover(), opaque: ["take"]) == [10..<60])
+    }
+
     @Test func realFilmReviewBindsExternalSourcesActualCutAndPersistedObservations() async throws {
         let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
         defer { context.document.close() }

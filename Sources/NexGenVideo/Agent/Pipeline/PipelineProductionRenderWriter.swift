@@ -221,17 +221,21 @@ enum PipelineProductionRenderWriter {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
         guard let shot = projection.shots.first(where: { $0.id == shotID }), shot.sourceMode != .imported,
               ShotDeliveryModeResolverV1.resolve(shot) == .providerVideo else { throw changed() }
-        let submission = try PipelineProductionSubmissionAuthority.prepare(media: media, editor: editor, dataRoot: root)
         let completed = try GenerationOutputReceipt.load(assetID: media.id, home: home)
         let takeID = PipelineRenderTakeStore.identity(eventID: media.id, outputSHA256: completed.output.sha256)
         let record: Record
+        var submissionFiles: [(path: String, bytes: Data)] = []
         let existingPath = root.appendingPathComponent(recordPath(takeID))
         if FileManager.default.fileExists(atPath: existingPath.path) {
+            // The take keeps the submission it was recorded with, also after the review of another shot was renewed.
             record = try requireRecord(takeID: takeID, dataRoot: root)
-            guard record.submission == submission.reference, record.shotID == shotID else { throw changed() }
+            guard record.shotID == shotID, record.generation.id == media.id,
+                  completed.input == GenerationPackageV1.normalized(input) else { throw changed() }
             if (try? PipelineRenderTakeStore.take(id: takeID, dataRoot: root, phase: "final")) != nil,
                (try? requireRecorded(shotID: shotID, dataRoot: root)) != nil { return record }
         } else {
+            let submission = try PipelineProductionSubmissionAuthority.prepare(media: media, editor: editor, dataRoot: root)
+            submissionFiles = submission.files
             let source = try ProjectLocalFile.requireHash(completed.output.sha256, at: completed.output.path, dataRoot: home)
             guard media.url.standardizedFileURL == source.standardizedFileURL else { throw changed() }
             let (destination, duration) = try await Task.detached(priority: .userInitiated) {
@@ -259,7 +263,7 @@ enum PipelineProductionRenderWriter {
                 output: .init(id: takeID, role: "host.production-video", path: FrameInventory.relativePath(of: destination, to: home),
                     sha256: completed.output.sha256), durationValue: duration.value, durationTimescale: duration.timescale)
         }
-        try publish(record: record, input: input, eventID: media.id, submissionFiles: submission.files,
+        try publish(record: record, input: input, eventID: media.id, submissionFiles: submissionFiles,
             reviewedSelection: false, selection: nil, preparedLastFrame: nil, access: access)
         return record
     }
@@ -367,6 +371,18 @@ enum PipelineProductionRenderWriter {
         access.end(editor: editor)
         editor.onPipelineChanged?()
         await editor.refreshEngineState()
+    }
+
+    /// Whether a paid take was recorded under this revision of the plan.
+    nonisolated static func hasRecordedTake(planRevision: Int, dataRoot: URL) throws -> Bool {
+        let folder = dataRoot.appendingPathComponent((recordPath("take") as NSString).deletingLastPathComponent, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return false }
+        let plan = ProductionPlanProjectionV1.versionPath(planRevision)
+        // The folder also holds each shot's pointer to its current record.
+        return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains { file in
+            guard let record = try? JSONDecoder().decode(Record.self, from: Data(contentsOf: file)) else { return false }
+            return record.projection.path == plan
+        }
     }
 
     nonisolated static func requireRecord(takeID: String, dataRoot: URL) throws -> Record {

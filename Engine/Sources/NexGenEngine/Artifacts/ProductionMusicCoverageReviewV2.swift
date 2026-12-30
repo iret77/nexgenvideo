@@ -54,22 +54,20 @@ public struct ProductionMusicCoverageObservationV2: Codable, Sendable, Equatable
         self.id = id; self.visible = visible; self.startFrame = startFrame; self.endFrame = endFrame; self.evidence = evidence
     }
 
-    /// The requirements whose visible range does not show their own shots long enough.
+    /// The requirements whose observed range does not show their own shots long enough. `visibleFrames` holds each shot's visible film frames.
     public static func outsideRequiredShots(_ values: [Self], requirements: [ProductionMusicCoverageRequirementV2],
-                                            edl: ProductionSequenceEDLV2) throws -> [ProductionMusicCoverageRequirementV2] {
-        let first = Int(try ProductionPlanAssemblyV1.frameIndex(for: edl.outputStartTicks, timebase: edl.timebase))
-        return requirements.filter { requirement in
+                                            visibleFrames: [String: [Range<Int>]], framesPerSecond: Double) -> [ProductionMusicCoverageRequirementV2] {
+        requirements.filter { requirement in
             guard let observation = values.first(where: { $0.id == requirement.id }), observation.visible else { return false }
-            let ranges = edl.clips.filter { clip in clip.shotID.map { requirement.shotIDs.contains($0) } ?? false }.map { clip in
-                (start: max(observation.startFrame, clip.startFrame - first),
-                 end: min(observation.endFrame, clip.startFrame + clip.durationFrames - first))
+            let ranges = requirement.shotIDs.flatMap { visibleFrames[$0] ?? [] }.map { range in
+                (start: max(observation.startFrame, range.lowerBound), end: min(observation.endFrame, range.upperBound))
             }.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
             var start = 0, end = Int.min, longest = 0
             for range in ranges {
                 if range.start > end { start = range.start; end = range.end } else { end = max(end, range.end) }
                 longest = max(longest, end - start)
             }
-            return longest == 0 || Double(longest) / edl.timebase.framesPerSecond < requirement.minimumContinuousSeconds
+            return longest == 0 || Double(longest) / framesPerSecond < requirement.minimumContinuousSeconds
         }
     }
 
@@ -90,10 +88,6 @@ public struct ProductionMusicCoverageObservationV2: Codable, Sendable, Equatable
                 try PlanningValidation.require(seconds >= requirement.minimumContinuousSeconds, "sequenceReview.musicContinuousCoverage")
             }
             if rejectBlocking { try PlanningValidation.require(observation.visible, "sequenceReview.musicCoverageNotVisible") }
-        }
-        if rejectBlocking {
-            try PlanningValidation.require(try outsideRequiredShots(values, requirements: requirements, edl: edl).isEmpty,
-                                           "sequenceReview.musicObservationShots")
         }
     }
 }

@@ -78,8 +78,8 @@ struct ProjectCockpitView: View {
             && !(shownPhase.map { editor.generationBatchCoordinator.hasResults(phase: $0, projectID: editor.projectId) } ?? false)
         // Reviewing the inputs is how the first Render Review document is created.
         let showsReviewInputs = shownPhase == "render_review" && editor.cockpitTab == .renderReview && selectedSurface == nil
-        let showsPhasePlaceholder = futurePhase || (shownPhase != "brief"
-            && (shownStatus == .unreadable || showsPause || (shownStatus == .notStarted && !showsReviewInputs)))
+        let showsPhasePlaceholder = futurePhase || (showsPause && shownPhase != "brief") || ProductionCenterContent.replacesSurface(phase: shownPhase,
+            status: shownStatus, tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)
         let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline && !futurePhase,
             hostDecisionPending: hostDecisionPending,
             // Paid runs and generation batches, paused ones too, keep their progress in the dock.
@@ -376,6 +376,19 @@ struct ProductionDockHeights: Equatable {
 }
 
 extension ProductionCenterContent {
+    /// Whether a state message replaces the surface of the current phase. An empty Treatment keeps its own surface,
+    /// because that is where the user hands the writing to the AI; Render Review starts from its inputs.
+    static func replacesSurface(phase: String?, status: PipelinePhasePresentation?, tab: CockpitTab, showsPackSurface: Bool) -> Bool {
+        guard phase != "brief" else { return false }
+        switch status {
+        case .unreadable: return true
+        case .notStarted:
+            guard !showsPackSurface else { return true }
+            return !((phase == "treatment" && tab == .treatment) || (phase == "render_review" && tab == .renderReview))
+        default: return false
+        }
+    }
+
     /// Whether the center surface itself shows a running phase's progress and Stop; the others leave both to the dock.
     static func showsWorkingState(tab: CockpitTab, showsPackSurface: Bool) -> Bool {
         guard !showsPackSurface else { return false }

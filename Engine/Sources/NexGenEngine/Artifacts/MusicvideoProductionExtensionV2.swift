@@ -171,7 +171,7 @@ public enum MusicvideoProductionExtensionStoreV2 {
     }
 
     /// The mouth intervals of a sung phrase without a measured word while one of its shots is on screen.
-    /// The plan writer asks before a revision is stored; a plan stored earlier stays usable for its paid takes.
+    /// Asked before a plan is stored, approved or paid for, never when it is read: its paid takes stay usable.
     public static func unsungMouths(_ segment: MusicPerformanceSegmentDraftV1, analysis reference: CanonicalArtifactReferenceV1,
                                     timing: StoryboardTimingV1, dataRoot: URL) throws -> [MusicMouthOwnershipV1] {
         guard segment.purpose == .performedSong else { return [] }

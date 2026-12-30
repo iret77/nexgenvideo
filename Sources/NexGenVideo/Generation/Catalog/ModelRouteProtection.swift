@@ -5,6 +5,8 @@ import NexGenEngine
 extension Notification.Name {
     /// A project's preferred models or its one-time model choices changed; their models are protected.
     static let projectModelChoicesChanged = Notification.Name("projectModelChoicesChanged")
+    /// Work that may write a project's production files ended, so its Brief models and routes may differ.
+    static let projectPipelineChanged = Notification.Name("projectPipelineChanged")
 }
 
 /// Models open projects already route to, pin in the brief or chose; setups restrict new choices, never these.

@@ -567,14 +567,6 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         }
     }
 
-    /// Whether a question asks for a long written answer.
-    var requestsLongText: Bool {
-        textField?.multiline == true || sections.contains {
-            if case .text(true, _) = $0.kind { return true }
-            return false
-        }
-    }
-
     func permitsSubmission(
         hasFiles: Bool,
         direction: String,
@@ -839,6 +831,18 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                     comment: "Choice indicating the user will provide storyboard step sequences"
                 ),
             ]
+        case .treatmentVariant:
+            // The free line beside the cards never asks for a story text.
+            let question = String(
+                localized: "treatment.variant.direction",
+                defaultValue: "What should change in it?",
+                comment: "Optional question for changes to the chosen story variant"
+            )
+            return (title, sections.map { section in
+                guard section.id == TreatmentVariants.directionID, case .text = section.kind else { return section }
+                return Section(id: section.id, label: question, kind: section.kind,
+                    allowsCustom: section.allowsCustom, required: section.required)
+            })
         default: return (title, sections)
         }
         let canonicalSections = sections.map { section in
@@ -887,6 +891,16 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             guard case .choices(let options, _) = section.kind else { return false }
             return !options.isEmpty && options.allSatisfy { $0.mediaRef != nil }
         }
+    }
+
+    /// The media IDs of every image this question offers as an answer.
+    var imageChoices: [String] { sections.flatMap { $0.kind.options ?? [] }.compactMap(\.mediaRef) }
+
+    /// What the agent learns when the user closes this card because its images have no current look.
+    func lookDismissal(_ lookRequest: String) -> String {
+        guard generatedImageQuestion == nil else { return dismissalMessage + " " + lookRequest }
+        return "The user closed \u{201C}\(title)\u{201D} because its images have no current visual check. The question is still open and nothing "
+            + "was decided: do not answer it yourself. " + lookRequest + " Then present it again with show_dialog."
     }
 
     /// What the agent learns when the user closes this card without an answer.
