@@ -186,7 +186,8 @@ enum GenerationBudgetGuard {
     ) throws {
         _ = try spendSnapshot(
             log: log,
-            generatedInputs: generatedAssets.compactMap(\.generationInput)
+            // A placeholder delivered nothing yet, so its reservation may still be released.
+            generatedInputs: generatedAssets.filter { $0.generationStatus == .none }.compactMap(\.generationInput)
         )
     }
 

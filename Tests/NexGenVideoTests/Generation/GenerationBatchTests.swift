@@ -530,7 +530,7 @@ struct GenerationBatchTests {
         }
         let authority = try GenerationExecutionAuthorityStore.live(), projectKey = batch.payload.projectKey
         try authority.recordPause(.init(reason: "unsent", detail: "", needsNewRequests: false), projectKey: projectKey, batchID: batch.id)
-        let reopened = GenerationBatchCoordinator()
+        let reopened = editor.generationBatchCoordinator
         var pausedAtCancel = false
         reopened.catalogReadiness = { [weak reopened] in
             pausedAtCancel = reopened?.pausedBatches[batch.id]?.reason == .unsent
@@ -957,6 +957,10 @@ struct GenerationBatchTests {
         let (generation, single) = try await GenerationPackageFixture.prepare(editor: editor, endpoint: "fal-ai/gemini-25-flash-image/edit")
         var fields = try #require(JSONSerialization.jsonObject(with: GenerationPackageV1.canonicalData(single.payload)) as? [String: Any])
         fields["outputCount"] = outputs
+        var parameters = try #require(JSONSerialization.jsonObject(with: Data(single.payload.requestParametersJSON.utf8)) as? [String: Any])
+        parameters["numImages"] = outputs
+        fields["requestParametersJSON"] = String(decoding: try JSONSerialization.data(withJSONObject: parameters,
+            options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
         let package = try GenerationPackageV1(payload: JSONDecoder().decode(GenerationPackageV1.Payload.self,
             from: JSONSerialization.data(withJSONObject: fields)))
         try await GenerationPackageInputs.persist(package: package, snapshot: try #require(generation.references), editor: editor)

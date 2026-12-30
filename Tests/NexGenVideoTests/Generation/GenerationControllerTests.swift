@@ -126,7 +126,7 @@ struct GenerationControllerTests {
             quotes += 1
             return GenerationPackageFixture.money()
         })
-        guard case .failure(.gate) = result else { Issue.record("Changed canon must stop before spend"); return }
+        guard case .failure(.outdated) = result else { Issue.record("Changed canon must stop before spend, got \(result)"); return }
         #expect(quotes == 0)
         #expect(editor.mediaAssets.isEmpty)
         #expect(editor.generationLog.spendEvents.isEmpty)

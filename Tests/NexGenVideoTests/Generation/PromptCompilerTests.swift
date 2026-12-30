@@ -76,6 +76,7 @@ struct PromptCompilerTests {
     @Test func lyricsAndStyleAreBoundExactlyAsCompiled() async throws {
         let tools = ToolHarness()
         let model = "fal-ai/elevenlabs/music"
+        if !ModelCatalog.shared.audio.contains(where: { $0.id == model }) { ModelCatalog.shared.load(entries: ModelCatalog.launchEntries) }
         let lyrics = "Lanterns over the harbour,\nwe sing until the tide"
         let compiled = try #require(try await tools.runOK("compile_prompt", args: ["intent": "a slow harbour ballad",
             "model": model, "shotId": "none", "lyrics": lyrics, "styleInstructions": "breathy, close"]) as? [String: Any])

@@ -44,7 +44,7 @@ struct ShortIdTests {
             "last_frame_mode_id", "location_id", "mediumID", "modality_id", "mode_id", "mode_ids", "moment_id", "motif_ids",
             "movement_id", "object_id", "obligationID", "offering_id", "payoffBeatIDs", "performer_id", "performer_ids",
             "predecessorShotID", "predecessor_last_frame_mode_id", "preservation_scope_ids", "primaryStepID",
-            "production_profile_requirement_ids", "provider_id", "rangeRef", "referenceShotID", "reference_demand_ids",
+            "production_profile_requirement_ids", "provider_id", "rangeRef", "referenceShotID", "rejectionID", "reference_demand_ids",
             "requestID", "required_role_ids", "review_id", "role_id", "route_input_role_id", "sceneID", "secondBeatID",
             "section_id", "section_ids", "selectedModelID", "semantic_job_id", "setup_ids", "shotID", "shotId", "shot_id",
             "shot_ids", "signatureID", "sourceEntryID", "sourceID", "sourceObligationID", "source_asset_id",

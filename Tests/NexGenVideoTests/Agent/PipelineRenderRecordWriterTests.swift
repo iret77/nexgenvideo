@@ -692,7 +692,8 @@ struct PipelineRenderRecordWriterTests {
             let bytes = Data(name.utf8), output = name + ".mov"
             try bytes.write(to: fixture.home.appendingPathComponent(output))
             let sha256 = FileDigest.sha256(of: bytes)
-            return .init(entry: RenderEntry(shotId: shotID, phase: "final", status: .rendered, output: output),
+            return .init(entry: RenderEntry(shotId: shotID, phase: "final", status: .rendered, output: output,
+                    updatedAt: "2026-12-30T12:00:00Z"),
                 proof: RenderProofEntry(shotId: shotID, output: output, outputSha256: sha256,
                     providerPrompt: input.prompt, generationModel: input.model),
                 routing: .init(shotID: shotID, output: output, outputSHA256: sha256, generation: generation))
