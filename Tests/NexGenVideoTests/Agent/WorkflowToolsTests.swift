@@ -792,13 +792,14 @@ struct WorkflowToolsTests {
                 "import/characters/mouse/face.png",
                 dataRoot: dataRoot
             ))
+            let expectedLookPath = try ProductionOutputNamespace.outputPath(area: "production_design/refs", leaf: "mouse.png", dataRoot: dataRoot)
             let identityAsLook = try #require(try await h.runOK("copy_project_file", args: [
                 "project_dir": dataRoot.path,
                 "from": "import/characters/mouse/face.png",
                 "to": "production_design/refs/mouse.png",
             ]) as? [String: Any])
             let lookPath = try #require(identityAsLook["to"] as? String)
-            #expect(try lookPath == ProductionOutputNamespace.outputPath(area: "production_design/refs", leaf: "mouse.png", dataRoot: dataRoot))
+            #expect(lookPath == expectedLookPath)
             #expect(lookPath != "production_design/refs/mouse.png")
             #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/refs/mouse.png").path))
             #expect(identityAsLook["identity_look_reference_provenance"] as? Bool == true)
@@ -1456,7 +1457,7 @@ struct WorkflowToolsTests {
             let refused = await h.runRaw("write_production_design", args: designArgs(requested))
             #expect(refused.isError)
             let reason = ToolHarness.textOf(refused)
-            #expect(reason.contains("'\(requested)' is missing or is not a regular file in this project."))
+            #expect(reason.contains("refs.path must name a real file inside the project: '\(requested)'."))
             #expect(reason.contains("Bind the exact path that copy_project_file returned in `to`."))
             let unchecked = await h.runRaw("write_production_design", args: designArgs(returned))
             #expect(unchecked.isError)
@@ -1992,7 +1993,7 @@ struct WorkflowToolsTests {
         defer { try? FileManager.default.removeItem(at: cleanup) }
         func money(_ eur: Double) -> GenerationMoney {
             GenerationMoney(nativeAmount: eur, nativeCurrency: "EUR", eurAmount: eur, eurPerNativeUnit: 1,
-                exchangeRateDate: "2026-10-16", pricingSource: "https://provider.example/pricing",
+                exchangeRateDate: "2026-10-16", pricingSource: "https://api.fal.ai/v1/models/billing-events?request_id=fal-job",
                 exchangeRateSource: "https://www.ecb.europa.eu/")
         }
         let brief = try Brief(project: "demo", generated: "2026-10-16", mission: .demo,

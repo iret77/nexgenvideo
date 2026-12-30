@@ -8,6 +8,10 @@ on:
         type: choice
         options: [viewer-shortcuts, test-suite]
         default: viewer-shortcuts
+      filter:
+        description: "test-suite only: run just the app tests this expression names, e.g. after a failure"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -59,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [without-app, app-swift-testing]
+        tests: ${{ fromJSON(inputs.filter == '' && '["without-app","app-swift-testing"]' || '["app-swift-testing"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-native-test-python
@@ -77,9 +81,10 @@ jobs:
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          TEST_FILTER: ${{ inputs.filter }}
         run: |
           python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
-            --scope "${{ matrix.tests }}" --evidence "$RUNNER_TEMP/test-suite"
+            --scope "${{ matrix.tests }}" --filter "$TEST_FILTER" --evidence "$RUNNER_TEMP/test-suite"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

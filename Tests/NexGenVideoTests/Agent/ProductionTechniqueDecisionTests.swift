@@ -98,7 +98,7 @@ struct ProductionTechniqueDecisionTests {
         #expect(resumed.contains("Technique B, Block structure: ASSUMED"))
         #expect(resumed.contains("get_production_knowledge operation=read_plan plan=technique technique=B"))
         #expect(resumed.contains("video-prompting-711dce0e97b1 ("))
-        #expect(resumed.contains("video-prompting-2754d80e7b56-u14442 ("))
+        #expect(resumed.contains("video-prompting-2754d80e7b56-u16374 ("))
         #expect(!resumed.contains("video-prompting-2754d80e7b56 ("))
         #expect(!resumed.contains("show_dialog"))
     }

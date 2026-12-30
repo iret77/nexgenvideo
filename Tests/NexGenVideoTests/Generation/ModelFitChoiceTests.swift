@@ -315,7 +315,10 @@ struct ModelFitChoiceTests {
         let video = knowledge.identity(endpointID: "blackforestlabs/flux-3.1/text-to-video")
         #expect(video.generation == "3.1")
         #expect(knowledge.card(for: video, media: [.video])?.confidence == .unrated)
-        #expect(knowledge.seed.cards.filter { $0.confidence == .researched }.allSatisfy { $0.modality == .image })
+        #expect(knowledge.seed.cards.filter { $0.confidence == .researched }.allSatisfy { $0.modality != nil })
+        let flash = knowledge.identity(endpointID: "bytedance/seedance-2.6/flash/text-to-video")
+        #expect(knowledge.card(for: flash, media: [.video])?.confidence == .researched)
+        #expect(knowledge.card(for: flash, media: [.image])?.confidence == .unrated, "nor does a video card describe an image endpoint")
     }
 
     @Test("Google's Gemini image ids resolve to their Nano Banana model; Gemini speech stays Gemini")

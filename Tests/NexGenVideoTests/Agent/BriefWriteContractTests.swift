@@ -197,7 +197,7 @@ struct BriefWriteContractTests {
 
         args["bible_image_model"] = nil
         let stray = await h.runRaw("write_brief", args: args)
-        #expect(stray.isError && ToolHarness.textOf(stray).contains("Omit bible_image_model_other"))
+        #expect(stray.isError && ToolHarness.textOf(stray).contains("bible_image_model_other needs bible_image_model 'other'"))
     }
 
     @Test("a pattern change keeps the image model the user named", arguments: [true, false])

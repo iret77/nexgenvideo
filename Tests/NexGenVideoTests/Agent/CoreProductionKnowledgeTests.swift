@@ -115,7 +115,9 @@ struct CoreProductionKnowledgeTests {
             reason: "Several explicit controls.", phase: "treatment", answer: nil, dataRoot: other.root)
         let render = try context(other.root, "render")
         #expect(render.contains(blocks))
-        #expect(!render.contains(spine))
+        // Technique B also reads single shared units of the Caption Spine chapter, never the chapter itself.
+        #expect(render.contains("\(spine)-u16374 ("))
+        #expect(render.range(of: "\(spine)(?!-u[0-9])", options: .regularExpression) == nil)
         #expect(!render.contains(medium))
         #expect(try context(other.root, "frames").contains(medium))
     }

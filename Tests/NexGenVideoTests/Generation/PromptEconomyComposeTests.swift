@@ -24,6 +24,7 @@ struct PromptEconomyComposeTests {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("prompt-economy-\(UUID().uuidString)", isDirectory: true)
         let root = try ProjectScaffold.initProject(home: home, name: "economy-test")
+        try ProductionPlanningAcceptanceFixture.pin(.v3_6_0, dataRoot: root)
         if let technique {
             try ProductionTechniqueStoreV1.record(
                 technique: technique,

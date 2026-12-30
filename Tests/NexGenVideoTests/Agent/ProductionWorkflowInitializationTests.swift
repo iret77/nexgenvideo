@@ -211,7 +211,7 @@ struct ProductionWorkflowInitializationTests {
         #expect(editor.declaredProductionContract == .current && !editor.canChangeFormat)
         #expect(ProjectPluginSettings.productionContractResolution(projectURL: working) == .bound(.current))
         #expect(ProjectPluginSettings.bindingResolution(projectURL: working) == .absent)
-        #expect(try ProductionKnowledgePinStoreV1.load(dataRoot: root)?.revision == .v3_6_0)
+        #expect(try ProductionKnowledgePinStoreV1.load(dataRoot: root)?.revision == .v3_8_2)
         try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: root, workflow: .core(.current))
         #expect(try Data(contentsOf: home.appendingPathComponent(ProjectPluginSettings.filename)) == saved)
         #expect(DataRootResolver.dataRoot(of: home) == nil)

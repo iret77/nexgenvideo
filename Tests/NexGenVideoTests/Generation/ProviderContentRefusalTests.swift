@@ -251,8 +251,8 @@ struct ProviderContentRefusalTests {
             type: .image, name: item.purpose, duration: 1, generationInput: input).toManifestEntry(projectURL: root)]
     }
 
-    /// A project without a pin and two prepared packages; pinning after the approvals keeps their context current.
-    private func preparedProject() async throws -> (URL, EditorViewModel, GenerationPackageV1, GenerationPackageV1) {
+    /// A project pinned to `revision` and two prepared packages.
+    private func preparedProject(_ revision: ProductionKnowledgeRevisionV1) async throws -> (URL, EditorViewModel, GenerationPackageV1, GenerationPackageV1) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ngv-refused-batch-\(UUID().uuidString).ngv")
         try Fixtures.prepareProjectPackage(at: root)
         let pipeline = root.appendingPathComponent("pipeline")
@@ -262,6 +262,7 @@ struct ProviderContentRefusalTests {
             targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", budgetEur: 100,
             conceptType: .abstract, visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)
         try YAMLArtifactStore(dataRoot: pipeline).save(brief, to: PipelineLayout.briefFile)
+        try ProductionPlanningAcceptanceFixture.pin(revision, dataRoot: pipeline)
         let editor = EditorViewModel()
         editor.projectURL = root
         let (refusedGeneration, refusedPackage) = try await GenerationPackageFixture.prepare(editor: editor, endpoint: Self.endpoint)
@@ -286,7 +287,7 @@ struct ProviderContentRefusalTests {
 
     /// Three items: a submitted fal job the provider refuses, another view of the same character, and an unrelated prop.
     private func runRefusedBatch(_ revision: ProductionKnowledgeRevisionV1) async throws -> (URL, EditorViewModel, GenerationBatch) {
-        let (root, editor, refusedPackage, otherPackage) = try await preparedProject()
+        let (root, editor, refusedPackage, otherPackage) = try await preparedProject(revision)
         let home = try #require(editor.workingRoot)
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: refusedPackage.payload.binding.projectKey, phase: nil, items: [
             .init(id: UUID().uuidString, purpose: "Anna, front", package: refusedPackage, sheetSubject: .init(kind: .character, name: "Anna", view: "front")),
@@ -294,7 +295,6 @@ struct ProviderContentRefusalTests {
             .init(id: UUID().uuidString, purpose: "Lantern", package: otherPackage, sheetSubject: .init(kind: .prop, name: "Lantern", view: "front")),
         ]))
         let approved = try await GenerationBatchStore.approve(batch, editor: editor)
-        try ProductionPlanningAcceptanceFixture.pin(revision, dataRoot: try #require(DataRootResolver.dataRoot(of: home)))
 
         let item = batch.payload.items[0], transaction = UUID().uuidString, target = refusedPackage.payload.target
         let reservation = GenerationSpendEvent(transactionId: transaction, kind: .reserved, model: target.modelId,
@@ -374,7 +374,7 @@ struct ProviderContentRefusalTests {
 
     @Test(arguments: [ProductionKnowledgeRevisionV1.v3_6_0, .v3_8_2])
     func onlyAnApprovalAfterTheRefusalReleasesAnotherBatch(revision: ProductionKnowledgeRevisionV1) async throws {
-        let (root, editor, refusedPackage, otherPackage) = try await preparedProject()
+        let (root, editor, refusedPackage, otherPackage) = try await preparedProject(revision)
         defer { cleanup(root) }
         defer { editor.generationBatchCoordinator.cancelForClose() }
         let home = try #require(editor.workingRoot), dataRoot = try #require(DataRootResolver.dataRoot(of: home))
@@ -389,7 +389,6 @@ struct ProviderContentRefusalTests {
         _ = try await GenerationBatchStore.approve(older, editor: editor)
         let refusedAt = Date()
         _ = try await GenerationBatchStore.approve(newer, editor: editor)
-        try ProductionPlanningAcceptanceFixture.pin(revision, dataRoot: dataRoot)
         // Only the file knows this refusal, as after a restart.
         #expect(try ProviderRefusalLog.append(ProviderRefusalRecord(
             refusal: .init(provider: .fal, endpoint: Self.endpoint, stage: nil, code: "content_policy_violation", message: Self.refusalText),
@@ -413,7 +412,7 @@ struct ProviderContentRefusalTests {
     }
 
     @Test func aRefusalMissingFromTheProjectRecordStillHoldsAnotherBatch() async throws {
-        let (root, editor, refusedPackage, otherPackage) = try await preparedProject()
+        let (root, editor, refusedPackage, otherPackage) = try await preparedProject(.v3_8_2)
         defer { cleanup(root) }
         defer { editor.generationBatchCoordinator.cancelForClose() }
         let home = try #require(editor.workingRoot), dataRoot = try #require(DataRootResolver.dataRoot(of: home))
@@ -438,7 +437,6 @@ struct ProviderContentRefusalTests {
             try $0.stop(itemID: item.id, state: .failed, detail: "Refused.", refusal: .refused)
         }
         _ = try await GenerationBatchStore.approve(newer, editor: editor)
-        try ProductionPlanningAcceptanceFixture.pin(.v3_8_2, dataRoot: dataRoot)
         #expect(try ProviderRefusalLog.load(dataRoot: dataRoot).records.isEmpty)
 
         let held = try GenerationBatchStore.load(id: older.id, home: home)
@@ -451,14 +449,13 @@ struct ProviderContentRefusalTests {
     }
 
     @Test func aDamagedJournalAsksTheUserUnlessThisMacsRecordTells() async throws {
-        let (root, editor, package, _) = try await preparedProject()
+        let (root, editor, package, _) = try await preparedProject(.v3_8_2)
         defer { cleanup(root) }
         let home = try #require(editor.workingRoot), dataRoot = try #require(DataRootResolver.dataRoot(of: home))
         let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: nil, items: [
             .init(id: UUID().uuidString, purpose: "Anna, front", package: package),
         ]))
         _ = try await GenerationBatchStore.approve(batch, editor: editor)
-        try ProductionPlanningAcceptanceFixture.pin(.v3_8_2, dataRoot: dataRoot)
         func permits() -> Bool { ProviderRefusalLog.permitsAutomaticStart(of: [package.refusalScope()], approvedAt: nil, home: home) }
         #expect(permits())
 
@@ -594,11 +591,10 @@ struct ProviderContentRefusalTests {
     }
 
     @Test func aRunWithoutItsPlaceholderKeepsWhatWasRefused() async throws {
-        let (root, editor, package, _) = try await preparedProject()
+        let (root, editor, package, _) = try await preparedProject(.v3_8_2)
         defer { cleanup(root) }
         let home = try #require(editor.workingRoot), dataRoot = try #require(DataRootResolver.dataRoot(of: home))
         try package.persist(editor: editor)
-        try ProductionPlanningAcceptanceFixture.pin(.v3_8_2, dataRoot: dataRoot)
         editor.generationLog.spendEvents = [
             GenerationSpendEvent(transactionId: "run", kind: .reserved, model: Self.endpoint, provider: .fal,
                 transport: .api, endpoint: Self.endpoint),

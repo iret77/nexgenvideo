@@ -167,7 +167,7 @@ enum StoryboardBoardPresentation {
     static func neighbour(of current: Int?, forward: Bool, song: StoryboardBoardSong?) -> Int? {
         let sections = (song?.sections ?? []).sorted { $0.start < $1.start }
         guard let position = sections.firstIndex(where: { $0.index == current }) else {
-            return forward ? sections.first?.index : current
+            return forward ? sections.first?.index ?? current : current
         }
         let target = position + (forward ? 1 : -1)
         return sections.indices.contains(target) ? sections[target].index : current

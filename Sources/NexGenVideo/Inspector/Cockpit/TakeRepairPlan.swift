@@ -140,6 +140,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         let takes = try recordedTakes(shotID: shotID, dataRoot: dataRoot)
             .filter { $0.generationInput.promptShotFingerprint == input.promptShotFingerprint }
             .sorted { $0.recordedAt < $1.recordedAt }
+        guard !takes.isEmpty else { return [] }
         let expected = try TakeReview.requiredResults(shotID: shotID, dataRoot: dataRoot)
         return try takes.map { take in
             let review = try TakeReview.recorded(take: take, dataRoot: dataRoot)?.checked(against: expected)
