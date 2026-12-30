@@ -771,7 +771,7 @@ struct GenerationBatchTilesTests {
 
     @Test func progressOnOtherRequestsIsNoNewNotice() {
         func notice(_ revision: Int, pause: GenerationBatchCoordinator.Pause? = nil, problems: Set<String>) -> GenerationBatchCoordinator.ActivityNotice {
-            .init(batchID: "batch", revision: revision, pause: pause, needsAttention: pause != nil, failed: true, problems: problems)
+            .init(batchID: "batch", revision: revision, pause: pause, needsAttention: pause != nil, failed: true, refused: false, problems: problems)
         }
         let first = notice(1, problems: ["first"])
         #expect(first.isNew(after: nil))
