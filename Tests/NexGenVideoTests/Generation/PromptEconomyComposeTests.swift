@@ -226,7 +226,11 @@ struct PromptEconomyComposeTests {
         #expect(!withoutProduction.text.contains("OPTICS / CAMERA"))
 
         // Recorded in a production, the same prompt lacks its camera line and never passes the store's recompile.
-        let root = try #require(DataRootResolver.dataRoot(of: home))
+        // Without a project it compiled with the current knowledge, so the production is pinned to that.
+        let current = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prompt-economy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: current) }
+        let root = try ProjectScaffold.initProject(home: current, name: "economy-test")
         #expect(throws: VideoPromptContainerErrorV1.veoCameraLineMissing) {
             try Self.recordAndLoad(withoutProduction, root: root, modelID: "fal-ai/veo3.1/fast", dialectID: "veo")
         }

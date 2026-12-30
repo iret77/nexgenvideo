@@ -364,7 +364,8 @@ struct ProviderContentRefusalTests {
         let home = try #require(editor.workingRoot)
         let journal = try GenerationBatchStore.load(id: batch.id, home: home).journal
 
-        #expect(journal.executions.map(\.state) == [.blocked, .queued, .queued])
+        // The provider confirmed the end, so the job is over; nothing else is held.
+        #expect(journal.executions.map(\.state) == [.failed, .queued, .queued])
         #expect(journal.executions[0].detail?.contains(Self.refusalText) == true)
         #expect(!String(decoding: try GenerationPackageV1.canonicalData(journal), as: UTF8.self).contains("\"refusal\""))
         #expect(GenerationBatchCoordinator.refusalSummary(journal).isEmpty)
@@ -386,15 +387,18 @@ struct ProviderContentRefusalTests {
             ]))
         }
         let older = try batch(), newer = try batch()
-        _ = try await GenerationBatchStore.approve(older, editor: editor)
+        // Two clock reads in a row can be equal, and an approval at the time of the refusal does not cover it.
         let refusedAt = Date()
-        _ = try await GenerationBatchStore.approve(newer, editor: editor)
+        _ = try await GenerationBatchStore.approve(older, editor: editor, at: refusedAt.addingTimeInterval(-1))
+        _ = try await GenerationBatchStore.approve(newer, editor: editor, at: refusedAt.addingTimeInterval(1))
         // Only the file knows this refusal, as after a restart.
         #expect(try ProviderRefusalLog.append(ProviderRefusalRecord(
             refusal: .init(provider: .fal, endpoint: Self.endpoint, stage: nil, code: "content_policy_violation", message: Self.refusalText),
             target: refusedPackage.payload.target, package: refusedPackage, input: nil, asset: "Anna, front",
             sheetSubject: .init(kind: .character, name: "Anna", view: "front"), requestID: "elsewhere",
             transactionID: "another-batch", spendEventID: nil, at: refusedAt), dataRoot: dataRoot))
+        let atTheSameTime = try ProviderRefusalLog.refusal(binding: refusedPackage.refusalScope(), approvedAt: refusedAt, home: home)
+        #expect((atTheSameTime != nil) == (revision == .v3_8_2))
 
         try await runUntilUnsent(older, editor: editor)
         let held = try GenerationBatchStore.load(id: older.id, home: home).journal.executions
