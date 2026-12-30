@@ -1194,6 +1194,7 @@ struct ProjectWorkingCopyTests {
         ("pipeline/storyboard/current.v2.yaml", "schema: storyboard/v3\n"),
         ("pipeline/shotlist/v1.v6.yaml", "schema: shotlist/v6\n"),
         ("ngv.json", #"{"productionContract":{"id":"core.production.v2","version":"2.1.0"}}"#),
+        ("media.json", #"{"version":99,"entries":[],"folders":[],"laterField":"kept"}"#),
     ])
     func newerProjectStaysUnchanged(path: String, contents: String) async throws {
         let pkg = try tempPackage()
@@ -1210,6 +1211,185 @@ struct ProjectWorkingCopyTests {
         #expect(error?.errorDescription == "This project can't be opened in this version of NexGenVideo.")
         #expect(error?.recoverySuggestion?.contains("Update NexGenVideo") == true)
         #expect(try packageFiles(pkg) == before)
+    }
+
+    // MARK: - Changes that belong together
+
+    private func songChange(_ name: String) -> WorkingCopyCommit.Change {
+        .init(
+            files: [(Project.timelineFilename, Data(name.utf8)), (Project.manifestFilename, Data(name.utf8)), ("retired.json", nil)],
+            folders: [("pipeline/audio", { directory in
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+                try Data(name.utf8).write(to: directory.appendingPathComponent("\(name).wav"))
+            })]
+        )
+    }
+
+    private func songState(in home: URL) throws -> [String] {
+        let audio = try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("pipeline/audio").path)
+        return try [Project.timelineFilename, Project.manifestFilename].map {
+            try String(contentsOf: home.appendingPathComponent($0), encoding: .utf8)
+        } + audio + (FileManager.default.fileExists(atPath: home.appendingPathComponent("retired.json").path) ? ["retired"] : [])
+    }
+
+    private func openWithSong(_ pkg: URL, key: String) throws -> URL {
+        let home = try ProjectWorkingCopy.open(key: key, packageURL: pkg).home
+        try WorkingCopyCommit.perform(songChange("first"), in: home)
+        try Data().write(to: home.appendingPathComponent("retired.json"))
+        try ProjectWorkingCopy.markDirty(key: key)
+        return home
+    }
+
+    @Test("a crash before a change is decided leaves everything on the previous state")
+    func undecidedChangeHasNoEffect() throws {
+        let pkg = try tempPackage(), key = uniqueKey()
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
+        let home = try openWithSong(pkg, key: key)
+        _ = try WorkingCopyCommit.stage(songChange("second"), in: home)
+
+        #expect(try ProjectWorkingCopy.open(key: key, packageURL: pkg).recoveredUnsaved)
+        #expect(try songState(in: home) == ["first", "first", "first.wav", "retired"])
+        #expect(try !FileManager.default.contentsOfDirectory(atPath: home.path).contains { $0.hasPrefix(WorkingCopyCommit.name) })
+    }
+
+    @Test("a crash after a change is decided is completed on the next open", arguments: ["nothing", "folder", "folder and file"])
+    func decidedChangeIsCompleted(applied: String) throws {
+        let pkg = try tempPackage(), key = uniqueKey()
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
+        let home = try openWithSong(pkg, key: key)
+        try WorkingCopyCommit.decide(try WorkingCopyCommit.stage(songChange("second"), in: home))
+        let decided = home.appendingPathComponent(WorkingCopyCommit.name), fm = FileManager.default
+        if applied != "nothing" {
+            // The state a swap leaves: new folder in place, previous one among the staged items.
+            let audio = home.appendingPathComponent("pipeline/audio"), item = decided.appendingPathComponent("folder-0")
+            let previous = decided.appendingPathComponent("previous")
+            try fm.moveItem(at: audio, to: previous)
+            try fm.moveItem(at: item, to: audio)
+            try fm.moveItem(at: previous, to: item)
+        }
+        if applied == "folder and file" {
+            _ = try fm.replaceItemAt(home.appendingPathComponent(Project.timelineFilename), withItemAt: decided.appendingPathComponent("file-0"))
+        }
+
+        #expect(try ProjectWorkingCopy.open(key: key, packageURL: pkg).recoveredUnsaved)
+        #expect(try songState(in: home) == ["second", "second", "second.wav"])
+        #expect(!fm.fileExists(atPath: decided.path))
+    }
+
+    @Test("an unfinished change never reaches the saved package")
+    func unfinishedChangeStaysOutOfThePackage() throws {
+        let pkg = try tempPackage(), key = uniqueKey()
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
+        let home = try openWithSong(pkg, key: key)
+        _ = try WorkingCopyCommit.stage(songChange("third"), in: home)
+        try WorkingCopyCommit.decide(try WorkingCopyCommit.stage(songChange("second"), in: home))
+        try ProjectWorkingCopy.persist(key: key, to: pkg)
+        #expect(try songState(in: pkg) == ["second", "second", "second.wav"])
+        #expect(try !FileManager.default.contentsOfDirectory(atPath: pkg.path).contains { $0.hasPrefix(WorkingCopyCommit.name) })
+        #expect(ProjectWorkingCopy.isPackageRuntimePath(WorkingCopyCommit.name + "/file-0"))
+        #expect(!ProjectWorkingCopy.isPackageRuntimePath("pipeline/" + WorkingCopyCommit.name))
+    }
+
+    @Test("a working copy that changed during its upgrade is not replaced")
+    func transactionRefusesAChangedSource() throws {
+        let pkg = try tempPackage(), key = uniqueKey()
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
+        let home = try ProjectWorkingCopy.open(key: key, packageURL: pkg).home
+        let edit = home.appendingPathComponent(DataRootResolver.pipelineDirname).appendingPathComponent("bible.yaml")
+        #expect(throws: ProjectWorkingCopy.PersistError.self) {
+            try ProjectWorkingCopy.transact(key: key) { staging in
+                try Data("migrated".utf8).write(to: staging.appendingPathComponent("migrated.txt"))
+                try Data("edited meanwhile".utf8).write(to: edit)
+            }
+        }
+        #expect(try String(contentsOf: edit, encoding: .utf8) == "edited meanwhile")
+        #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent("migrated.txt").path))
+    }
+
+    // MARK: - Cancelled upgrades
+
+    private struct InterruptedUpgrade {
+        let package: URL
+        let key: String
+        let source: ProjectPackBinding
+        let home: URL
+    }
+
+    private func interruptedUpgrade(targetSchema: String) throws -> InterruptedUpgrade {
+        let pkg = try tempPackage(pipelineName: nil)
+        let source = try musicvideoBinding(version: "0.5.0", schema: "musicvideo/1.0.0")
+        let target = try musicvideoBinding(version: "0.5.1", schema: targetSchema)
+        try ProjectPluginSettings.setActivePlugin(source, projectURL: pkg)
+        let key = try ProjectIdentity.key(for: pkg)
+        let home = try ProjectWorkingCopy.open(key: key, packageURL: pkg).home
+        UserDefaults.standard.set(try JSONEncoder().encode(ProjectPackMigration.Request(source: source, target: target)),
+            forKey: ProjectPackMigration.keyPrefix + key)
+        try ProjectWorkingCopy.transact(key: key) { staging in
+            try ProjectPluginSettings.setActivePlugin(target, projectURL: staging)
+            try Data("unsaved edit".utf8).write(to: staging.appendingPathComponent("edit.txt"))
+        }
+        return .init(package: pkg, key: key, source: source, home: home)
+    }
+
+    private func clean(_ upgrade: InterruptedUpgrade) {
+        UserDefaults.standard.removeObject(forKey: ProjectPackMigration.keyPrefix + upgrade.key)
+        ProjectWorkingCopy.discard(key: upgrade.key)
+        try? FileManager.default.removeItem(at: upgrade.package)
+    }
+
+    @Test("cancelling a version-only upgrade keeps the unsaved work on the previous version")
+    func cancelKeepsUnsavedWork() throws {
+        let upgrade = try interruptedUpgrade(targetSchema: "musicvideo/1.0.0")
+        defer { clean(upgrade) }
+        let setAside = try ProjectPackMigration.cancelUpgrade(projectURL: upgrade.package) { _ in Issue.record("nothing belongs in the Trash") }
+        #expect(setAside == nil)
+        #expect(ProjectPackMigration.request(for: upgrade.package) == nil)
+        let reopened = try ProjectWorkingCopy.open(key: upgrade.key, packageURL: upgrade.package)
+        #expect(reopened.recoveredUnsaved)
+        #expect(ProjectPluginSettings.bindingResolution(projectURL: reopened.home) == .bound(upgrade.source))
+        #expect(try String(contentsOf: reopened.home.appendingPathComponent("edit.txt"), encoding: .utf8) == "unsaved edit")
+    }
+
+    @Test("cancelling a converting upgrade moves the converted work to the Trash as its own project")
+    func cancelSetsConvertedWorkAside() throws {
+        let upgrade = try interruptedUpgrade(targetSchema: "musicvideo/1.1.0")
+        let kept = FileManager.default.temporaryDirectory.appendingPathComponent("trash-\(UUID().uuidString)", isDirectory: true)
+        defer { clean(upgrade); try? FileManager.default.removeItem(at: kept) }
+        let name = try ProjectPackMigration.cancelUpgrade(projectURL: upgrade.package) { copy in
+            #expect(FileManager.default.fileExists(atPath: upgrade.home.path))
+            #expect(copy.pathExtension == Project.fileExtension)
+            try FileManager.default.moveItem(at: copy, to: kept)
+        }
+        #expect(name?.contains(upgrade.package.deletingPathExtension().lastPathComponent) == true)
+        #expect(try String(contentsOf: kept.appendingPathComponent("edit.txt"), encoding: .utf8) == "unsaved edit")
+        #expect(ProjectIdentity.existingKey(for: kept) != nil && ProjectIdentity.existingKey(for: kept) != upgrade.key)
+        #expect(ProjectPackMigration.request(for: upgrade.package) == nil)
+        let reopened = try ProjectWorkingCopy.open(key: upgrade.key, packageURL: upgrade.package)
+        #expect(!reopened.recoveredUnsaved)
+        #expect(ProjectPluginSettings.bindingResolution(projectURL: reopened.home) == .bound(upgrade.source))
+    }
+
+    @Test("a Trash that refuses the converted work leaves the upgrade and the work in place")
+    func failedCancelChangesNothing() throws {
+        let upgrade = try interruptedUpgrade(targetSchema: "musicvideo/1.1.0")
+        defer { clean(upgrade) }
+        #expect(throws: CocoaError.self) {
+            try ProjectPackMigration.cancelUpgrade(projectURL: upgrade.package) { _ in throw CocoaError(.featureUnsupported) }
+        }
+        #expect(ProjectPackMigration.request(for: upgrade.package) != nil)
+        #expect(try String(contentsOf: upgrade.home.appendingPathComponent("edit.txt"), encoding: .utf8) == "unsaved edit")
+    }
+
+    @Test("format settings that stop an open don't speak of saving")
+    func openRefusalSpeaksOfOpening() throws {
+        let pkg = try tempPackage()
+        defer { try? FileManager.default.removeItem(at: pkg) }
+        try Data("not json".utf8).write(to: pkg.appendingPathComponent(ProjectPluginSettings.filename))
+        let error = #expect(throws: ProjectFormatSettingsUnavailableError.self) {
+            try ProjectPluginSettings.validateProductionContractForOpen(projectURL: pkg)
+        }
+        #expect(error?.errorDescription?.contains("can't be opened") == true)
+        #expect(ProjectFormatSettingsUnavailableError().errorDescription?.contains("can't be saved") == true)
     }
 
     @Test("a project in the current format is not taken for a newer one")

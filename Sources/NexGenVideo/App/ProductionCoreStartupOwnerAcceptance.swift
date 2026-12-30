@@ -92,6 +92,9 @@ enum ProductionCoreStartupOwnerAcceptance {
                 }
                 try await ProductionV2PlanningAcceptance.selectPhase("brief", context: context, driver: driver)
                 try await driver.wait("explicit native story decision available") { driver.state("story-source.greenfield", in: window) == true }
+                guard AgentSurfaceState.resolve(.current(editor: editor)).dockOwner == .storyChoice else {
+                    throw GateBlocked("The decision bar did not ask for the story material.")
+                }
                 guard try PipelineStorySourceWriter.confirmedSelection(dataRoot: root, workflowID: HostWorkflowKey.core(.current).contractID) == nil else {
                     throw GateBlocked("A new Core project silently chose a story source.")
                 }

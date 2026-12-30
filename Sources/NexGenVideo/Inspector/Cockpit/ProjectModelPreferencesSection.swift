@@ -82,7 +82,7 @@ struct ProjectModelPreferencesSection: View {
             preferences: editor.projectModelPreferences,
             state: modelPreferences.state,
             catalogLoaded: catalogLoaded,
-            isEnabled: { modelPreferences.isEnabled($0) }
+            isEnabled: { modelPreferences.isEnabled($0, in: editor) }
         )
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             Text("PREFERRED MODELS")

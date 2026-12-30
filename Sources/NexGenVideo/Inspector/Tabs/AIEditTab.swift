@@ -6,7 +6,8 @@ struct AIEditTab: View {
     let clipId: String?
     private let suppliedServices: GenerationPanelServices?
     private var services: GenerationPanelServices {
-        suppliedServices ?? (WorkspaceUIAcceptance.isRequested ? editor.generationPanelServicesOverride : nil) ?? .live
+        (suppliedServices ?? (WorkspaceUIAcceptance.isRequested ? editor.generationPanelServicesOverride : nil) ?? .live)
+            .scoped(to: editor)
     }
     @Environment(EditorViewModel.self) private var editor
     @State private var rerunError: String?
@@ -218,7 +219,7 @@ struct AIEditTab: View {
     ) -> some View {
         let availability: EditActionAvailability = editor.isMediaOffline(asset.id) && action != .rerun
             ? .disabled(reason: "Relink the original media to use this action")
-            : action.availability(for: asset, effectiveDurationOverride: effectiveDurationForAvailability, isModelRunnable: services.canRun, audioModels: services.catalog.audio, isModelEnabled: services.preferences.isEnabled)
+            : action.availability(for: asset, effectiveDurationOverride: effectiveDurationForAvailability, in: editor, isModelRunnable: services.canRun, audioModels: services.catalog.audio, isModelEnabled: services.isEnabled)
         let isEnabled = availability.isAvailable
         let disabledReason = availability.reason
 
@@ -333,7 +334,7 @@ struct AIEditTab: View {
         switch action {
         case .upscale, .createVideo: break // handled via menu
         case .edit:
-            guard let stored = EditSubmitter.editSeed(for: asset) else { return }
+            guard let stored = EditSubmitter.editSeed(for: asset, in: editor) else { return }
             seedPanel(stored: stored, trimmed: trimmedSourceIfEnabled())
         case .generateMusic:
             presentVideoAudio(kind: .music)
@@ -404,7 +405,7 @@ struct AIEditTab: View {
         let preferences = services.preferences
         let route = ProjectModelRouting.route(
             for: upscaleTask, preferences: editor.projectModelPreferences, state: preferences.state,
-            isEnabled: { preferences.isEnabled($0) }
+            isEnabled: services.isEnabled
         )
         guard route.source == .project, let preferred = route.preferredID else { return all }
         return all.filter { $0.model.id == preferred } + all.filter { $0.model.id != preferred }

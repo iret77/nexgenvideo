@@ -465,6 +465,25 @@ struct ModelPreferencesPolicyTests {
         }
     }
 
+    @Test("a project's preferred model stays out of every other open project")
+    func preferenceStaysInItsProject() throws {
+        try ModelSetupFixture.withDefaults { defaults in
+            let first = EditorViewModel(), second = EditorViewModel()
+            let prefs = ModelPreferences(
+                defaults: defaults,
+                setupSource: { ModelSetupFixture.index() },
+                routeProtection: {
+                    ModelRouteProtection.chosenModelIDs(editor: first).union(ModelRouteProtection.chosenModelIDs(editor: second))
+                }
+            )
+            first.setPreferredModel("seedance/2.0", for: .videoFromText)
+            #expect(prefs.isEnabled("seedance/2.0", in: first))
+            #expect(!prefs.isEnabled("seedance/2.0", in: second))
+            #expect(!prefs.isEnabled("seedance/2.0", in: nil))
+            #expect(prefs.isEnabled(ModelSetupFixture.automatic[0], in: second), "setups count in every project")
+        }
+    }
+
     @Test("an existing route keeps its catalog route live although setups leave the model out")
     func protectedRouteStaysLive() async throws {
         let name = "model-setups." + UUID().uuidString

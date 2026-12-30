@@ -34,6 +34,7 @@ enum MediaInspectorState: Equatable, Sendable {
             switch state {
             case .canceled: .canceled
             case .failed, .blocked: .notGenerated(reason: detail ?? "The provider returned no result.")
+            case .complete where !hasVerifiedOutput: .notGenerated(reason: detail ?? "The provider returned no result.")
             case .queued, .submitting, .running, .complete: nil
             }
         }
@@ -57,7 +58,7 @@ enum MediaInspectorState: Equatable, Sendable {
         if facts.fileMissing {
             if let execution = facts.execution, !execution.hasVerifiedOutput {
                 if let stopped = execution.stopped { return stopped }
-                if execution.state != .complete { return .working(facts.workingLabel) }
+                return .working(facts.workingLabel)
             }
             return .offline
         }

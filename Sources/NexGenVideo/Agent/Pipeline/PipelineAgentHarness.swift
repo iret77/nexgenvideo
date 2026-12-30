@@ -509,11 +509,13 @@ final class PipelineAgentHarness {
         try guardPhaseWork(tool: tool, phase: phase, dataRoot: dataRoot, workflow: workflow)
     }
 
+    /// `confirmed` is a Bible check the same step just prepared; without it the guard confirms by itself that nothing changed.
     func guardCurrentPhaseWork(
         tool: ToolName,
         dataRoot: URL,
         declaredBinding: ProjectPackBinding? = nil,
-        declaredProductionContract: HostProductionContractBinding?
+        declaredProductionContract: HostProductionContractBinding?,
+        confirmed: ApprovedBibleCheck? = nil
     ) throws -> String? {
         guard let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
             expectedProductionContract: declaredProductionContract) else { return nil }
@@ -525,7 +527,7 @@ final class PipelineAgentHarness {
         }
         try ProductionBibleGate.require(tool: tool, phase: phase, order: contract.order, dataRoot: dataRoot)
         try guardPhaseWork(tool: nil, phase: phase, dataRoot: dataRoot, workflow: workflow,
-            bibleAsApproved: Self.needsApprovedBible(tool, phase: phase))
+            bibleAsApproved: Self.needsApprovedBible(tool, phase: phase), confirmed: confirmed)
         guard contract.allowsSupporting(tool, phase: phase) else {
             throw ToolError("\(tool.rawValue) is unavailable in the current production phase.")
         }
@@ -536,36 +538,40 @@ final class PipelineAgentHarness {
         phase == "shotlist" && ProductionWorkflowV2.sketchPassTools.contains(tool.rawValue)
     }
 
-    /// Runs the full Bible check away from the main actor before a sketch step asks for it. The guards then only confirm that
-    /// nothing changed since; a failed check is reported by them.
+    /// Checks the Bible away from the main actor before a sketch step asks for it: an unchanged one by file stamps, a changed one
+    /// in full. Throws what the check found. Nil when the step does not rely on the approved Bible or its files cannot be watched.
+    @discardableResult
     func prepareApprovedBible(
         tool: ToolName,
         dataRoot: URL,
         declaredBinding: ProjectPackBinding?,
         declaredProductionContract: HostProductionContractBinding?
-    ) async {
+    ) async throws -> ApprovedBibleCheck? {
         guard let workflow = try? PhaseContractRuntime.resolveWorkflow(dataRoot: dataRoot, expectedPack: declaredBinding,
                 expectedProductionContract: declaredProductionContract),
               let contract = try? PhaseContractRuntime.contract(workflow: workflow),
               let phase = try? ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: contract.order).nextPhase,
-              Self.needsApprovedBible(tool, phase: phase) else { return }
+              Self.needsApprovedBible(tool, phase: phase) else { return nil }
         let scope = ApprovedBibleCheck.Scope(dataRoot: dataRoot, workflow: workflow, asApproved: true)
         let previous = bibleCheck, digests = bibleDigests
-        let check = await Task.detached(priority: .userInitiated) { () -> ApprovedBibleCheck? in
+        let result = await Task.detached(priority: .userInitiated) { () throws -> ApprovedBibleCheck? in
             if let previous, previous.holds(for: scope) { return previous }
-            return try? ApprovedBibleCheck.run(scope, digests: digests)
-        }.value
-        if let check { bibleCheck = check }
+            return try ApprovedBibleCheck.run(scope, digests: digests)
+        }.result
+        bibleCheck = nil
+        try refusing(as: .reviewChangedSource) { bibleCheck = try result.get() }
+        return bibleCheck
     }
 
-    private func requireBible(_ scope: ApprovedBibleCheck.Scope) throws {
+    private func requireBible(_ scope: ApprovedBibleCheck.Scope, confirmed: ApprovedBibleCheck?) throws {
+        if let confirmed, confirmed.covers(scope) { return }
         if let bibleCheck, bibleCheck.holds(for: scope) { return }
         bibleCheck = nil
         bibleCheck = try ApprovedBibleCheck.run(scope, digests: bibleDigests)
     }
 
     private func guardPhaseWork(tool: ToolName?, phase: String, dataRoot: URL, workflow: HostWorkflowKey,
-                                bibleAsApproved: Bool = false) throws {
+                                bibleAsApproved: Bool = false, confirmed: ApprovedBibleCheck? = nil) throws {
         let prepared = try PipelinePhaseAccess.prepare(workflow: workflow)
         try refusing(as: .agentCorrection) {
             try PipelinePhaseAccess.requireCurrentPhaseAndIntake(phase, dataRoot: dataRoot, prepared: prepared)
@@ -580,7 +586,7 @@ final class PipelineAgentHarness {
             if let index = contract.order.firstIndex(of: phase), index > 0 {
                 let prior = contract.order[index - 1]
                 if prior == "bible" {
-                    try requireBible(.init(dataRoot: dataRoot, workflow: workflow, asApproved: bibleAsApproved))
+                    try requireBible(.init(dataRoot: dataRoot, workflow: workflow, asApproved: bibleAsApproved), confirmed: confirmed)
                 } else {
                     let registry = PackCatalog.registry(activePack: workflow.packID)
                     try GateGuard.checkApprovable(phase: prior, dataRoot: dataRoot,
@@ -670,6 +676,11 @@ final class PipelineAgentHarness {
                 "Already answered in \(PhaseDisplay.label(phase)): “\(answered.question)” = \(answered.answer). Use this answer and do not ask it again; when the user asks to change it, take the new value from their message."
             )
         }
+        if dialog.purpose == .chatClarification, dialog.workflowDecision == nil, Self.offersBareCandidates(dialog) {
+            throw ToolError(
+                "The options only name candidates; the user cannot see what they stand for. Say in each label what it shows or decides, or give each option its mediaRef. Story variants belong in the Treatment workspace: record them with record_story_variants, then ask with workflowDecision=treatment_variant."
+            )
+        }
         if phase == "treatment", dialog.workflowDecision == .treatmentPath {
             try PipelineTechniqueDecision.requireRecordedBeforeTreatment(dataRoot: dataRoot)
         }
@@ -711,7 +722,7 @@ final class PipelineAgentHarness {
                 throw ToolError("The declared workflow decision is not valid during \(PhaseDisplay.label(phase)).")
             }
         case "treatment":
-            let hasTreatment = !TreatmentStore.versions(dataRoot: dataRoot).isEmpty
+            let hasTreatment = try !TreatmentStore.checkedVersions(dataRoot: dataRoot).isEmpty
             if hasTreatment {
                 if dialog.workflowDecision == .treatmentPath {
                     throw ToolError(
@@ -737,6 +748,10 @@ final class PipelineAgentHarness {
                 try Self.validateTreatmentPathDialog(dialog)
                 return
             }
+            if dialog.workflowDecision == .treatmentPath, creationPath == .custom {
+                try Self.validateTreatmentPathDialog(dialog)
+                return
+            }
             if dialog.workflowDecision == .treatmentPath {
                 throw ToolError(
                     "The Treatment path is already chosen. Continue with that path instead of asking again."
@@ -756,13 +771,8 @@ final class PipelineAgentHarness {
                     "The declared workflow decision is not valid during Treatment."
                 )
             }
-            if creationPath == .agentProposal,
-               (dialog.fileIntake != nil || dialog.requestsLongText) {
-                throw ToolError(
-                    "The user chose an agent-proposed treatment. Create 2–3 variants from the approved analysis, lyrics, Brief, and Production Design; do not request a treatment upload or long-form treatment text."
-                )
-            }
-            if creationPath == .agentProposal, dialog.sections.contains(where: {
+            try Self.guardTreatmentText(dialog, creationPath: creationPath)
+            if creationPath != .userSupplied, dialog.sections.contains(where: {
                 if case .choices = $0.kind { return true }
                 return false
             }) {
@@ -788,19 +798,95 @@ final class PipelineAgentHarness {
         }
     }
 
+    /// Only the user's explicit choice to write the treatment opens a card for text or a file.
+    static func guardTreatmentText(_ dialog: AgentDialog, creationPath: TreatmentCreationPath?) throws {
+        guard dialog.fileIntake != nil || dialog.requestsText else { return }
+        switch creationPath {
+        case .userSupplied: return
+        case .custom:
+            throw ToolError(
+                "The user answered the Treatment path in their own words. If they want you to write it, record 2–3 variants with record_story_variants. If their words leave it open, ask again with workflowDecision=treatment_path. Never request treatment text or a file before the user chose to write it."
+            )
+        case .agentProposal, nil:
+            throw ToolError(
+                "The user chose that you write the treatment. That choice alone is enough: create 2–3 variants from the approved project truth and record them with record_story_variants. Never ask for the user's treatment, a story text or a file, whatever the field is called."
+            )
+        }
+    }
+
+    /// Options such as "Variant A" or "B · Prisoner" name a draft without saying what it is.
+    static func offersBareCandidates(_ dialog: AgentDialog) -> Bool {
+        dialog.sections.contains { section in
+            guard case .choices(let options, _) = section.kind else { return false }
+            return options.filter { option in
+                option.mediaRef == nil && option.rangeRef == nil
+                    && bareCandidateLabels.contains { option.label.range(of: $0, options: .regularExpression) != nil }
+            }.count > 1
+        }
+    }
+
+    private static let bareCandidateLabels = [
+        #"(?i)^\s*(?:the\s+)?(?:story\s+)?(?:variant|option|draft|concept|proposal|idea|treatment|story|variante|entwurf|konzept|vorschlag|idee)\s*#?\s*(?:[a-h]|\d{1,2}|one|two|three|four)\s*$"#,
+        #"(?i)^\s*(?:(?:variant|option|draft|concept|proposal|idea|treatment|story|variante|entwurf|konzept|vorschlag|idee)\s+)?(?:[a-h]|\d{1,2})(?:\s*·\s*|\s*[:.)]\s+|\s+[-–—]\s+)(?!\d)\S+(?:\s+\S+)?\s*$"#,
+    ]
+
     /// The answered path or recorded variants survive a relaunch, so the path is not asked again.
     private func effectiveTreatmentCreationPath(variants: TreatmentVariants?, dataRoot: URL) throws -> TreatmentCreationPath? {
-        if let treatmentCreationPath { return treatmentCreationPath }
-        if let answer = try PhaseDecisionLedger.current(phase: "treatment", dataRoot: dataRoot)
-            .first(where: { $0.sectionID == "treatment_path" }) {
-            switch answer.selectedOptionIDs {
-            case ["agent_proposal"]: return .agentProposal
-            case ["user_supplied"]: return .userSupplied
-            case []: return .custom
-            default: break
-            }
+        let path = try treatmentCreationPath ?? Self.treatmentCreationPath(
+            answers: PhaseDecisionLedger.current(phase: "treatment", dataRoot: dataRoot))
+        // Recorded variants settle an answer in the user's own words.
+        if variants != nil, path == nil || path == .custom { return .agentProposal }
+        return path
+    }
+
+    static func treatmentCreationPath(answers: [PhaseDecisionLedger.Answer]) -> TreatmentCreationPath? {
+        guard let answer = answers.last(where: { $0.sectionID == "treatment_path" }) else { return nil }
+        switch answer.selectedOptionIDs {
+        case ["agent_proposal"]: return .agentProposal
+        case ["user_supplied"]: return .userSupplied
+        case []:
+            // Older answers kept only the label.
+            if answer.answer == AgentDialog.treatmentPathLabels["agent_proposal"] { return .agentProposal }
+            return answer.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .custom
+        default: return nil
         }
-        return variants == nil ? nil : .agentProposal
+    }
+
+    /// The recorded path of the open Treatment, as the workspace shows it; nil once a treatment exists or none is recorded.
+    func openTreatmentPath(dataRoot: URL) -> TreatmentCreationPath? {
+        guard TreatmentStore.versions(dataRoot: dataRoot).isEmpty else { return nil }
+        return try? effectiveTreatmentCreationPath(variants: try TreatmentVariants.load(dataRoot: dataRoot), dataRoot: dataRoot)
+    }
+
+    /// The user hands the writing to the AI in the Treatment workspace, whatever path was recorded before.
+    func chooseAgentTreatment(editor: EditorViewModel) throws {
+        let labels = AgentDialog.treatmentPathLabels
+        let options = ["agent_proposal", "user_supplied"].map { AgentDialog.Choice(id: $0, label: labels[$0] ?? $0) }
+        let dialog = AgentDialog(id: UUID().uuidString, title: "", symbol: "film", intro: nil, costHint: nil, confirmLabel: "",
+            textField: nil, sections: [.init(id: "treatment_path", label: "", kind: .choices(options: options, multiSelect: false),
+                allowsCustom: true)], workflowDecision: .treatmentPath).withHostWording
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: PipelinePhaseAccess.prepare(dataRoot: root,
+                declaredBinding: editor.declaredPluginBinding,
+                declaredProductionContract: editor.declaredProductionContract).order).nextPhase == "treatment",
+              TreatmentStore.versions(dataRoot: root).isEmpty else {
+            throw ToolError("This Treatment is no longer waiting for a writer.")
+        }
+        let result = AgentDialogResult(selectedLabels: ["treatment_path": [labels["agent_proposal"] ?? "agent_proposal"]],
+            toggles: [:], direction: "", selectedOptionIDs: ["treatment_path": ["agent_proposal"]])
+        try recordPhaseAnswer(dialog, result: result, editor: editor)
+        treatmentCreationPath = .agentProposal
+    }
+
+    /// Closing a Treatment card never turns into a request for the user's text in the chat.
+    func treatmentDismissal(_ dialog: AgentDialog, editor: EditorViewModel) -> String? {
+        guard dialog.purpose == .chatClarification, editor.projectState?.nextPhaseName == "treatment",
+              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              TreatmentStore.versions(dataRoot: root).isEmpty else { return nil }
+        let asksForTreatment = dialog.fileIntake != nil || dialog.requestsText
+        guard dialog.workflowDecision == .treatmentPath
+            || (dialog.workflowDecision == nil && asksForTreatment && openTreatmentPath(dataRoot: root) == .userSupplied) else { return nil }
+        return "The user closed the \u{201C}\(dialog.title)\u{201D} card without answering. Do not ask for a treatment, a story text or a file in the chat. The Treatment workspace offers Let AI Write It. Stop and wait for the user."
     }
 
     /// The answered Storyboard mode survives a relaunch, so a saved sequences card can still be sent.
@@ -810,7 +896,7 @@ final class PipelineAgentHarness {
     }
 
     static func storyboardCreationPath(answers: [PhaseDecisionLedger.Answer]) -> StoryboardCreationPath? {
-        guard let answer = answers.first(where: { $0.sectionID == "storyboard_mode" }) else { return nil }
+        guard let answer = answers.last(where: { $0.sectionID == "storyboard_mode" }) else { return nil }
         switch answer.selectedOptionIDs {
         case ["agent_created"]: return .agentCreated
         case ["user_supplied"]: return .userSupplied
@@ -854,7 +940,7 @@ final class PipelineAgentHarness {
         guard snapshot.nextPhase == "treatment" else {
             throw ToolError("Story variants can be recorded only during Treatment.")
         }
-        guard TreatmentStore.versions(dataRoot: dataRoot).isEmpty else {
+        guard try TreatmentStore.checkedVersions(dataRoot: dataRoot).isEmpty else {
             throw ToolError("A treatment already exists. Offer continue, revise, or restart instead of new variants.")
         }
         switch try effectiveTreatmentCreationPath(variants: try TreatmentVariants.load(dataRoot: dataRoot), dataRoot: dataRoot) {

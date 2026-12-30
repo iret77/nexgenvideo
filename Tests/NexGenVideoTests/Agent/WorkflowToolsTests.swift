@@ -419,7 +419,7 @@ struct WorkflowToolsTests {
                                       artifact: nativeReadiness.artifact)
         #expect(!dock.approves)
         let userMessage = dock.message
-        #expect(userMessage == "The AI analyses the approved track for the production. Paid generation asks for your approval separately.")
+        #expect(userMessage == "The AI analyses the approved track for the production. It usually needs no paid generation. Paid generation asks for your approval separately.")
         #expect(!userMessage.contains(dataRoot.path))
         #expect(!userMessage.contains("run_phase"))
         do {
@@ -485,6 +485,37 @@ struct WorkflowToolsTests {
         ).approval
         #expect(ready.isReady)
         #expect(ready.blocker == nil)
+    }
+
+    @Test("the bar tells changed inputs, an unclear track and missing content apart")
+    func analysisBlockersNameTheirCause() async throws {
+        let (h, dataRoot, cleanup) = try scaffold(enforceHardGates: true)
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        let binding = try activatePack("musicvideo", dataRoot: dataRoot)
+        let store = YAMLArtifactStore(dataRoot: dataRoot)
+        var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+        GatesOperations.approve(&gates, phase: "project_init")
+        try store.save(gates, to: PipelineLayout.gatesFile)
+        _ = try writeMeasuredAnalysis(dataRoot: dataRoot)
+        func userMessage() async -> String? {
+            await NativeGateWriter.controlReadiness(
+                projectDir: FrameInventory.projectHome(of: dataRoot), phase: "analysis", declaredPack: "musicvideo",
+                declaredBinding: binding, declaredProductionContract: nil,
+                executionCoordinator: h.editor.pipelinePhaseRunCoordinator
+            ).approval.userMessage
+        }
+        let outdated = PipelineReadinessPresentation.outdatedMessage(phase: "analysis")
+        #expect(await userMessage() != outdated)
+
+        let provider = try #require(PackCatalog.registry(activePack: "musicvideo").phaseLineageProviders["analysis"])
+        let current = try provider(dataRoot)
+        try PipelineLineageStore.record(phase: "analysis", snapshot: PhaseLineageSnapshot(
+            inputFingerprint: String(repeating: "0", count: 64), artifactFingerprint: current.artifactFingerprint), dataRoot: dataRoot)
+        #expect(await userMessage() == outdated)
+
+        try Data("second track".utf8).write(to: dataRoot.appendingPathComponent("audio/second.wav"))
+        #expect(await userMessage() == PipelineReadinessPresentation.analysisTrackMessage)
+        #expect(PhaseArtifactReadState.read(phase: "analysis", dataRoot: dataRoot) == .unknown)
     }
 
     @Test("gate mutations are refused while a phase runner is active")
@@ -1333,7 +1364,19 @@ struct WorkflowToolsTests {
             let unchecked = await h.runRaw("write_production_design", args: designArgs(returned))
             #expect(unchecked.isError)
             #expect(ToolHarness.textOf(unchecked).contains("(media look-media, look) has no recorded visual check"))
+            #expect(h.editor.projectState?.nextPhaseName == "production_design")
+            let imported = MediaAsset(id: "library-media", url: source, type: .image, name: "library-media")
+            h.editor.mediaAssets.append(imported)
+            let options: [[String: Any]] = ["look-media", "library-media"].map { ["id": $0, "label": $0, "mediaRef": $0] }
+            let choice = await h.runRaw("show_dialog", args: ["title": "Lighting anchor", "sections": [
+                ["id": "anchor", "label": "Which light do you prefer?", "type": "choices", "options": options]]])
+            #expect(choice.isError)
+            #expect(ToolHarness.textOf(choice).contains("look-media (media look-media)"))
+            #expect(!ToolHarness.textOf(choice).contains("(media library-media)"))
+            #expect(h.editor.agentService.pendingDialog == nil)
             try await ImageVerdictFixture.recordMatches([("look-media", .init(kind: .look, entityID: "Dusk", name: "Dusk"))], in: context)
+            let made = try #require(h.editor.mediaAssets.first { $0.id == "look-media" })
+            #expect(try await GeneratedImageQuestion.unchecked([made, imported], editor: h.editor).isEmpty)
             h.executor.resetPipelineRepairAttempts()
             _ = try await h.runOK("write_production_design", args: designArgs(returned))
             try PipelineProductionAssetEvidence.requireDesign(dataRoot: dataRoot)
@@ -3094,6 +3137,86 @@ struct WorkflowToolsTests {
         _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": second.path, "replace": true])
         let current = try #require(h.editor.mediaManifest.songAnchorClip)
         #expect(h.editor.timeline.tracks.flatMap(\.clips).map(\.id) == [current.id])
+    }
+
+    @Test("choosing another song is one undoable step that keeps every clip on its file")
+    func attachSongUndoRestoresTheFile() async throws {
+        let (h, savedRoot, cleanup) = try scaffold()
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: cleanup)
+        }
+        let dataRoot = try h.openProject(dataRoot: savedRoot)
+        let home = try #require(h.editor.workingRoot)
+        let first = cleanup.appendingPathComponent("first.wav"), second = cleanup.appendingPathComponent("second.wav")
+        try writeStub(first, frequency: 220)
+        try writeStub(second, frequency: 880)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        h.editor.undoManager = undo
+
+        /// Song name on disk and in the editor, checked against the files every reader uses.
+        func requireSong(_ name: String) throws {
+            let anchor = try #require(h.editor.mediaManifest.songAnchorAssetId)
+            let asset = try #require(h.editor.mediaAssets.first { $0.id == anchor })
+            #expect(asset.originalFilename == name)
+            #expect(FileManager.default.fileExists(atPath: asset.url.path))
+            #expect(h.editor.timeline.tracks.flatMap(\.clips).map(\.mediaRef) == [anchor])
+            #expect(AudioProjectLayout.songFiles(dataRoot: dataRoot).map(\.lastPathComponent) == [name])
+            let timeline = try JSONDecoder().decode(Timeline.self, from: Data(contentsOf: home.appendingPathComponent(Project.timelineFilename)))
+            let manifest = try JSONDecoder().decode(MediaManifest.self, from: Data(contentsOf: home.appendingPathComponent(Project.manifestFilename)))
+            #expect(timeline.tracks.flatMap(\.clips).map(\.mediaRef) == [anchor])
+            #expect(manifest.songAnchorAssetId == anchor && manifest.entries.map(\.id).contains(anchor))
+        }
+
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": first.path])
+        try requireSong("first.wav")
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": second.path, "replace": true])
+        try requireSong("second.wav")
+        #expect(undo.undoActionName == "Choose Song")
+        let later = h.addAsset()
+
+        undo.undo()
+        try requireSong("first.wav")
+        #expect(h.editor.mediaAssets.contains { $0.id == later.id })
+        undo.redo()
+        try requireSong("second.wav")
+        undo.undo()
+        undo.undo()
+        #expect(h.editor.mediaManifest.songAnchorAssetId == nil)
+        #expect(h.editor.timeline.tracks.flatMap(\.clips).isEmpty)
+        #expect(AudioProjectLayout.songFiles(dataRoot: dataRoot).isEmpty)
+        undo.redo()
+        try requireSong("first.wav")
+    }
+
+    @Test("an undo that can't reach the previous song changes nothing")
+    func attachSongUndoWithoutItsFile() async throws {
+        let (h, savedRoot, cleanup) = try scaffold()
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: cleanup)
+        }
+        let dataRoot = try h.openProject(dataRoot: savedRoot)
+        let first = cleanup.appendingPathComponent("first.wav"), second = cleanup.appendingPathComponent("second.wav")
+        try writeStub(first, frequency: 220)
+        try writeStub(second, frequency: 880)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        h.editor.undoManager = undo
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": first.path])
+        _ = try await h.runOK("attach_song", args: ["project_dir": dataRoot.path, "path": second.path, "replace": true])
+        let media = try #require(h.editor.workingRoot).appendingPathComponent(Project.mediaDirectoryName)
+        for stash in try FileManager.default.contentsOfDirectory(at: media, includingPropertiesForKeys: nil)
+        where stash.lastPathComponent.hasPrefix(".song-undo-") {
+            try FileManager.default.removeItem(at: stash)
+        }
+        let timeline = h.editor.timeline, manifest = h.editor.mediaManifest
+
+        #expect(await h.runRaw("undo").isError)
+        #expect(h.editor.timeline == timeline && h.editor.mediaManifest == manifest)
+        #expect(AudioProjectLayout.songFiles(dataRoot: dataRoot).map(\.lastPathComponent) == ["second.wav"])
+        #expect(h.editor.mediaPanelToast != nil)
     }
 
     @Test("attach_song preserves the current song when replacement staging fails")

@@ -40,7 +40,9 @@ struct BriefWriteContractTests {
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let wireKeys = Set(object.keys)
         let agentFacing = Set(BriefWriteContract.fields.map(\.key))
-        #expect(wireKeys.subtracting(serverOwned) == agentFacing)
+        // The engine's Brief layout is fixed for the packs, so the host keeps exactly one key beside it.
+        #expect(wireKeys.subtracting(serverOwned).union([BriefBibleImageModel.key]) == agentFacing)
+        #expect(!wireKeys.contains(BriefBibleImageModel.key))
         // The server-owned fields must NOT appear in the agent-facing contract.
         #expect(agentFacing.isDisjoint(with: serverOwned))
     }
@@ -137,6 +139,48 @@ struct BriefWriteContractTests {
         let stored = try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile)
         #expect(stored.frameImageModelOther == "runway/gen4_image_turbo")
         #expect(ModelRouteProtection.projectModelIDs(dataRoot: root, models: catalog.image).contains("runway/gen4_image_turbo"))
+    }
+
+    @Test("An other Bible choice keeps its own catalog ID through save, reread and a later rewrite")
+    func catalogBibleModel() async throws {
+        let catalog = ModelCatalog()
+        catalog.load(entries: RunwayModelRegistry.discoveredEntries(availableModelIds: ["gen4_image", "gen4_image_turbo"]))
+        let (h, root, cleanup) = try scaffold(catalog: catalog)
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
+        var args = validArgs(dataRoot: root)
+        args["frame_image_model"] = "other"
+        args["frame_image_model_other"] = "gen4_image_turbo"
+        args["bible_image_model"] = "other"
+        for value in [nil, "unknown-image"] as [String?] {
+            args["bible_image_model_other"] = value
+            let result = await h.runRaw("write_brief", args: args)
+            #expect(result.isError)
+            #expect(ToolHarness.textOf(result).contains("bible_image_model_other"))
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineLayout.briefFile).path))
+        }
+        args["bible_image_model_other"] = "gen4_image"
+        _ = try await h.runOK("write_brief", args: args)
+        #expect(try BriefBibleImageModel.read(dataRoot: root) == "runway/gen4_image")
+        let binding = try BriefImageModelBinding.productionDesign(dataRoot: root, models: catalog.image)
+        #expect(binding.briefField == "bible_image_model" && binding.catalogModelID == "runway/gen4_image")
+        let protected = ModelRouteProtection.projectModelIDs(dataRoot: root, models: catalog.image)
+        #expect(protected.isSuperset(of: ["runway/gen4_image", "runway/gen4_image_turbo"]))
+        let shown = try JSONDecoder().decode(BriefData.self, from: NativeCockpitReader.briefJSON(dataRoot: root))
+        #expect(shown.bibleImageModelOther == "runway/gen4_image")
+        #expect(shown.frameImageModelOther == "runway/gen4_image_turbo")
+
+        var brief = try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile)
+        brief.notes = "Keep the grain."
+        try PipelineBriefArtifactWriter.write(brief, dataRoot: root)
+        #expect(try BriefBibleImageModel.read(dataRoot: root) == "runway/gen4_image")
+        brief.bibleImageModel = nil
+        try PipelineBriefArtifactWriter.write(brief, dataRoot: root)
+        #expect(try BriefBibleImageModel.read(dataRoot: root) == nil)
+        #expect(try BriefImageModelBinding.productionDesign(dataRoot: root, models: catalog.image).catalogModelID == "runway/gen4_image_turbo")
+
+        args["bible_image_model"] = nil
+        let stray = await h.runRaw("write_brief", args: args)
+        #expect(stray.isError && ToolHarness.textOf(stray).contains("Omit bible_image_model_other"))
     }
 
     @Test("a successful writer records draft then exact persisted host state")

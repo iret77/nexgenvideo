@@ -18,7 +18,7 @@ Declare every state of a recurring prop in entity_states with its description, c
 
 ## Assets and sheets
 
-After write_bible, use prepare_production_assets to validate actual approved Bible/Design assets, source media and verified geometry for the technical draft obligations. The host derives content IDs and returns exact fingerprints. Native obligation assignment records which real asset fulfills each role; the agent cannot choose an identity/source range, forge its confirmation or accept an optional skip. This preparation is a supporting sidecar, not Shot List approval.
+After write_bible, use prepare_production_assets to validate actual approved Bible/Design assets, source media and verified geometry for the technical draft obligations. The host derives content IDs and returns exact fingerprints. Native obligation assignment records which real asset fulfills each role; the agent cannot choose an identity/source range, forge its confirmation or accept an optional skip. A new preparation keeps each assignment whose obligation and file did not change. This preparation is a supporting sidecar, not Shot List approval.
 
 Canonical approved character and location images are the identity truth. Do not ask for a single “recognition trait” or replace inspected identity references with a textual shortcut. Preserve their exact provenance and the native confirmed source selection.
 

@@ -24,11 +24,11 @@ final class GenerationBatchRecovery {
     func prepare(editor: EditorViewModel, option: SpendOption) async throws -> GenerationPackageV1 {
         guard let selected = options.first(where: { $0.id == option.id }),
               selected.target == option.target,
-              try selected.isCurrentlyAvailable else {
+              try selected.isAvailable(activation: .current(), in: editor) else {
             throw GenerationRequestError.gate("The selected generation route is no longer available.")
         }
         if let pipelineScope {
-            await editor.pipelineAgentHarness.prepareApprovedBible(tool: pipelineScope.tool, dataRoot: pipelineScope.dataRoot,
+            try await editor.pipelineAgentHarness.prepareApprovedBible(tool: pipelineScope.tool, dataRoot: pipelineScope.dataRoot,
                 declaredBinding: pipelineScope.declaredBinding, declaredProductionContract: pipelineScope.declaredProductionContract)
         }
         let lease = try pipelineScope?.acquireMutation(
@@ -50,6 +50,8 @@ final class GenerationBatchPreparation {
     var entries: [(package: GenerationPackageV1, recovery: GenerationBatchRecovery)] = []
     /// What the entry being prepared must show.
     var story: StoryImageRequestV1?
+    /// Confirmed for this preparation only; the batch confirms it again before the user reviews it.
+    var bible: ApprovedBibleCheck?
 }
 
 @MainActor
@@ -476,10 +478,10 @@ final class GenerationBatchCoordinator {
         )
     }
 
-    func routeOptions(itemID: String) -> [SpendOption] {
+    func routeOptions(itemID: String, editor: EditorViewModel) -> [SpendOption] {
         guard let item = pending?.payload.items.first(where: { $0.id == itemID }) else { return [] }
         return recoveries[itemID]?.options.filter {
-            $0.target != item.package.payload.target && (try? $0.isCurrentlyAvailable) == true
+            $0.target != item.package.payload.target && (try? $0.isAvailable(activation: .current(), in: editor)) == true
         } ?? []
     }
 
@@ -607,8 +609,23 @@ final class GenerationBatchCoordinator {
     }
 
     /// The batch items whose generation completed.
-    static func completedItemIDs(_ snapshot: GenerationBatchStore.Snapshot) -> Set<String> {
-        Set(snapshot.journal.executions.filter { $0.state == .complete }.map(\.itemID))
+    static func completedItemIDs(_ journal: GenerationBatchJournal) -> Set<String> {
+        Set(journal.executions.filter { $0.state == .complete }.map(\.itemID))
+    }
+
+    /// The batch items whose provider job is recorded and can still bring a result.
+    static func openItemIDs(_ journal: GenerationBatchJournal) -> Set<String> {
+        Set(journal.executions.filter {
+            [.submitting, .running].contains($0.state) || ($0.state == .blocked && $0.providerRequestResumable)
+        }.map(\.itemID))
+    }
+
+    /// The batch's journal as last recorded here. Loading the batch from disk would also restore its archived media.
+    func recordedJournal(batchID: String) throws -> GenerationBatchJournal {
+        guard let snapshot = snapshots.first(where: { $0.batch.id == batchID }) else {
+            throw GenerationRequestError.storage("The generation batch is not recorded for this project.")
+        }
+        return snapshot.journal
     }
 
     func cancelRemaining(batchID: String, editor: EditorViewModel) {
@@ -627,7 +644,8 @@ final class GenerationBatchCoordinator {
                 editor.agentService.completeGenerationBatch(batchID,
                     message: "Generation batch \(batchID) has settled after cancellation. Read get_generation_batches for completed outputs and canceled or blocked items before continuing the phase."
                         + Self.cancellationNote(pause),
-                    completedItemIDs: Self.completedItemIDs(canceled))
+                    completedItemIDs: Self.completedItemIDs(canceled.journal),
+                    openItemIDs: Self.openItemIDs(canceled.journal))
                 resumeAfterTerminalCancellation(editor: editor)
             }
         } catch { self.error = error.localizedDescription }
@@ -937,7 +955,9 @@ final class GenerationBatchCoordinator {
             guard isCurrent() else { return }
             await catalogReadiness()
             guard isCurrent() else { return }
-            let manifest = try GenerationBatchStore.load(id: batchID, home: home).batch
+            let opened = try GenerationBatchStore.load(id: batchID, home: home)
+            if !snapshots.contains(where: { $0.batch.id == batchID }) { record(opened) }
+            let manifest = opened.batch
             for item in manifest.payload.items {
                 guard isCurrent() else { return }
                 let snapshot = try GenerationBatchStore.load(id: batchID, home: home)
@@ -969,7 +989,7 @@ final class GenerationBatchCoordinator {
                     case .queued:
                         if let lease {
                             // Checked once for the whole batch; each request then confirms that nothing changed before it is sent.
-                            await editor.pipelineAgentHarness.prepareApprovedBible(tool: .generateImage, dataRoot: lease.root,
+                            try await editor.pipelineAgentHarness.prepareApprovedBible(tool: .generateImage, dataRoot: lease.root,
                                 declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
                             guard isCurrent() else { return }
                         }
@@ -1021,7 +1041,8 @@ final class GenerationBatchCoordinator {
                 }
             }
             guard isCurrent() else { return }
-            if !sendsUnsent, try GenerationBatchStore.load(id: batchID, home: home).journal.executions.contains(where: { $0.state == .queued }) {
+            let journal = try recordedJournal(batchID: batchID)
+            if !sendsUnsent, journal.executions.contains(where: { $0.state == .queued }) {
                 settled = true
                 return
             }
@@ -1032,7 +1053,7 @@ final class GenerationBatchCoordinator {
             }
             editor.agentService.completeGenerationBatch(batchID,
                 message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase.",
-                completedItemIDs: (try? GenerationBatchStore.load(id: batchID, home: home)).map { Self.completedItemIDs($0) } ?? [])
+                completedItemIDs: Self.completedItemIDs(journal), openItemIDs: Self.openItemIDs(journal))
             settled = true
         } catch { if isCurrent() { self.error = error.localizedDescription } }
     }

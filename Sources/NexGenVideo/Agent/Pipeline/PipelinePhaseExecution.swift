@@ -153,9 +153,15 @@ final class PipelinePhaseRunCoordinator {
         let label: String
     }
 
+    private struct MutationWaiter {
+        let id: UUID
+        let owner: UUID?
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+
     private var jobs: [Key: Job] = [:]
     private var mutations: [Key: Mutation] = [:]
-    private var mutationWaiters: [Key: [CheckedContinuation<Void, Never>]] = [:]
+    private var mutationWaiters: [Key: [MutationWaiter]] = [:]
 
     private func key(for projectRoot: URL) -> Key {
         Key(
@@ -190,7 +196,7 @@ final class PipelinePhaseRunCoordinator {
         guard mutations[key]?.id == id else { return }
         mutations.removeValue(forKey: key)
         let waiters = mutationWaiters.removeValue(forKey: key) ?? []
-        for waiter in waiters { waiter.resume() }
+        for waiter in waiters { waiter.continuation.resume(returning: true) }
     }
 
     func holdsMutation(projectRoot: URL, id: UUID) -> Bool {
@@ -203,9 +209,43 @@ final class PipelinePhaseRunCoordinator {
             _ = await job.task.value
         }
         if mutations[key] != nil {
-            await withCheckedContinuation { continuation in
-                mutationWaiters[key, default: []].append(continuation)
+            _ = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                mutationWaiters[key, default: []].append(.init(id: UUID(), owner: nil, continuation: continuation))
             }
+        }
+    }
+
+    /// Waits for the running mutation without touching it; a cancelled task or `releaseWaits(owner:)` ends only the wait.
+    func waitUntilMutationEnds(projectRoot: URL, owner: UUID? = nil) async throws {
+        let key = key(for: projectRoot)
+        try Task.checkCancellation()
+        guard mutations[key] != nil else { return }
+        let id = UUID()
+        let ended = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else {
+                    mutationWaiters[key, default: []].append(.init(id: id, owner: owner, continuation: continuation))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.releaseWaits { $0.id == id } }
+        }
+        guard ended else { throw CancellationError() }
+    }
+
+    func releaseWaits(owner: UUID) {
+        releaseWaits { $0.owner == owner }
+    }
+
+    private func releaseWaits(where matches: (MutationWaiter) -> Bool) {
+        for (key, waiters) in mutationWaiters {
+            let released = waiters.filter(matches)
+            guard !released.isEmpty else { continue }
+            let kept = waiters.filter { !matches($0) }
+            mutationWaiters[key] = kept.isEmpty ? nil : kept
+            for waiter in released { waiter.continuation.resume(returning: false) }
         }
     }
 

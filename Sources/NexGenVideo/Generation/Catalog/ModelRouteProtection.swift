@@ -17,6 +17,12 @@ enum ModelRouteProtection {
         return editors.reduce(into: routed) { $0.formUnion(chosenModelIDs(editor: $1)) }
     }
 
+    /// The models this project's plan already routes to.
+    @MainActor
+    static func routedModelIDs(workingRoot: URL) -> Set<String> {
+        DataRootResolver.dataRoot(of: workingRoot).map { projectModelIDs(dataRoot: $0) } ?? []
+    }
+
     /// The project's preferred models and its pending one-time choices: a project's choice counts as enabled there.
     @MainActor
     static func chosenModelIDs(editor: EditorViewModel) -> Set<String> {
@@ -31,10 +37,9 @@ enum ModelRouteProtection {
         if let brief = try? YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile) {
             let pinned = [brief.frameImageModel, brief.bibleImageModel].compactMap { $0 }
             ids.formUnion(pinned.compactMap(BriefImageModelBinding.catalogModelID(for:)))
-            if brief.frameImageModel == .other, let value = brief.frameImageModelOther,
-               let model = BriefImageModelBinding.catalogMatch(value, in: models).model {
-                ids.insert(model.id)
-            }
+            let named = [brief.frameImageModel == .other ? brief.frameImageModelOther : nil,
+                         brief.bibleImageModel == .other ? (try? BriefBibleImageModel.read(dataRoot: dataRoot)) : nil]
+            ids.formUnion(named.compactMap { $0 }.compactMap { BriefImageModelBinding.catalogMatch($0, in: models).model?.id })
         }
         var paths: [String] = []
         if let promotion = try? PlanningWriterIO.read(

@@ -27,6 +27,42 @@ struct ProductionOutputNamespaceTests {
         }
     }
 
+    @Test(arguments: [nil, "paid video", "paid vi"] as [String?])
+    func aCopyLeftByAnInterruptedRecordingIsTakenOver(leftover: String?) throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dataRoot = root.appendingPathComponent("pipeline")
+        try ProductionOutputNamespace.initialize(dataRoot: dataRoot, workflow: .core(.current))
+        let source = root.appendingPathComponent("source.mov"), bytes = Data("paid video".utf8)
+        try bytes.write(to: source)
+        let expected = "renders/\(try record(dataRoot).id)/take.mov"
+        let destination = dataRoot.appendingPathComponent(expected)
+        if let leftover {
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(leftover.utf8).write(to: destination)
+        }
+        let path = try ProductionOutputNamespace.publishCopy(of: source, sha256: FileDigest.sha256(of: bytes),
+            area: "renders", leaf: "take.mov", dataRoot: dataRoot)
+        #expect(path == expected)
+        #expect(try Data(contentsOf: destination) == bytes)
+        #expect(try Data(contentsOf: source) == bytes)
+    }
+
+    @Test func aChangedSourceLeavesNoOutput() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dataRoot = root.appendingPathComponent("pipeline")
+        try ProductionOutputNamespace.initialize(dataRoot: dataRoot, workflow: .core(.current))
+        let source = root.appendingPathComponent("source.mov")
+        try Data("other bytes".utf8).write(to: source)
+        #expect(throws: ProductionOutputNamespace.NamespaceError.self) {
+            try ProductionOutputNamespace.publishCopy(of: source, sha256: FileDigest.sha256(of: Data("paid video".utf8)),
+                area: "renders", leaf: "take.mov", dataRoot: dataRoot)
+        }
+        let id = try record(dataRoot).id
+        #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("renders/\(id)/take.mov").path))
+    }
+
     @Test func existingProjectFilesAreRecordedWithoutBeingRead() throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

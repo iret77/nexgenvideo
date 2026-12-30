@@ -7,11 +7,12 @@ struct PreviewCanvasNavigation: NSViewRepresentable {
     let enabled: Bool
     var zoom: Binding<CGFloat>? = nil
     var offset: Binding<CGSize>? = nil
+    var zoomRange: ClosedRange<CGFloat> = 0.1...8
 
     func makeNSView(context: Context) -> WheelSurface { WheelSurface() }
 
     func updateNSView(_ view: WheelSurface, context: Context) {
-        let owner = editor, allowed = enabled, size = contentSize
+        let owner = editor, allowed = enabled, size = contentSize, range = zoomRange
         let zoomBinding = zoom, offsetBinding = offset
         view.canNavigate = { [weak owner] event in
             guard allowed, let editor = owner, event.modifierFlags.intersection([.control, .option]).isEmpty else { return false }
@@ -23,8 +24,7 @@ struct PreviewCanvasNavigation: NSViewRepresentable {
             let oldOffset = offsetBinding?.wrappedValue ?? editor.canvasOffset
             if event.modifierFlags.contains(.command) {
                 let sensitivity: CGFloat = event.hasPreciseScrollingDeltas ? 0.005 : 0.05
-                let maximum: CGFloat = zoomBinding == nil ? 8 : max(8, oldZoom * 2)
-                let zoom = min(max(oldZoom * exp(event.scrollingDeltaY * sensitivity), 0.1), maximum)
+                let zoom = Self.boundedZoom(oldZoom * exp(event.scrollingDeltaY * sensitivity), in: range)
                 guard zoom.isFinite, oldZoom > 0, abs(zoom - oldZoom) > 0.0001 else { return }
                 let nextOffset = Self.zoomOffset(from: oldZoom, to: zoom,
                     offset: oldOffset, point: point, contentSize: size, viewport: viewport)
@@ -40,6 +40,17 @@ struct PreviewCanvasNavigation: NSViewRepresentable {
                 if let offsetBinding { offsetBinding.wrappedValue = nextOffset } else { editor.canvasOffset = nextOffset }
             }
         }
+    }
+
+    /// The zoom an image allows: up to 8 times its fitted size, and always up to twice its actual pixels.
+    static func imageZoomRange(actualSize: CGFloat) -> ClosedRange<CGFloat> {
+        guard actualSize.isFinite, actualSize > 0 else { return 0.1...8 }
+        return min(0.1, actualSize)...max(8, actualSize * 2)
+    }
+
+    static func boundedZoom(_ zoom: CGFloat, in range: ClosedRange<CGFloat>) -> CGFloat {
+        guard !zoom.isNaN else { return 1 }
+        return min(max(zoom, range.lowerBound), range.upperBound)
     }
 
     static func zoomOffset(from oldZoom: CGFloat, to zoom: CGFloat, offset: CGSize,

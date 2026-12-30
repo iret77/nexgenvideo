@@ -4,7 +4,8 @@ struct MusicTab: View {
     @Environment(EditorViewModel.self) var editor
     private let suppliedServices: GenerationPanelServices?
     private var services: GenerationPanelServices {
-        suppliedServices ?? (WorkspaceUIAcceptance.isRequested ? editor.generationPanelServicesOverride : nil) ?? .live
+        (suppliedServices ?? (WorkspaceUIAcceptance.isRequested ? editor.generationPanelServicesOverride : nil) ?? .live)
+            .scoped(to: editor)
     }
 
     init(services: GenerationPanelServices? = nil) { self.suppliedServices = services }
@@ -52,7 +53,7 @@ struct MusicTab: View {
         let preferences = services.preferences
         return ProjectModelRouting.routedModelID(
             for: [.music], offered: models.map(\.id), preferences: editor.projectModelPreferences,
-            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+            state: preferences.state, isEnabled: services.isEnabled
         )
     }
 
@@ -63,7 +64,7 @@ struct MusicTab: View {
         let preferences = services.preferences
         guard ProjectModelRouting.isRoutedPreference(
             id, for: [.music], offered: models.map(\.id), preferences: editor.projectModelPreferences,
-            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+            state: preferences.state, isEnabled: services.isEnabled
         ) else { return }
         selectedModelId = nil
     }

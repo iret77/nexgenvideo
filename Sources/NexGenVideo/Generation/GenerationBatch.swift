@@ -122,6 +122,9 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         var placeholders: [MediaManifestEntry]
         var outputAssetIDs: [String]
         var detail: String?
+
+        /// Results a finished job was ordered for and did not deliver.
+        var undeliveredCount: Int { state == .complete ? placeholders.count - outputAssetIDs.count : 0 }
     }
     let batchID: String
     let authorityID: String?
@@ -197,8 +200,9 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
                       execution.outputAssetIDs.isEmpty else { throw invalidState() }
             case .complete:
                 guard execution.transactionID != nil, execution.providerRequestID != nil,
-                      execution.outputAssetIDs.count == item.package.payload.outputCount,
-                      Set(execution.outputAssetIDs) == Set(execution.placeholders.map(\.id)) else { throw invalidState() }
+                      !execution.outputAssetIDs.isEmpty,
+                      Set(execution.outputAssetIDs).isSubset(of: execution.placeholders.map(\.id)),
+                      execution.undeliveredCount == 0 || execution.detail?.isEmpty == false else { throw invalidState() }
             case .failed, .blocked:
                 guard execution.detail?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
                       execution.providerRequestID == nil || execution.transactionID != nil,
@@ -238,18 +242,20 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         revision += 1
     }
 
+    /// Closes the job with the results it delivered; fewer than ordered are named in its detail.
     mutating func finish(itemID: String, outputAssetIDs: [String], batch: GenerationBatch) throws {
         try validate(batch: batch)
         let index = try index(of: itemID)
         if executions[index].state == .complete, executions[index].outputAssetIDs == outputAssetIDs { return }
         guard [.running, .blocked].contains(executions[index].state),
               executions[index].transactionID != nil, executions[index].providerRequestID != nil,
-              outputAssetIDs.count == batch.payload.items[index].package.payload.outputCount,
-              Set(outputAssetIDs).count == outputAssetIDs.count,
-              Set(outputAssetIDs) == Set(executions[index].placeholders.map(\.id)) else { throw invalidState() }
+              !outputAssetIDs.isEmpty, Set(outputAssetIDs).count == outputAssetIDs.count,
+              Set(outputAssetIDs).isSubset(of: executions[index].placeholders.map(\.id)) else { throw invalidState() }
         executions[index].state = .complete
         executions[index].outputAssetIDs = outputAssetIDs
-        executions[index].detail = nil
+        let ordered = executions[index].placeholders.count
+        executions[index].detail = outputAssetIDs.count == ordered ? nil
+            : "The provider delivered \(outputAssetIDs.count) of \(ordered) results. The others failed."
         revision += 1
     }
 

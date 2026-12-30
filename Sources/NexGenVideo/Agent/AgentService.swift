@@ -745,6 +745,8 @@ final class AgentService {
             dialogChoiceSelections = saved.selections
         }
         editor?.agentPanelVisible = true
+        // The variants are cards in the Treatment workspace, so the choice opens beside them.
+        if dialog.workflowDecision == .treatmentVariant { editor?.revealReviewSurface(for: "treatment") }
     }
 
     /// A newer one-time choice for the same session and task replaces the older one.
@@ -780,6 +782,12 @@ final class AgentService {
         let reserving = jobs.filter { entry in oneTimeModelChoices.contains { $0.reservedBy == entry.value } }
         guard !reserving.isEmpty else { return }
         oneTimeBatchJobs[batchID] = reserving
+    }
+
+    /// A batch item's result arrived, also after its batch settled.
+    func completeGenerationBatchItem(_ itemID: String, batchID: String) {
+        guard let job = oneTimeBatchJobs[batchID]?.removeValue(forKey: itemID) else { return }
+        finishOneTimeModelJob(job, succeeded: true)
     }
 
     func abandonDialog() {
@@ -1054,6 +1062,9 @@ final class AgentService {
                 if let question = dialog.generatedImageQuestion,
                    let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
                     try question.recordAnswered(dataRoot: root)
+                }
+                if let question = dialog.generatedImageQuestion, editor.generatedImageQuestion?.batchID == question.batchID {
+                    editor.generatedImageQuestion?.regenerating = result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []
                 }
             } catch {
                 dialogSubmissionError = error.localizedDescription
@@ -2227,13 +2238,7 @@ final class AgentService {
         if dialog?.purpose == .captionRevision, origin == .direct { return }
         if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision].contains(dialog.purpose) {
             sendDialogTurn(
-                text: dialog.purpose == .mediaOrganization
-                    ? "The user dismissed the media organization proposal. Do not propose it again unless the user asks."
-                    : dialog.purpose == .modelChoice
-                    ? "The user dismissed the model choice. Use the model list_models returns first and do not propose a model again unless the user asks."
-                    : dialog.purpose == .captionRevision
-                    ? "The user dismissed the caption revision proposal. This task is complete; do not change the timeline or propose again unless asked."
-                    : "The user dismissed the \u{201C}\(dialog.title)\u{201D} dialog without answering. Ask in prose or move on.",
+                text: editor.flatMap { $0.pipelineAgentHarness.treatmentDismissal(dialog, editor: $0) } ?? dialog.dismissalMessage,
                 mentions: [],
                 hidden: true,
                 origin: origin,
@@ -2248,7 +2253,7 @@ final class AgentService {
     var isComposerBlocked: Bool { composerBlocker != nil }
 
     enum ComposerBlocker: Equatable {
-        case dialog, repairPause, spendApproval, generationBatch, gateApproval, hostFollowUp
+        case dialog, repairPause, spendApproval, generationBatch, gateApproval, storyChoice, hostFollowUp
 
         var reason: String {
             switch self {
@@ -2256,6 +2261,7 @@ final class AgentService {
             case .repairPause: "Resolve the paused repair before starting a task."
             case .spendApproval, .generationBatch: "Resolve the generation decision before starting a task."
             case .gateApproval: "Resolve the phase decision before starting a task."
+            case .storyChoice: "Choose the story material in the Brief before starting a task."
             case .hostFollowUp: "Your answer is being handed to the AI."
             }
         }
@@ -2267,7 +2273,8 @@ final class AgentService {
         if pendingSpendApproval != nil { return .spendApproval }
         if editor?.generationBatchCoordinator.pending != nil { return .generationBatch }
         if pendingGateApproval != nil { return .gateApproval }
-        if currentSpendFollowUp != nil || currentGateFollowUp != nil { return .hostFollowUp }
+        if awaitsStoryChoice { return .storyChoice }
+        if hasPendingHostFollowUp { return .hostFollowUp }
         return nil
     }
 
@@ -2418,12 +2425,16 @@ final class AgentService {
             + "Do not prepare or generate these items again, and do not suggest a new chat or a restart."
     }
 
-    /// The batch settled or was declined. Its completed items end the one-time choices their jobs reserved; every
-    /// other item releases them.
-    func completeGenerationBatch(_ batchID: String, message: String, completedItemIDs: Set<String> = []) {
+    /// The batch settled or was declined. Its completed items end the one-time choices their jobs reserved; an item
+    /// whose provider job can still finish keeps its reservation; every other item releases it.
+    func completeGenerationBatch(_ batchID: String, message: String, completedItemIDs: Set<String> = [],
+                                 openItemIDs: Set<String> = []) {
+        var open: [String: UUID] = [:]
         for (itemID, job) in oneTimeBatchJobs.removeValue(forKey: batchID) ?? [:] {
+            if openItemIDs.contains(itemID) { open[itemID] = job; continue }
             finishOneTimeModelJob(job, succeeded: completedItemIDs.contains(itemID))
         }
+        if !open.isEmpty { oneTimeBatchJobs[batchID] = open }
         closeWorkInterval("batch-wait:\(batchID)")
         closeWorkInterval("batch-run:\(batchID)")
         guard let stored = generationBatchOrigins.removeValue(forKey: batchID) else { return }
@@ -2705,7 +2716,7 @@ final class AgentService {
             return
         }
         do {
-            guard try option.isCurrentlyAvailable else {
+            guard try option.isAvailable(activation: .current(), in: editor) else {
                 spendApprovalError = "This provider or model is no longer available. Choose another valid option."
                 return
             }
@@ -3261,7 +3272,7 @@ final class AgentService {
         var approval = GateApproval(phase: phase, dataRoot: root, action: action,
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract, artifactFingerprint: fingerprint)
-        approval.versionedArtifactPath = path.flatMap { PhaseArtifactVersion.versionedPath($0, dataRoot: root) }
+        approval.versionedArtifactPath = path.flatMap { try? PhaseArtifactVersion.versionedPath($0, dataRoot: root) }
         return approval
     }
 
@@ -3279,7 +3290,13 @@ final class AgentService {
         if case .rewind(let hash, _) = approval.action {
             return (try? FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.gatesFile, in: root))) == hash
         }
-        return approval.artifactFingerprint?.matches(dataRoot: root) == true
+        guard let fingerprint = approval.artifactFingerprint else {
+            // Without a document to bind, the request stays current until one appears.
+            guard let toolExecutor else { return false }
+            guard let artifact = toolExecutor.currentArtifactURL(phase: approval.phase, dataRoot: root) else { return true }
+            return !FileManager.default.fileExists(atPath: artifact.path)
+        }
+        return fingerprint.matches(dataRoot: root)
     }
 
     var newWorkBlockReason: String? { workOrderStateBlockReason ?? runtimeReadinessError?.localizedDescription }
@@ -3436,7 +3453,10 @@ final class AgentService {
         }
         var scoped = approval.scoped(to: origin.chatSessionID)
         if let root = approval.dataRoot, let path = approval.artifactFingerprint?.path {
-            scoped.versionedArtifactPath = PhaseArtifactVersion.versionedPath(path, dataRoot: root)
+            do { scoped.versionedArtifactPath = try PhaseArtifactVersion.versionedPath(path, dataRoot: root) } catch {
+                throw ToolError("The versions of \(PhaseDisplay.label(approval.phase)) could not be read, so its approval was not requested: "
+                    + error.localizedDescription)
+            }
         }
         scoped.priorApproval = GateApproval.priorApproval(
             phase: approval.phase,
@@ -3732,6 +3752,18 @@ final class AgentService {
     var hasPendingHostFollowUp: Bool {
         currentSpendFollowUp != nil
             || currentGateFollowUp != nil
+    }
+
+    /// The approved handoff holds until the user picks the story material in the Brief.
+    var awaitsStoryChoice: Bool {
+        guard currentGateFollowUp != nil, currentSpendFollowUp == nil, let editor,
+              editor.declaredProductionContract == .current, editor.declaredPluginBinding == nil,
+              editor.projectState?.nextPhaseName == "brief",
+              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
+        // The choice is a file; the revision tells observers to read it again.
+        _ = editor.engineStateRevision
+        return (try? PipelineStorySourceWriter.confirmedSelection(dataRoot: root,
+            workflowID: HostWorkflowKey.core(.current).contractID)) == nil
     }
 
     func retryPendingHostFollowUp() {
@@ -4429,6 +4461,8 @@ final class AgentService {
         }
         if let currentSessionId {
             runtimeAdapter?.cancel(sessionID: currentSessionId)
+            // A provider process calls tools outside this task, so its waits end here.
+            editor?.pipelinePhaseRunCoordinator.releaseWaits(owner: currentSessionId)
         }
         currentTask?.cancel()
         currentTask = nil
@@ -5221,7 +5255,7 @@ final class AgentService {
         }
         dialogSubmissionError = nil
         suspendToolCalls(from: saved.origin)
-        var restored = saved.dialog
+        var restored = saved.dialog.withHostWording
         if let question = restored.generatedImageQuestion, let home = editor?.workingRoot {
             restored.generatedImageQuestion = question.rebased(to: home)
             editor?.generatedImageQuestion = restored.generatedImageQuestion

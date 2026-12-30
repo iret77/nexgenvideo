@@ -166,7 +166,7 @@ struct AgentDecisionPrompt: Equatable {
         case .gateApproval: kind = gateIsRewind ? .revision : .gate
         case .spendApproval: kind = .spend
         case .dialog: kind = .dialog
-        case .repairRecovery, .backendRecovery, .composer, .handover: return nil
+        case .repairRecovery, .backendRecovery, .composer, .storyChoice, .handover: return nil
         }
         return Self(kind: kind, phase: phase)
     }
@@ -278,7 +278,7 @@ enum AgentActivityComposer: Equatable {
         switch dockOwner {
         case .composer: .input
         case .backendRecovery: .backendRecovery
-        case .spendApproval, .gateApproval, .dialog, .repairRecovery, .handover: .none
+        case .spendApproval, .gateApproval, .dialog, .repairRecovery, .storyChoice, .handover: .none
         }
     }
 

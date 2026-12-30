@@ -64,8 +64,8 @@ struct ImageModelConfig: Identifiable, Sendable {
     /// Default model for the "Edit on image" seed: the Gemini (nano-banana) edit
     /// model, falling back to any reference-capable image model.
     @MainActor
-    static var nanoBananaPro: ImageModelConfig? {
-        let models = allModels.filter { $0.supportsImageReference && ModelPreferences.shared.isEnabled($0.id)
+    static func nanoBananaPro(in project: EditorViewModel) -> ImageModelConfig? {
+        let models = allModels.filter { $0.supportsImageReference && ModelPreferences.shared.isEnabled($0.id, in: project)
             && GenerationProvider.canRun(modelId: $0.id) }
         return models.first(where: { $0.id == "fal-ai/gemini-25-flash-image/edit" }) ?? models.first
     }

@@ -317,6 +317,7 @@ enum PipelineProductionSequenceReviewStore {
                 findingResolutions: findingResolutions, supersedes: previous)
             try review.validate(edl: snapshot.input.edl, shotIDs: Set(snapshot.shotIDs), rejectBlocking: false,
                 musicRequirements: snapshot.input.musicRequirements)
+            try requireObservedShots(review, inputs: snapshot.input)
             if let prior { try requireRetainedObservations(previous: prior, current: review) }
             let bytes = try PlanningWriterIO.json(review)
             let archive = archiveReference(bytes)
@@ -425,6 +426,7 @@ enum PipelineProductionSequenceReviewStore {
         let review = try JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes)
         guard review.projectID == inputs.projectID, review.assembly == inputs.assembly, review.projection == inputs.projection,
               review.inputFingerprint == inputs.fingerprint, review.inputs == inputs.references else { throw changed() }
+        if rejectBlocking { try requireObservedShots(review, inputs: inputs) }
         try review.validate(edl: inputs.edl, shotIDs: Set(inputs.shotIDs), rejectBlocking: rejectBlocking,
             musicRequirements: inputs.musicRequirements)
         try requireSourceSnapshots(inputs.sources, dataRoot: dataRoot)
@@ -438,6 +440,13 @@ enum PipelineProductionSequenceReviewStore {
         let size = try ProjectLocalFile.resolve(review.reel.path, dataRoot: dataRoot).resourceValues(forKeys: [.fileSizeKey]).fileSize
         guard size.map(Int64.init) == review.reelByteCount else { throw changed() }
         return review
+    }
+
+    nonisolated private static func requireObservedShots(_ review: ProductionSequenceReviewV2, inputs: Inputs) throws {
+        guard let missed = try ProductionMusicCoverageObservationV2.outsideRequiredShots(review.musicCoverage,
+            requirements: inputs.musicRequirements, edl: inputs.edl).first else { return }
+        let shots = missed.shotIDs.compactMap { id in inputs.shotIDs.firstIndex(of: id).map { "Shot \($0 + 1)" } }.joined(separator: ", ")
+        throw GateBlocked("The observed frames for \(missed.roleID) do not show \(shots) long enough. Enter the frames of \(shots) in the film review.")
     }
 
     nonisolated private static func inputHeadPath(_ fingerprint: String) throws -> String {

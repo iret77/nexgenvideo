@@ -322,6 +322,11 @@ enum LocalPackImport {
         isPresenting = true
         defer { isPresenting = false }
         do {
+            let wasInstalled = PluginBundleInfo(bundleURL: url).map { info in
+                guard PluginPaths.isValidID(info.id), PluginPaths.isValidVersion(info.version),
+                      let installed = PluginPaths.installedBundle(id: info.id, version: info.version) else { return false }
+                return PluginSignature.verify(bundleURL: installed, host: PluginSignature.hostSigningState()) == nil
+            } ?? false
             let record = try PluginInstaller.installLocal(at: url)
             PluginUpdateCenter.shared.refreshInstalledAttention()
             NotificationCenter.default.post(name: .pluginInstallationChanged, object: record.id)
@@ -336,7 +341,7 @@ enum LocalPackImport {
                     PluginUpdateCenter.shared.restartToApplyUpdates()
                 }
             } else {
-                alert.messageText = "\(record.displayName) \(record.version) installed"
+                alert.messageText = "\(record.displayName) \(record.version) " + (wasInstalled ? "is already installed" : "installed")
                 alert.informativeText = "Create a project to use this format. Existing projects keep their current version."
                 if offerNewProject { alert.addButton(withTitle: "New Project") }
                 alert.addButton(withTitle: "Done")

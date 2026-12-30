@@ -2146,7 +2146,7 @@ final class GenerationService {
         var finalized: [MediaAsset] = []
         for (i, placeholder) in placeholders.enumerated() {
             guard i < images.count else {
-                placeholder.generationStatus = .failed("No image for placeholder")
+                markUndelivered(placeholder)
                 continue
             }
             guard isAwaited(placeholder, editor: editor, mutationScope: mutationScope) else { continue }
@@ -2204,7 +2204,7 @@ final class GenerationService {
         for (index, placeholder) in placeholders.enumerated() {
             if completedAssetIDs.contains(placeholder.id) { continue }
             guard outputMedia.indices.contains(index) else {
-                placeholder.generationStatus = .failed("No media for placeholder")
+                markUndelivered(placeholder)
                 continue
             }
             guard isAwaited(placeholder, editor: editor, mutationScope: mutationScope) else { continue }
@@ -2598,6 +2598,11 @@ final class GenerationService {
         return URL(fileURLWithPath: path)
     }
 
+    private func markUndelivered(_ placeholder: MediaAsset) {
+        placeholder.isUndelivered = true
+        placeholder.generationStatus = .failed(String(localized: "The provider delivered fewer results than ordered."))
+    }
+
     /// Before the first download starts, so that no delivered result depends on this session.
     private func keepAddresses(_ addresses: [String?], placeholders: [MediaAsset], completedAssetIDs: Set<String>, editor: EditorViewModel) {
         for (placeholder, address) in zip(placeholders, addresses) where !completedAssetIDs.contains(placeholder.id) {
@@ -2634,7 +2639,11 @@ final class GenerationService {
         var finalized: [MediaAsset] = []
         for (i, placeholder) in placeholders.enumerated() {
             if completedAssetIDs.contains(placeholder.id) { continue }
-            guard i < urlStrings.count, let remote = URL(string: urlStrings[i]) else {
+            guard i < urlStrings.count else {
+                markUndelivered(placeholder)
+                continue
+            }
+            guard let remote = URL(string: urlStrings[i]) else {
                 placeholder.generationStatus = .failed("No URL for placeholder")
                 continue
             }

@@ -78,6 +78,11 @@ enum PipelineMusicvideoProductionWriterV2 {
                 let draft = try native(normalized(original, analysis: analysis), analysisRate: measured.rate,
                                        analysisDuration: measured.duration, fileRate: song.rate, fileFrames: song.frames,
                                        film: film(of: original, timing: board.timing))
+                if let mouth = try MusicvideoProductionExtensionStoreV2.unsungMouths(draft, analysis: analysis, timing: board.timing,
+                                                                                    dataRoot: root).first {
+                    throw GateBlocked(String(format: "No sung word was measured from %.2f to %.2f s of the song while the shots of phrase %@ are on screen. Set mouth_ownership to words sung in these shots, or bind the phrase to the shots in which they are sung.",
+                        mouth.timelineStartSeconds, mouth.timelineEndSeconds, draft.id))
+                }
                 let exported = try export(audioURL: audioURL, draft: draft)
                 let directory = ShotPlanningPromotionV1.planningDirectory(revision: revision) + "/performance-audio/"
                     + FileDigest.sha256(of: Data(draft.id.utf8))

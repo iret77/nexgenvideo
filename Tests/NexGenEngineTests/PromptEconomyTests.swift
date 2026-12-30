@@ -92,6 +92,36 @@ struct PromptEconomyTests {
         #expect(!violations("ACTION: Ari waits. The camera tilts up.").isEmpty)
     }
 
+    @Test("a person or an object that moves is no camera movement", arguments: [
+        ("A statue stands on a marble pedestal.", false),
+        ("A statue on the pedestal down the hall.", true),
+        ("The singer tilts up her chin.", true),
+        ("She looks into the camera and tilts up her chin.", true),
+        ("Medium shot of the singer tilting up her chin.", true),
+        ("The camera is static as the singer tilts up her chin.", true),
+        ("The crowd pushes in from the left.", true),
+        ("The moon orbits around the planet.", true),
+    ])
+    func movingSubjects(prompt: String, isRead: Bool) {
+        #expect(ProductionPromptPolicy.stillPromptViolations(prompt).isEmpty)
+        #expect(ProductionPromptPolicy.videoPromptViolations(prompt, expectedMovement: .static, expectedMovementDetail: nil,
+            projectsCamera: false).isEmpty)
+        #expect(ProductionPromptPolicy.movementsToRead(in: prompt).isEmpty != isRead)
+    }
+
+    @Test("a camera that moves stays refused, however the sentence names it", arguments: [
+        "Slow pedestal up.", "The camera pedestals up.", "Static subject, tilt up.", "Tilt up her body to her face.",
+        "The camera tilts up her body.", "The camera follows the singer and tilts up.", "The camera holds, then tilts up.",
+        "The singer sings with a slow tilt up.", "Wide shot of the alley, tilting up to the roof.", "We tilt up to the tower.",
+        "A quiet street, tilting up to the roof.", "Slowly push in on the ring.", "Pull back to reveal the hall.", "Pan left.",
+    ])
+    func movingCamera(prompt: String) {
+        #expect(!ProductionPromptPolicy.stillPromptViolations(prompt).isEmpty)
+        #expect(!ProductionPromptPolicy.videoPromptViolations(prompt, expectedMovement: .static, expectedMovementDetail: nil,
+            projectsCamera: false).isEmpty)
+        #expect(ProductionPromptPolicy.movementsToRead(in: prompt).isEmpty)
+    }
+
     @Test("a handheld prop is no camera movement, a handheld camera is one")
     func handheldProp() {
         func violations(_ prompt: String) -> [String] {

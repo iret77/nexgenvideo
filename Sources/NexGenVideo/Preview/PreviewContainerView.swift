@@ -33,7 +33,7 @@ struct PreviewContainerView: View {
                     PreviewView()
                     if let referenceImage {
                         ProjectReferenceImageView(projectHome: referenceImage.projectHome, path: referenceImage.path,
-                            expectedSHA256: referenceImage.expectedSHA256)
+                            expectedSHA256: referenceImage.expectedSHA256, dataRoot: referenceImage.dataRoot)
                     } else if isImage {
                         imagePreview
                     }

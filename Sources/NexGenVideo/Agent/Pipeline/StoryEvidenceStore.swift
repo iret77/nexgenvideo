@@ -765,14 +765,33 @@ struct StoryContext: Sendable {
 
     /// Nil before Shot Planning is written.
     static func lettering(shotID: String, momentID: String? = nil, frameRole: String? = nil, workflow: HostWorkflowKey?, dataRoot: URL) -> Lettering? {
-        guard let context = try? StoryContext.load(dataRoot: dataRoot) else { return nil }
-        var moments: [ContinuityRowV1]?
-        if momentID != nil, let board = try? PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false) {
-            moments = try? PipelineContinuityStore.storyboardRows(board.timing, dataRoot: dataRoot)
+        let board = momentID.flatMap { _ in try? PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false).timing }
+        return PlannedLettering(board: board, workflow: workflow, dataRoot: dataRoot)?.lettering(shotID: shotID, momentID: momentID, frameRole: frameRole)
+    }
+
+    /// The lettering of many planned images of one unchanged story, which is read once.
+    final class PlannedLettering {
+        private let context: StoryContext
+        private let moments: [ContinuityRowV1]?
+        private let names: ProductionReferenceNames
+        private let workflow: HostWorkflowKey?
+        private let dataRoot: URL
+        private lazy var skipped: Set<String> = workflow.map { StoryImageRequestCheck.skippedObligations(workflow: $0, dataRoot: dataRoot) } ?? []
+
+        /// Nil before Shot Planning is written.
+        init?(board: StoryboardTimingV1?, workflow: HostWorkflowKey?, dataRoot: URL) {
+            guard let context = try? StoryContext.load(dataRoot: dataRoot) else { return nil }
+            self.context = context
+            moments = board.flatMap { try? PipelineContinuityStore.storyboardRows($0, dataRoot: dataRoot) }
+            self.workflow = workflow
+            self.dataRoot = dataRoot
+            names = (try? ProductionReferenceNames.bible(dataRoot: dataRoot)) ?? .init()
         }
-        let shown = context.shown(shotID: shotID, momentID: momentID, frameRole: frameRole, moments: moments)
-        let skipped = shown == nil ? workflow.map { StoryImageRequestCheck.skippedObligations(workflow: $0, dataRoot: dataRoot) } : nil
-        return context.lettering(shotID: shotID, shown: shown, skipped: skipped ?? [], names: (try? ProductionReferenceNames.bible(dataRoot: dataRoot)) ?? .init())
+
+        func lettering(shotID: String, momentID: String? = nil, frameRole: String? = nil) -> Lettering? {
+            let shown = context.shown(shotID: shotID, momentID: momentID, frameRole: frameRole, moments: moments)
+            return context.lettering(shotID: shotID, shown: shown, skipped: shown == nil ? skipped : [], names: names)
+        }
     }
 
     /// The Ledger objects whose locked decisions this obligation's reference image must state: the base element, then the shown state.

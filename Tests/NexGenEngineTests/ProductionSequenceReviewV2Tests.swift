@@ -109,6 +109,33 @@ struct ProductionSequenceReviewV2Tests {
         }
     }
 
+    @Test func aMusicObservationCountsOnlyInsideTheShotsOfItsRequirement() throws {
+        let source = ref("source", "reviews/sequence/sources/source.mov")
+        func clip(_ id: String, start: Int) -> ProductionSequenceEDLV2.Clip {
+            .init(trackID: "video", clipID: id, shotID: id, mediaID: "media", source: source, startFrame: start,
+                durationFrames: 30, sourceStartFrame: 0, speed: 1)
+        }
+        // The film starts at timeline frame 30.
+        let edl = ProductionSequenceEDLV2(projectID: "film", timelineSHA256: String(repeating: "0", count: 64),
+            timebase: .init(ticksPerSecond: 600, fpsNumerator: 30), outputStartTicks: 600, outputDurationTicks: 1_800,
+            clips: [clip("first", start: 30), clip("singer", start: 60), clip("last", start: 90)], cutFrames: [30, 60])
+        func check(_ start: Int, _ end: Int, minimum: Double, delivery: Bool = true) throws {
+            try ProductionMusicCoverageObservationV2.validate(
+                [.init(id: "mouth", visible: true, startFrame: start, endFrame: end, evidence: "The mouth is visible.")],
+                requirements: [.init(id: "mouth", roleID: "singer", shotIDs: ["singer"], checks: ["Check the mouth."], minimumContinuousSeconds: minimum)],
+                edl: edl, durationFrames: 90, rejectBlocking: delivery)
+        }
+        try check(30, 60, minimum: 1)
+        try check(0, 90, minimum: 1)
+        try check(59, 60, minimum: 0)
+        for (start, end, minimum) in [(0, 30, 0.0), (60, 90, 0.0), (15, 45, 1.0)] {
+            #expect(throws: ProductionPlanningError.invalid("sequenceReview.musicObservationShots")) {
+                try check(start, end, minimum: minimum)
+            }
+        }
+        try check(0, 30, minimum: 0, delivery: false)
+    }
+
     private func fixture(adjacent: Bool = true, whole: Bool = true, findings: [SequenceReviewFindingV1] = [],
                          resolutions: [ProductionSequenceReviewV2.FindingResolution] = [], duration: Int64 = 1_200) -> (review: ProductionSequenceReviewV2, edl: ProductionSequenceEDLV2) {
         let source = ref("source", "reviews/sequence/sources/source.mov")

@@ -842,6 +842,8 @@ extension ToolExecutor {
             guard let execute else { throw ToolError("The generation operation is unavailable.") }
             return try await execute(editor, option)
         }
+        // The pending card keeps this, so it must not retain the project.
+        let project: () -> EditorViewModel? = { [weak editor] in editor }
         func currentOptions() -> [SpendOption] {
             if let exactOptions {
                 return exactOptions().filter { targetIsCompatible($0.target) }
@@ -852,7 +854,7 @@ extension ToolExecutor {
             return SpendOptionBuilder.options(
                 candidates: current + alternatives(),
                 isModelAvailable: {
-                    ModelRegistry.exists(id: $0) && ModelPreferences.shared.isEnabled($0)
+                    ModelRegistry.exists(id: $0) && ModelPreferences.shared.isEnabled($0, in: project())
                 },
                 runnableBindings: { modelID in
                     ProviderManifest.runnableBindingsByProvider(
@@ -1049,6 +1051,7 @@ extension ToolExecutor {
 
     @MainActor
     private func cheaperVideoAlternatives(
+        in project: EditorViewModel?,
         than modelId: String,
         currentCredits: Int?,
         duration: Int,
@@ -1061,7 +1064,7 @@ extension ToolExecutor {
         return VideoModelConfig.allModels
             .filter {
                 $0.id != modelId
-                    && ModelPreferences.shared.isEnabled($0.id)
+                    && ModelPreferences.shared.isEnabled($0.id, in: project)
                     && GenerationProvider.canRun(modelId: $0.id)
                     && ProviderManifest.runnableBindingsByProvider(
                         forModelId: $0.id,
@@ -1408,7 +1411,8 @@ extension ToolExecutor {
             selectionScope: .video,
             pipelineTool: .generateVideo,
             origin: origin,
-            alternatives: { self.cheaperVideoAlternatives(
+            alternatives: { [weak editor] in self.cheaperVideoAlternatives(
+                in: editor,
                 than: model.id,
                 currentCredits: editCredits,
                 duration: editSeconds,
@@ -1690,7 +1694,8 @@ extension ToolExecutor {
             selectionScope: .video,
             pipelineTool: .generateVideo,
             origin: origin,
-            alternatives: { self.cheaperVideoAlternatives(
+            alternatives: { [weak editor] in self.cheaperVideoAlternatives(
+                in: editor,
                 than: model.id,
                 currentCredits: credits,
                 duration: billedDuration,
@@ -2325,11 +2330,10 @@ extension ToolExecutor {
         let references = sketch.selection.references?.contains { !$0.path.isEmpty } == true
         if sketch.selection.modelSource == .thisTime {
             // One choice covers one sketch: this job reserves it, and its result uses it up.
-            var once: String?
-            for task in PipelineStoryboardSketchModel.tasks(references: references) where once == nil {
-                once = reserveOneTimeModelID(for: task, editor: editor, origin: origin)
-            }
-            guard let once, PipelineStoryboardSketchModel.isSameModel(once, modelID, index: index) else {
+            let open = PipelineStoryboardSketchModel.oneTimeChoice(service: editor.agentService, sessionID: origin.chatSessionID,
+                references: references, isRunnable: { index.isRunnable($0) })
+            guard let once = open.flatMap({ reserveOneTimeModelID(for: $0.task, editor: editor, origin: origin) }),
+                  PipelineStoryboardSketchModel.isSameModel(once, modelID, index: index) else {
                 throw ToolError("The user's This Time Only model covers one sketch. Generate one sketch on its own; for the next one, "
                     + "compile again after it finished, and the user is asked for a model.")
             }
@@ -2549,19 +2553,24 @@ extension ToolExecutor {
         var dialog = try AgentDialog.parse(args)
         if let batchID = dialog.imageBatchID {
             dialog.generatedImageQuestion = try await GeneratedImageQuestion.load(editor: editor, batchID: batchID)
-            let unchecked = dialog.generatedImageQuestion?.outputs.filter { $0.verdict == .missing } ?? []
-            guard unchecked.isEmpty else {
-                throw ToolError("Look at these images with inspect_media and record all results in one record_image_verdict call before asking the user: "
-                    + unchecked.map { $0.image.title + " (media \($0.id))" }.joined(separator: "; ") + ".")
-            }
+            try GeneratedImageQuestion.requireLooks((dialog.generatedImageQuestion?.outputs ?? []).filter { $0.verdict == .missing }
+                .map { (title: $0.image.title, id: $0.id) })
             if let intro = dialog.intro, let name = dialog.generatedImageQuestion?.unmarkedName(in: intro) {
                 throw ToolError("The intro names \(name), but none of its images carries a mark. If you advise making it again, record that with "
                     + "record_image_verdict as its recommendation or mismatch; the host then marks and preselects it. Otherwise leave the name out of the intro.")
             }
         } else if editor.projectState?.nextPhaseName == "bible", let batchID = GeneratedImageQuestion.undecidedBatchID(editor: editor) {
-            throw ToolError("Review the completed images in batch \(batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
+            // A damaged batch cannot be reviewed; the question about it names the damage and approves nothing.
+            guard let damage = await GeneratedImageQuestion.damage(editor: editor, batchID: batchID) else {
+                throw ToolError("Review the completed images in batch \(batchID) first. Present show_dialog with imageBatchID set to that exact batch ID; the host supplies the image strip and keep/regenerate controls.")
+            }
+            var noted = args
+            noted["intro"] = [damage, dialog.intro].compactMap { $0 }.joined(separator: "\n\n")
+            dialog = try AgentDialog.parse(noted)
         }
-        try validateDialogMediaChoices(dialog, editor: editor)
+        let choices = try validateDialogMediaChoices(dialog, editor: editor)
+        try GeneratedImageQuestion.requireLooks(try await GeneratedImageQuestion.unchecked(choices, editor: editor)
+            .map { (title: $0.name, id: $0.id) })
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
         try editor.agentService.presentDialog(dialog, origin: origin)
         // Canvas projection (A3, #124): reveal the Review gallery at the shot so its candidates are
@@ -2639,8 +2648,9 @@ extension ToolExecutor {
     private func validateDialogMediaChoices(
         _ dialog: AgentDialog,
         editor: EditorViewModel
-    ) throws {
+    ) throws -> [MediaAsset] {
         let usableIDs = Set(editor.agentPickableMediaAssets.map(\.id))
+        var choices: [MediaAsset] = []
         for section in dialog.sections {
             guard let options = section.kind.options else { continue }
             for option in options {
@@ -2658,8 +2668,10 @@ extension ToolExecutor {
                             + "Wait for generation to finish or choose an available asset from get_media."
                     )
                 }
+                choices.append(media)
             }
         }
+        return choices
     }
 
     /// Validation IS the execution: a strict parse failure returns the exact violation for the
@@ -2782,14 +2794,14 @@ extension ToolExecutor {
         _ args: [String: Any],
         origin: ToolCallOrigin
     ) async throws -> ToolResult {
-        let audioTask = try Self.audioRequestTask(args)
-            ?? compiledModelTasks(args).first(where: { $0.medium == .audio })
-            ?? Self.videoSourcedAudioTask(
-                args, choices: editor.agentService.oneTimeModelChoices, sessionID: origin.chatSessionID,
-                scoresVideo: { id in AudioModelConfig.allModels.first(where: { $0.id == id })?.inputs.contains(.video) == true }
-            )
+        let requestedModelID = args.string("model").map { ModelCatalog.shared.internalId(forLogical: $0) }
+        let audioTask = try audioRequestTask(
+            args, requestedModelID: requestedModelID, choices: editor.agentService.oneTimeModelChoices,
+            sessionID: origin.chatSessionID,
+            scoresVideo: { id in AudioModelConfig.allModels.first(where: { $0.id == id })?.inputs.contains(.video) == true }
+        )
         guard let routedModel = try generationModel(
-            requested: args.string("model").map({ ModelCatalog.shared.internalId(forLogical: $0) }),
+            requested: requestedModelID,
             task: audioTask,
             editor: editor, origin: origin,
             available: AudioModelConfig.allModels.map(\.id), fallback: AudioModelConfig.allModels.first?.id
@@ -2803,9 +2815,9 @@ extension ToolExecutor {
         let prompt = (args.string("prompt") ?? "").trimmingCharacters(in: .whitespaces)
         let acceptsVideo = model.inputs.contains(.video)
         var videoReference: MediaAsset?
-        var persistedVideoReferenceID: String?
-        var preprocessReference: (@Sendable (Int, MediaAsset) async throws -> URL?)?
-        var temporaryReferenceURLs: [URL] = []
+        var rangeSource: TimelineRangeSource?
+        var cardOwnsRange = false
+        defer { if !cardOwnsRange { rangeSource?.discard() } }
         var spanSeconds: Double?
         var placementStartFrame: Int?   // set when a timeline span is given -> auto-place on the timeline
         if let ref = args.string("videoSourceMediaRef") {
@@ -2824,7 +2836,6 @@ extension ToolExecutor {
                 throw ToolError(error)
             }
             videoReference = videoAsset
-            persistedVideoReferenceID = videoAsset.id
         } else if let start = args.int("videoSourceStartFrame"), let end = args.int("videoSourceEndFrame") {
             guard acceptsVideo else {
                 throw ToolError("Model '\(model.id)' does not accept a video input (see list_models 'inputs').")
@@ -2836,28 +2847,13 @@ extension ToolExecutor {
             if let error = model.validate(spanSeconds: seconds) {
                 throw ToolError(error)
             }
-            let mp4 = try await TimelineRenderer.render(
-                timeline: editor.timeline, resolver: editor.mediaResolver,
-                startFrame: start, frameCount: end - start,
-                shortSide: 360, includeAudio: false
-            )
+            rangeSource = try await TimelineRangeSource.render(startFrame: start, endFrame: end, seconds: seconds, editor: editor)
             spanSeconds = seconds
             placementStartFrame = start
-            temporaryReferenceURLs = [mp4]
-            videoReference = MediaAsset(
-                id: UUID().uuidString,
-                url: mp4,
-                type: .video,
-                name: "Timeline source",
-                duration: seconds
-            )
-            preprocessReference = { @Sendable _, asset in
-                await MainActor.run { asset.url }
-            }
         }
 
         // A video-only model (no text input, e.g. Mirelo) needs a source.
-        if acceptsVideo && !model.inputs.contains(.text) && videoReference == nil {
+        if acceptsVideo && !model.inputs.contains(.text) && videoReference == nil && rangeSource == nil {
             throw ToolError("Model '\(model.id)' generates audio from video. Provide videoSourceStartFrame + videoSourceEndFrame (a timeline span) or videoSourceMediaRef.")
         }
 
@@ -2884,7 +2880,7 @@ extension ToolExecutor {
 
         // Build the submission from the CONTROLLER-compiled prompt so the audio params + genInput
         // carry the same text the gate validated.
-        func makeSubmission(_ compiled: String) -> AudioGenerationSubmission {
+        func makeSubmission(_ compiled: String, reference: MediaAsset?) -> AudioGenerationSubmission {
             let params = AudioGenerationParams(
                 prompt: compiled, voice: voice, lyrics: lyrics,
                 styleInstructions: styleInstructions,
@@ -2898,7 +2894,7 @@ extension ToolExecutor {
             genInput.promptShotId = precompiled?.binding.shotId
             genInput.promptProjectKey = precompiled?.binding.projectKey
             genInput.promptShotFingerprint = precompiled?.binding.shotFingerprint
-            genInput.referenceVideoAssetIds = persistedVideoReferenceID.map { [$0] }
+            genInput.referenceVideoAssetIds = reference.map { [$0.id] }
             genInput.voiceStability = voiceStability
             return AudioGenerationSubmission.make(
                 genInput: genInput,
@@ -2906,14 +2902,13 @@ extension ToolExecutor {
                 params: params,
                 name: name,
                 folderId: folderId,
-                references: videoReference.map { [$0] } ?? [],
-                preprocessRef: preprocessReference
+                references: reference.map { [$0] } ?? []
             )
         }
         // Preflight validates the params; build them once with the raw prompt for validation (the
         // compiled text only differs by ledger merge and never invalidates model.validate).
         let preflight: GenerationController.Preflight = {
-            model.validate(params: makeSubmission(prompt).params)
+            model.validate(params: makeSubmission(prompt, reference: nil).params)
         }
         if let error = preflight() { throw ToolError(error) }
         let placement: GenerationRequest.Placement
@@ -2926,8 +2921,8 @@ extension ToolExecutor {
             let scored = videoReference != nil ? " (scored from video)" : ""
             successCopy = { "Generation completed. Asset ID: \($0). Model: \(model.displayName), \(model.category.label)\(scored). Place it with add_clips." }
         }
-        let cleanupURLs = temporaryReferenceURLs
-        return try await withSpendApproval(
+        let range = rangeSource, librarySource = videoReference
+        let suspended = try await withSpendApproval(
             editor, currentModelId: model.id, currentModelName: model.displayName,
             actionLabel: "Generate \(model.category.label)",
             selectionScope: .audio,
@@ -2936,17 +2931,17 @@ extension ToolExecutor {
             alternatives: { [] },
             replacedModelChoice: routedModel.replacedChoice,
             modelTask: try primaryTask(of: model.id),
-            cancel: { _ in
-                for url in cleanupURLs { try? FileManager.default.removeItem(at: url) }
-            },
+            cancel: { _ in range?.discard() },
             execute: { editor, approved in
+                defer { range?.discard() }
+                let reference = try await range?.importToLibrary(editor: editor) ?? librarySource
                 let request = GenerationRequest(
                     modality: .audio, modelId: model.id, intent: prompt,
                     durationSeconds: durationSeconds.map(Double.init),
                     placement: placement, origin: .agentTool,
                     target: approved.target,
                     precompiled: precompiled, rawPrompt: raw,
-                    submission: .audio(make: { makeSubmission($0) }))
+                    submission: .audio(make: { makeSubmission($0, reference: reference) }))
                 return try await self.routeThroughController(
                     request,
                     editor: editor,
@@ -2955,6 +2950,8 @@ extension ToolExecutor {
                 )
             }
         )
+        cardOwnsRange = true
+        return suspended
     }
 
     func upscaleMedia(
@@ -2974,7 +2971,7 @@ extension ToolExecutor {
             trimmed?.durationSeconds ?? (asset.duration > 0 ? asset.duration : 1)
         )
         let targetResolution = args.string("targetResolution")
-        let available = UpscaleModelConfig.models(for: asset.type)
+        let available = UpscaleModelConfig.models(for: asset.type, in: editor)
         let candidates = available.flatMap {
             $0.selections(
                 sourceType: asset.type,

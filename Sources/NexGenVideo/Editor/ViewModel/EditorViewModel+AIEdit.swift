@@ -7,14 +7,15 @@ extension EditorViewModel {
         guard let (clip, asset) = aiEditClipAsset(clipId), clip.mediaType.isVisual else { return [] }
         return EditAction.available(
             for: asset,
-            effectiveDurationOverride: aiEditTrimmedSource(clip: clip, asset: asset)?.durationSeconds
+            effectiveDurationOverride: aiEditTrimmedSource(clip: clip, asset: asset)?.durationSeconds,
+            in: self
         )
     }
 
     func aiEditUpscaleSelections(clipId: String) -> [UpscaleSelection] {
         guard let (clip, asset) = aiEditClipAsset(clipId) else { return [] }
         let duration = aiEditTrimmedSource(clip: clip, asset: asset)?.durationSeconds
-        return UpscaleModelConfig.selections(for: asset, effectiveDuration: duration)
+        return UpscaleModelConfig.selections(for: asset, effectiveDuration: duration, in: self)
     }
 
     func aiEditUpscaleLabel(clipId: String, selection: UpscaleSelection) -> String {
@@ -31,7 +32,7 @@ extension EditorViewModel {
     /// Edit: seed the panel with the trimmed range, replacing the clip's source on completion.
     func beginAIEdit(clipId: String) {
         guard let (clip, asset) = aiEditClipAsset(clipId), clip.mediaType.isVisual,
-              let stored = EditSubmitter.editSeed(for: asset) else { return }
+              let stored = EditSubmitter.editSeed(for: asset, in: self) else { return }
         seedGenerationPanel(
             asset: asset,
             stored: stored,
@@ -60,7 +61,8 @@ extension EditorViewModel {
     func beginAIVideoAudio(clipId: String, kind: VideoToAudioEditKind) {
         guard let (clip, asset) = aiEditClipAsset(clipId) else { return }
         let trim = aiEditTrimmedSource(clip: clip, asset: asset)
-        guard let stored = EditSubmitter.videoAudioSeed(for: asset, kind: kind, effectiveDuration: trim?.durationSeconds) else { return }
+        guard let stored = EditSubmitter.videoAudioSeed(for: asset, kind: kind, effectiveDuration: trim?.durationSeconds,
+                                                        services: .live.scoped(to: self)) else { return }
         let span = trim?.durationSeconds
             ?? (asset.duration > 0 ? asset.duration : Double(clip.durationFrames) / Double(max(1, timeline.fps)))
         let placement = PendingAudioPlacement(

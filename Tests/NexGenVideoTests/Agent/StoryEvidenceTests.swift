@@ -822,6 +822,31 @@ struct StoryEvidenceTests {
         #expect(try evidence(context) == before)
     }
 
+    @Test func aQuestionWhoseAnswerCannotBeSavedCanBeLeftAndComesBack() async throws {
+        let service = offlineService()
+        let context = try await planned(story: Self.story, agentService: service)
+        defer { context.document.close() }
+        let dialog = try #require(service.pendingDialog), before = try evidence(context)
+        #expect(!AgentDialogCard.offersExit(dialog, submissionError: service.dialogSubmissionError))
+
+        let runs = context.editor.pipelinePhaseRunCoordinator
+        let busy = try #require(runs.beginMutation(projectRoot: context.dataRoot, label: "Another write"))
+        service.submitDialog(dialog, result: .init(selectedLabels: [:], toggles: [:], direction: "", customValues: ["content-0": "Goodbye, Rex"]))
+        try await savedInTheBackground(service)
+        runs.endMutation(projectRoot: context.dataRoot, id: busy)
+        #expect(service.pendingDialog?.id == dialog.id && service.dialogSubmissionError != nil)
+        #expect(AgentDialogCard.offersExit(dialog, submissionError: service.dialogSubmissionError))
+        #expect(!AgentDialogCard.offersDismiss(dialog), "The card keeps the colour of the user's turn.")
+
+        service.cancelDialog()
+        #expect(service.pendingDialog == nil && service.dialogSubmissionError == nil)
+        #expect(dialog.dismissalMessage.contains("still open") && !dialog.dismissalMessage.contains("move on"))
+        #expect(try evidence(context) == before)
+        #expect(await approvalError("shot_planning", context) != nil)
+        try await writeDraft(without: ["Gramophone"], in: context)
+        #expect(service.pendingDialog?.storyDecision?.questions.map(\.name) == ["Sealed letter"])
+    }
+
     /// Shot Planning is approved, with a blank easel and handwriting on the letter; nothing says what is on the suitcase.
     private func approved() async throws -> Fixture.Context {
         let context = try await planned()

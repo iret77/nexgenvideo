@@ -19,7 +19,19 @@ enum PhaseStartPresentation {
         case "render": "The AI produces the approved shots and assembles the film."
         default: "The AI prepares \(PhaseDisplay.label(phase)) using its approved inputs and required workflow."
         }
-        return result + " Paid generation asks for your approval separately."
+        return "\(result) \(cost(phase)) Paid generation asks for your approval separately."
+    }
+
+    /// What the phase itself costs, whatever the approval of a single generation says later.
+    private static func cost(_ phase: String) -> String {
+        switch phase {
+        case "production_design": "Generated visual references cost money."
+        case "storyboard": "Generated sketches cost money."
+        case "bible": "Generated reference images cost money."
+        case "frames": "Generated frames cost money."
+        case "render": "Every generated shot costs money."
+        default: "It usually needs no paid generation."
+        }
     }
 
     static func emptyBrief(status: PipelinePhasePresentation?) -> String {

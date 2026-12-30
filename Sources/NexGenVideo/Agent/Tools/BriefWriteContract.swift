@@ -89,7 +89,9 @@ enum BriefWriteContract {
         Field(key: "frame_image_model_other", kind: .string, required: false,
               description: "Required when frame_image_model is 'other'. Use the host image catalog ID from list_models (catalog_model_id), never a display name."),
         Field(key: "bible_image_model", kind: .enumField(options: FrameImageModel.allCases.map(\.rawValue)),
-              required: false, description: "High-consistency model for bible sheets (hybrid routing)."),
+              required: false, description: "High-consistency model for bible sheets (hybrid routing). Use 'other' + bible_image_model_other for a catalog model that is not listed; omit both to use the frame image model."),
+        Field(key: BriefBibleImageModel.key, kind: .string, required: false,
+              description: "Required when bible_image_model is 'other'. Use the host image catalog ID from list_models (catalog_model_id), never a display name."),
         Field(key: "budget_eur", kind: .double, required: false,
               description: "Planning budget in EUR (default 50). Must be > 0."),
         Field(key: "concept_type", kind: .enumField(options: ConceptType.allCases.map(\.rawValue)),
@@ -149,8 +151,48 @@ enum BriefWriteContract {
         brief.frameImageModelOther = model.id
     }
 
+    /// The exact catalog model behind bible_image_model 'other'; nil when the role names a listed model or none.
+    static func bibleImageModelID(_ brief: Brief, supplied: String?, models: [ImageModelConfig]) throws -> String? {
+        guard brief.bibleImageModel == .other else {
+            if supplied != nil {
+                throw ToolError("Omit bible_image_model_other unless bible_image_model is 'other'.")
+            }
+            return nil
+        }
+        guard let supplied,
+              let model = BriefImageModelBinding.catalogMatch(supplied, in: models, allowDisplayName: false).model else {
+            throw ToolError("Brief rejected. Set bible_image_model_other to one exact image catalog_model_id "
+                + "from list_models.production_routes. Nothing was written.")
+        }
+        return model.id
+    }
+
     static func field(_ key: String) -> Field? {
         fields.first { $0.key == key }
+    }
+}
+
+/// The catalog model of the Bible images role. The engine's Brief type is fixed for the packs, so the host keeps
+/// this one key beside it in brief.yaml.
+enum BriefBibleImageModel {
+    static let key = "bible_image_model_other"
+
+    private struct Record: Decodable {
+        let modelID: String?
+        enum CodingKeys: String, CodingKey { case modelID = "bible_image_model_other" }
+    }
+
+    static func read(dataRoot: URL) throws -> String? {
+        let url = PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let value = try YAMLCoding.decode(Record.self, from: url).modelID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value?.isEmpty == false ? value : nil
+    }
+
+    static func yaml(_ brief: Brief, modelID: String?) throws -> String {
+        let yaml = try YAMLCoding.encode(brief)
+        guard brief.bibleImageModel == .other, let modelID else { return yaml }
+        return yaml + (yaml.hasSuffix("\n") ? "" : "\n") + (try YAMLCoding.encode([key: modelID]))
     }
 }
 
@@ -179,6 +221,49 @@ enum BriefResolutionBinding {
         var boundArgs = args
         boundArgs["final_resolution"] = bound.rawValue
         return boundArgs
+    }
+
+    /// The preferred shot model must reach the project resolution, because no upscale route follows it.
+    static func routeBlock(_ resolution: VideoResolution, model: VideoModelConfig?) -> String? {
+        guard let model, let offered = model.resolutions, !offered.isEmpty else { return nil }
+        let heights = offered.compactMap(Self.lines)
+        guard heights.count == offered.count, let most = heights.max(), let needed = Self.lines(resolution.rawValue), most < needed else { return nil }
+        return "\(model.displayName) delivers up to \(most)p, but the project is \(resolution.rawValue). "
+            + "Choose another video model or a lower resolution in Project Settings."
+    }
+
+    private static func lines(_ resolution: String) -> Int? {
+        let value = resolution.lowercased()
+        if value.hasSuffix("p") { return Int(value.dropLast()) }
+        return ["1k": 1080, "2k": 1440, "4k": 2160, "8k": 4320][value]
+    }
+
+    /// What keeps the Brief and the project from agreeing on one resolution; nil when they agree or no Brief exists.
+    /// Above 1080p an approved Brief stays valid: the project then only exports larger.
+    static func mismatch(brief: VideoResolution, briefIsOpen: Bool, width: Int, height: Int) -> String? {
+        guard let project = resolution(width: width, height: height) else {
+            return briefIsOpen ? "The project is larger than 1080p, which generation does not deliver. Choose 720p or 1080p in Project Settings." : nil
+        }
+        guard project != brief else { return nil }
+        return briefIsOpen
+            ? "The project is now \(project.rawValue), but the Brief says \(brief.rawValue). Update the Brief or change the resolution back in Project Settings."
+            : "The project is now \(project.rawValue), but the approved Brief says \(brief.rawValue). Change the resolution back in Project Settings, or reopen the Brief."
+    }
+
+    @MainActor
+    static func currentBlock(phase: String, dataRoot: URL, editor: EditorViewModel, models: [VideoModelConfig]) throws -> String? {
+        let url = PipelineLayout.url(PipelineLayout.briefFile, in: dataRoot)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let brief = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
+        if let conflict = mismatch(brief: brief.finalResolution, briefIsOpen: phase == "brief",
+            width: editor.timeline.width, height: editor.timeline.height) { return conflict }
+        guard phase == "brief" else { return nil }
+        return routeBlock(brief.finalResolution, model: preferredModel(editor: editor, models: models))
+    }
+
+    @MainActor
+    static func preferredModel(editor: EditorViewModel, models: [VideoModelConfig]) -> VideoModelConfig? {
+        editor.projectModelPreferences.shotVideoModelID.flatMap { id in models.first { $0.id == id } }
     }
 
     /// A Brief question about resolution re-asks what Project Settings already decided.

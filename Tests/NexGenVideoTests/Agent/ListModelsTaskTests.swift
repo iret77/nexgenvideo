@@ -175,6 +175,17 @@ struct ListModelsTaskTests {
         #expect(wide.isError, "needs ranks one use case")
     }
 
+    @Test("a tag filter keeps the setup's order, and the fit order when needs are given")
+    func tagFilterKeepsFitOrder() async throws {
+        let order = ["fal-ai/veo3", "bytedance/seedance-2.5/text-to-video"]
+        let tools = try harness(choices: ModelSetupChoices(manual: [.videoFromText: order]), enabled: Set(order))
+        let filter: [String: Any] = ["task": "video_from_text", "capabilities": ["native_audio"]]
+        let plain = try await body(tools, filter)
+        #expect(Array(ids(plain).prefix(2)) == Self.logical(order))
+        let ranked = try await body(tools, filter.merging(["needs": ["native-audio"]]) { $1 })
+        #expect(Array(ids(ranked).prefix(2)) == Self.logical(order.reversed()), "the setup member that fits leads")
+    }
+
     @Test("agent instructions and tool descriptions pick by fit and never default to models[0]")
     func instructionsPickByFit() throws {
         let instructions = AgentInstructions.serverInstructions

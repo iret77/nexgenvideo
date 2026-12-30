@@ -126,6 +126,7 @@ enum ProductionPlanningAcceptanceFixture {
             briefArguments["frame_image_model"] = "other"
             briefArguments["frame_image_model_other"] = modelID
             briefArguments["bible_image_model"] = "other"
+            briefArguments["bible_image_model_other"] = modelID
             briefArguments["notes"] = "## Delivery notes\n\n- Keep the warm ending.\n- Preserve the original lyrics."
         }
         try await run("write_brief", args: briefArguments, in: context)

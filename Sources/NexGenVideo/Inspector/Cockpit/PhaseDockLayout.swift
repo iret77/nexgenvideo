@@ -16,7 +16,7 @@ struct PhaseDockReadiness: Equatable {
     var message: String {
         if let message = mutation.dockMessage { return message }
         if artifact == .missing, let phase { return hasResults ? Self.resultsMessage : PhaseStartPresentation.message(phase) }
-        if case .unreadable = artifact { return "The saved document cannot be read. Repair it before continuing. Open Details for the reason." }
+        if let failure = artifact.readFailure { return failure.message + " Repair it before continuing." }
         if approval.isReady { return Self.readyMessage }
         return approval.userMessage ?? Self.incompleteMessage
     }

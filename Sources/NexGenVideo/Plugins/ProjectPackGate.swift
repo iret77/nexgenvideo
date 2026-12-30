@@ -234,6 +234,13 @@ enum ProjectPackGate {
         }
     }
 
+    /// A project keeps its pinned version, so advice to update the pack would not help it.
+    static func pinnedReason(_ reason: PluginIncompatibility, binding: ProjectPackBinding) -> String {
+        guard case .requiresEngineContract = reason else { return reason.reason }
+        return "This project uses version \(binding.version) of the format pack, "
+            + "which doesn't run in this version of NexGenVideo."
+    }
+
     @MainActor
     private static func require(
         binding: ProjectPackBinding
@@ -258,7 +265,7 @@ enum ProjectPackGate {
             info: installed.info,
             appVersion: AppVersion.marketing
         ) {
-            return .incompatible(id: binding.id, reason: reason.reason)
+            return .incompatible(id: binding.id, reason: pinnedReason(reason, binding: binding))
         }
         if let reason = PluginSignature.verify(
             bundleURL: installed.url,
@@ -298,8 +305,7 @@ struct PackUnavailableError: LocalizedError {
 
     var recoverySuggestion: String? {
         if let detail {
-            return "\(detail) Update the pack, then reopen the project — nothing has been written, "
-                + "so the last saved version is untouched."
+            return "\(detail) Nothing has been written, so the last saved version is untouched."
         }
         return "Install the “\(packID)” pack from Settings → Plugins, then reopen the project. "
             + "Nothing has been written, so the last saved version is untouched."
@@ -307,14 +313,21 @@ struct PackUnavailableError: LocalizedError {
 }
 
 struct ProjectFormatSettingsUnavailableError: LocalizedError {
-    let problem: String
+    enum Operation: String {
+        case open = "opened"
+        case save = "saved"
+    }
 
-    init(problem: String = "are unreadable") {
+    let problem: String
+    let operation: Operation
+
+    init(problem: String = "are unreadable", operation: Operation = .save) {
         self.problem = problem
+        self.operation = operation
     }
 
     var errorDescription: String? {
-        "This project's format settings \(problem), so it can't be saved."
+        "This project's format settings \(problem), so it can't be \(operation.rawValue)."
     }
 
     var recoverySuggestion: String? {

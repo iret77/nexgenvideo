@@ -215,17 +215,25 @@ enum PluginInstaller {
 
         // All gates passed — now atomically swap the validated bundle into place.
         _ = try installDirectoryIdentities(id: info.id, create: false)
-        let existing = preserveVersion ? PluginPaths.installedBundle(id: info.id, version: info.version) : nil
+        var existing = preserveVersion ? PluginPaths.installedBundle(id: info.id, version: info.version) : nil
+        var replacesDamaged = false
+        if let installed = existing {
+            try validateInstalledLocation(installed)
+            if try localBundleFingerprint(installed) != localBundleFingerprint(unpacked) {
+                if PluginSignature.verify(bundleURL: installed, host: PluginSignature.hostSigningState()) != nil {
+                    replacesDamaged = true
+                    existing = nil
+                } else if try contentFingerprint(installed) != contentFingerprint(unpacked) {
+                    throw InstallError.versionCollision(info.version)
+                }
+            }
+        }
         let dest: URL
         if let existing {
-            try validateInstalledLocation(existing)
-            guard try localBundleFingerprint(existing) == localBundleFingerprint(unpacked) else {
-                throw InstallError.versionCollision(info.version)
-            }
             dest = existing
         } else {
             try commitValidatedBundle(unpacked, id: info.id, version: info.version,
-                                      replaceExisting: !preserveVersion, expectedTree: expectedTree)
+                                      replaceExisting: !preserveVersion || replacesDamaged, expectedTree: expectedTree)
             dest = PluginPaths.installURL(id: info.id, version: info.version)
         }
         PluginLoader.clearRuntimeRejection(
@@ -254,9 +262,19 @@ enum PluginInstaller {
     }
 
     static func localBundleFingerprint(_ root: URL) throws -> String {
+        try fingerprint(root, ignoringSignature: false)
+    }
+
+    /// Two builds of the same pack version differ only in when they were signed.
+    static func contentFingerprint(_ root: URL) throws -> String {
+        try fingerprint(root, ignoringSignature: true)
+    }
+
+    private static func fingerprint(_ root: URL, ignoringSignature: Bool) throws -> String {
         let base = root.resolvingSymlinksInPath().standardizedFileURL.path
         var digest = SHA256()
         func visit(_ url: URL, relative: String) throws {
+            if ignoringSignature, url.lastPathComponent == "_CodeSignature" { return }
             let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
             guard resolved == base || resolved.hasPrefix(base + "/") else {
                 throw InstallError.unpack("the pack contains a link outside its bundle")
@@ -269,6 +287,9 @@ enum PluginInstaller {
             let payload: String
             switch type {
             case .typeDirectory: payload = ""
+            case .typeRegular where ignoringSignature:
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                payload = SHA256.hash(data: unsignedCode(data) ?? data).map { String(format: "%02x", $0) }.joined()
             case .typeRegular:
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
@@ -290,6 +311,37 @@ enum PluginInstaller {
         }
         try visit(root, relative: "")
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A 64-bit Mach-O file without its trailing signature and the fields that describe it; nil for anything else.
+    nonisolated static func unsignedCode(_ file: Data) -> Data? {
+        let data = Data(file)
+        func value(_ offset: Int) -> Int? {
+            guard offset >= 0, offset + 4 <= data.count else { return nil }
+            return (0..<4).reduce(0) { (sum: Int, index: Int) -> Int in sum | (Int(data[offset + index]) << (8 * index)) }
+        }
+        guard value(0) == 0xFEED_FACF, let count = value(16) else { return nil }
+        var offset = 32
+        var signature: (command: Int, start: Int)?
+        var linkEdit: Int?
+        for _ in 0..<count {
+            guard let command = value(offset), let size = value(offset + 4), size >= 8, offset + size <= data.count else { return nil }
+            if command == 0x1D {
+                guard size >= 16, let start = value(offset + 8), let length = value(offset + 12), start + length == data.count else { return nil }
+                signature = (offset, start)
+            } else if command == 0x19, size >= 56,
+                      data[(offset + 8)..<(offset + 24)].prefix(while: { $0 != 0 }).elementsEqual("__LINKEDIT".utf8) {
+                linkEdit = offset
+            }
+            offset += size
+        }
+        guard let signature, let linkEdit, signature.start >= offset else { return nil }
+        var code = Data(data.prefix(signature.start))
+        // Signature length, then the size of the segment that holds it, in memory and on disk.
+        for range in [(signature.command + 12)..<(signature.command + 16), (linkEdit + 32)..<(linkEdit + 40), (linkEdit + 48)..<(linkEdit + 56)] {
+            code.resetBytes(in: range)
+        }
+        return code
     }
 
     /// Whether `url`'s scheme is https (case-insensitive) — the only scheme a pack

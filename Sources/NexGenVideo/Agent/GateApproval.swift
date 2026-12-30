@@ -301,31 +301,34 @@ enum PhaseArtifactVersion {
         return Int(digits)
     }
 
-    static func versionedPath(_ path: String, dataRoot: URL) -> String? {
+    /// Nil when no numbered file has the shown bytes; an unreadable folder or file throws.
+    static func versionedPath(_ path: String, dataRoot: URL) throws -> String? {
         if number(inPath: path) != nil { return path }
         let name = (path as NSString).lastPathComponent
         guard name.hasPrefix("current.") else { return nil }
         let directory = (path as NSString).deletingLastPathComponent
         let suffix = String(name.dropFirst("current".count))
         let folder = PipelineLayout.url(directory, in: dataRoot)
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: folder.path),
-              let current = try? Data(contentsOf: PipelineLayout.url(path, in: dataRoot)) else { return nil }
+        let current: Data
+        do { current = try Data(contentsOf: PipelineLayout.url(path, in: dataRoot)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        let entries = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         let numbered = entries.compactMap { entry -> (Int, String)? in
             guard entry.hasSuffix(suffix), let n = number(inPath: entry),
                   entry == "v\(n)\(suffix)" else { return nil }
             return (n, entry)
         }.sorted { $0.0 > $1.0 }
         guard let latest = numbered.first,
-              (try? Data(contentsOf: folder.appendingPathComponent(latest.1))) == current else { return nil }
+              try Data(contentsOf: folder.appendingPathComponent(latest.1)) == current else { return nil }
         return directory.isEmpty ? latest.1 : directory + "/" + latest.1
     }
 
     /// The shown version of a versioned phase artifact; nil for phases without versions.
-    static func current(phase: String, dataRoot: URL) -> Int? {
+    static func current(phase: String, dataRoot: URL) throws -> Int? {
         switch phase {
-        case "treatment": versionedPath(PipelineLayout.treatmentCurrentFile, dataRoot: dataRoot).flatMap(number(inPath:))
-        case "script": versionedPath(ScriptV1.currentPath, dataRoot: dataRoot).flatMap(number(inPath:))
-        case "storyboard": versionedPath(StoryboardV2.currentPath, dataRoot: dataRoot).flatMap(number(inPath:))
+        case "treatment": try versionedPath(PipelineLayout.treatmentCurrentFile, dataRoot: dataRoot).flatMap(number(inPath:))
+        case "script": try versionedPath(ScriptV1.currentPath, dataRoot: dataRoot).flatMap(number(inPath:))
+        case "storyboard": try versionedPath(StoryboardV2.currentPath, dataRoot: dataRoot).flatMap(number(inPath:))
         case "shotlist": try? ProductionPlanningLineageV2.projection(dataRoot: dataRoot).header.revision
         default: nil
         }

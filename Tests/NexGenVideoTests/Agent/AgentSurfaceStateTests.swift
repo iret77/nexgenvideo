@@ -21,6 +21,18 @@ struct AgentSurfaceStateTests {
         )).dockOwner == .backendRecovery)
     }
 
+    @Test("A handoff that waits for the story choice asks for it; sending shows only while it is handed over")
+    func storyChoiceIsNotAHandover() {
+        let waiting = AgentSurfaceState.resolve(.init(hasHostFollowUp: true, awaitsStoryChoice: true))
+        #expect(waiting.dockOwner == .storyChoice)
+        #expect(waiting.statusOwner == .storyChoice)
+        #expect(AgentSurfaceState.resolve(.init(hasHostFollowUp: true)).dockOwner == .handover)
+        #expect(AgentSurfaceState.resolve(.init(hasHostFollowUp: true, awaitsStoryChoice: true, isStreaming: true)).dockOwner == .handover)
+        #expect(AgentSurfaceState.resolve(.init(hasHostFollowUp: true, awaitsStoryChoice: true, hasTurnFailure: true)).dockOwner == .handover)
+        #expect(AgentSurfaceState.resolve(.init(awaitsStoryChoice: true)).dockOwner == .composer)
+        #expect(AgentSurfaceState.resolve(.init(hasDialog: true, hasHostFollowUp: true, awaitsStoryChoice: true)).dockOwner == .dialog)
+    }
+
     @Test func decisionsRetainOneCompactStatusOwner() {
         #expect(AgentSurfaceState.resolve(.init(
             hasDialog: true

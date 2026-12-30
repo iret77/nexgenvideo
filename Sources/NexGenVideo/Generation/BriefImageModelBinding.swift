@@ -14,9 +14,11 @@ struct BriefImageModelBinding: Equatable, Sendable {
     /// Production Design renders its lighting anchor with the Bible-images route, which falls back to
     /// the frame route when the brief leaves it unset.
     @MainActor
-    static func productionDesign(_ brief: Brief, models: [ImageModelConfig] = ImageModelConfig.allModels) -> Self {
+    static func productionDesign(_ brief: Brief, bibleImageModelID: String? = nil,
+                                 models: [ImageModelConfig] = ImageModelConfig.allModels) -> Self {
         if let bible = brief.bibleImageModel {
-            return Self(model: bible, field: "bible_image_model", roleLabel: "Bible images")
+            return Self(model: bible, field: "bible_image_model", roleLabel: "Bible images",
+                        other: bibleImageModelID, models: models)
         }
         return Self(model: brief.frameImageModel, field: "frame_image_model", roleLabel: "Frame images",
                     other: brief.frameImageModelOther, models: models)
@@ -24,17 +26,18 @@ struct BriefImageModelBinding: Equatable, Sendable {
 
     @MainActor
     static func productionDesign(dataRoot: URL, models: [ImageModelConfig] = ImageModelConfig.allModels) throws -> Self {
-        let brief: Brief
+        let brief: Brief, bibleImageModelID: String?
         do {
             brief = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
             try brief.validate()
+            bibleImageModelID = try BriefBibleImageModel.read(dataRoot: dataRoot)
         } catch {
             throw ToolError(
                 "Production Design images are bound to brief.bible_image_model, but brief.yaml could not be read: "
                     + "\(error.localizedDescription) Repair the brief before generating."
             )
         }
-        return productionDesign(brief, models: models)
+        return productionDesign(brief, bibleImageModelID: bibleImageModelID, models: models)
     }
 
     private init(model: FrameImageModel, field: String, roleLabel: String,

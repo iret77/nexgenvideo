@@ -125,7 +125,9 @@ struct GenerationBatchPresentation {
             }
             let label: String = if retrying { String(localized: "Downloading") }
                 else if !failed.isEmpty { String(localized: "Download failed") }
-                else { picture == .paused ? String(localized: "Paused") : Self.label(execution.state) }
+                else if execution.undeliveredCount > 0 {
+                    String(localized: "\(execution.outputAssetIDs.count) of \(execution.placeholders.count) results delivered")
+                } else { picture == .paused ? String(localized: "Paused") : Self.label(execution.state) }
             if !failed.isEmpty, !retrying { undelivered.insert(item.id) }
             let place = facts?.places[item.id]
             tiles.append(Tile(id: item.id,

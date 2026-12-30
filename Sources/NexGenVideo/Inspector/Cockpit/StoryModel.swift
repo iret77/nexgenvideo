@@ -23,6 +23,7 @@ struct BriefData: Decodable, Sendable, Equatable {
     var frameImageModel: String?
     var frameImageModelOther: String?
     var bibleImageModel: String?
+    var bibleImageModelOther: String?
     var budgetEur: Double
 
     var conceptType: String?
@@ -61,6 +62,7 @@ struct BriefData: Decodable, Sendable, Equatable {
         case frameImageModel = "frame_image_model"
         case frameImageModelOther = "frame_image_model_other"
         case bibleImageModel = "bible_image_model"
+        case bibleImageModelOther = "bible_image_model_other"
         case budgetEur = "budget_eur"
         case conceptType = "concept_type"
         case conceptTypeOther = "concept_type_other"
@@ -108,6 +110,7 @@ struct BriefData: Decodable, Sendable, Equatable {
         frameImageModel = str(.frameImageModel)
         frameImageModelOther = str(.frameImageModelOther)
         bibleImageModel = str(.bibleImageModel)
+        bibleImageModelOther = str(.bibleImageModelOther)
         budgetEur = try c.decodeIfPresent(Double.self, forKey: .budgetEur) ?? 0
 
         conceptType = str(.conceptType)

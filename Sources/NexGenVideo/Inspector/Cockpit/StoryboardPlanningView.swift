@@ -640,7 +640,7 @@ struct StoryboardPlanningView: View {
                 if let analysis, let source = analysis.verifiedSourceURL(dataRoot: root) {
                     waveform = await MediaVisualCache.loadOrGenerateWaveform(url: source, expectedSourceSHA256: analysis.songSHA256)
                 }
-                return (snapshot, try ProductionPlanningPresentation.sketchImages(snapshot, dataRoot: root), Set(own),
+                return (snapshot, ProductionPlanningPresentation.sketchImages(snapshot, dataRoot: root), Set(own),
                     StoryboardBoardSong.resolve(analysis, timing: snapshot.timing, waveform: waveform))
             }.value
             guard current() else { return }
@@ -652,7 +652,8 @@ struct StoryboardPlanningView: View {
                 }
                 playback.seek(to: restoringPlayback.tick)
             }
-            if snapshot != value.0 {
+            // A sketch file can break or recover while the Storyboard stays the same.
+            if snapshot != value.0 || Set(sketches.keys) != Set(value.1.keys) {
                 sketches = value.1
                 storyboardImages = value.2
                 snapshot = value.0

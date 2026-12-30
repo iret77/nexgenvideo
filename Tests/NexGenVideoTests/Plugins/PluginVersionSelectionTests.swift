@@ -93,7 +93,7 @@ struct PluginVersionSelectionTests {
             installed: { [] }, reload: { [] }, versions: { [] }, fetch: { .success(.init(plugins: catalog)) },
             install: { _ in }, uninstall: { _ in }, refreshAttention: {}, badge: { _ in nil }))
         await manager.refresh()
-        #expect(AppState.entryToInstall(id: "mv", version: "1.0.0", upgrading: false, from: manager) == catalog[0])
-        #expect(AppState.entryToInstall(id: "mv", version: "1.1.0", upgrading: false, from: manager) == nil)
+        #expect(AppState.entryToInstall(id: "mv", version: "1.0.0", from: manager) == catalog[0])
+        #expect(AppState.entryToInstall(id: "mv", version: "1.1.0", from: manager) == nil)
     }
 }

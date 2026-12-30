@@ -220,6 +220,19 @@ struct FinishedPromptGateTests {
         }
     }
 
+    @Test func aMovementOfAPersonIsReadAndNeverRefused() {
+        let prompt = "The singer tilts up her chin."
+        for (modality, source) in [(PromptComposer.Modality.image, FinishedPromptGate.Source.plan(step: "Shot List")),
+                                   (.video, .plan(step: "Shot Planning or Shot List"))] {
+            let review = FinishedPromptGate.review(prompt, modality: modality, modelID: "fixture", source: source)
+            #expect(review.refusals.isEmpty)
+            #expect(review.readingTasks.contains { $0.contains("“The singer tilts up”") }, "\(review.readingTasks)")
+        }
+        // A free video may move its camera, so nothing has to be read.
+        #expect(!FinishedPromptGate.review(prompt, modality: .video, modelID: "fixture", source: .agent(text: nil))
+            .readingTasks.contains { $0.contains("“The singer tilts up”") })
+    }
+
     /// Whether something painted belongs in the scene is the agent's to read, not a word rule's.
     @Test func anOrderToPaintAsksWhetherSomethingPaintedIsMeant() throws {
         let review = FinishedPromptGate.review("Paint the harbour at dawn.", modality: .video, modelID: "fixture", source: .agent(text: nil))

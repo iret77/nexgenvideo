@@ -37,6 +37,21 @@ struct ModelDownloaderTests {
         #expect(!fm.fileExists(atPath: store.path))
     }
 
+    @Test func aHiddenFileKeepsTheStoreFolder() throws {
+        let fm = FileManager.default
+        let store = fm.temporaryDirectory.appendingPathComponent("search-model-hidden-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: store) }
+        let model = SearchIndexConfig.manifest.model
+        let install = store.appendingPathComponent("\(model)-v1", isDirectory: true)
+        try fm.createDirectory(at: install, withIntermediateDirectories: true)
+        let hidden = store.appendingPathComponent(".notes")
+        try Data("notes".utf8).write(to: hidden)
+
+        try ModelDownloader.removeInstalls(model: model, store: store)
+        #expect(!fm.fileExists(atPath: install.path))
+        #expect(try Data(contentsOf: hidden) == Data("notes".utf8))
+    }
+
     @Test func installNamesAreTheModelAndANumericVersion() {
         let model = SearchIndexConfig.manifest.model
         #expect(ModelDownloader.isInstallName("\(model)-v1", model: model))

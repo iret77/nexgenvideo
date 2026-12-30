@@ -46,13 +46,13 @@ final class ModelDownloader: @unchecked Sendable {
     // Not `Models`: on case-insensitive volumes that is the analysis models' `models` folder (HFModelStore).
     static let modelsDir = AppPaths.applicationSupport.appendingPathComponent("SearchModels", isDirectory: true)
 
-    /// Deletes every search model install and leaves everything else in the folder untouched.
+    /// Deletes every search model install and leaves everything else in the folder, hidden entries included, untouched.
     static func removeInstalls(model: String, store: URL) throws {
         let fm = FileManager.default
         for entry in installs(model: model, in: store) {
             try fm.removeItem(at: entry)
         }
-        if let rest = try? fm.contentsOfDirectory(at: store, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]),
+        if let rest = try? fm.contentsOfDirectory(at: store, includingPropertiesForKeys: nil),
            rest.isEmpty {
             try fm.removeItem(at: store)
         }

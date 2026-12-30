@@ -133,6 +133,25 @@ extension ToolExecutor {
         })?.task
     }
 
+    /// The use case of a generate_audio call. A model the agent names decides it, so a pending one-time choice for
+    /// another use case stays unused; without one the inputs, the compiled prompt, then a one-time choice name it.
+    func audioRequestTask(
+        _ args: [String: Any],
+        requestedModelID: String?,
+        choices: [OneTimeModelChoice],
+        sessionID: UUID?,
+        scoresVideo: (String) -> Bool
+    ) throws -> GenerationTask? {
+        let named = Self.audioRequestTask(args)
+        if let requestedModelID {
+            let tasks = try modelIndex().listing(requestedModelID)?.tasks.filter { $0.medium == .audio } ?? []
+            return tasks.first { $0 == named } ?? tasks.first
+        }
+        return try named
+            ?? compiledModelTasks(args).first(where: { $0.medium == .audio })
+            ?? Self.videoSourcedAudioTask(args, choices: choices, sessionID: sessionID, scoresVideo: scoresVideo)
+    }
+
     static func audioRequestTask(_ args: [String: Any]) -> GenerationTask? {
         GenerationTaskInference.audio(
             voice: args.string("voice") != nil,

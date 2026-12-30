@@ -59,6 +59,18 @@ struct GeneratedImageQuestionTests {
         #expect(question.answerContext(selected: ["image-2"]).contains("asset=image-1, sha256=" + String(repeating: "1", count: 64) + ", action=keep"))
     }
 
+    @Test func imagesSentBackDoNotWaitForReferenceAssignment() {
+        var question = question()
+        #expect(question.pendingStates(question.outputs).map(\.state) == ["Waiting for your decision"])
+        question.regenerating = ["image-2"]
+        let states = question.pendingStates(question.outputs)
+        #expect(states.map(\.state) == ["Waiting for reference assignment", "Waiting to be regenerated"])
+        #expect(states.map { $0.outputs.map(\.id) } == [["image-1", "image-3"], ["image-2"]])
+        question.regenerating = []
+        #expect(question.pendingStates(question.outputs).map(\.state) == ["Waiting for reference assignment"])
+        #expect(question.rebased(to: URL(fileURLWithPath: "/fixture/reopened")).regenerating == [])
+    }
+
     @Test func restoredQuestionRebindsOnlyItsProjectRootAndKeepsOutputIdentity() throws {
         let old = question()
         let restored = old.rebased(to: URL(fileURLWithPath: "/fixture/reopened"))
@@ -169,6 +181,36 @@ struct GeneratedImageQuestionTests {
                 verdict: index == 7 ? .mismatch(line: "The door is missing.", answered: answered) : .match,
                 recommendation: [2, 6, 8].contains(index) ? .init(reason: "Horizon tilts.", answered: answered) : nil)
         })
+    }
+
+    @Test func theRequestedViewDecidesAboutAnImage() throws {
+        let made = question().outputs[0]
+        func subject(_ view: String) -> ImageVerdictV1.Subject { .init(kind: .location, entityID: "location", name: "Location", view: view) }
+        func judged(_ looks: [(view: String, matches: Bool, advice: String?)]) throws -> GeneratedImageQuestion.Output {
+            let verdicts = try looks.map { look -> ImageVerdictV1 in
+                var verdict = try ImageVerdictFixture.verdict(media: made.id, sha256: try #require(made.image.sha256), subject: subject(look.view),
+                    mismatch: look.matches ? nil : "Shows another view.")
+                if !look.matches {
+                    verdict.checks = ["subject": .match, "depictedContent": .match, "state": .notApplicable, "view": .mismatch,
+                                      "panels": .notApplicable, "oneSidedDetails": .notApplicable]
+                }
+                verdict.recommendation = look.advice.map { ImageVerdictV1.Recommendation(reason: $0) }
+                return verdict
+            }
+            var output = made
+            try output.judge(by: .init(document: .init(schema: ImageVerdictDocument.schemaVersion, project: "fixture", verdicts: verdicts),
+                draft: nil, dataRoot: URL(fileURLWithPath: "/fixture/project")), phase: "bible")
+            return output
+        }
+        let otherMatches = try judged([("view 1", false, nil), ("profile", true, nil)])
+        #expect(otherMatches.verdict == .mismatch(line: "Shows another view.", answered: false))
+        let plain = question()
+        #expect(GeneratedImageQuestion(batchID: plain.batchID, projectKey: plain.projectKey, phase: plain.phase,
+            outputs: [otherMatches]).preselected == [made.id])
+        #expect(try judged([("profile", true, nil)]).verdict == .missing)
+        let requested = try judged([("view 1", true, nil), ("profile", true, "Too dark.")])
+        #expect(requested.verdict == .match && requested.recommendation == nil && requested.entityID == "location")
+        #expect(try judged([("view 1", true, "Horizon tilts.")]).recommendation?.reason == "Horizon tilts.")
     }
 
     @Test func recommendedImagesComeFirstMarkedAndSelected() {

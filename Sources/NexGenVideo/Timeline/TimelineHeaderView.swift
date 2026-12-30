@@ -114,8 +114,7 @@ final class TimelineHeaderView: NSView {
                     "line.3.horizontal",
                     in: gripRect,
                     tint: AppTheme.Text.secondary.withAlphaComponent(AppTheme.Opacity.dim),
-                    config: iconConfig,
-                    context: ctx
+                    config: iconConfig
                 )
                 dragHandleRects[i] = gripRect.insetBy(
                     dx: -AppTheme.Spacing.xs,
@@ -138,17 +137,17 @@ final class TimelineHeaderView: NSView {
             let syncX = rightmostX - iconSize - AppTheme.Spacing.xs
 
             syncLockButtonRects[i] = drawToggleIcon(
-                x: syncX, y: iconY, size: iconSize, config: iconConfig, context: ctx,
+                x: syncX, y: iconY, size: iconSize, config: iconConfig,
                 active: track.syncLocked, onSymbol: "link", offSymbol: "personalhotspot.slash"
             )
             if track.type == .audio {
                 muteButtonRects[i] = drawToggleIcon(
-                    x: rightmostX, y: iconY, size: iconSize, config: iconConfig, context: ctx,
+                    x: rightmostX, y: iconY, size: iconSize, config: iconConfig,
                     active: !track.muted, onSymbol: "speaker.wave.2.fill", offSymbol: "speaker.slash.fill"
                 )
             } else {
                 hideButtonRects[i] = drawToggleIcon(
-                    x: rightmostX, y: iconY, size: iconSize, config: iconConfig, context: ctx,
+                    x: rightmostX, y: iconY, size: iconSize, config: iconConfig,
                     active: !track.hidden, onSymbol: "eye", offSymbol: "eye.slash"
                 )
             }
@@ -196,29 +195,29 @@ final class TimelineHeaderView: NSView {
     /// Draw a toggleable SF Symbol button; returns the hit-test rect (padded).
     private func drawToggleIcon(
         x: CGFloat, y: CGFloat, size: CGFloat,
-        config: NSImage.SymbolConfiguration, context: CGContext,
+        config: NSImage.SymbolConfiguration,
         active: Bool, onSymbol: String, offSymbol: String
     ) -> NSRect {
         let rect = NSRect(x: x, y: y, width: size, height: size)
         let tint = active
             ? AppTheme.Text.secondary
             : AppTheme.Text.tertiary
-        drawSymbol(active ? onSymbol : offSymbol, in: rect, tint: tint, config: config, context: context)
+        drawSymbol(active ? onSymbol : offSymbol, in: rect, tint: tint, config: config)
         return rect.insetBy(dx: -AppTheme.Spacing.xs, dy: -AppTheme.Spacing.xs)
     }
 
-    private func drawSymbol(_ name: String, in rect: NSRect, tint: NSColor, config: NSImage.SymbolConfiguration, context: CGContext) {
-        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config) else { return }
+    private func drawSymbol(_ name: String, in rect: NSRect, tint: NSColor, config: NSImage.SymbolConfiguration) {
+        guard let img = Self.symbolImage(name, tint: tint, config: config) else { return }
         let symbolSize = img.size
         let drawRect = NSRect(x: rect.midX - symbolSize.width / 2, y: rect.midY - symbolSize.height / 2, width: symbolSize.width, height: symbolSize.height)
-        let tinted = NSImage(size: drawRect.size, flipped: true) { drawRect in
-            tint.set()
-            img.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-            drawRect.fill(using: .sourceAtop)
-            return true
-        }
-        tinted.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+        img.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+    }
+
+    /// The symbol in one color. A drawing-handler image here can crash AppKit while it snapshots the view.
+    static func symbolImage(_ name: String, tint: NSColor, config: NSImage.SymbolConfiguration) -> NSImage? {
+        // A symbol has at most three palette layers; each one takes the tint.
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config.applying(.init(paletteColors: [tint, tint, tint])))
     }
 
     // MARK: - Input handling

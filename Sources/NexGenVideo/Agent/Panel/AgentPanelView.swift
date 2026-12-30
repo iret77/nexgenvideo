@@ -298,6 +298,9 @@ struct AgentPanelView: View {
             return AgentLiveStatus(state: .waiting,
                 title: surfaceState.dockOwner == .spendApproval ? "Generation approval requested" : "Your response is needed",
                 detail: decisionLocation)
+        case .storyChoice:
+            return AgentLiveStatus(state: .waiting, title: String(localized: "Choose the story material"),
+                detail: String(localized: "The AI continues after your choice in the Brief."))
         case .hostFollowUp:
             return AgentLiveStatus(state: .ready, title: "Agent continuation pending")
         case .stream:
@@ -1531,6 +1534,16 @@ struct AgentPanelView: View {
                 .id(dialog.id)
                 .padding(.bottom, AppTheme.Spacing.xs)
             }
+        case .storyChoice:
+            DecisionBar(systemImage: "doc.text", tint: editor.projectPalette.accent,
+                        title: String(localized: "Choose the story material")) {
+                Text("Use your own story or develop one from scratch in the Brief. The AI continues after that.")
+            } details: { EmptyView() } secondary: { EmptyView() } primary: {
+                if editor.workspaceFocus != .production || (editor.productionSelectedPhase ?? "brief") != "brief" {
+                    Button("Show Brief") { openProduction() }
+                }
+            }
+            .reviewAcceptanceProbe("production.story-choice")
         case .handover:
             DecisionBar(systemImage: "arrow.up.circle", tint: editor.projectPalette.accent,
                         title: service.streamError == nil ? "Sending your answer to the AI…" : "Your answer could not be sent") {

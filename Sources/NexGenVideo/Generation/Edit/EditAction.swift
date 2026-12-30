@@ -11,7 +11,8 @@ enum EditAction: Equatable {
     static let editMaxDurationSeconds: Double = 10.0
 
     @MainActor
-    static func available(for asset: MediaAsset, effectiveDurationOverride: Double? = nil) -> [EditAction] {
+    static func available(for asset: MediaAsset, effectiveDurationOverride: Double? = nil,
+                          in project: EditorViewModel) -> [EditAction] {
         let candidates: [EditAction]
         switch asset.type {
         case .image: candidates = [.upscale, .edit, .rerun, .createVideo]
@@ -20,15 +21,16 @@ enum EditAction: Equatable {
         case .lottie, .subtitle, .document: candidates = []
         }
         return candidates.filter {
-            $0.availability(for: asset, effectiveDurationOverride: effectiveDurationOverride).isAvailable
+            $0.availability(for: asset, effectiveDurationOverride: effectiveDurationOverride, in: project).isAvailable
         }
     }
 
     @MainActor
-    func availability(for asset: MediaAsset, effectiveDurationOverride: Double? = nil,
+    func availability(for asset: MediaAsset, effectiveDurationOverride: Double? = nil, in project: EditorViewModel,
                       isModelRunnable: ((String) -> Bool)? = nil,
                       audioModels: [AudioModelConfig]? = nil,
                       isModelEnabled: ((String) -> Bool)? = nil) -> EditActionAvailability {
+        let isModelEnabled = isModelEnabled ?? { ModelPreferences.shared.isEnabled($0, in: project) }
         switch self {
         case .upscale:
             guard asset.type == .video || asset.type == .image else {
@@ -46,7 +48,7 @@ enum EditAction: Equatable {
                 return .disabled(reason: "Generation in progress")
             }
             let models = UpscaleModelConfig.availableModels(in: UpscaleModelConfig.allModels, for: asset.type,
-                isEnabled: isModelEnabled ?? ModelPreferences.shared.isEnabled,
+                isEnabled: isModelEnabled,
                 canRun: isModelRunnable ?? { GenerationProvider.canRun(modelId: $0) })
             guard models.contains(where: { !$0.selections(sourceType: asset.type, sourceWidth: asset.sourceWidth,
                 sourceHeight: asset.sourceHeight, durationSeconds: effectiveDurationOverride ?? asset.duration).isEmpty }) else {
@@ -80,7 +82,7 @@ enum EditAction: Equatable {
             if asset.isGenerating {
                 return .disabled(reason: "Generation in progress")
             }
-            guard EditSubmitter.editSeed(for: asset) != nil else {
+            guard EditSubmitter.editSeed(for: asset, in: project) != nil else {
                 return .disabled(reason: "No enabled editing model accepts this source")
             }
             return .available
@@ -122,7 +124,7 @@ enum EditAction: Equatable {
             guard let modelId = asset.generationInput?.model, ModelRegistry.exists(id: modelId) else {
                 return .disabled(reason: "Model no longer available")
             }
-            guard isModelRunnable?(modelId) ?? (ModelPreferences.shared.isEnabled(modelId) && GenerationProvider.canRun(modelId: modelId)) else {
+            guard isModelRunnable?(modelId) ?? (isModelEnabled(modelId) && GenerationProvider.canRun(modelId: modelId)) else {
                 return .disabled(reason: "Enable an available provider and this model before rerunning")
             }
             return .available
@@ -148,7 +150,7 @@ enum EditAction: Equatable {
         for asset: MediaAsset,
         kind: VideoToAudioEditKind,
         effectiveDurationOverride: Double?, models: [AudioModelConfig]? = nil,
-        isModelRunnable: ((String) -> Bool)? = nil, isModelEnabled: ((String) -> Bool)? = nil
+        isModelRunnable: ((String) -> Bool)? = nil, isModelEnabled: (String) -> Bool
     ) -> EditActionAvailability {
         guard asset.type == .video else {
             return .disabled(reason: "\(kind.title) only works on video")
@@ -161,7 +163,7 @@ enum EditAction: Equatable {
             return .disabled(reason: "Loading video metadata…")
         }
         guard let model = kind.select(in: models ?? AudioModelConfig.allModels, spanSeconds: duration,
-            isEnabled: isModelEnabled ?? ModelPreferences.shared.isEnabled,
+            isEnabled: isModelEnabled,
             canRun: isModelRunnable ?? { GenerationProvider.canRun(modelId: $0) }) else {
             return .disabled(reason: "No enabled model accepts this video range for \(kind.title).")
         }

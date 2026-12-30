@@ -229,26 +229,22 @@ enum PipelineProductionRenderWriter {
         if FileManager.default.fileExists(atPath: existingPath.path) {
             record = try requireRecord(takeID: takeID, dataRoot: root)
             guard record.submission == submission.reference, record.shotID == shotID else { throw changed() }
+            if (try? PipelineRenderTakeStore.take(id: takeID, dataRoot: root, phase: "final")) != nil,
+               (try? requireRecorded(shotID: shotID, dataRoot: root)) != nil { return record }
         } else {
             let source = try ProjectLocalFile.requireHash(completed.output.sha256, at: completed.output.path, dataRoot: home)
             guard media.url.standardizedFileURL == source.standardizedFileURL else { throw changed() }
-            let path = try ProductionOutputNamespace.outputPath(area: "renders",
-                leaf: takeID + "." + source.pathExtension.lowercased(), dataRoot: root)
-            let destination = root.appendingPathComponent(path)
-            let duration = try await Task.detached(priority: .userInitiated) {
-                try ProductionOutputNamespace.requireNewOutput(path, dataRoot: root)
-                _ = try ProjectLocalFile.ensureDirectory((path as NSString).deletingLastPathComponent, dataRoot: root)
-                if !FileManager.default.fileExists(atPath: destination.path) {
-                    try FileManager.default.copyItem(at: source, to: destination)
-                }
-                guard try FileDigest.sha256(of: destination) == completed.output.sha256 else { throw changed() }
+            let (destination, duration) = try await Task.detached(priority: .userInitiated) {
+                let path = try ProductionOutputNamespace.publishCopy(of: source, sha256: completed.output.sha256, area: "renders",
+                    leaf: takeID + "." + source.pathExtension.lowercased(), dataRoot: root)
+                let destination = root.appendingPathComponent(path)
                 let asset = AVURLAsset(url: destination)
                 let duration = try await asset.load(.duration)
                 guard duration.isNumeric, duration.value > 0, duration.timescale > 0,
                       !(try await asset.loadTracks(withMediaType: .video)).isEmpty else { throw changed() }
                 if routing.requirement.requiresOutputAudio, (try await asset.loadTracks(withMediaType: .audio)).isEmpty { throw changed() }
                 _ = try await AVAssetImageGenerator(asset: asset).image(at: .zero)
-                return duration
+                return (destination, duration)
             }.value
             try access.revalidate()
             guard editor.workingRoot == home, media.generationInput == input,
@@ -485,18 +481,26 @@ enum PipelineProductionRenderWriter {
         guard var proof = snapshot.proof, var routingProof = snapshot.routingProof,
               let routing = input.productionRouting else { throw changed() }
         var manifest = snapshot.manifest
+        let selectedTakeID = selection == nil ? (try? requireSelected(shotID: record.shotID, dataRoot: root))?.record.takeID : nil
+        let isAlternative = selectedTakeID != nil && selectedTakeID != record.takeID
         let entry = try renderProof(record: record, input: input)
-        proof.entries[record.shotID] = entry
-        routingProof.entries[record.shotID] = .init(shotID: record.shotID, output: record.output.path,
+        let routingEntry = PipelineRenderRoutingProofEntryV1(shotID: record.shotID, output: record.output.path,
             outputSHA256: record.output.sha256, generation: routing)
-        manifest.entries[record.shotID] = .init(shotId: record.shotID, phase: "final", status: .rendered,
+        let render = RenderEntry(shotId: record.shotID, phase: "final", status: .rendered,
             output: record.output.path, costEur: 0, updatedAt: currentTimestamp(), lastFramePath: preparedLastFrame?.proof.path,
             startFramePath: entry.startFrame?.path, referencePaths: entry.referenceImages.map(\.path))
+        if !isAlternative {
+            proof.entries[record.shotID] = entry
+            routingProof.entries[record.shotID] = routingEntry
+            manifest.entries[record.shotID] = render
+        }
         var files = Dictionary(uniqueKeysWithValues: submissionFiles.map { ($0.path, $0.bytes) })
         let recordBytes = try PlanningWriterIO.json(record)
         files[recordPath(record.takeID)] = recordBytes
-        files[currentPath(record.shotID)] = try PlanningWriterIO.json(PlanningWriterIO.reference(recordPath(record.takeID),
-            id: record.takeID, role: "host.production-render-record", bytes: recordBytes))
+        if !isAlternative {
+            files[currentPath(record.shotID)] = try PlanningWriterIO.json(PlanningWriterIO.reference(recordPath(record.takeID),
+                id: record.takeID, role: "host.production-render-record", bytes: recordBytes))
+        }
         if let selection {
             let bytes = try PlanningWriterIO.json(selection)
             files[selectionPath(record.shotID)] = bytes
@@ -505,6 +509,7 @@ enum PipelineProductionRenderWriter {
         _ = try PipelineRenderRecordWriter.publish(manifest: manifest, proof: proof, routingProof: routingProof,
             framesManifest: nil, replacingShotID: record.shotID, preparedLastFrame: preparedLastFrame,
             completedTake: .init(eventID: eventID, generationInput: input, reviewedSelection: reviewedSelection),
+            alternativeTake: isAlternative ? .init(entry: render, proof: entry, routing: routingEntry) : nil,
             additionalArtifacts: files,
             stillShotIDs: Set(snapshot.publication?.stillShotIDs ?? []).subtracting([record.shotID]),
             expectedPublicationTransactionID: snapshot.publication?.transactionID, dataRoot: root,

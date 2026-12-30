@@ -125,7 +125,7 @@ extension PipelineProductionPlanWriter {
 
     static func readCandidateSnapshot(shotID: String, editor: EditorViewModel,
                                       candidateProvider: CandidateProvider? = nil) async throws -> CandidateSnapshot {
-        let candidatesProvider: CandidateProvider = candidateProvider ?? { editor.generationBatchCoordinator.modelCatalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation()) }
+        let candidatesProvider: CandidateProvider = candidateProvider ?? { editor.generationBatchCoordinator.modelCatalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation(), in: editor) }
         guard let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home) else { throw nativeChanged() }
         let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
             binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
@@ -154,6 +154,8 @@ extension PipelineProductionPlanWriter {
             let proposal = try replacingTechnical(change, snapshot: snapshot)
             try validateNativeProjection(proposal, snapshot: snapshot)
             try validateNativeRoutes(proposal, snapshot: snapshot)
+            try PipelineProductionCutHandles.requireExtraFootage(in: proposal, candidates: snapshot.candidates.map(CandidateInput.init),
+                brief: snapshot.brief, timing: snapshot.timing, draft: snapshot.draft, inPlace: { snapshot.proposal })
             return Evaluation(proposal: proposal, deficits: [])
         } catch let error as GateBlocked {
             return Evaluation(proposal: nil, deficits: [error.localizedDescription])
@@ -222,7 +224,7 @@ extension PipelineProductionPlanWriter {
     }
 
     private static func nativeCandidateProvider(editor: EditorViewModel, override: CandidateProvider?) -> CandidateProvider {
-        override ?? { editor.generationBatchCoordinator.modelCatalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation()) }
+        override ?? { editor.generationBatchCoordinator.modelCatalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation(), in: editor) }
     }
 
     private static func publishNative(proposal: Proposal, expected: NativeInputs, access: PipelineNativeEditAccess,

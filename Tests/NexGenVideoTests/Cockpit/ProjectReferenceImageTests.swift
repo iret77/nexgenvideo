@@ -44,6 +44,21 @@ struct ProjectReferenceImageTests {
         }
     }
 
+    @Test("An image opened from review keeps its folder, its recorded bytes and its object")
+    func imageIdentity() {
+        let home = URL(fileURLWithPath: "/fixture/project"), root = home.appendingPathComponent("pipeline")
+        let entity = BibleEntityRef(kind: .character, id: "mouse")
+        let recorded = ProjectReferenceImage(.init(id: "a", home: home, root: home, path: "media/a.png", title: "A", group: "G",
+            sha256: "recorded", object: .mediaAsset("a")))
+        #expect(recorded.dataRoot == home)
+        #expect(recorded.expectedSHA256 == "recorded")
+        #expect(recorded.inspectedObject == .mediaAsset("a"))
+        let plain = ProjectReferenceImage(.init(id: "b", home: home, root: root, path: "frames/b.png", title: "B", group: "G", object: .entity(entity)))
+        #expect(plain.dataRoot == root)
+        #expect(plain.expectedSHA256 == nil)
+        #expect(plain.inspectedObject == .entity(entity))
+    }
+
     @Test("Reference preview preserves the film and uses the entity Inspector")
     @MainActor func selectionAndHistory() throws {
         let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))

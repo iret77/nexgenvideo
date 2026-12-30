@@ -125,6 +125,9 @@ enum PipelineProductionPlanWriter {
         guard preparation.draft.sha256 == proposal.expectedDraftFingerprint,
               preparation.graph.sha256 == proposal.expectedAssetGraphFingerprint,
               proposal.shots.map(\.execution.id) == draft.shots.map(\.shotID) else { throw changed() }
+        try PipelineProductionCutHandles.requireExtraFootage(in: proposal, candidates: candidates,
+            brief: YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile),
+            timing: storyboard.timing, draft: draft, inPlace: { try? nativeInputs(dataRoot: root).proposal })
         let graph = try PlanningWriterIO.read(AssetGraphV1.self, at: preparation.graph.path, dataRoot: root)
         try AssetGraphValidatorV1.validateProjectFiles(graph, dataRoot: root)
         let identitySubjects: Set<String>

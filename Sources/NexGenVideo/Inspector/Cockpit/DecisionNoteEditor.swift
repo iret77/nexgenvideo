@@ -32,7 +32,7 @@ extension EditorViewModel {
     func decisionPhaseLabel(_ phase: String) -> String {
         let label = PhaseDisplay.label(phase)
         guard let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let version = PhaseArtifactVersion.current(phase: phase, dataRoot: root) else { return label }
+              let version = try? PhaseArtifactVersion.current(phase: phase, dataRoot: root) else { return label }
         return "\(label) v\(version)"
     }
 
@@ -78,6 +78,7 @@ struct DecisionNoteEditor: View {
     @State private var returnMonitor: Any?
     @Environment(EditorViewModel.self) private var editor
     @State private var contentHeight: CGFloat?
+    @State private var fieldHeight: CGFloat?
     @State private var actionsHeight: CGFloat?
     @Environment(\.generationDecisionMaximumHeight) private var availableHeight
     @Environment(\.interfaceScale) private var scale
@@ -85,7 +86,24 @@ struct DecisionNoteEditor: View {
     private var editorHeight: CGFloat {
         let limit = availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * scale
         guard let contentHeight, let actionsHeight else { return limit }
-        return min(limit, contentHeight + AppTheme.Spacing.sm + actionsHeight)
+        return min(limit, contentHeight.rounded(.up) + AppTheme.Spacing.sm + actionsHeight)
+    }
+
+    static let lineRange = 3...8
+
+    /// The field grows with the note only as far as the editor shows it whole; a longer note scrolls inside it.
+    private var fieldLines: ClosedRange<Int> {
+        let limit = availableHeight ?? AppTheme.ComponentSize.agentDecisionMaxHeight * scale
+        guard let contentHeight, let fieldHeight, let actionsHeight else { return Self.lineRange }
+        let room = limit - AppTheme.Spacing.sm - actionsHeight - (contentHeight - fieldHeight)
+        return Self.visibleLines(room: room, scale: scale)
+    }
+
+    static func visibleLines(room: CGFloat, scale: CGFloat) -> ClosedRange<Int> {
+        let font = NSFont.systemFont(ofSize: AppTheme.Typography.ui * scale)
+        let line = (font.ascender - font.descender + font.leading).rounded(.up)
+        let fitting = Int(((room - AppTheme.Spacing.sm * 2) / line).rounded(.down))
+        return lineRange.lowerBound...min(lineRange.upperBound, max(lineRange.lowerBound, fitting))
     }
 
     var body: some View {
@@ -100,9 +118,10 @@ struct DecisionNoteEditor: View {
                         Text("The document changed since you wrote this. Review your note before sending.")
                             .foregroundStyle(AppTheme.Status.warningColor)
                     }
-                    AgentDialogTextField(placeholder: "Describe what you want the AI to do…", text: $draft.text, lines: 3...8,
+                    AgentDialogTextField(placeholder: "Describe what you want the AI to do…", text: $draft.text, lines: fieldLines,
                         accessibilityTitle: "Direction for \(phaseLabel)", acceptanceIdentifier: "production.note.field")
                         .focused($focused)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
                     if let message = draft.error ?? blockingReason {
                         Text(message).foregroundStyle(AppTheme.Status.warningColor)
                             .fixedSize(horizontal: false, vertical: true)
@@ -110,7 +129,7 @@ struct DecisionNoteEditor: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { contentHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
             WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {

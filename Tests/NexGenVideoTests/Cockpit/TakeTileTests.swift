@@ -146,6 +146,31 @@ struct VideoStillTests {
         await #expect(throws: (any Error).self) { _ = try await VideoStill.load(unreadable) }
     }
 
+    @Test func aTileReleasesItsPictureOutOfViewAndTakesItFromTheCacheAgain() async throws {
+        let url = try await FixtureVideo.write(scenes: [.init(rgb: (255, 0, 0), seconds: 1)], fps: 10, size: 160)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let request = VideoStill.Request(dataRoot: url.deletingLastPathComponent(), path: url.lastPathComponent, sha256: try FileDigest.sha256(of: url))
+        let value = try await VideoStill.load(request)
+        var tile = VideoStillTile.Held()
+        tile.show(true)
+        tile.finish(request, value)
+        #expect(tile.loaded?.request == request)
+        tile.show(false)
+        #expect(tile.loaded == nil)
+        #expect(!tile.visible)
+        // A picture that arrives late is not kept.
+        tile.finish(request, value)
+        #expect(tile.loaded == nil)
+        tile.show(true)
+        #expect(tile.visible)
+        #expect(try await VideoStill.load(request).decodeSeconds == 0)
+        tile.finish(request, nil)
+        #expect(tile.failed == request)
+        tile.finish(request, value)
+        #expect(tile.failed == nil)
+        #expect(tile.loaded != nil)
+    }
+
     private func dominant(_ image: CGImage) throws -> String {
         var bytes = [UInt8](repeating: 0, count: 4)
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in

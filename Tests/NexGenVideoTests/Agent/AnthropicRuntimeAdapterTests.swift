@@ -68,6 +68,49 @@ private final class ScriptedAnthropicClient: AgentClient, @unchecked Sendable {
     }
 }
 
+/// A scripted agent that asks for the image setup, then proposes a model from the answer it received.
+private final class ModelPickingAnthropicClient: AgentClient, @unchecked Sendable {
+    enum Policy { case byCard, firstListed }
+    static let need = "text-rendering"
+    private let policy: Policy
+
+    init(policy: Policy) { self.policy = policy }
+
+    func stream(
+        system: String,
+        tools: [AnthropicToolSchema],
+        toolSearch: Bool,
+        messages: [AnthropicMessage]
+    ) -> AsyncThrowingStream<AnthropicStreamEvent, Error> {
+        let answer = messages.last?.content.first { $0["type"] as? String == "tool_result" }
+        let events: [AnthropicStreamEvent] = answer.map { [.textDelta(proposal($0)), .messageStop(stopReason: .endTurn)] } ?? [
+            .toolUseComplete(id: "list-1", name: "list_models", inputJSON: #"{"task":"image_concept"}"#),
+            .messageStop(stopReason: .toolUse),
+        ]
+        return AsyncThrowingStream { continuation in
+            for event in events { continuation.yield(event) }
+            continuation.finish()
+        }
+    }
+
+    private func proposal(_ result: [String: Any]) -> String {
+        let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String ?? ""
+        let body = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+        let models = body["models"] as? [[String: Any]] ?? []
+        let pick: [String: Any]? = switch policy {
+        case .firstListed: models.first
+        case .byCard: models.first { Self.tags($0).contains(Self.need) }
+        }
+        guard let id = pick?["id"] as? String else { return "No listed model fits." }
+        guard (body["pick"] as? String)?.contains("state the reason in one sentence") == true else { return id }
+        return "I suggest \(id) because its card names \(Self.need)."
+    }
+
+    static func tags(_ model: [String: Any]) -> [String] {
+        (model["knowledgeCard"] as? [String: Any])?["tags"] as? [String] ?? []
+    }
+}
+
 private final class ControlledAnthropicClient: AgentClient, @unchecked Sendable {
     let started: AsyncStream<Void>
 
@@ -287,6 +330,71 @@ struct AnthropicRuntimeAdapterTests {
         #expect(resultBlock["type"] as? String == "tool_result")
         #expect(resultBlock["tool_use_id"] as? String == "tool-1")
         #expect(resultBlock["is_error"] as? Bool == false)
+    }
+
+    @Test("an image with readable text gets the setup model whose card covers text, with a one-sentence reason")
+    func readableTextPicksTheModelByItsCard() async throws {
+        let setup = ["fal-ai/flux/schnell", "fal-ai/qwen-image"]
+        let catalog = ModelCatalog()
+        catalog.load(entries: try setup.map { id in try #require(FalModelRegistry.model(for: id)?.entry) })
+        let editor = EditorViewModel()
+        let tools = ToolHarness(editor: editor, executor: ToolExecutor(
+            editor: editor,
+            enforceHardGates: false,
+            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+            modelCatalog: catalog,
+            catalogReadiness: { false },
+            catalogDiscoveryProgress: { .idle },
+            isModelEnabled: { _ in true },
+            modelSetupChoices: { ModelSetupChoices(manual: [.imageConcept: setup]) }
+        ))
+        let definition = try #require(ToolDefinitions.all.first { $0.name == .listModels })
+        let context = AgentRuntimeHostContext(
+            interfaceLanguage: .init(identifier: "en-GB", displayName: "English"),
+            baseInstructions: AgentInstructions.serverInstructions,
+            pack: nil,
+            phaseInstructions: nil,
+            toolSchemas: [.init(name: definition.name.rawValue, description: definition.description, inputSchema: definition.inputSchema)],
+            authority: [.toolSchemas, .toolExecution]
+        )
+
+        func turn(_ policy: ModelPickingAnthropicClient.Policy) async throws -> (reply: String, models: [[String: Any]]) {
+            let adapter = AnthropicRuntimeAdapter(client: ModelPickingAnthropicClient(policy: policy))
+            let sessionID = UUID()
+            var listing = ""
+            try adapter.start(testSessionRequest(sessionID: sessionID, hostContext: context, executeTool: { _, name, inputJSON in
+                let args = (try? JSONSerialization.jsonObject(with: Data(inputJSON.utf8))) as? [String: Any] ?? [:]
+                let result = await tools.runRaw(name, args: args)
+                listing = ToolHarness.textOf(result)
+                return result
+            }))
+            let current = AgentRuntimeMessage(role: .user, content: [.text("Make a poster that reads “Night Train”.")])
+            let events = await collectAnthropicEvents(try adapter.send(.init(
+                sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current)))
+            #expect(anthropicTerminals(events) == [.completed(.endTurn)])
+            let reply = events.compactMap { envelope -> String? in
+                guard case .text(_, let text, true) = envelope.event else { return nil }
+                return text
+            }.joined()
+            let body = try #require(try JSONSerialization.jsonObject(with: Data(listing.utf8)) as? [String: Any])
+            return (reply, try #require(body["models"] as? [[String: Any]]))
+        }
+        /// The proposal names one listed model whose card covers readable text and gives one sentence as the reason.
+        func fits(_ reply: String, _ models: [[String: Any]]) -> Bool {
+            let named = models.filter { model in
+                guard let id = model["id"] as? String else { return false }
+                return reply.contains(id)
+            }
+            guard named.count == 1, ModelPickingAnthropicClient.tags(named[0]).contains(ModelPickingAnthropicClient.need) else { return false }
+            return reply.contains(" because ") && reply.hasSuffix(".") && reply.components(separatedBy: ".").count == 2
+        }
+
+        let picked = try await turn(.byCard)
+        #expect(picked.models.compactMap { $0["id"] as? String } == setup.map(ModelCatalog.deriveLogicalId))
+        #expect(picked.reply.contains(ModelCatalog.deriveLogicalId(setup[1])))
+        #expect(fits(picked.reply, picked.models))
+        let first = try await turn(.firstListed)
+        #expect(!fits(first.reply, first.models), "always taking the first model is not a pick by fit")
     }
 
     @Test("host decision suspends the turn and later calls are not executed")

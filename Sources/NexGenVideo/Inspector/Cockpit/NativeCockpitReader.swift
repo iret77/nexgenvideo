@@ -289,7 +289,11 @@ enum NativeCockpitReader {
         // accepts. Emit sorted keys for stable output.
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(brief)
+        let data = try encoder.encode(brief)
+        guard brief.bibleImageModel == .other, let modelID = try BriefBibleImageModel.read(dataRoot: dataRoot),
+              var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+        object[BriefBibleImageModel.key] = modelID
+        return try JSONSerialization.data(withJSONObject: object, options: .sortedKeys)
     }
 
     /// `read.py` "treatment": `{meta:{...}, body_markdown:...}` — the latest treatment, or literal

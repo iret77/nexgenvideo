@@ -142,9 +142,12 @@ struct ModelSetupState: Sendable {
     }
 
     /// A use case without a setup has nothing runnable to restrict, so its models stay as before setups.
-    func isEnabled(_ id: String) -> Bool {
+    func isEnabled(_ id: String) -> Bool { isEnabled(id, approvedIDs: protectedIDs) }
+
+    /// `approvedIDs` are the models of the asking project's own routes and choices.
+    func isEnabled(_ id: String, approvedIDs: Set<String>) -> Bool {
         if index.overview.hiddenIDs.contains(id) { return false }
-        if enabledIDs.contains(id) || protectedIDs.contains(id) { return true }
+        if enabledIDs.contains(id) || approvedIDs.contains(id) { return true }
         let tasks = index.listing(id)?.tasks ?? []
         return !tasks.contains(where: restrictedTasks.contains) && !excludedIDs.contains(id)
     }

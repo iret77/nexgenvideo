@@ -23,14 +23,38 @@
             "The tabs of the AI activity share one layout. Diagnostics names the AI model that did the work and lists only open problems as open.",
             "A rejected Storyboard names every shot to correct, and only those shots are written again.",
             "Full design in Production Design uses the full width.",
-            "Buttons and questions stay fully reachable in narrow panels and at large text sizes, and Render Review no longer jumps when its check ends."
+            "Buttons and questions stay fully reachable in narrow panels and at large text sizes, and Render Review no longer jumps when its check ends.",
+            "The AI no longer asks for your own treatment after you choose that it writes one, and an empty Treatment shows who writes it. A treatment can be approved only once its newest version is on screen.",
+            "The Brief keeps the exact image model you choose for reference images, asks for your story material when it is missing, and checks the project resolution before planning approvals and video orders.",
+            "An interrupted recording of a finished video can be completed, and a further take no longer replaces the selected one.",
+            "References keep every assignment whose part of Shot Planning did not change.",
+            "A job that delivers fewer images than ordered closes with the ones it delivered. Preparing a large batch no longer slows the app.",
+            "Generated images are checked in the requested view before you are asked about them. A damaged image no longer blocks further questions.",
+            "One unreadable sketch no longer hides the Storyboard Board, a damaged image that may be your own is never replaced by a paid sketch, and sketches reopen when the holder or state of a prop changes.",
+            "Music and sound effects can be generated for a range of the timeline again.",
+            "A model preferred in one project stays in that project, and the chosen model stays visible while you search the list.",
+            "After going back, documents of later steps stay readable. A blocked step says why, and starting a step says what in it costs money.",
+            "The scene preview stays visible while you write a note or decide on an approval, and Stop ends the wait for a Render Review at once.",
+            "The shot editor keeps the extra footage set in the Brief, and prompts may describe people who tilt or push without being refused as camera moves."
           ]
         },
         {
           "heading": "Music Video",
           "items": [
             "Music Video 0.7.7 requires NexGenVideo 0.8.1. Projects made with Music Video 0.7.4 or later open with their own pack version.",
-            "New Project offers Install Format Pack when the plugin library is unreachable or a download fails. A project installs only the pack version it needs, and an unsuitable pack is refused before the download."
+            "New Project offers Install Format Pack when the plugin library is unreachable or a download fails. A project installs only the pack version it needs, and an unsuitable pack is refused before the download.",
+            "Sung phrases and music reviews must match the shots they name.",
+            "A damaged format pack is reinstalled in the version the project uses."
+          ]
+        },
+        {
+          "heading": "Projects",
+          "items": [
+            "Creating a project over an existing one moves the old project to the Trash.",
+            "Cancelling a format pack upgrade keeps the project usable and its unsaved work.",
+            "A project from a newer NexGenVideo is no longer saved with media details missing.",
+            "Choosing another song can be undone, and a crash while choosing one no longer leaves the project half changed.",
+            "Opening large projects no longer freezes the app during the version check."
           ]
         }
       ]

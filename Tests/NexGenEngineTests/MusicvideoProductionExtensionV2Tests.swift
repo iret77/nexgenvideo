@@ -39,12 +39,28 @@ struct MusicvideoProductionExtensionV2Tests {
         }
     }
 
+    @Test(arguments: [(0.0, 1.0, true), (1.5, 2.5, false), (3.1, 4.0, true)])
+    func aSungMouthNeedsAMeasuredWordInsideItsShots(start: Double, end: Double, unsung: Bool) throws {
+        try withAnalysis { root, reference, timing in
+            func mouths(_ purpose: MusicPerformancePurposeV1) throws -> [MusicMouthOwnershipV1] {
+                let segment = MusicPerformanceSegmentDraftV1(id: "phrase", shotIDs: ["shot-b"], sourceStartSample: 0,
+                    sourceEndSample: 4 * 48_000, sampleRate: 48_000, timelineStartSeconds: 0, purpose: purpose,
+                    performerIDs: ["singer"], audibleVoiceIDs: ["lead"],
+                    mouthOwnership: [.init(performerID: "singer", voiceID: "lead", timelineStartSeconds: start, timelineEndSeconds: end)],
+                    routeInputRoleID: "audio", phraseBoundaryEvidence: "Measured phrase.")
+                return try MusicvideoProductionExtensionStoreV2.unsungMouths(segment, analysis: reference, timing: timing, dataRoot: root)
+            }
+            #expect(try mouths(.performedSong).isEmpty != unsung)
+            #expect(try mouths(.dialogueDiegetic).isEmpty)
+        }
+    }
+
     private func withAnalysis(_ body: (URL, CanonicalArtifactReferenceV1, StoryboardTimingV1) throws -> Void) throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let root = home.appendingPathComponent("pipeline")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        let bytes = Data(#"{"schema":"analysis/v3","project":"song","song_path":"audio/song.wav","sample_rate":48000,"duration_s":4,"sections":[{"index":3,"start":0,"end":2},{"index":7,"start":2,"end":4}]}"#.utf8)
+        let bytes = Data(#"{"schema":"analysis/v3","project":"song","song_path":"audio/song.wav","sample_rate":48000,"duration_s":4,"sections":[{"index":3,"start":0,"end":2},{"index":7,"start":2,"end":4}],"alignment":[{"words":[{"start":2,"end":2.4,"text":"stay"},{"start":3.2,"end":3.8,"text":"here"}]}]}"#.utf8)
         let reference = CanonicalArtifactReferenceV1(id: "analysis", role: "musicvideo.analysis", path: "analysis.json", sha256: FileDigest.sha256(of: bytes))
         try bytes.write(to: root.appendingPathComponent(reference.path))
         let framing = StoryboardTimingV1.FramingIntent(scale: "wide", composition: "centred", cameraView: "eye level")

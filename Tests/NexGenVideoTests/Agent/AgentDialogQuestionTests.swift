@@ -170,6 +170,31 @@ struct AgentDialogQuestionTests {
         #expect(AgentDialogCard.offersDismiss(models))
     }
 
+    @Test("a closed image question stays open for the agent")
+    func aClosedImageQuestionIsNotSettled() throws {
+        let batchID = String(repeating: "a", count: 64)
+        let images = try AgentDialog.parse(["title": "Review sheets", "imageBatchID": batchID])
+        #expect(images.dismissalMessage.contains(batchID) && images.dismissalMessage.contains("still wait"))
+        #expect(!images.dismissalMessage.contains("move on"))
+        #expect(try AgentDialog.parse(card([pick("Whose story is it?")])).dismissalMessage.contains("move on"))
+    }
+
+    @Test("the chosen model stays in view when the search or a closed family leaves it out")
+    func theChosenModelStaysInView() {
+        let rows = [("a", "Alpha One", "Alpha"), ("b", "Beta Two", "Beta")].map { id, title, family in
+            ModelChoiceRow(id: id, title: title, family: family, reason: nil, strength: nil, price: "Price unknown", recommended: false)
+        }
+        func concealed(_ selected: Set<String>, expanded: Bool, search: String = "", collapsed: Set<String> = []) -> String? {
+            AgentDialogCard.concealedSelection(rows, shortlistIDs: ["a"], selected: selected, isExpanded: expanded, search: search,
+                collapsedFamilies: collapsed)?.id
+        }
+        #expect(concealed(["a"], expanded: false) == nil && concealed(["b"], expanded: false) == "b")
+        #expect(concealed(["b"], expanded: true) == nil)
+        #expect(concealed(["b"], expanded: true, search: "alpha") == "b" && concealed(["b"], expanded: true, search: "beta") == nil)
+        #expect(concealed(["b"], expanded: true, collapsed: ["Beta"]) == "b" && concealed(["b"], expanded: true, collapsed: ["Alpha"]) == nil)
+        #expect(concealed([], expanded: true, search: "alpha") == nil)
+    }
+
     @Test("one image answer and several image answers use different selection marks")
     func imageChoiceShowsSingleOrMultiple() {
         let single = [false, true].map { MediaChoiceMark.symbol(isOn: $0, multiSelect: false) }

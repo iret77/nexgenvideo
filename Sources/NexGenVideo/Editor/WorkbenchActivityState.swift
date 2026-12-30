@@ -14,7 +14,7 @@ enum WorkbenchActivityState: Equatable {
             return batchPaused ? .needsAttention : .working
         case .phaseFailure, .turnFailure:
             return .failed
-        case .actionRequired, .repairPaused, .backendUnavailable, .approvalOutdated:
+        case .actionRequired, .storyChoice, .repairPaused, .backendUnavailable, .approvalOutdated:
             return .needsAttention
         case .ready, .hostFollowUp:
             if batchPaused { return .needsAttention }
@@ -103,6 +103,7 @@ extension AgentSurfaceState.Input {
                 return false
             }(),
             hasHostFollowUp: service.hasPendingHostFollowUp,
+            awaitsStoryChoice: service.awaitsStoryChoice,
             isStreaming: service.isStreaming,
             agentIsUnresponsive: service.agentIsUnresponsive,
             hasTurnFailure: service.streamError != nil && !authenticationError,

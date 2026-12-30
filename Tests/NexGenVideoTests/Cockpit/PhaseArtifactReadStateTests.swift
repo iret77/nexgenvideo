@@ -41,12 +41,41 @@ struct PhaseArtifactReadStateTests {
         let broken = PipelinePhasePresentation.resolve(phase: phase, isCurrent: true, isRunning: false, ready: false, artifact: .unreadable("Invalid YAML"))
         #expect(missing == .notStarted && missing.rowWord(phase: "shotlist") == "Start" && missing.glyphState == .current)
         #expect(broken == .unreadable && broken.chipText == "Failed" && broken.glyphState == .failed)
-        #expect(PipelinePhasePresentation.resolve(phase: phase, isCurrent: true, isRunning: false, ready: false) == .checking)
+        #expect(PipelinePhasePresentation.resolve(phase: phase, isCurrent: true, isRunning: false, ready: false) == .checkFailed,
+                "a finished check never keeps reading as checking")
+        #expect(PipelinePhasePresentation.resolve(phase: phase, isCurrent: true, isRunning: false, checking: true, ready: false) == .checking)
         let start = PhaseWorkOrderPresentation(phase: "shotlist", artifact: .missing, diagnostic: "Missing artifact", approvable: false)
         let repair = PhaseWorkOrderPresentation(phase: "shotlist", artifact: .unreadable("Invalid YAML"), diagnostic: nil, approvable: false)
         #expect(start.title == "Start Shot List" && start.prompt.contains("first result"))
         #expect(!start.prompt.contains("Missing artifact") && !start.prompt.contains("missing evidence"))
         #expect(repair.title == "Repair Shot List" && repair.prompt.contains("Invalid YAML"))
+    }
+
+    @Test func theBarNamesWhyADocumentCannotBeReadAndKeepsTheFullError() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appendingPathComponent(PipelineLayout.productionDesignFile)
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #expect(!PhaseArtifactReadState.hasDocument(phase: "production_design", dataRoot: root))
+        try Data("project: example\n".utf8).write(to: path)
+        #expect(PhaseArtifactReadState.hasDocument(phase: "production_design", dataRoot: root))
+        let artifact = PhaseArtifactReadState.read(phase: "production_design", dataRoot: root)
+        #expect(artifact.readFailure == .incomplete)
+        let dock = PhaseDockReadiness(phase: "production_design", mutation: .ready, approval: .blocked("Blocked"), artifact: artifact)
+        #expect(dock.message.hasPrefix(PhaseReadFailure.incomplete.message))
+        let diagnostic = try #require(artifact.diagnostic)
+        #expect(!dock.message.contains(diagnostic) && dock.diagnostic == diagnostic)
+        #expect(PhaseReadFailure(CocoaError(.fileReadNoPermission)) == .access)
+        #expect(PhaseReadFailure(CocoaError(.fileReadCorruptFile)) == .damaged)
+    }
+
+    @Test func theStartQuestionNamesWhatThePhaseCosts() {
+        let paid = ["production_design", "storyboard", "bible", "frames", "render"]
+        for phase in ["project_init", "analysis", "brief", "treatment", "script", "shot_planning", "shotlist", "sanity", "render_review"] + paid {
+            let message = PhaseStartPresentation.message(phase)
+            #expect(message.contains("money") == paid.contains(phase), "\(phase)")
+            #expect(message.contains("needs no paid generation") != paid.contains(phase), "\(phase)")
+        }
     }
 
     @Test func aPhaseWithResultsOrAPausedBatchHasStarted() throws {

@@ -74,6 +74,32 @@ struct ProductionFinalPromptCompilationTests {
             #expect(try PipelineProductionCutHandles.current(shotID: shot.id, projection: projection, dataRoot: root)
                 == PipelineProductionCutHandles.Planned(pre: 1, post: 1))
         }
+        // The technical editor cannot take the agreed extra footage away, on screen or when the plan is written.
+        let edited = try await PipelineProductionPlanWriter.readCandidateSnapshot(shotID: try #require(shots.first).execution.id,
+            editor: editor, candidateProvider: { candidates })
+        #expect(PipelineProductionPlanWriter.evaluateNative(edited.currentChange, snapshot: edited).canApply)
+        let agreed = edited.currentChange
+        let trimmed = PipelineProductionPlanWriter.evaluateNative(.init(delivery: agreed.delivery, candidateID: agreed.candidateID,
+            modeID: agreed.modeID, conditioning: agreed.conditioning, nativeDurationTicks: 4 * second, sourceInTicks: 0,
+            resolution: agreed.resolution, endFrameBoundary: agreed.endFrameBoundary), snapshot: edited)
+        #expect(trimmed.proposal == nil)
+        #expect(trimmed.deficits == ["Shot 1 needs the extra footage set in the Brief. Generate at least 6 s and use the video from 1 s."])
+        let head = try await Task.detached { try PipelineProductionPlanWriter.nativeInputs(dataRoot: root) }.value
+        let bare = PipelineProductionPlanWriter.Proposal(expectedDraftFingerprint: head.proposal.expectedDraftFingerprint,
+            expectedAssetGraphFingerprint: head.proposal.expectedAssetGraphFingerprint, shots: head.proposal.shots.map {
+                .init(execution: $0.execution, nativeDurationTicks: 4 * second, sourceInTicks: 0, coreInputs: $0.coreInputs,
+                    referenceDemands: $0.referenceDemands, selectedModelID: $0.selectedModelID, selectedOffering: $0.selectedOffering)
+            })
+        let editAccess = try PipelineNativeEditAccess(editor: editor, label: "Extra footage")
+        let editable = edited.candidates
+        await #expect {
+            try await Task.detached {
+                try PipelineProductionPlanWriter.prepareNativePublication(proposal: bare, expectedFingerprint: head.fingerprint,
+                    access: editAccess, candidates: editable).discard()
+            }.value
+        } throws: { $0.localizedDescription.contains("Shot 1 needs the extra footage set in the Brief.") }
+        editAccess.end(editor: editor)
+        #expect(try ProductionPlanningLineageV2.projection(dataRoot: root) == projection)
         // The native editor takes a plan that spells the same format differently than the chosen model.
         let current = try await PipelineProductionPlanWriter.readCandidateSnapshot(shotID: try #require(shots.first).execution.id,
             editor: editor, candidateProvider: { candidates })

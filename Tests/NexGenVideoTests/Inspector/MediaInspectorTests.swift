@@ -58,6 +58,7 @@ struct MediaInspectorTests {
         #expect(state(.canceled) == .canceled)
         #expect(state(.failed) == .notGenerated(reason: "Refused"))
         #expect(state(.complete, output: true) == .offline)
+        #expect(state(.complete) == .notGenerated(reason: "Refused"))
         #expect(state(.running, missing: false) == .ready)
 
         func resumed(_ execution: GenerationBatchJournal.State) -> State {

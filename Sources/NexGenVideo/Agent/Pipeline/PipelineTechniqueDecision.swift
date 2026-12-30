@@ -3,7 +3,7 @@ import NexGenEngine
 
 enum PipelineTechniqueDecision {
     static func requireRecordedBeforeTreatment(dataRoot: URL) throws {
-        guard TreatmentStore.versions(dataRoot: dataRoot).isEmpty,
+        guard try TreatmentStore.checkedVersions(dataRoot: dataRoot).isEmpty,
               try ProductionTechniqueStoreV1.load(dataRoot: dataRoot) == nil else { return }
         throw ToolError("Call record_prompt_technique from the approved Brief and Production Design before the Treatment path. Do not ask the user.")
     }

@@ -24,6 +24,66 @@ enum PipelineProductionCutHandles {
         }
     }
 
+    /// The shortest order that holds the extra footage the selected model can deliver around the visible part.
+    private struct Required {
+        let lengths: [Int]
+        let seconds: Int
+        let pre: Double
+        let post: Double
+        let native: Int64
+        let sourceIn: Int64
+        private let covered: Int64
+        private let ticksPerSecond: Int64
+
+        init?(durationTicks: Int64, timebase: RationalTimebaseV1, lengths: [Int]) {
+            guard let order = CutHandles.order(net: timebase.seconds(for: durationTicks), lengths: lengths) else { return nil }
+            self.lengths = lengths
+            seconds = order.seconds; pre = order.pre; post = order.post
+            ticksPerSecond = timebase.ticksPerSecond
+            native = Int64(order.seconds) * timebase.ticksPerSecond
+            sourceIn = Int64((order.pre * Double(timebase.ticksPerSecond)).rounded())
+            covered = durationTicks + Int64((min(CutHandles.handleSeconds, order.post) * Double(timebase.ticksPerSecond)).rounded(.down))
+        }
+
+        /// The offered length a given order names, or nil when it leaves out extra footage.
+        func offered(native given: Int64, sourceIn start: Int64) -> Int? {
+            guard start >= sourceIn, start <= given, given - start >= covered else { return nil }
+            return lengths.first { Int64($0) * ticksPerSecond == given }
+        }
+    }
+
+    /// Refuses a plan that takes away extra footage the Brief asks for. A shot keeps the order it already has in the plan in place.
+    static func requireExtraFootage(in proposal: PipelineProductionPlanWriter.Proposal, candidates: [PipelineProductionPlanWriter.CandidateInput],
+                                    brief: Brief, timing: StoryboardTimingV1, draft: ShotPlanningDraftV1,
+                                    inPlace: () -> PipelineProductionPlanWriter.Proposal?) throws {
+        guard brief.cutHandlesMode == .withOverlap else { return }
+        var short: [(input: PipelineProductionPlanWriter.ShotProposal, message: String)] = []
+        for input in proposal.shots {
+            let id = input.execution.id
+            guard let index = timing.shots.firstIndex(where: { $0.id == id }),
+                  let intent = draft.shots.first(where: { $0.shotID == id }),
+                  carriesHandles(input.execution, coreInputs: input.coreInputs, chainKind: intent.chainKind),
+                  let lengths = orderableSeconds(PipelineProductionPlanWriter.selectedCandidate(input, in: candidates)?.target) else { continue }
+            guard let required = Required(durationTicks: timing.shots[index].durationTicks, timebase: timing.timebase, lengths: lengths) else {
+                short.append((input, "Shot \(index + 1) is longer than the selected model can generate. Choose another model."))
+                continue
+            }
+            if let native = input.nativeDurationTicks, required.offered(native: native, sourceIn: input.sourceInTicks) != nil { continue }
+            short.append((input, "Shot \(index + 1) needs the extra footage set in the Brief. Generate at least \(required.seconds) s"
+                + (required.pre > 0 ? " and use the video from \(seconds(required.pre)) s." : ".")))
+        }
+        guard !short.isEmpty else { return }
+        let kept = inPlace()?.shots ?? []
+        let refused = short.filter { item in
+            !kept.contains {
+                $0.execution.id == item.input.execution.id && $0.nativeDurationTicks == item.input.nativeDurationTicks
+                    && $0.sourceInTicks == item.input.sourceInTicks && $0.selectedModelID == item.input.selectedModelID
+                    && $0.selectedOffering == item.input.selectedOffering
+            }
+        }
+        guard refused.isEmpty else { throw GateBlocked(refused.map { $0.message }.joined(separator: "\n")) }
+    }
+
     /// Sets the length to order where the agent gave none, and refuses a given length that leaves out extra footage the model could deliver.
     static func applying(to proposal: PipelineProductionPlanWriter.Proposal, candidates: [PipelineProductionPlanWriter.CandidateInput],
                          dataRoot: URL) throws -> (proposal: PipelineProductionPlanWriter.Proposal, ordered: [Ordered]) {
@@ -45,28 +105,24 @@ enum PipelineProductionCutHandles {
             let net = timebase.seconds(for: planned.durationTicks)
             let given = input.nativeDurationTicks
                 ?? input.execution.generationRequirement?.duration?.preferredSeconds.flatMap { Int64(exactly: ($0 * Double(timebase.ticksPerSecond)).rounded()) }
-            guard let order = CutHandles.order(net: net, lengths: lengths) else {
+            guard let order = Required(durationTicks: planned.durationTicks, timebase: timebase, lengths: lengths) else {
                 refused.append("Shot \(id) lasts \(seconds(net)) s and the selected model cannot order a video that long. Choose another model for it.")
                 return input
             }
             if input.execution.timedActionBeats.contains(where: { $0.timeSeconds > net }) {
                 refused.append("Shot \(id) has an action beat after its visible end at \(seconds(net)) s. Beats count from the start of the visible shot.")
             }
-            let native = Int64(order.seconds) * timebase.ticksPerSecond
-            let sourceIn = Int64((order.pre * Double(timebase.ticksPerSecond)).rounded())
-            let covered = planned.durationTicks + Int64((min(CutHandles.handleSeconds, order.post) * Double(timebase.ticksPerSecond)).rounded(.down))
             if let given {
-                guard let offered = lengths.first(where: { Int64($0) * timebase.ticksPerSecond == given }),
-                      input.sourceInTicks >= sourceIn, input.sourceInTicks <= given, given - input.sourceInTicks >= covered else {
+                guard let offered = order.offered(native: given, sourceIn: input.sourceInTicks) else {
                     refused.append("Shot \(id) needs a length the selected model offers, with the extra footage the Brief asks for: order \(order.seconds) s "
-                        + "(nativeDurationTicks \(native)) and start the visible part at \(seconds(order.pre)) s (sourceInTicks \(sourceIn)). "
+                        + "(nativeDurationTicks \(order.native)) and start the visible part at \(seconds(order.pre)) s (sourceInTicks \(order.sourceIn)). "
                         + "Without nativeDurationTicks and generation_requirement.duration the host sets both.")
                     return input
                 }
                 return input.ordering(nativeDurationTicks: given, sourceInTicks: input.sourceInTicks, seconds: Double(offered))
             }
             ordered.append(.init(shotID: id, seconds: order.seconds, pre: order.pre, post: order.post))
-            return input.ordering(nativeDurationTicks: native, sourceInTicks: sourceIn, seconds: Double(order.seconds))
+            return input.ordering(nativeDurationTicks: order.native, sourceInTicks: order.sourceIn, seconds: Double(order.seconds))
         }
         guard refused.isEmpty else { throw GateBlocked(refused.joined(separator: "\n")) }
         return (.init(expectedDraftFingerprint: proposal.expectedDraftFingerprint,

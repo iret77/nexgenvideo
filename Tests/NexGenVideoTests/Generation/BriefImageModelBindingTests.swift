@@ -65,6 +65,12 @@ struct BriefImageModelBindingTests {
         let fallback = BriefImageModelBinding.productionDesign(
             try brief(frame: .falGptImage25FlareEdit, bible: nil)
         )
+        let named = BriefImageModelBinding.productionDesign(
+            try brief(frame: .falGptImage25Sunburst, bible: .other), bibleImageModelID: "google/nano-banana-3",
+            models: [catalogImage("google/nano-banana-3")]
+        )
+        #expect(named.briefField == "bible_image_model")
+        #expect(named.catalogModelID == "google/nano-banana-3")
         #expect(fallback.briefField == "frame_image_model")
         #expect(fallback.catalogModelID == "fal-ai/gpt-image-2.5/flare/edit")
     }

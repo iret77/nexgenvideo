@@ -47,6 +47,14 @@ The engine and editor never write into the `.ngv` package during editing. Instea
    launch NexGenVideo finds a working copy newer than its package and offers to restore
    the unsaved work (ACE Studio model).
 
+Timeline, media list and editor state are written to the working copy together, and choosing a song
+adds the song folder to the same step. The change is staged in the copy, decided by one rename and
+then applied; a crash before the rename leaves the previous state, a crash after it is completed on
+the next access. Staged changes never enter the package.
+
+Choosing a song is one undoable step. The song file it retires stays in the working copy, outside the
+media list and the saved package, while undo can bring its clip back.
+
 ## Project identity
 
 `<projectId>` above is a UUID stored INSIDE the package (`ngv.json`), not a hash of the
@@ -58,6 +66,10 @@ file path. It is minted when the project is created and travels with the package
 - Save As / duplicate mints a new id for the copy (a distinct project).
 
 A package without an id gets one on first open.
+
+A new project saved over an existing one moves the existing project to the Trash before anything is
+written, and puts it back when creating the new one fails. An open project, or one on a volume without
+a Trash, is not replaced.
 
 ## Approved generation execution lifetime
 
@@ -98,7 +110,8 @@ A project without production data needs no declaration and opens as a plain edit
 existing project. Old and new pack versions remain installed in parallel, and open/save
 fail closed unless the exact project binding is live.
 
-A project that names a pack without its version and schema is refused.
+A project that names a pack without its version and schema is refused. So is one whose media list or
+planning files come from a newer NexGenVideo.
 
 A cross-schema pack upgrade requires an explicit user action and a migration declared in
 both bundle metadata and the loaded pack runtime; a version-only upgrade on the same
@@ -107,4 +120,13 @@ transaction directory, runs the pack migration, writes the new binding, validate
 host-owned project files, and atomically replaces the working copy only when every step
 succeeds. The source `.ngv` is the rollback source and stays byte-for-byte untouched
 until Save. Upgrade intent remains durable until Save; a crash resumes the target
-Recovery copy, while closing without saving cancels the upgrade.
+Recovery copy, while closing without saving cancels the upgrade. The upgrade is refused when the
+Recovery copy changed after the transaction copied it.
+
+Cancelling an interrupted upgrade returns a version-only upgrade's Recovery copy, with its unsaved
+work, to the previous version. Converted work can't go back, so it moves to the Trash as a project
+with its own identity before the Recovery copy is removed. The saved project stays unchanged.
+
+When the pinned version is damaged, NexGenVideo offers to reinstall exactly that version. When it
+can't run in this NexGenVideo, it offers an upgrade only from a pack that declares one for the project;
+otherwise the project stays closed and opens in the NexGenVideo version it was last saved with.

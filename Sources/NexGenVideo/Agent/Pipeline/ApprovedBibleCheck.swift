@@ -55,9 +55,11 @@ final class ApprovedBibleCheck: Sendable {
         }
     }
 
+    func covers(_ other: Scope) -> Bool { scope.covers(other) }
+
     /// Whether this check answers for `other` and every file it read is still the same.
     func holds(for other: Scope) -> Bool {
-        guard scope.covers(other) else { return false }
+        guard covers(other) else { return false }
         do {
             try pipeline.requireUnchanged()
             try media.requireUnchanged()

@@ -308,7 +308,7 @@ struct ProductionPlanTechnicalEditor: View {
         for task in GenerationTaskInference.shot(conditioning) {
             let route = ProjectModelRouting.route(
                 for: task, preferences: editor.projectModelPreferences, state: preferences.state,
-                isEnabled: { preferences.isEnabled($0) }
+                isEnabled: { preferences.isEnabled($0, in: editor) }
             )
             guard route.source == .project, let preferredID = route.preferredID else { continue }
             if let match = snapshot.candidates.first(where: { $0.modelID == preferredID }) { return match.id }

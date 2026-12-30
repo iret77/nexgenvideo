@@ -184,9 +184,12 @@ struct BiblePanelView: View {
         .labelsHidden()
     }
 
+    private var imageQuestion: GeneratedImageQuestion? {
+        editor.agentService.pendingDialog?.generatedImageQuestion ?? editor.generatedImageQuestion
+    }
+
     private var pendingOutputs: [GeneratedImageQuestion.Output] {
-        guard let question = editor.agentService.pendingDialog?.generatedImageQuestion ?? editor.generatedImageQuestion,
-              question.projectKey == editor.projectId, question.outputs.allSatisfy({ $0.image.home == editor.workingRoot }),
+        guard let question = imageQuestion, question.projectKey == editor.projectId, question.outputs.allSatisfy({ $0.image.home == editor.workingRoot }),
               editor.projectState?.nextPhaseName == "bible" else { return [] }
         return question.pendingReferenceOutputs(assigned: assignedSheets)
     }
@@ -196,8 +199,7 @@ struct BiblePanelView: View {
     }
 
     private var pendingSheets: some View {
-        PendingGeneratedSheetsView(outputs: pendingOutputs(for: section),
-            waiting: editor.agentService.pendingDialog?.generatedImageQuestion != nil)
+        PendingGeneratedSheetsView(outputs: pendingOutputs(for: section), question: imageQuestion)
     }
 
     // MARK: - Entity list
@@ -219,6 +221,10 @@ struct BiblePanelView: View {
                             )
                     )
                     .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
+                    .onTapGesture {
+                        editor.inspectedObject = .entity(ref)
+                        editor.revealInspector()
+                    }
                 if kind == .location, editor.usesProductionPlanningV2 {
                     Button("Panorama and camera views…") {
                         guard canOpenPanorama else { return }

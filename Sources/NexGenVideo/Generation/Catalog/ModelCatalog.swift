@@ -1148,8 +1148,10 @@ final class ModelCatalog {
             || binding.provider.requiresLiveImageCatalogDiscovery
     }
 
+    /// With a project, only its own routes and choices extend the setups; without one, those of any open project do.
     func productionRouteCandidates(
-        activation: ProviderActivation = .current()
+        activation: ProviderActivation = .current(),
+        in project: EditorViewModel? = nil
     ) -> [CatalogProductionRouteCandidate] {
         let discovered = discoveredByProvider
         let discoveryStates = providerDiscovery
@@ -1205,7 +1207,7 @@ final class ModelCatalog {
                         modality: capability.offering.modality,
                         binding: binding,
                         modelExists: byId[modelID] != nil,
-                        modelEnabled: preferences.isEnabled(modelID),
+                        modelEnabled: project.map { preferences.isEnabled(modelID, in: $0) } ?? preferences.isEnabled(modelID),
                         discoveredByProvider: discovered,
                         providerDiscovery: discoveryStates
                     ),

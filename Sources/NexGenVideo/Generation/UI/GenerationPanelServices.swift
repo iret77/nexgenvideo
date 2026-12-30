@@ -6,13 +6,31 @@ struct GenerationPanelServices {
     let preferences: ModelPreferences
     let activation: () -> ProviderActivation
     let quoteLoader: GenerationBudgetGuard.QuoteLoader
+    private(set) var project: EditorViewModel?
+
+    init(catalog: ModelCatalog, preferences: ModelPreferences, activation: @escaping () -> ProviderActivation,
+         quoteLoader: @escaping GenerationBudgetGuard.QuoteLoader) {
+        self.catalog = catalog
+        self.preferences = preferences
+        self.activation = activation
+        self.quoteLoader = quoteLoader
+    }
 
     static var live: Self {
         .init(catalog: .shared, preferences: .shared, activation: { .current() }, quoteLoader: LiveGenerationPricing.quote)
     }
 
+    /// The same services for the work of one project, whose routes and choices count as enabled.
+    func scoped(to project: EditorViewModel) -> Self {
+        var services = self
+        services.project = project
+        return services
+    }
+
+    func isEnabled(_ modelID: String) -> Bool { preferences.isEnabled(modelID, in: project) }
+
     func canRun(_ modelID: String) -> Bool {
-        preferences.isEnabled(modelID) && target(modelID).binding != nil
+        isEnabled(modelID) && target(modelID).binding != nil
     }
 
     func target(_ modelID: String, sourceVideo: Bool? = nil, preferred: ResolvedGenerationTarget? = nil) -> ResolvedGenerationTarget {
@@ -33,7 +51,7 @@ struct GenerationPanelServices {
 
     func upscaleSelections(for asset: MediaAsset, duration: Double? = nil) -> [UpscaleSelection] {
         UpscaleModelConfig.availableModels(in: catalog.upscale, for: asset.type,
-            isEnabled: preferences.isEnabled, canRun: canRun).flatMap {
+            isEnabled: isEnabled, canRun: canRun).flatMap {
                 $0.selections(sourceType: asset.type, sourceWidth: asset.sourceWidth, sourceHeight: asset.sourceHeight,
                     durationSeconds: duration ?? asset.duration)
             }
@@ -44,7 +62,7 @@ struct GenerationPanelServices {
     func isCurrent(_ target: ResolvedGenerationTarget) throws -> Bool {
         let active = activation()
         try catalog.requireIndex(activation: active)
-        guard preferences.isEnabled(target.modelId), let binding = target.binding else { return false }
+        guard isEnabled(target.modelId), let binding = target.binding else { return false }
         return active.isActive(binding.provider, binding.transport)
             && ProviderManifest.bindings(forModelId: target.modelId, catalog: catalog).contains(binding)
     }

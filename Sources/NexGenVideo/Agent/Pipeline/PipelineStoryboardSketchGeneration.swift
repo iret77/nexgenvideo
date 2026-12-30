@@ -22,7 +22,7 @@ enum PipelineStoryboardSketchGeneration {
         var pronounCharacters: [String: String]? = nil
         /// The shot's story steps at compilation; absent in compilations recorded before it.
         var actionsSHA256: String? = nil
-        /// What the moment's continuity row showed at compilation; absent before it was recorded or without rows.
+        /// What the moment showed at compilation; absent before it was recorded or without rows.
         var shownSHA256: String? = nil
     }
 
@@ -183,7 +183,7 @@ enum PipelineStoryboardSketchGeneration {
             predecessorMomentIDs: plan.context.predecessors.map(\.momentID),
             pronounCharacters: plan.pronounCharacters.isEmpty ? nil : plan.pronounCharacters,
             actionsSHA256: try PipelineStoryboardSketchAssignments.actionsSHA256(plan.shot, in: board),
-            shownSHA256: PipelineStoryboardSketchAssignments.shownSHA256(momentID: plan.moment.id, board: board, dataRoot: access.dataRoot))
+            shownSHA256: try PipelineStoryboardSketchAssignments.shownSHA256(momentID: plan.moment.id, board: board, dataRoot: access.dataRoot))
         let bytes = try PlanningWriterIO.json(selection)
         let identity = FileDigest.sha256(of: bytes)
         let path = "storyboard/sketch-compilations/\(identity).v1.json"
@@ -304,7 +304,7 @@ enum PipelineStoryboardSketchGeneration {
               package.payload.modality == "image", package.payload.outputCount == 1,
               package.payload.binding.projectKey == selection.projectKey, package.payload.binding.shotId == "none" else { throw changed() }
         guard let generatedFor = completed.input.storyboardCompileReceipt else { throw changed() }
-        try requireSameMoment(recordedSelection(path: generatedFor, dataRoot: root), selection)
+        try requireSameMoment(recordedSelection(path: generatedFor, dataRoot: root), selection, isAssigned: false)
         let plan = try submittedPlan(completed.input, selection: selection)
         let actualPath = try ProductionCompiledPromptStore.path(binding: package.payload.binding,
             modelID: package.payload.target.modelId, text: package.payload.prompt)
@@ -351,7 +351,7 @@ enum PipelineStoryboardSketchGeneration {
         let proofBytes = try PlanningWriterIO.json(proof)
         let proofPath = try StoryboardSketchProofV1.path(id: FileDigest.sha256(of: proofBytes))
         let asset = StoryboardTimingV1.SketchAsset(image: image, proof: PlanningWriterIO.reference(proofPath,
-            id: "sketch-proof-" + receiptID, role: "core.storyboard-sketch-proof", bytes: proofBytes))
+            id: proofIDPrefix + receiptID, role: "core.storyboard-sketch-proof", bytes: proofBytes))
         var files: [(path: String, bytes: Data)] = [(imagePath, imageBytes), (receiptPath, receiptBytes), (proofPath, proofBytes)] + (try evidence.unpublishedFiles(dataRoot: root))
         if FileManager.default.fileExists(atPath: root.appendingPathComponent(promptPath).path) {
             _ = try ProjectLocalFile.requireHash(promptRef.sha256, at: promptPath, dataRoot: root)
@@ -369,7 +369,20 @@ enum PipelineStoryboardSketchGeneration {
         }
     }
 
-    nonisolated static func requireGenerated(_ proof: StoryboardSketchProofV1, dataRoot: URL) throws {
+    /// The generation receipt a generated sketch's proof is named after; nil for a proof of another origin.
+    nonisolated static func generationReceipt(ofProofID id: String, dataRoot: URL) -> GenerationReceipt? {
+        guard id.hasPrefix(proofIDPrefix) else { return nil }
+        let receiptID = String(id.dropFirst(proofIDPrefix.count))
+        guard receiptID.count == 64, receiptID.allSatisfy(\.isHexDigit) else { return nil }
+        return try? PlanningWriterIO.read(GenerationReceipt.self,
+            at: "storyboard/sketch-generation-receipts/\(receiptID).v1.json", dataRoot: dataRoot)
+    }
+
+    nonisolated private static let proofIDPrefix = "sketch-proof-"
+
+    /// Returns the request that made the sketch.
+    @discardableResult
+    nonisolated static func requireGenerated(_ proof: StoryboardSketchProofV1, dataRoot: URL) throws -> GenerationInput {
         guard case .generated(let model, let prompt, let request, let event, let receiptRef, let inputs) = proof.source else { throw changed() }
         let receipt = try PlanningWriterIO.read(GenerationReceipt.self, at: receiptRef.path, dataRoot: dataRoot)
         _ = try ProjectLocalFile.requireHash(receiptRef.sha256, at: receiptRef.path, dataRoot: dataRoot)
@@ -388,7 +401,7 @@ enum PipelineStoryboardSketchGeneration {
         let actual = try ProductionCompiledPromptStore.load(receipt.compiled, dataRoot: dataRoot)
         let completed = try GenerationOutputReceipt.load(assetID: event, home: home)
         if let generatedFor = completed.input.storyboardCompileReceipt {
-            try requireSameMoment(recordedSelection(path: generatedFor, dataRoot: dataRoot), selection)
+            try requireSameMoment(recordedSelection(path: generatedFor, dataRoot: dataRoot), selection, isAssigned: true)
         }
         guard selection.schema == "storyboard-sketch-compilation/v1", selection.projectKey == receipt.projectKey,
               selection.shotID == proof.shotID, selection.momentID == proof.momentID,
@@ -405,13 +418,18 @@ enum PipelineStoryboardSketchGeneration {
         guard package.payload.binding == actual.binding, package.payload.generationInput == completed.input,
               package.payload.binding.projectKey == receipt.projectKey, package.payload.modality == "image",
               receipt.outputReceipt == evidence[0] else { throw changed() }
+        return completed.input
     }
 
     /// The same image request can serve two moments; an output belongs only to the moment and story steps it was generated for.
-    nonisolated static func requireSameMoment(_ generated: CompileSelection, _ target: CompileSelection) throws {
-        // Compilations recorded before story steps were part of them prove only their moment.
+    nonisolated static func requireSameMoment(_ generated: CompileSelection, _ target: CompileSelection, isAssigned: Bool) throws {
+        // Compilations recorded before story steps were part of them prove only their moment: enough for a sketch that was
+        // already assigned with one, not for a new assignment.
+        let sameActions = generated.actionsSHA256 == target.actionsSHA256 || (isAssigned && generated.actionsSHA256 == nil)
+        // A value without the resolved holder is not comparable; the request text decides there.
+        let resolved = [generated.shownSHA256, target.shownSHA256].compactMap { $0 }.filter(PipelineStoryboardSketchAssignments.isResolved)
         guard generated.projectKey == target.projectKey, generated.shotID == target.shotID, generated.momentID == target.momentID,
-              generated.actionsSHA256 == nil || generated.actionsSHA256 == target.actionsSHA256 else {
+              sameActions, resolved.count < 2 || resolved[0] == resolved[1] else {
             throw GateBlocked("This image was generated for another Storyboard moment or story action. Generate this moment's own sketch, then assign it.")
         }
     }
@@ -420,6 +438,11 @@ enum PipelineStoryboardSketchGeneration {
         let value = try PlanningWriterIO.read(CompileSelection.self, at: path, dataRoot: dataRoot)
         guard path == "storyboard/sketch-compilations/" + FileDigest.sha256(of: try PlanningWriterIO.json(value)) + ".v1.json" else { throw changed() }
         return value
+    }
+
+    /// A compilation of an earlier build that lacks one of these values is compiled again before it is sent or assigned.
+    nonisolated static func requestIsCurrent(_ value: CompileSelection, actionsSHA256: String, shownSHA256: String?) -> Bool {
+        value.actionsSHA256 == actionsSHA256 && value.shownSHA256 == shownSHA256
     }
 
     private static func requireSelection(path: String, editor: EditorViewModel) throws -> (CompileSelection, ProductionCompiledPromptStore.Record) {
@@ -434,9 +457,8 @@ enum PipelineStoryboardSketchGeneration {
               let moment = shot.moments.first(where: { $0.id == value.momentID }),
               FileDigest.sha256(of: Data(moment.intent.utf8)) == value.intentSHA256,
               try shot.framing.fingerprint() == value.framingSHA256,
-              try value.actionsSHA256.map({ $0 == (try PipelineStoryboardSketchAssignments.actionsSHA256(shot, in: board)) }) ?? true,
-              value.shownSHA256 == nil
-                || value.shownSHA256 == PipelineStoryboardSketchAssignments.shownSHA256(momentID: moment.id, board: board, dataRoot: access.dataRoot),
+              try requestIsCurrent(value, actionsSHA256: PipelineStoryboardSketchAssignments.actionsSHA256(shot, in: board),
+                shownSHA256: PipelineStoryboardSketchAssignments.shownSHA256(momentID: moment.id, board: board, dataRoot: access.dataRoot)),
               board.storyboard.header.inputs.contains(value.script) else { throw changed() }
         let record = try ProductionCompiledPromptStore.load(value.compiled, dataRoot: access.dataRoot)
         guard record.modality == "image", record.binding.projectKey == value.projectKey, record.shotID == "none" else { throw changed() }

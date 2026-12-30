@@ -15,7 +15,7 @@ enum PlaybackRangeLock {
         switch blocker {
         case .gateApproval: return String(localized: "The Brief waits for your decision. Decide it before changing the range.")
         case .hostFollowUp: return blocker?.reason
-        case .dialog, .repairPause, .spendApproval, .generationBatch, nil: return nil
+        case .dialog, .repairPause, .spendApproval, .generationBatch, .storyChoice, nil: return nil
         }
     }
 }

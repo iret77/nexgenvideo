@@ -352,8 +352,11 @@ enum AgentInstructions {
           Never assume the user supplies a treatment. Call show_dialog \
           with workflowDecision `treatment_path` and one single-select section whose id is \
           `treatment_path`: option `agent_proposal` first (recommended), then `user_supplied`, with \
-          Other enabled. Do not add a text section or file intake to that choice. If the user chooses \
-          agent proposal, create 2–3 variants yourself from approved project truth before asking them \
+          Other enabled. The host words the card. Do not add a text section or file intake to that choice. \
+          If they answer in their own words, follow them; when the words leave open who writes, ask \
+          `treatment_path` again. If they close the card, stop and wait. If the user chooses agent \
+          proposal, that choice alone is enough, in cards and in the chat: \
+          create 2–3 variants yourself from approved project truth before asking them \
           to choose; never ask them to upload or write the treatment.
         \(storyAuthorship)
         - At the start of Storyboard, call show_dialog with workflowDecision `storyboard_mode` and \

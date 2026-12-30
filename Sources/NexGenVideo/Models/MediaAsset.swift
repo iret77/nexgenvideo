@@ -70,6 +70,8 @@ final class MediaAsset: Identifiable {
     var generationStatus: GenerationStatus = .none
     var folderId: String?
     var pendingDownloadURL: URL?
+    /// The provider finished the job with fewer results than ordered; this one does not exist.
+    var isUndelivered = false
     var cachedRemoteURL: String?
     var cachedRemoteURLExpiresAt: Date?
     var originalFilename: String?

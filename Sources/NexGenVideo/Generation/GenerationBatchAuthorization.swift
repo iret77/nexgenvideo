@@ -95,6 +95,7 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
             return false
         }
         let readyIDs = ready.map(\.id)
+        let undelivered = assets.count(where: { $0.isUndelivered && $0.generationStatus.isFailed })
         let receipts = try await Task.detached(priority: .utility) {
             try readyIDs.compactMap { try GenerationBatchOutput.load(authorization: self, assetID: $0, home: home) }
         }.value
@@ -108,12 +109,14 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
                 throw GenerationRequestError.storage("A completed batch output changed while its receipt was verified.")
             }
         }
-        _ = try GenerationBatchStore.updateExecution(snapshot, itemID: itemID, editor: editor) { journal in
-            if [.running, .blocked].contains(execution.state), ready.count == item.package.payload.outputCount,
+        let updated = try GenerationBatchStore.updateExecution(snapshot, itemID: itemID, editor: editor) { journal in
+            if [.running, .blocked].contains(execution.state), !ready.isEmpty,
+               ready.count + undelivered == item.package.payload.outputCount,
                Set(receipts.map(\.asset.id)) == Set(readyIDs) {
                 try journal.finish(itemID: itemID, outputAssetIDs: ready.map(\.id), batch: snapshot.batch)
             } else if execution.state != .blocked {
-                let failure = assets.compactMap { asset -> String? in
+                let failedDownloads = assets.filter(\.hasFailedDownload)
+                let failure = (failedDownloads.isEmpty ? assets : failedDownloads).compactMap { asset -> String? in
                     if case .failed(let message) = asset.generationStatus {
                         return asset.hasFailedDownload ? "The result exists; only its download failed: \(message)" : message
                     }
@@ -122,6 +125,9 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
                 try journal.stop(itemID: itemID, state: .blocked,
                     detail: failure ?? "The provider job has not produced every requested output. Reconcile the recorded request before retrying.")
             }
+        }
+        if GenerationBatchCoordinator.completedItemIDs(updated.journal).contains(itemID) {
+            editor.agentService.completeGenerationBatchItem(itemID, batchID: batchID)
         }
     }
 
@@ -143,7 +149,7 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
         let option = SpendOption(modelId: package.payload.target.modelId, modelName: package.payload.target.modelId,
             target: package.payload.target, requiresCatalogAvailability: true)
         guard try option.isAvailable(activation: editor.generationBatchCoordinator.providerActivation(),
-                                 catalog: editor.generationBatchCoordinator.modelCatalog) else {
+                                 catalog: editor.generationBatchCoordinator.modelCatalog, in: editor) else {
             throw GenerationRequestError.gate("The approved provider and model are unavailable. This item cannot switch routes automatically.")
         }
         if let root = DataRootResolver.dataRoot(of: home) {

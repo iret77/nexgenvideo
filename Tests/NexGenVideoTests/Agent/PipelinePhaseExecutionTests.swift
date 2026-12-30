@@ -40,6 +40,37 @@ struct PipelinePhaseExecutionTests {
         #expect(coordinator.runningPhase(projectRoot: root) == nil)
     }
 
+    @Test("Stop releases its own chat's wait for the render review capture and leaves the capture running")
+    func stopReleasesTheCaptureWait() async throws {
+        let coordinator = PipelinePhaseRunCoordinator()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let capture = try #require(coordinator.beginMutation(projectRoot: root, label: PipelineRenderReviewWriter.nativeCaptureLabel))
+        let stopped = UUID(), other = UUID()
+        let finished = LockedCounter()
+        func wait(_ owner: UUID) -> Task<Bool, Never> {
+            Task {
+                defer { finished.increment() }
+                do { try await coordinator.waitUntilMutationEnds(projectRoot: root, owner: owner); return true } catch { return false }
+            }
+        }
+        let stoppedWait = wait(stopped), otherWait = wait(other)
+        for _ in 0..<20 { await Task.yield() }
+        coordinator.releaseWaits(owner: stopped)
+        #expect(await stoppedWait.value == false)
+        #expect(finished.value == 1, "the other chat keeps waiting")
+        #expect(coordinator.holdsMutation(projectRoot: root, id: capture))
+        #expect(coordinator.beginMutation(projectRoot: root, label: "Shot List edit") == nil)
+
+        let cancelled = wait(UUID())
+        for _ in 0..<20 { await Task.yield() }
+        cancelled.cancel()
+        #expect(await cancelled.value == false)
+        #expect(coordinator.holdsMutation(projectRoot: root, id: capture))
+
+        coordinator.endMutation(projectRoot: root, id: capture)
+        #expect(await otherWait.value == true)
+    }
+
     @Test("record_render reserves the project across suspension and excludes run_phase")
     func recordRenderToolMutationLease() async throws {
         let harness = ToolHarness(enforceHardGates: true)

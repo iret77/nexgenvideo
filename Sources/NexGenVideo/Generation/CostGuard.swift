@@ -127,17 +127,13 @@ struct SpendOption: Identifiable, Equatable, Sendable, Codable {
     var providerLabel: String { target.provider.displayName }
 
     @MainActor
-    var isCurrentlyAvailable: Bool {
-        get throws { try isAvailable(activation: .current()) }
-    }
-
-    @MainActor
-    func isAvailable(activation: @autoclosure () -> ProviderActivation, catalog: ModelCatalog = .shared) throws -> Bool {
+    func isAvailable(activation: @autoclosure () -> ProviderActivation, catalog: ModelCatalog = .shared,
+                     in project: EditorViewModel? = nil) throws -> Bool {
         guard requiresCatalogAvailability else { return true }
         let active = activation()
         try catalog.requireIndex(activation: active)
         guard catalog.byId[modelId] != nil,
-              ModelPreferences.shared.isEnabled(modelId),
+              ModelPreferences.shared.isEnabled(modelId, in: project),
               let binding = target.binding else { return false }
         return active.isActive(binding.provider, binding.transport)
             && ProviderManifest.bindings(forModelId: modelId, catalog: catalog).contains(binding)

@@ -14,6 +14,8 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
 
     static let filename = "phase-decisions.json"
     static let schemaVersion = "phase-decisions/v1"
+    /// The free text of a card with its own text field.
+    private static let directionSectionID = "direction_text"
 
     let schema: String
     let phase: String
@@ -32,7 +34,22 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
         let ledger = try JSONDecoder().decode(PhaseDecisionLedger.self, from: Data(contentsOf: file))
         guard ledger.schema == schemaVersion, ledger.phase == phase,
               ledger.phaseOpening == (try opening(phase: phase, dataRoot: dataRoot)) else { return [] }
-        return ledger.answers
+        return ledger.answers.filter { !namesOtherTreatmentPath($0) }
+    }
+
+    /// Older cards let the agent word the paths, so "user_supplied" could carry the label of the AI path.
+    private static func namesOtherTreatmentPath(_ answer: Answer) -> Bool {
+        answer.sectionID == AgentDialog.WorkflowDecision.treatmentPath.rawValue
+            && answer.selectedOptionIDs == ["user_supplied"]
+            && answer.answer != AgentDialog.treatmentPathLabels["user_supplied"]
+    }
+
+    /// What the user already answered in the open phase, for an agent whose context no longer holds it.
+    static func prompt(phase: String, dataRoot: URL) throws -> String? {
+        let answers = try current(phase: phase, dataRoot: dataRoot)
+        guard !answers.isEmpty else { return nil }
+        return "The user already answered these questions in this phase. Follow the answers and do not ask them again:\n"
+            + answers.map { "- \($0.question) = \($0.answer)" }.joined(separator: "\n")
     }
 
     static func record(_ dialog: AgentDialog, result: AgentDialogResult, phase: String, dataRoot: URL) throws {
@@ -48,9 +65,18 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
             }
             guard !answer.isEmpty else { continue }
             let question = normalized(section.label)
-            answers.removeAll { $0.sectionID == section.id && normalized($0.question) == question }
+            // A workflow decision is one question however it is worded.
+            answers.removeAll {
+                $0.sectionID == section.id && (dialog.workflowDecision != nil || normalized($0.question) == question)
+            }
             answers.append(Answer(sectionID: section.id, question: section.label, optionIDs: optionIDs(section),
-                selectedOptionIDs: (result.selectedOptionIDs[section.id] ?? []).sorted(), answer: answer))
+                selectedOptionIDs: selectedOptionIDs(section, result: result), answer: answer))
+        }
+        let direction = result.direction.trimmingCharacters(in: .whitespacesAndNewlines)
+        if dialog.textField != nil, !direction.isEmpty {
+            answers.removeAll { $0.sectionID == directionSectionID && normalized($0.question) == normalized(dialog.title) }
+            answers.append(Answer(sectionID: directionSectionID, question: dialog.title, optionIDs: [], selectedOptionIDs: [],
+                answer: direction))
         }
         let ledger = PhaseDecisionLedger(schema: schemaVersion, phase: phase,
             phaseOpening: try opening(phase: phase, dataRoot: dataRoot), answers: answers)
@@ -68,6 +94,13 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
             }
         }
         return nil
+    }
+
+    /// A card that reports only labels still keeps the exact options they stand for.
+    private static func selectedOptionIDs(_ section: AgentDialog.Section, result: AgentDialogResult) -> [String] {
+        if let ids = result.selectedOptionIDs[section.id], !ids.isEmpty { return ids.sorted() }
+        let labels = Set(result.labels(section.id))
+        return (section.kind.options ?? []).filter { labels.contains($0.label) }.map(\.id).sorted()
     }
 
     private static func normalized(_ text: String) -> String {
