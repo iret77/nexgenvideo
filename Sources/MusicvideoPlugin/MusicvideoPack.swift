@@ -32,7 +32,7 @@ public struct MusicDurationPolicy: DurationPolicy {
 
 public struct MusicvideoPack: Pack, PackResourceRootProviding {
     public let name = "musicvideo"
-    public let version = "0.7.7"
+    public let version = "0.7.8"
 
     static let productionProfiles: [ProductionProfile] = [
         StandardProductionProfiles.generativeFilm,
