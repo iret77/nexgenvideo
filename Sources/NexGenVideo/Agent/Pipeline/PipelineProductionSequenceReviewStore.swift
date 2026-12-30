@@ -625,6 +625,7 @@ enum PipelineProductionSequenceReviewStore {
                                               film: Range<Int>) -> [String: [Range<Int>]] {
         var result: [String: [Range<Int>]] = [:]
         var above: [Clip] = []
+        let canvas = CGSize(width: timeline.width, height: timeline.height)
         // The first track is the topmost picture.
         for track in timeline.tracks where !track.hidden {
             for clip in track.clips where clip.mediaType.isVisual {
@@ -633,7 +634,7 @@ enum PipelineProductionSequenceReviewStore {
                 var start: Int?
                 let end = min(clip.endFrame, film.upperBound)
                 for frame in max(clip.startFrame, film.lowerBound)..<max(end, clip.startFrame, film.lowerBound) {
-                    let visible = isOnCanvas(clip, at: frame) && !covers.contains { fillsCanvas($0, at: frame) }
+                    let visible = isSeen(clip, under: covers, at: frame, canvas: canvas)
                     if visible { start = start ?? frame }
                     else if let first = start {
                         result[shotID, default: []].append(first - film.lowerBound..<frame - film.lowerBound)
@@ -647,23 +648,96 @@ enum PipelineProductionSequenceReviewStore {
         return result
     }
 
-    nonisolated private static func isOnCanvas(_ clip: Clip, at frame: Int) -> Bool {
+    nonisolated private static func isSeen(_ clip: Clip, under covers: [Clip], at frame: Int, canvas: CGSize) -> Bool {
         guard clip.opacityAt(frame: frame) > 0 else { return false }
-        let picture = clip.transformAt(frame: frame)
-        guard picture.width > 0, picture.height > 0 else { return false }
-        guard picture.rotation == 0 else { return true }
-        let origin = picture.topLeft
-        return origin.x < 1 && origin.y < 1 && origin.x + picture.width > 0 && origin.y + picture.height > 0
+        let picture = PictureArea(clip, at: frame, canvas: canvas)
+        guard picture.area > 1 else { return false }
+        var uncovered = [picture]
+        for cover in covers where hidesPicturesBelow(cover, at: frame) {
+            let hidden = PictureArea(cover, at: frame, canvas: canvas)
+            uncovered = uncovered.flatMap { $0.subtracting(hidden) }
+            if uncovered.isEmpty { return false }
+        }
+        // A rounding edge along a cover shows nothing of the shot.
+        return uncovered.reduce(0) { $0 + $1.area } > max(1, picture.area * 0.01)
     }
 
-    /// Only a picture that certainly hides everything below it counts, so a logo or a keyed layer never removes a shot.
-    nonisolated private static func fillsCanvas(_ clip: Clip, at frame: Int) -> Bool {
-        guard clip.contains(timelineFrame: frame), clip.opacityAt(frame: frame) >= 1, clip.blendMode == .normal,
-              clip.cropAt(frame: frame).isIdentity,
-              !(clip.effects ?? []).contains(where: { $0.enabled && $0.type == "key.chroma" }) else { return false }
-        let picture = clip.transformAt(frame: frame), origin = picture.topLeft, tolerance = 0.005
-        return picture.rotation == 0 && origin.x <= tolerance && origin.y <= tolerance
-            && origin.x + picture.width >= 1 - tolerance && origin.y + picture.height >= 1 - tolerance
+    /// Only a certainly opaque picture counts, so a logo with alpha or a keyed layer never removes a shot.
+    nonisolated private static func hidesPicturesBelow(_ clip: Clip, at frame: Int) -> Bool {
+        clip.contains(timelineFrame: frame) && clip.opacityAt(frame: frame) >= 1 && clip.blendMode == .normal
+            && !(clip.effects ?? []).contains(where: { $0.enabled && $0.type == "key.chroma" })
+    }
+
+    /// A convex part of the canvas, in canvas pixels.
+    private struct PictureArea {
+        private let points: [CGPoint]
+
+        /// Where the renderer places the cropped and transformed picture, cut off at the canvas edges.
+        init(_ clip: Clip, at frame: Int, canvas: CGSize) {
+            let crop = clip.cropAt(frame: frame)
+            var transform = clip.transformAt(frame: frame)
+            transform.flipHorizontal = clip.transform.flipHorizontal
+            transform.flipVertical = clip.transform.flipVertical
+            let placement = CompositionBuilder.affineTransform(for: transform, natSize: canvas, renderSize: canvas)
+            let left = CGFloat(crop.left) * canvas.width, right = CGFloat(1 - crop.right) * canvas.width
+            let top = CGFloat(crop.top) * canvas.height, bottom = CGFloat(1 - crop.bottom) * canvas.height
+            var picture = [CGPoint(x: left, y: top), CGPoint(x: right, y: top), CGPoint(x: right, y: bottom), CGPoint(x: left, y: bottom)]
+                .map { $0.applying(placement) }
+            // A mirrored picture runs the other way around.
+            if Self.signedArea(picture) < 0 { picture.reverse() }
+            let edges = [CGPoint(x: 0, y: 0), CGPoint(x: canvas.width, y: 0), CGPoint(x: canvas.width, y: canvas.height), CGPoint(x: 0, y: canvas.height)]
+            for index in edges.indices {
+                picture = Self.cut(picture, from: edges[index], to: edges[(index + 1) % edges.count], inside: true)
+            }
+            points = picture
+        }
+
+        private init(points: [CGPoint]) { self.points = points }
+
+        var area: CGFloat { Self.signedArea(points) }
+
+        /// What `other` leaves open, in convex parts.
+        func subtracting(_ other: PictureArea) -> [PictureArea] {
+            guard other.area > 0 else { return [self] }
+            var parts: [PictureArea] = []
+            var rest = points
+            for index in other.points.indices {
+                let from = other.points[index], to = other.points[(index + 1) % other.points.count]
+                let outside = PictureArea(points: Self.cut(rest, from: from, to: to, inside: false))
+                if outside.area > 0 { parts.append(outside) }
+                rest = Self.cut(rest, from: from, to: to, inside: true)
+            }
+            return parts
+        }
+
+        private static func signedArea(_ points: [CGPoint]) -> CGFloat {
+            guard points.count > 2 else { return 0 }
+            var sum: CGFloat = 0
+            for index in points.indices {
+                let a = points[index], b = points[(index + 1) % points.count]
+                sum += a.x * b.y - b.x * a.y
+            }
+            return sum / 2
+        }
+
+        /// The part of a convex polygon on one side of the line through `from` and `to`.
+        private static func cut(_ points: [CGPoint], from: CGPoint, to: CGPoint, inside: Bool) -> [CGPoint] {
+            func side(_ point: CGPoint) -> CGFloat {
+                let value = (to.x - from.x) * (point.y - from.y) - (to.y - from.y) * (point.x - from.x)
+                return inside ? value : -value
+            }
+            var result: [CGPoint] = []
+            for index in points.indices {
+                let a = points[index], b = points[(index + 1) % points.count]
+                let sideA = side(a), sideB = side(b)
+                if sideA >= 0 { result.append(a) }
+                if (sideA > 0 && sideB < 0) || (sideA < 0 && sideB > 0) {
+                    let t = sideA / (sideA - sideB)
+                    result.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+                }
+            }
+            return result
+        }
     }
 
     nonisolated private static func isOpaque(_ url: URL, type: ClipType) -> Bool {

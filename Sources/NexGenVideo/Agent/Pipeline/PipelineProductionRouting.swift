@@ -135,7 +135,7 @@ enum PipelineProductionRouting {
         }
         try PipelineProductionSubmissionAuthority.requireReviewed(input: genInput, binding: binding, proof: proof, editor: editor, dataRoot: dataRoot)
         try PipelineMusicvideoProductionWriterV2.requireSungMouths(
-            projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot), dataRoot: dataRoot)
+            projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot), shotID: proof.shotID, dataRoot: dataRoot)
         let catalog = editor.generationBatchCoordinator.modelCatalog
         let activation = editor.generationBatchCoordinator.providerActivation()
         try catalog.requireIndex(activation: activation)

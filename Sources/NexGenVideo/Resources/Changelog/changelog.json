@@ -29,7 +29,7 @@
             "An interrupted recording of a finished video can be completed, and a further take no longer replaces the selected one.",
             "References keep every assignment whose part of Shot Planning did not change.",
             "A job that delivers fewer images than ordered closes with the ones it delivered. Preparing a large batch no longer slows the app.",
-            "Generated images are checked in the requested view before you are asked about them. A damaged image no longer blocks further questions or marks its whole batch. Images delivered after your decision get their own question.",
+            "Generated images are checked in the requested view before you are asked about them. A damaged image no longer blocks further questions or marks its whole batch. Images delivered after your decision get their own question. A reopened image question shows its images only after they are checked.",
             "One unreadable sketch no longer hides the Storyboard Board, a damaged image that may be your own is never replaced by a paid sketch, and sketches reopen when the holder or state of a prop changes.",
             "Music and sound effects can be generated for a range of the timeline again, and are not ordered when the cut changed in the meantime.",
             "A model preferred in one project stays in that project, and the chosen model stays visible while you search the list. You can write a reply while a decision is open.",

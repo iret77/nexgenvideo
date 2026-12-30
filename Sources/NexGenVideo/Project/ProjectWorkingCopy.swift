@@ -817,9 +817,11 @@ enum ProjectWorkingCopy {
 
     /// Moves unsaved work the project can no longer continue on to the Trash as a project of its own, then retires the
     /// Recovery copy. The copy stays until the Trash holds it, and stays for good when it changed meanwhile.
+    /// Returns whether what is in the Trash can be opened as a project.
+    @discardableResult
     static func setAside(
         key: String, named name: String, keepsUnfinishedChange: Bool = false, trash: (URL) throws -> Void
-    ) throws {
+    ) throws -> Bool {
         let fm = FileManager.default
         let source = home(key)
         guard isComplete(source, fm: fm) else { throw PersistError.noWorkingCopy(key: key) }
@@ -842,6 +844,7 @@ enum ProjectWorkingCopy {
         // Damaged format settings have no identity to replace and are kept as they are.
         if ProjectIdentity.existingKey(for: copy) != nil { try ProjectIdentity.regenerate(at: copy) }
         try validatePackage(copy, fm: fm)
+        let opens = (try? ProjectPluginSettings.validateProductionContractForOpen(projectURL: copy)) != nil
         try trash(copy)
         try generationLock.withLock {
             try WorkingCopyCommit.exclusively {
@@ -857,6 +860,7 @@ enum ProjectWorkingCopy {
                 UnsavedFormatChoice.clear(key: key)
             }
         }
+        return opens
     }
 
     /// Save As continues in a new working copy; the songs undo can bring back follow it there.

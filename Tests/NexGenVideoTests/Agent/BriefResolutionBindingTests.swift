@@ -57,6 +57,23 @@ struct BriefResolutionBindingTests {
         #expect(readiness.approval.blocker == block)
     }
 
+    @Test func aPlannedVideoOrdersTheResolutionOfTheBriefAndRefusesAnother() throws {
+        let catalog = ModelCatalog()
+        catalog.load(entries: FalModelRegistry.models.map(\.entry))
+        let veo = try #require(catalog.video.first { $0.id == "fal-ai/veo3" })
+        #expect(veo.resolutions?.first == "720p")
+        #expect(try BriefResolutionBinding.ordering(nil, brief: .res1080p, offered: veo.resolutions) == "1080p")
+        #expect(try BriefResolutionBinding.ordering("1080p", brief: .res1080p, offered: veo.resolutions) == "1080p")
+        #expect(try BriefResolutionBinding.ordering(nil, brief: .res720p, offered: veo.resolutions) == "720p")
+        for (requested, brief) in [("720p", VideoResolution.res1080p), ("1080p", VideoResolution.res720p)] {
+            #expect(throws: GateBlocked.self) { try BriefResolutionBinding.ordering(requested, brief: brief, offered: veo.resolutions) }
+        }
+        #expect(try BriefResolutionBinding.ordering(nil, brief: .res1080p, offered: ["4k", "2k", "720p"]) == "2k")
+        #expect(try BriefResolutionBinding.ordering(nil, brief: .res1080p, offered: ["480p", "720p"]) == "720p")
+        #expect(try BriefResolutionBinding.ordering(nil, brief: .res1080p, offered: nil) == nil)
+        #expect(try BriefResolutionBinding.ordering(nil, brief: .res1080p, offered: ["standard", "720p"]) == nil)
+    }
+
     @Test func aPreferredModelBelowTheProjectResolutionIsNamedAndTheBriefIsWritten() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("brief-model-\(UUID().uuidString)", isDirectory: true)
         let harness = ToolHarness()

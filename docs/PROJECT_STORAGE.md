@@ -128,9 +128,9 @@ Recovery copy changed after the transaction copied it.
 
 Cancelling an interrupted upgrade returns a version-only upgrade's Recovery copy, with its unsaved
 work, to the previous version. Work that can't continue on the saved project, because it was converted
-or its format settings are damaged, moves to the Trash as a project with its own identity before the
-Recovery copy is removed. A Recovery copy that changed meanwhile stays. The saved project stays
-unchanged.
+or its format settings are damaged, moves to the Trash before the Recovery copy is removed: as a project
+with its own identity, or, with damaged settings, as a copy that keeps the files. A Recovery copy that
+changed meanwhile stays. The saved project stays unchanged.
 
 When the pinned version is damaged, NexGenVideo offers to reinstall exactly that version. When it
 can't run in this NexGenVideo, it offers an upgrade only from a pack that declares one for the project;

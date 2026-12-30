@@ -42,6 +42,8 @@ enum WorkingCopyCommit {
             let item: String
             /// Of the new content; nil removes what is at `path`.
             let digest: String?
+            /// Of the content the change replaces; nil when there was none.
+            var previous: String?
         }
 
         var items: [Item] = []
@@ -101,6 +103,11 @@ enum WorkingCopyCommit {
     static func decide(_ staged: Staged) throws {
         try lock.withLock {
             try finishInterrupted(in: staged.root)
+            var decided = try record(in: staged.directory)
+            for index in decided.items.indices {
+                decided.items[index].previous = try digest(of: staged.root.appendingPathComponent(decided.items[index].path))
+            }
+            try JSONEncoder().encode(decided).write(to: staged.directory.appendingPathComponent(recordName), options: .atomic)
             try FileManager.default.moveItem(at: staged.directory, to: staged.root.appendingPathComponent(name, isDirectory: true))
         }
     }
@@ -118,7 +125,8 @@ enum WorkingCopyCommit {
             }
             abandoned.remove(key)
             if fm.fileExists(atPath: reverting.path) {
-                for item in try record(in: reverting).items.reversed() { try takeBack(item, into: reverting, in: root) }
+                let installed = try record(in: reverting).items.filter { try needsTakingBack($0, from: reverting, in: root) }
+                for item in installed.reversed() { try takeBack(item, into: reverting, in: root) }
                 try retire(reverting, in: root)
             }
             guard fm.fileExists(atPath: decided.path) else { return }
@@ -188,16 +196,22 @@ enum WorkingCopyCommit {
         }
     }
 
+    /// Throws when the previous content is neither in place nor kept with the change.
+    private static func needsTakingBack(_ entry: Record.Item, from directory: URL, in root: URL) throws -> Bool {
+        let current = try digest(of: root.appendingPathComponent(entry.path))
+        guard current != entry.previous else { return false }
+        let kept = try digest(of: directory.appendingPathComponent(entry.item))
+        if current == entry.digest, kept == entry.previous { return true }
+        // Never installed, and written to since by something else.
+        if current != nil, current != entry.digest, kept == entry.digest { return false }
+        throw CommitError.unrecoverable
+    }
+
     private static func takeBack(_ entry: Record.Item, into directory: URL, in root: URL) throws {
-        let fm = FileManager.default
         let item = directory.appendingPathComponent(entry.item), destination = root.appendingPathComponent(entry.path)
-        guard let new = entry.digest else {
-            if fm.fileExists(atPath: item.path), !fm.fileExists(atPath: destination.path) { try move(item, to: destination) }
-            return
-        }
-        let held = try digest(of: item)
-        guard held != new, try digest(of: destination) == new else { return }
-        if held == nil {
+        if entry.digest == nil {
+            try move(item, to: destination)
+        } else if entry.previous == nil {
             try move(destination, to: item)
         } else {
             guard renameatx_np(AT_FDCWD, destination.path, AT_FDCWD, item.path, UInt32(RENAME_SWAP)) == 0 else { throw failure() }

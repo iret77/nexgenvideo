@@ -354,11 +354,25 @@ extension ToolExecutor {
     }
 
     /// The output settings of a planned shot come from its plan; a value the agent did pass is checked against it.
-    private static func plannedOutputArguments(_ args: [String: Any], requirement: ProductionRequirementV1) -> [String: Any] {
+    private static func plannedOutputArguments(_ args: [String: Any], selection: PipelineProductionRouteSelection,
+                                               dataRoot: URL) throws -> [String: Any] {
+        let requirement = selection.requirement
         var planned = args
         if planned["duration"] == nil, let seconds = requirement.duration?.preferredSeconds { planned["duration"] = Int(seconds) }
         if planned["aspectRatio"] == nil, let aspectRatio = requirement.aspectRatio { planned["aspectRatio"] = aspectRatio }
-        if planned["resolution"] == nil, let resolution = requirement.resolution { planned["resolution"] = resolution }
+        if let resolution = requirement.resolution {
+            if planned["resolution"] == nil { planned["resolution"] = resolution }
+            return planned
+        }
+        // A plan without a resolution orders the Brief's one; only a route's Draft mode renders below it.
+        let capabilities = selection.target.binding?.resolvedVideoCapabilities
+        let requested = args.string("resolution")
+        if let requested, capabilities?.offersDraftToFinal == true,
+           capabilities?.draftToFinal?.draftResolutions.contains(requested) == true { return planned }
+        let brief = try YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
+        if let resolution = try BriefResolutionBinding.ordering(requested, brief: brief.finalResolution, offered: capabilities?.resolutions) {
+            planned["resolution"] = resolution
+        }
         return planned
     }
 
@@ -446,7 +460,9 @@ extension ToolExecutor {
                 editor: editor,
                 args: args
             )
-            let arguments = productionRouting.map { Self.plannedOutputArguments(args, requirement: $0.selection.requirement) } ?? args
+            let arguments = try productionRouting.map {
+                try Self.plannedOutputArguments(args, selection: $0.selection, dataRoot: $0.dataRoot)
+            } ?? args
             let requestedModelID = arguments.string("model").map {
                 modelCatalog.internalId(forLogical: $0)
             }
@@ -2935,19 +2951,24 @@ extension ToolExecutor {
             execute: { editor, approved in
                 defer { range?.discard() }
                 let reference = try await range?.importToLibrary(editor: editor) ?? librarySource
+                let staleSource: @MainActor @Sendable () -> String? = { [weak editor] in
+                    editor.flatMap { range?.staleReason(editor: $0) }
+                }
                 let request = GenerationRequest(
                     modality: .audio, modelId: model.id, intent: prompt,
                     durationSeconds: durationSeconds.map(Double.init),
                     placement: placement, origin: .agentTool,
                     target: approved.target,
                     precompiled: precompiled, rawPrompt: raw,
-                    submission: .audio(make: { makeSubmission($0, reference: reference) }))
+                    submission: .audio(make: {
+                        var submission = makeSubmission($0, reference: reference)
+                        submission.staleSource = staleSource
+                        return submission
+                    }))
                 return try await self.routeThroughController(
                     request,
                     editor: editor,
-                    preflight: { [weak editor] in
-                        preflight() ?? editor.flatMap { range?.staleReason(editor: $0) }
-                    },
+                    preflight: { preflight() ?? staleSource() },
                     success: successCopy
                 )
             }

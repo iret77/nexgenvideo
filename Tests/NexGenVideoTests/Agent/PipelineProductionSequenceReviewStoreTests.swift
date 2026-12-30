@@ -22,12 +22,12 @@ struct PipelineProductionSequenceReviewStoreTests {
     }
 
     @Test func onlyThePictureSeenInTheFilmCountsForItsShot() {
-        func visible(cover: Clip? = nil, hidden: Bool = false, opaque: Set<String> = ["take", "cover"],
+        func visible(cover: Clip? = nil, second: Clip? = nil, hidden: Bool = false, opaque: Set<String> = ["take", "cover"],
                      _ change: (inout Clip) -> Void = { _ in }) -> [Range<Int>] {
             var shot = Clip(id: "shot-clip", mediaRef: "take", startFrame: 40, durationFrames: 60)
             change(&shot)
             var timeline = Timeline()
-            timeline.tracks = [Track(type: .video, clips: cover.map { [$0] } ?? []), Track(type: .video, hidden: hidden, clips: [shot])]
+            timeline.tracks = [cover, second].compactMap { $0 }.map { Track(type: .video, clips: [$0]) } + [Track(type: .video, hidden: hidden, clips: [shot])]
             return PipelineProductionSequenceReviewStore.visibleShotFrames(timeline: timeline, shotIDs: ["shot-clip": "singer"],
                 opaqueMedia: opaque, film: 30..<90)["singer"] ?? []
         }
@@ -49,6 +49,21 @@ struct PipelineProductionSequenceReviewStoreTests {
         #expect(visible(cover: cover { $0.blendMode = .screen }) == [10..<60])
         #expect(visible(cover: cover { $0.effects = [Effect(type: "key.chroma")] }) == [10..<60])
         #expect(visible(cover: cover(), opaque: ["take"]) == [10..<60])
+
+        // The picture's own area decides, not the whole canvas.
+        func small(_ clip: inout Clip) { clip.transform = Transform(centerX: 0.3, centerY: 0.3, width: 0.4, height: 0.4) }
+        func tilted(_ clip: inout Clip) { small(&clip); clip.transform.rotation = 30 }
+        func leftHalf(_ clip: inout Clip) { clip.crop.right = 0.5 }
+        #expect(visible(cover: cover(small), small) == [10..<20, 40..<60])
+        #expect(visible(cover: cover(tilted), tilted) == [10..<20, 40..<60])
+        #expect(visible(cover: cover(small), tilted) == [10..<60])
+        #expect(visible(cover: cover(leftHalf), leftHalf) == [10..<20, 40..<60])
+        #expect(visible(cover: cover(leftHalf), small) == [10..<20, 40..<60])
+        #expect(visible(cover: cover(leftHalf)) == [10..<60])
+        #expect(visible(cover: cover(leftHalf), second: cover { $0.crop.left = 0.5 }) == [10..<20, 40..<60])
+        #expect(visible(cover: cover { leftHalf(&$0); $0.transform.flipHorizontal = true }) { $0.crop.left = 0.5 } == [10..<20, 40..<60])
+        #expect(visible { $0.transform.centerX = 3; $0.transform.rotation = 30 }.isEmpty)
+        #expect(visible { $0.transform.centerX = 1.45; $0.transform.rotation = 30 } == [10..<60])
     }
 
     @Test func realFilmReviewBindsExternalSourcesActualCutAndPersistedObservations() async throws {

@@ -14,7 +14,7 @@ final class ProductionVisualSourcesDriver {
         case hoveredGestureSurface
     }
 
-    let window: NSWindow
+    private(set) var window: NSWindow
     let output: URL
     let name: String
     private(set) var interactions: [[String: Any]] = []
@@ -35,6 +35,9 @@ final class ProductionVisualSourcesDriver {
     init(window: NSWindow, output: URL, name: String) {
         self.window = window; self.output = output; self.name = name
     }
+
+    /// Continues the same evidence in the window of the reopened project.
+    func follow(_ reopened: NSWindow) { window = reopened }
 
     func wait(_ label: String, seconds: Double = 10, _ ready: () -> Bool) async throws {
         stage = label

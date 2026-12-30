@@ -978,7 +978,7 @@ enum ToolDefinitions {
                         "description": "Duration in seconds, or 'auto' when list_models reports supportsAuto. Valid seconds and ranges depend on model. Omit it for a planned shot: the host orders the length from the Shot List.",
                     ],
                     "aspectRatio": ["type": "string", "description": "Aspect ratio (e.g. '16:9', '9:16', '1:1')"],
-                    "resolution": ["type": "string", "description": "Resolution (e.g. '720p', '1080p', '4k')"],
+                    "resolution": ["type": "string", "description": "Resolution (e.g. '720p', '1080p', '4k'). Omit it for a planned shot: the host orders the one of the Shot List or the Brief."],
                     "startFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the first frame (image-to-video)"],
                     "endFrameMediaRef": ["type": "string", "description": "Media asset ID to use as the last frame, together with startFrameMediaRef (supported by some models)"],
                     "sourceVideoMediaRef": ["type": "string", "description": "Media asset ID of a source video."],

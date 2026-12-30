@@ -129,46 +129,74 @@ struct ImageVerdictGateTests {
         }
     }
 
-    @Test func aReopenedImageQuestionShowsTheCurrentLooksAndKeepsTheUsersChoice() throws {
+    @Test func theCurrentLooksReplaceOldMarksAndKeepTheUsersOtherChoices() async throws {
+        try await project { root in
+            let home = root.deletingLastPathComponent(), digest = String(repeating: "a", count: 64)
+            func output(_ id: String) -> GeneratedImageQuestion.Output {
+                .init(image: .init(id: id, home: home, root: home, path: "media/\(id).png", title: "Anna · front", group: "Anna",
+                    sha256: digest, object: .mediaAsset(id)), subject: .init(kind: .character, name: "Anna", view: "front"), verdict: .match)
+            }
+            try record(ImageVerdictFixture.verdict(media: "judged", sha256: digest, subject: front, mismatch: "Wrong cheek."), root)
+            let shown = GeneratedImageQuestion(batchID: "batch", projectKey: "project", phase: "bible", outputs: [output("judged"), output("unseen")])
+            let current = try shown.rejudged()
+            #expect(current.outputs.map(\.verdict) == [.mismatch(line: "Wrong cheek.", answered: false), .missing])
+            #expect(current.unchecked.map(\.id) == ["unseen"])
+            #expect(current.carrying([], from: shown) == ["judged"])
+        }
+    }
+
+    @Test func aReopenedImageQuestionThatCannotBeCheckedShowsNoImagesAndKeepsItsNextStep() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("reopened-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let package = directory.appendingPathComponent("Reopened.ngv")
         try Fixtures.prepareProjectPackage(at: package)
-        let service = AgentService(refreshBackendStatusOnInit: false)
+        var offline: AgentStreamError? = .upstream("The AI is not connected.")
+        let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
+            runtimeReadinessOverride: { offline },
+            runtimeHostContextOverride: { throw ToolError("This test starts no agent runtime.") })
         let editor = EditorViewModel(agentService: service)
         editor.projectURL = package
         defer {
             editor.releaseWorkingCopy()
             if let key = ProjectIdentity.existingKey(for: package) { ProjectWorkingCopy.discard(key: key) }
         }
-        let home = try #require(editor.workingRoot), root = home.appendingPathComponent(DataRootResolver.pipelineDirname)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try YAMLArtifactStore(dataRoot: root).save(ProjectMeta(project: "fixture", mode: .generic), to: PipelineLayout.projectFile)
-        func output(_ id: String) -> GeneratedImageQuestion.Output {
-            .init(image: .init(id: id, home: home, root: home, path: "media/\(id).png", title: "Anna · front", group: "Anna",
-                sha256: String(repeating: "a", count: 64), object: .mediaAsset(id)),
-                subject: .init(kind: .character, name: "Anna", view: "front"), verdict: .match)
-        }
-        try record(ImageVerdictFixture.verdict(media: "judged", sha256: String(repeating: "a", count: 64), subject: front, mismatch: "Wrong cheek."), root)
-
+        let home = try #require(editor.workingRoot)
+        let output = GeneratedImageQuestion.Output(image: .init(id: "sheet", home: home, root: home, path: "media/sheet.png", title: "Anna · front",
+            group: "Anna", sha256: String(repeating: "a", count: 64), object: .mediaAsset("sheet")),
+            subject: .init(kind: .character, name: "Anna", view: "front"), verdict: .match)
         var dialog = AgentDialog(id: "images", title: "Review sheets", symbol: "photo", intro: nil, costHint: nil, confirmLabel: "Continue",
             textField: nil, sections: [], imageBatchID: "batch")
-        dialog.generatedImageQuestion = .init(batchID: "batch", projectKey: "project", phase: "bible", outputs: [output("judged"), output("unseen")])
+        dialog.generatedImageQuestion = .init(batchID: "batch", projectKey: "project", phase: "bible", outputs: [output])
         var session = ChatSession(title: "Sheets")
-        session.decision = .init(dialog: dialog, origin: .inAppChat(sessionID: session.id), draft: AgentDialogDraft(),
-            selections: [GeneratedImageQuestion.selectionKey: ["unseen"]])
+        session.decision = .init(dialog: dialog, origin: .inAppChat(sessionID: session.id), draft: AgentDialogDraft(), selections: [:])
         let chat = home.appendingPathComponent(ChatSessionStore.dirName)
         try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)
         try #require(ChatSessionStore.encodeSession(session)).write(to: chat.appendingPathComponent("\(session.id.uuidString).json"))
 
         service.loadSessions(from: home)
-        let restored = try #require(service.pendingDialog?.generatedImageQuestion)
-        #expect(restored.outputs.map(\.verdict) == [.mismatch(line: "Wrong cheek.", answered: false), .missing])
-        #expect(service.dialogChoiceSelections[GeneratedImageQuestion.selectionKey] == ["judged", "unseen"])
-        #expect(service.dialogSubmissionError == "Some images are not checked yet. Close the question so the AI can check them and ask again.")
-        let request = try #require(GeneratedImageQuestion.lookRequest(restored.unchecked))
-        #expect(service.pendingDialog?.lookDismissal(request).contains("(media unseen)") == true)
-        service.abandonDialog()
+        #expect(service.pendingDialog?.showsImages == false && editor.generatedImageQuestion == nil)
+        for _ in 0..<1_000 where service.submittingDialogID != nil { try await Task.sleep(for: .milliseconds(10)) }
+        let card = try #require(service.pendingDialog)
+        #expect(card.id == "images" && !card.showsImages && card.confirmLabel == "Let AI Check")
+        #expect(card.permitsSubmission(hasFiles: false, direction: "", isSubmitting: service.submittingDialogID != nil))
+        #expect(service.dialogSubmissionError == "The image question belongs to an earlier project or phase. Reopen its current images.")
+        #expect(service.sessions.first { $0.id == session.id }?.decision?.dialog.generatedImageQuestion?.outputs.map(\.id) == ["sheet"])
+        #expect(dialog.lookHandover("Look first.").contains("batch batch is still open"))
+
+        // Without the AI the card stays, so the step is not lost.
+        service.submitDialog(card, result: .init(selectedLabels: [:], toggles: [:], direction: ""))
+        #expect(service.pendingDialog?.id == "images")
+        #expect(service.dialogSubmissionError?.contains("The AI is not connected.") == true)
+
+        offline = nil
+        service.submitDialog(card, result: .init(selectedLabels: [:], toggles: [:], direction: ""))
+        #expect(service.pendingDialog == nil)
+        let handover = try #require(service.messages.last)
+        #expect(handover.hidden && handover.blocks.contains {
+            guard case .text(let text) = $0 else { return false }
+            return text.contains("batch batch is still open") && text.contains("belongs to an earlier project or phase")
+        })
+        service.cancel()
     }
 
     @Test func aNewLookJudgesWhatItsRequestOrders() {

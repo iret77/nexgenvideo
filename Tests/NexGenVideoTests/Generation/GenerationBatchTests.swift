@@ -2872,7 +2872,28 @@ struct GenerationBatchTests {
         editor.agentService.sessions.removeLast()
         #expect(GeneratedImageQuestion.undecidedBatchID(editor: editor) == batch.id)
 
+        let service = editor.agentService
+        var dialog = AgentDialog(id: "reopened", title: "Review", symbol: "photo", intro: nil, costHint: nil, confirmLabel: "Continue",
+            textField: nil, sections: [], imageBatchID: batch.id)
+        dialog.generatedImageQuestion = question
+        func reopened() async throws -> AgentDialog? {
+            var chat = ChatSession(title: "Reopened")
+            chat.decision = .init(dialog: dialog, origin: .inAppChat(sessionID: chat.id), draft: AgentDialogDraft(),
+                selections: [GeneratedImageQuestion.selectionKey: [entry.id]])
+            service.sessions.append(chat)
+            service.selectSession(chat.id)
+            #expect(service.pendingDialog?.showsImages == false)
+            for _ in 0..<1_000 where service.submittingDialogID != nil { try await Task.sleep(for: .milliseconds(10)) }
+            return service.pendingDialog
+        }
+        #expect(try await reopened()?.generatedImageQuestion == question)
+        #expect(service.dialogChoiceSelections[GeneratedImageQuestion.selectionKey] == [entry.id])
+        service.abandonDialog()
+
         try Data("replaced image".utf8).write(to: image)
+        #expect(try await reopened()?.showsImages == false)
+        #expect(service.dialogSubmissionError != nil && editor.generatedImageQuestion == nil)
+        service.abandonDialog()
         await #expect(throws: (any Error).self) { try await question.validate(editor: editor, selected: []) }
         // The damaged batch cannot be reviewed; the refusal names the way to ask how to continue.
         #expect(await GeneratedImageQuestion.damage(editor: editor, batchID: batch.id) != nil)

@@ -260,6 +260,27 @@ enum BriefResolutionBinding {
         guard refused.isEmpty else { throw GateBlocked(refused.map { $0.message }.joined(separator: "\n")) }
     }
 
+    /// What a planned video orders for the Brief: the smallest value a model offers that reaches its resolution, or the
+    /// model's highest when none does; nil when the offer cannot be compared.
+    static func order(_ resolution: VideoResolution, offered: [String]?) -> String? {
+        guard let offered, let needed = lines(resolution.rawValue) else { return nil }
+        let known = offered.compactMap { value in lines(value).map { (value: value, lines: $0) } }
+        if let reaching = known.filter({ $0.lines >= needed }).min(by: { $0.lines < $1.lines }) { return reaching.value }
+        return known.count == offered.count ? known.max(by: { $0.lines < $1.lines })?.value : nil
+    }
+
+    /// The resolution of a planned video. Another one than the Brief's is refused, because it changes quality and price.
+    static func ordering(_ requested: String?, brief: VideoResolution, offered: [String]?) throws -> String? {
+        guard let order = Self.order(brief, offered: offered) else { return requested }
+        guard let requested, !requested.isEmpty, lines(requested) != lines(order) else { return order }
+        throw GateBlocked("The shot orders \(requested); the Brief asks for \(brief.rawValue). Leave the resolution out and the shot orders \(order).")
+    }
+
+    static func isHigher(_ resolution: String?, than other: String?) -> Bool {
+        guard let new = resolution.flatMap(lines), let old = other.flatMap(lines) else { return false }
+        return new > old
+    }
+
     private static func lines(_ resolution: String) -> Int? {
         let value = resolution.lowercased()
         if value.hasSuffix("p") { return Int(value.dropLast()) }

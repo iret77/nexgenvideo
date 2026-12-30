@@ -373,16 +373,17 @@ enum PipelineProductionRenderWriter {
         await editor.refreshEngineState()
     }
 
-    /// Whether a paid take was recorded under this revision of the plan.
-    nonisolated static func hasRecordedTake(planRevision: Int, dataRoot: URL) throws -> Bool {
+    /// The shots with a paid take recorded under this revision of the plan.
+    nonisolated static func shotsWithRecordedTakes(planRevision: Int, dataRoot: URL) throws -> Set<String> {
         let folder = dataRoot.appendingPathComponent((recordPath("take") as NSString).deletingLastPathComponent, isDirectory: true)
-        guard FileManager.default.fileExists(atPath: folder.path) else { return false }
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
         let plan = ProductionPlanProjectionV1.versionPath(planRevision)
         // The folder also holds each shot's pointer to its current record.
-        return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains { file in
-            guard let record = try? JSONDecoder().decode(Record.self, from: Data(contentsOf: file)) else { return false }
-            return record.projection.path == plan
-        }
+        return Set(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).compactMap { file -> String? in
+            guard let record = try? JSONDecoder().decode(Record.self, from: Data(contentsOf: file)),
+                  record.projection.path == plan else { return nil }
+            return record.shotID
+        })
     }
 
     nonisolated static func requireRecord(takeID: String, dataRoot: URL) throws -> Record {

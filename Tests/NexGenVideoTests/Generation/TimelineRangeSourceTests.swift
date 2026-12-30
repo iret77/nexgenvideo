@@ -37,7 +37,7 @@ struct TimelineRangeSourceTests {
         return .init(directory: directory, root: root, editor: editor)
     }
 
-    enum Change: CaseIterable, Sendable { case none, outsideTheRange, inTheRange, sourceFile, whilePricing }
+    enum Change: CaseIterable, Sendable { case none, outsideTheRange, inTheRange, sourceFile, whilePricing, whileUploading }
 
     /// Runs the agent's tool, approves its card and waits for the run; `change` happens after the range was rendered.
     private func score(prompt intent: String?, change: Change) async throws
@@ -47,7 +47,12 @@ struct TimelineRangeSourceTests {
         let editor = fixture.editor, service = editor.agentService
         let transport = ManualAudioGenerationTransport(output: try ManualAudioGenerationTransport.wave())
         editor.generationService.reconciliation.mcpClient = { $0 == .ace ? transport : nil }
-        editor.generationService.reconciliation.mcpReferenceUploader = { url, type in try await transport.upload(url, type: type) }
+        editor.generationService.reconciliation.mcpReferenceUploader = { url, type in
+            let link = try await transport.upload(url, type: type)
+            if change == .whileUploading { await MainActor.run { editor.timeline.tracks[0].clips[0].trimStartFrame = 12 } }
+            return link
+        }
+        defer { editor.generationService.reconciliation.mcpReferenceUploader = nil }
         // A local app is active through its address alone, so the route needs no key or account.
         let endpoint = ProviderMCP.configuredEndpoint(.ace)?.absoluteString
         ProviderMCP.setEndpoint("http://127.0.0.1:9/mcp", for: .ace)
@@ -70,7 +75,8 @@ struct TimelineRangeSourceTests {
         var args: [String: Any] = ["shotId": "none", "model": model, "videoSourceStartFrame": 30, "videoSourceEndFrame": 90]
         var prompt: String?
         if let intent {
-            let compiled = await executor.execute(name: "compile_prompt", args: ["intent": intent, "shotId": "none", "model": model])
+            let compiled = await executor.execute(name: "compile_prompt", args: ["intent": intent, "shotId": "none", "model": model,
+                "videoSourceStartFrame": 30, "videoSourceEndFrame": 90])
             let text = ToolHarness.textOf(compiled)
             try #require(!compiled.isError, "\(text)")
             let body = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
@@ -85,7 +91,7 @@ struct TimelineRangeSourceTests {
         // Nothing enters the library while the user decides.
         #expect(Set(editor.mediaAssets.map(\.id)) == library)
         switch change {
-        case .none, .whilePricing: break
+        case .none, .whilePricing, .whileUploading: break
         case .outsideTheRange: editor.timeline.tracks[0].clips.append(Fixtures.clip(id: "later", mediaRef: "missing", start: 300, duration: 30))
         case .inTheRange: editor.timeline.tracks[0].clips[0].trimStartFrame = 12
         case .sourceFile:
@@ -117,9 +123,11 @@ struct TimelineRangeSourceTests {
             let run = try await score(prompt: nil, change: change)
             #expect(run.calls.isEmpty && run.uploads.isEmpty && run.imported.isEmpty && run.spend.isEmpty)
         }
-        let late = try await score(prompt: nil, change: .whilePricing)
-        #expect(late.calls.isEmpty && late.uploads.isEmpty)
-        #expect(late.spend.last?.kind == .released && late.spend.last?.note?.contains("timeline range changed") == true)
+        for (change, uploads) in [(Change.whilePricing, 0), (Change.whileUploading, 1)] {
+            let late = try await score(prompt: nil, change: change)
+            #expect(late.calls.isEmpty && late.uploads.count == uploads)
+            #expect(late.spend.last?.kind == .released && late.spend.last?.note?.contains("timeline range changed") == true)
+        }
     }
 
     @Test func aRangeChangedAfterApprovalIsRefusedAndNotImported() async throws {

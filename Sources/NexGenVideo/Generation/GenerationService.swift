@@ -330,6 +330,7 @@ final class GenerationService {
                     try PipelineProductionRouting.validateSubmission(genInput: finalGenInput,
                         binding: authorization.generationPackage?.payload.binding, target: target, references: references, editor: editor)
                 }
+                try authorization.requireCurrentSource()
                 await self.runJob(
                     placeholders: placeholders,
                     params: params,
@@ -1527,6 +1528,7 @@ final class GenerationService {
             // recognized fields and reject every job, so no fal generation ever produced an asset.
             let inputBody = try JSONSerialization.data(withJSONObject: input)
             let client = FalClient(apiKey: apiKey, session: reconciliation.session)
+            try authorization.requireCurrentSource()
             let submittedId = try await client.submit(endpoint: endpoint, inputBody: inputBody)
             requestId = submittedId
             markSubmitted(
@@ -1679,6 +1681,7 @@ final class GenerationService {
                 try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
             }
+            try authorization.requireCurrentSource()
             Log.generation.notice(
                 "MCP submit provider=\(provider.rawValue) tool=\(tool.name) model=\(modelParam ?? "<implicit>") fields=\(arguments.keys.sorted().joined(separator: ","))"
             )

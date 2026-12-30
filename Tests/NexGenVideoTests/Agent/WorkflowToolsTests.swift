@@ -1383,12 +1383,39 @@ struct WorkflowToolsTests {
                 selectedOptionIDs: ["anchor": ["look-media"]]))
             for _ in 0..<500 where service.submittingDialogID != nil { try await Task.sleep(for: .milliseconds(10)) }
             #expect(service.pendingDialog?.id == opened.id)
-            #expect(service.dialogSubmissionError == "Some images are not checked yet. Close the question so the AI can check them and ask again.")
-            #expect(AgentDialogCard.offersDismiss(opened))
+            #expect(service.pendingDialog?.sections.isEmpty == true && service.pendingDialog?.confirmLabel == "Let AI Check")
             service.abandonDialog()
+
+            // A reopened choice shows its images only once each generated one has a look.
+            let original = service.currentSessionId, chat = ChatSession(title: "Work")
+            service.sessions.append(chat)
+            service.selectSession(chat.id)
+            var saved = ChatSession(title: "Light")
+            let decision = ChatSessionDecision(dialog: opened, origin: .inAppChat(sessionID: saved.id), draft: AgentDialogDraft(),
+                selections: ["anchor": ["library-media"]])
+            saved.decision = decision
+            service.sessions.append(saved)
+            func reopen() async throws {
+                let index = try #require(service.sessions.firstIndex { $0.id == saved.id })
+                service.sessions[index].decision = decision
+                service.selectSession(saved.id)
+                #expect(service.pendingDialog?.showsImages == false && service.submittingDialogID == opened.id)
+                for _ in 0..<1_000 where service.submittingDialogID != nil { try await Task.sleep(for: .milliseconds(10)) }
+                #expect(service.submittingDialogID == nil && service.pendingDialog?.id == opened.id)
+            }
+            try await reopen()
+            #expect(service.pendingDialog?.showsImages == false && service.pendingDialog?.confirmLabel == "Let AI Check")
+            #expect(service.sessions.first { $0.id == saved.id }?.decision == decision)
+            #expect(opened.lookHandover("Look first.").contains("Look first. Then ask it again with show_dialog: Which light do you prefer? [look-media (media look-media)"))
+            service.selectSession(chat.id)
             try await ImageVerdictFixture.recordMatches([("look-media", .init(kind: .look, entityID: "Dusk", name: "Dusk"))], in: context)
             let made = try #require(h.editor.mediaAssets.first { $0.id == "look-media" })
             #expect(try await GeneratedImageQuestion.unchecked([made, imported], editor: h.editor).isEmpty)
+            try await reopen()
+            #expect(service.pendingDialog == opened)
+            #expect(service.dialogChoiceSelections == ["anchor": ["library-media"]])
+            service.selectSession(chat.id)
+            if let original { service.selectSession(original) }
             h.executor.resetPipelineRepairAttempts()
             _ = try await h.runOK("write_production_design", args: designArgs(returned))
             try PipelineProductionAssetEvidence.requireDesign(dataRoot: dataRoot)
@@ -3254,6 +3281,8 @@ struct WorkflowToolsTests {
             editor.releaseWorkingCopy()
             try? FileManager.default.removeItem(at: cleanup)
         }
+        document.prepareEditorSession(presentation: .editorSession)
+        await document.generationRestorationTask?.value
         let executor = ToolExecutor(editor: editor, enforceHardGates: false)
         let undo = UndoManager()
         undo.groupsByEvent = false

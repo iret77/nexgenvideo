@@ -10,6 +10,8 @@ struct AudioGenerationSubmission {
     let references: [MediaAsset]
     let trimmedSourceOverride: TrimmedSource?
     let preprocessRef: (@Sendable (Int, MediaAsset) async throws -> URL?)?
+    /// Why the rendered source no longer shows the cut; asked once more after its upload.
+    var staleSource: (@MainActor @Sendable () -> String?)? = nil
 
     @MainActor
     @discardableResult
@@ -22,7 +24,9 @@ struct AudioGenerationSubmission {
         onComplete: (@MainActor (MediaAsset) -> Void)? = nil,
         onFailure: (@MainActor () -> Void)? = nil
     ) -> String {
-        service.generate(
+        var authorization = authorization
+        authorization.staleSource = staleSource
+        return service.generate(
             genInput: genInput,
             assetType: .audio,
             placeholderDuration: placeholderDuration,

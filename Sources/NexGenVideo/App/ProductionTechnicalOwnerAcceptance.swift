@@ -141,7 +141,7 @@ enum ProductionTechnicalOwnerAcceptance {
         let titles: [PipelineProductionPlanWriter.Conditioning: String] = [.none: "Text and references", .start: "Start frame", .end: "End frame", .startEnd: "Start and end frames"]
         guard let title = titles[change.conditioning] else { throw failed("This native test requires an independent generated shot.") }
         try await driver.picker("production.technical.conditioning", title: title, expected: change.conditioning.rawValue, in: sheet)
-        try await driver.picker("production.technical.resolution", title: change.resolution ?? "Provider default", expected: change.resolution ?? "", in: sheet)
+        try await driver.picker("production.technical.resolution", title: change.resolution ?? (model.resolutions.isEmpty ? "Provider default" : "Same as Brief"), expected: change.resolution ?? "", in: sheet)
         try await driver.fill("production.technical.duration", value: ProductionTimeEntry.seconds(duration, timebase: snapshot.projection.timebase), in: sheet, requireFocusExit: true)
         try await driver.fill("production.technical.trim", value: ProductionTimeEntry.seconds(change.sourceInTicks, timebase: snapshot.projection.timebase), in: sheet, requireFocusExit: true)
     }

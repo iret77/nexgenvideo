@@ -226,7 +226,8 @@ enum ProductionV2SectionAcceptance {
                 throw GateBlocked("The actual owner workflow differs from the independent V2 phase sequence.")
             }
             try await ProductionV2OwnerAcceptance.seedMusicvideoScript(context: context, driver: driver,
-                directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle, storyVariants: true)
+                directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
+                reopeningAtVariants: { try await ProductionV2OwnerAcceptance.reopen(flow, generation: generation, driver: driver) })
             let startupGates = try flow.gateApprovals.map { gate -> [String: Any] in
                 guard var row = try ProductionPlanningAcceptanceFixture.object(gate) as? [String: Any] else {
                     throw GateBlocked("Startup gate evidence is not an object.")

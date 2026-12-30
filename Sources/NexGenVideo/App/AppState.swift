@@ -984,8 +984,7 @@ final class AppState {
             if let copy = try ProjectPackMigration.cancelUpgrade(projectURL: projectURL) {
                 notify(
                     message: "The unsaved work is in the Trash",
-                    informative: "It no longer fits the project's format pack. “\(copy)” opens as a project of its own "
-                        + "once you put it back. The saved project is unchanged."
+                    informative: copy.explanation
                 )
             }
         } catch {

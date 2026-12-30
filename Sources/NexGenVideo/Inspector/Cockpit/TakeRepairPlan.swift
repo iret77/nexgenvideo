@@ -197,8 +197,11 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         let sameSteeredContext = sameRecipeContext && !steeringChanged
         let changes = Self.changes(from: parent, to: next)
         let modelChanged = changes.model, changedReferences = changes.references
+        // A plan without a resolution orders the Brief's one, also where its earlier take was ordered lower.
+        let reachesBrief = next.productionRouting.map { $0.requirement.resolution == nil } == true
+            && BriefResolutionBinding.isHigher(next.resolution, than: parent.resolution)
         guard parent.duration == next.duration, parent.videoDuration == next.videoDuration,
-              parent.aspectRatio == next.aspectRatio, parent.resolution == next.resolution, parent.generateAudio == next.generateAudio else {
+              parent.aspectRatio == next.aspectRatio, parent.resolution == next.resolution || reachesBrief, parent.generateAudio == next.generateAudio else {
             throw ToolError("An iteration changed output settings as well as its declared variable. Plan and review that broader change explicitly.")
         }
         let allowed: Bool

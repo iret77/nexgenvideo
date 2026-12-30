@@ -14,32 +14,30 @@ enum ProductionV2OwnerAcceptance {
         }
         let generation = try ProductionV2GenerationAcceptance()
         defer { generation.close() }
-        let editor = flow.editor
-        generation.configure(editor: editor)
-        let context = ProductionPlanningAcceptanceFixture.Context(document: flow.document, packageURL: flow.projectURL,
-            dataRoot: flow.dataRoot, executor: generation.executor(editor: editor))
-        if !NSDocumentController.shared.documents.contains(where: { $0 === context.document }) {
-            NSDocumentController.shared.addDocument(context.document)
+        let started = startupContext(flow, generation: generation)
+        if !NSDocumentController.shared.documents.contains(where: { $0 === started.document }) {
+            NSDocumentController.shared.addDocument(started.document)
         }
-        if context.document.windowControllers.isEmpty { context.document.makeWindowControllers() }
-        guard let window = context.document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window else {
+        if started.document.windowControllers.isEmpty { started.document.makeWindowControllers() }
+        guard let startWindow = started.document.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window else {
             throw GateBlocked("The V2 acceptance has no actual document window.")
         }
-        window.setContentSize(AppTheme.Window.projectMin)
-        window.appearance = NSAppearance(named: .darkAqua)
-        context.document.showWindows(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "owner-v2-musicvideo")
+        startWindow.setContentSize(AppTheme.Window.projectMin)
+        startWindow.appearance = NSAppearance(named: .darkAqua)
+        started.document.showWindows(); startWindow.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        let driver = ProductionVisualSourcesDriver(window: startWindow, output: output, name: "owner-v2-musicvideo")
         var documentOpen = true
-        defer { if documentOpen { context.document.close() } }
+        defer { if documentOpen { flow.document.close() } }
         do {
-            await editor.refreshEngineState()
-            let viewport = try actualViewport(window)
+            await started.editor.refreshEngineState()
+            let viewport = try actualViewport(startWindow)
             let expectedPhases = ProductionV2SectionAcceptance.expectedPhases(.musicvideo)
-            guard editor.projectState?.phases.map(\.phase) == expectedPhases else {
+            guard started.editor.projectState?.phases.map(\.phase) == expectedPhases else {
                 throw GateBlocked("The actual owner workflow differs from the independent V2 phase sequence.")
             }
-            try await seedMusicvideoScript(context: context, driver: driver, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
-                storyVariants: true)
+            let context = try await seedMusicvideoScript(context: started, driver: driver, directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle,
+                reopeningAtVariants: { try await reopen(flow, generation: generation, driver: driver) })
+            let editor = context.editor, window = driver.window
             try await driver.click("editor.workspace.production", in: window, enabled: false)
             try await driver.wait("production owner workspace") { editor.workspaceFocus == .production }
             try driver.record("private production workspace", fields: ["projectKey": editor.projectId ?? "",
@@ -187,10 +185,30 @@ enum ProductionV2OwnerAcceptance {
         return flow
     }
 
-    static func seedMusicvideoScript(context: ProductionPlanningAcceptanceFixture.Context,
-                                            driver: ProductionVisualSourcesDriver, directorStyle: String? = nil,
-                                            storyVariants: Bool = false) async throws {
-        let root = context.dataRoot
+    static func startupContext(_ flow: MusicvideoHostFlowAcceptance,
+                               generation: ProductionV2GenerationAcceptance) -> ProductionPlanningAcceptanceFixture.Context {
+        generation.configure(editor: flow.editor)
+        return ProductionPlanningAcceptanceFixture.Context(document: flow.document, packageURL: flow.projectURL,
+            dataRoot: flow.dataRoot, executor: generation.executor(editor: flow.editor))
+    }
+
+    static func reopen(_ flow: MusicvideoHostFlowAcceptance, generation: ProductionV2GenerationAcceptance,
+                       driver: ProductionVisualSourcesDriver) async throws -> ProductionPlanningAcceptanceFixture.Context {
+        try await flow.reopenProject()
+        await flow.document.generationRestorationTask?.value
+        let window = try MusicvideoNativeAcceptance.window(for: flow.editor)
+        window.appearance = NSAppearance(named: .darkAqua)
+        driver.follow(window)
+        return startupContext(flow, generation: generation)
+    }
+
+    /// Returns the open project: with story variants it is closed and reopened on the way.
+    @discardableResult
+    static func seedMusicvideoScript(context started: ProductionPlanningAcceptanceFixture.Context,
+                                     driver: ProductionVisualSourcesDriver, directorStyle: String? = nil,
+                                     reopeningAtVariants: TreatmentVariantAcceptance.Reopening? = nil) async throws
+        -> ProductionPlanningAcceptanceFixture.Context {
+        let root = started.dataRoot
         let path = "production_design/refs/lighting.png"
         _ = try ProjectLocalFile.ensureDirectory("production_design/refs", dataRoot: root)
         try FullflowAcceptanceFixture.writeReference(to: root.appendingPathComponent(path))
@@ -199,14 +217,18 @@ enum ProductionV2OwnerAcceptance {
             "color_script": [], "lighting_anchor": ""]
         // The delivered film is reviewed against the chosen style's criteria before export.
         if let directorStyle { design["style_selection"] = ["directorID": directorStyle, "signatureDimensions": [], "overrides": []] }
-        try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: design, in: context)
+        try await ProductionPlanningAcceptanceFixture.run("write_production_design", args: design, in: started)
         try await ProductionV2PlanningAcceptance.approve("production_design", artifact: PipelineLayout.productionDesignFile,
-            next: "treatment", context: context, driver: driver)
-        if storyVariants { try await TreatmentVariantAcceptance.run(context: context, driver: driver) }
+            next: "treatment", context: started, driver: driver)
+        var context = started
+        if let reopeningAtVariants {
+            context = try await TreatmentVariantAcceptance.run(context: started, driver: driver, reopening: reopeningAtVariants)
+        }
         try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
         try await ProductionV2PlanningAcceptance.approve("treatment", artifact: PipelineLayout.treatmentCurrentFile,
             next: "script", context: context, driver: driver)
         try await ProductionPlanningAcceptanceFixture.writeScript(in: context)
+        return context
     }
 
     private static func canonicalEvidence(context: ProductionPlanningAcceptanceFixture.Context) async throws -> [String: String] {

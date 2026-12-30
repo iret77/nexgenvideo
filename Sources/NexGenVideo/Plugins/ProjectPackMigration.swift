@@ -302,14 +302,27 @@ enum ProjectPackMigration {
         clear(projectURL: projectURL)
     }
 
+    struct WorkInTrash: Equatable {
+        let name: String
+        /// Damaged format settings are kept as they are, so that copy only preserves the files.
+        let opens: Bool
+
+        var explanation: String {
+            (opens
+                ? "It no longer fits the project's format pack. “\(name)” opens as a project of its own once you put it back. "
+                : "Its format settings are damaged, so “\(name)” can't be opened as a project. It keeps the files of the unsaved work. ")
+                + "The saved project is unchanged."
+        }
+    }
+
     /// Cancels an upgrade that may already have changed the Recovery copy. Without a format conversion the copy returns to
-    /// the previous version with all unsaved work. Otherwise that work goes to the Trash as a project of its own, and its
-    /// name there is returned. The request goes last: until then an interrupted cancel can be repeated.
+    /// the previous version with all unsaved work. Otherwise that work goes to the Trash, which is returned.
+    /// The request goes last: until then an interrupted cancel can be repeated.
     static func cancelUpgrade(
         projectURL: URL,
         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
-    ) throws -> String? {
-        var setAside: String?
+    ) throws -> WorkInTrash? {
+        var setAside: WorkInTrash?
         if let request = request(for: projectURL), let key = ProjectIdentity.existingKey(for: projectURL),
            ProjectWorkingCopy.holdsUnsavedWork(key: key) {
             try ProjectPluginSettings.validateProductionContractForOpen(projectURL: projectURL)
@@ -324,8 +337,7 @@ enum ProjectPackMigration {
             // Anything the saved project can't continue on without the request would block every later open.
             if !continuesSavedProject(recovery, projectURL: projectURL, key: key) {
                 let name = projectURL.deletingPathExtension().lastPathComponent + " (Unsaved Upgrade)"
-                try ProjectWorkingCopy.setAside(key: key, named: name, trash: trash)
-                setAside = name
+                setAside = WorkInTrash(name: name, opens: try ProjectWorkingCopy.setAside(key: key, named: name, trash: trash))
             }
         }
         cancel(projectURL: projectURL)

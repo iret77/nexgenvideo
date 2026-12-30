@@ -4,7 +4,12 @@ import NexGenEngine
 /// Treatment variants are chosen from cards in the actual Treatment workspace, never from bare dialog labels.
 @MainActor
 enum TreatmentVariantAcceptance {
-    static func run(context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
+    /// Closes the document, opens the same package again and moves the driver to its window.
+    typealias Reopening = @MainActor () async throws -> ProductionPlanningAcceptanceFixture.Context
+
+    /// Returns the reopened project; the document of `context` is closed.
+    static func run(context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver,
+                    reopening: Reopening) async throws -> ProductionPlanningAcceptanceFixture.Context {
         let editor = context.editor
         let service = editor.agentService
         let window = driver.window
@@ -53,17 +58,23 @@ enum TreatmentVariantAcceptance {
         let saved = DataRootResolver.dataRoot(of: context.packageURL).flatMap { try? TreatmentVariants.load(dataRoot: $0) }
         guard saved == recorded else { throw GateBlocked("Saving the project lost the recorded story variants.") }
         let chosen = recorded.variants[1]
-        let reopened = try await chooseAfterReopening(chosen, of: recorded, context: context, driver: driver)
-        window.makeKeyAndOrderFront(nil)
-        try await requireCards(recorded, driver: driver, window: window, label: "story variant cards after the other window closed")
-        try await choose(chosen, service: service, driver: driver)
+        let projectID = editor.projectId
+        let reopened = try await reopen(recorded, driver: driver, with: reopening)
+        guard reopened.document !== context.document, reopened.packageURL == context.packageURL, reopened.editor.projectId == projectID else {
+            throw GateBlocked("The Treatment acceptance did not reopen the same project.")
+        }
+        try await choose(chosen, service: reopened.editor.agentService, driver: driver)
+        guard try recorded.isChosen(in: PhaseDecisionLedger.current(phase: "treatment", dataRoot: reopened.dataRoot)) else {
+            throw GateBlocked("The reopened project did not keep the chosen story variant.")
+        }
         try driver.record("treatment variants chosen in the workspace", fields: [
-            "variants": recorded.variants.map(\.id), "chosen": chosen.id, "reopenedProject": reopened,
+            "variants": recorded.variants.map(\.id), "chosen": chosen.id, "reopenedProject": projectID ?? "",
             "ownWordsTextRefusal": ownWordsTextRefusal, "agentPathTextRefusal": textRefusal,
             "blindDialogRefusal": blindDialog, "unrecordedDialogRefusal": unrecordedDialog,
             "mismatchedDialogRefusal": mismatchedDialog, "savedVariantsSHA256": try FileDigest.sha256(
-                of: TreatmentVariants.url(dataRoot: context.dataRoot)),
+                of: TreatmentVariants.url(dataRoot: reopened.dataRoot)),
         ])
+        return reopened
     }
 
     private static func choose(_ chosen: TreatmentVariants.Variant, service: AgentService,
@@ -90,47 +101,21 @@ enum TreatmentVariantAcceptance {
         }
     }
 
-    /// Opens the saved project in its own window with a new agent service and answers the restored choice there.
-    /// The copy has its own identity, so the original window stays open for the rest of the acceptance.
-    private static func chooseAfterReopening(_ chosen: TreatmentVariants.Variant, of recorded: TreatmentVariants,
-                                             context: ProductionPlanningAcceptanceFixture.Context,
-                                             driver original: ProductionVisualSourcesDriver) async throws -> String {
-        let copy = context.packageURL.deletingLastPathComponent()
-            .appendingPathComponent("Treatment reopen \(UUID().uuidString).\(context.packageURL.pathExtension)")
-        try FileManager.default.copyItem(at: context.packageURL, to: copy)
-        defer { try? FileManager.default.removeItem(at: copy) }
-        let identity = try ProjectIdentity.regenerate(at: copy)
-        let runtime = MusicvideoHostFlowAcceptance.RecordingRuntime(backend: .claudeCode)
-        let reopened = try await VideoProject.load(from: copy, agentService: AgentService(backend: .claudeCode,
-            refreshBackendStatusOnInit: false, runtimeAdapterFactory: { _ in runtime }, runtimeReadinessOverride: { nil }))
-        NSDocumentController.shared.addDocument(reopened)
-        defer { reopened.close(); reopened.editorViewModel.releaseWorkingCopy() }
-        reopened.makeWindowControllers()
-        reopened.showWindows()
-        await reopened.generationRestorationTask?.value
-        guard let window = reopened.windowControllers.compactMap({ $0 as? EditorWindowController }).first?.window else {
-            throw GateBlocked("The reopened project has no document window.")
-        }
-        window.setContentSize(AppTheme.Window.projectMin)
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.makeKeyAndOrderFront(nil)
-        let editor = reopened.editorViewModel
+    /// Reopens the same project and requires the variants, their open choice and the chosen path as they were saved.
+    private static func reopen(_ recorded: TreatmentVariants, driver: ProductionVisualSourcesDriver,
+                               with reopening: Reopening) async throws -> ProductionPlanningAcceptanceFixture.Context {
+        let context = try await reopening()
+        let editor = context.editor
         await editor.refreshEngineState()
-        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              try TreatmentVariants.load(dataRoot: root) == recorded,
-              try editor.pipelineAgentHarness.openTreatmentPath(dataRoot: root) == .agentProposal,
+        guard try TreatmentVariants.load(dataRoot: context.dataRoot) == recorded,
+              try editor.pipelineAgentHarness.openTreatmentPath(dataRoot: context.dataRoot) == .agentProposal,
               let pending = editor.agentService.pendingDialog, pending.workflowDecision == .treatmentVariant else {
             throw GateBlocked("Reopening the project lost the story variants, their open choice or the chosen Treatment path.")
         }
         try editor.pipelineAgentHarness.guardAgentDecision(pending, editor: editor)
-        let driver = ProductionVisualSourcesDriver(window: window, output: original.output, name: original.name + "-treatment-reopened")
-        try await requireCards(recorded, driver: driver, window: window, label: "story variant cards in the reopened project")
-        try driver.capture("treatment-variant-cards", target: window)
-        try await choose(chosen, service: editor.agentService, driver: driver)
-        guard try recorded.isChosen(in: PhaseDecisionLedger.current(phase: "treatment", dataRoot: root)) else {
-            throw GateBlocked("The reopened project did not keep the chosen story variant.")
-        }
-        return identity
+        try await requireCards(recorded, driver: driver, window: driver.window, label: "story variant cards in the reopened project")
+        try driver.capture("treatment-variant-cards-reopened", target: driver.window)
+        return context
     }
 
     private static func recordTechnique(context: ProductionPlanningAcceptanceFixture.Context,

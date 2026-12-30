@@ -1320,6 +1320,30 @@ struct ProjectWorkingCopyTests {
         #expect(try !fm.contentsOfDirectory(atPath: home.path).contains { $0.hasPrefix(WorkingCopyCommit.name) })
     }
 
+    @Test("a change that can't be taken back completely moves nothing", arguments: ["folder-0", "file-2"])
+    func damagedRevertMovesNothing(missing: String) throws {
+        let pkg = try tempPackage(), key = uniqueKey(), fm = FileManager.default
+        defer { ProjectWorkingCopy.discard(key: key); try? fm.removeItem(at: pkg) }
+        let home = try openWithSong(pkg, key: key)
+        try WorkingCopyCommit.decide(try WorkingCopyCommit.stage(songChange("second"), in: home))
+        let decided = home.appendingPathComponent(WorkingCopyCommit.name)
+        // Installed everywhere, then one of the kept originals is lost.
+        for (path, item) in [("pipeline/audio", "folder-0"), (Project.timelineFilename, "file-0"), (Project.manifestFilename, "file-1")] {
+            let destination = home.appendingPathComponent(path), staged = decided.appendingPathComponent(item)
+            let previous = decided.appendingPathComponent("previous")
+            try fm.moveItem(at: destination, to: previous)
+            try fm.moveItem(at: staged, to: destination)
+            try fm.moveItem(at: previous, to: staged)
+        }
+        try fm.moveItem(at: home.appendingPathComponent("retired.json"), to: decided.appendingPathComponent("file-2"))
+        try fm.removeItem(at: decided.appendingPathComponent(missing))
+        try fm.moveItem(at: decided, to: home.appendingPathComponent(WorkingCopyCommit.revertName))
+
+        #expect(throws: WorkingCopyCommit.CommitError.self) { try WorkingCopyCommit.finishInterrupted(in: home) }
+        #expect(try songState(in: home) == ["second", "second", "second.wav"])
+        #expect(WorkingCopyCommit.isUnsettled(home))
+    }
+
     @Test("a damaged unfinished change moves the unsaved work to the Trash and the saved project opens again",
           arguments: ["commit.json", "file-1", "folder-0"])
     func damagedChangeIsSetAside(damaged: String) throws {
@@ -1466,12 +1490,13 @@ struct ProjectWorkingCopyTests {
         let upgrade = try interruptedUpgrade(targetSchema: "musicvideo/1.1.0")
         let kept = FileManager.default.temporaryDirectory.appendingPathComponent("trash-\(UUID().uuidString)", isDirectory: true)
         defer { clean(upgrade); try? FileManager.default.removeItem(at: kept) }
-        let name = try ProjectPackMigration.cancelUpgrade(projectURL: upgrade.package) { copy in
+        let work = try ProjectPackMigration.cancelUpgrade(projectURL: upgrade.package) { copy in
             #expect(FileManager.default.fileExists(atPath: upgrade.home.path))
             #expect(copy.pathExtension == Project.fileExtension)
             try FileManager.default.moveItem(at: copy, to: kept)
         }
-        #expect(name?.contains(upgrade.package.deletingPathExtension().lastPathComponent) == true)
+        #expect(work?.name.contains(upgrade.package.deletingPathExtension().lastPathComponent) == true)
+        #expect(work?.opens == true && work?.explanation.contains("opens as a project") == true)
         #expect(try String(contentsOf: kept.appendingPathComponent("edit.txt"), encoding: .utf8) == "unsaved edit")
         #expect(ProjectIdentity.existingKey(for: kept) != nil && ProjectIdentity.existingKey(for: kept) != upgrade.key)
         #expect(ProjectPackMigration.request(for: upgrade.package) == nil)
@@ -1509,8 +1534,8 @@ struct ProjectWorkingCopyTests {
         let kept = FileManager.default.temporaryDirectory.appendingPathComponent("trash-\(UUID().uuidString)", isDirectory: true)
         defer { clean(upgrade); try? FileManager.default.removeItem(at: kept) }
         try Data("not json".utf8).write(to: upgrade.home.appendingPathComponent(ProjectPluginSettings.filename))
-        let name = try ProjectPackMigration.cancelUpgrade(projectURL: upgrade.package) { try FileManager.default.moveItem(at: $0, to: kept) }
-        #expect(name != nil)
+        let work = try ProjectPackMigration.cancelUpgrade(projectURL: upgrade.package) { try FileManager.default.moveItem(at: $0, to: kept) }
+        #expect(work?.opens == false && work?.explanation.contains("can't be opened as a project") == true)
         #expect(try String(contentsOf: kept.appendingPathComponent("edit.txt"), encoding: .utf8) == "unsaved edit")
         #expect(ProjectPackMigration.request(for: upgrade.package) == nil)
         #expect(try !ProjectWorkingCopy.open(key: upgrade.key, packageURL: upgrade.package).recoveredUnsaved)

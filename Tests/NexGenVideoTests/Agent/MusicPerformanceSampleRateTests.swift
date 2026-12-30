@@ -201,7 +201,7 @@ struct MusicPerformanceSampleRateTests {
 
 @Suite("Stored song plans")
 struct StoredSongPlanTests {
-    @Test("a stored plan whose mouth moves without a sung word is refused, unless a paid take was recorded under it")
+    @Test("a stored plan whose mouth moves without a sung word is refused, except for shots with a paid take recorded under it")
     func anUnsungMouthInAStoredPlanIsRefused() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("ngv-song-plan-\(UUID())")
         let root = home.appendingPathComponent("pipeline")
@@ -218,10 +218,12 @@ struct StoredSongPlanTests {
         let timing = try store(JSONEncoder().encode(StoryboardTimingV1(header: .init(projectID: "song", revision: 1, origin: .userRevision, inputs: []),
             timebase: .init(ticksPerSecond: 24, fpsNumerator: 24), mode: .generic, rangeDurationTicks: 144,
             audio: .init(source: track, durationTicks: 144),
-            shots: [.init(id: "shot", primaryStepID: "a", startTicks: 0, durationTicks: 144,
-                framing: .init(scale: "wide", composition: "centred", cameraView: "eye level"), moments: [])])), "timing.json")
-        func check(mouth start: Double, _ end: Double, revision: Int = 3) throws {
-            let draft = MusicPerformanceSegmentDraftV1(id: "phrase", shotIDs: ["shot"], sourceStartSample: 0, sourceEndSample: 288_000,
+            shots: ["shot", "next"].enumerated().map { index, id in
+                .init(id: id, primaryStepID: id, startTicks: Int64(index) * 72, durationTicks: 72,
+                    framing: .init(scale: "wide", composition: "centred", cameraView: "eye level"), moments: [])
+            })), "timing.json")
+        func check(mouth start: Double, _ end: Double, shots: [String] = ["shot"], ordered: String? = nil, revision: Int = 3) throws {
+            let draft = MusicPerformanceSegmentDraftV1(id: "phrase", shotIDs: shots, sourceStartSample: 0, sourceEndSample: 288_000,
                 sampleRate: 48_000, timelineStartSeconds: 0, purpose: .performedSong, performerIDs: ["singer"], audibleVoiceIDs: ["lead"],
                 mouthOwnership: [.init(performerID: "singer", voiceID: "lead", timelineStartSeconds: start, timelineEndSeconds: end)],
                 routeInputRoleID: "audio", phraseBoundaryEvidence: "Measured phrase.")
@@ -231,9 +233,9 @@ struct StoredSongPlanTests {
                 header: .init(projectID: "song", revision: revision, origin: .userRevision, inputs: []), track: track, analysis: analysis,
                 treatment: analysis, storyboardTiming: timing, performanceSegments: [segment], performanceReceipts: [],
                 finalMix: .init(originalSongTimelineStartSeconds: 0, originalSongOccurrences: 1, providerSongAudioMuted: true, approvedAdditionalLayerIDs: []),
-                visualArc: .init(concept: "Song", motifs: [], sections: []), coverage: []), dataRoot: root)
+                visualArc: .init(concept: "Song", motifs: [], sections: []), coverage: []), shotID: ordered, dataRoot: root)
         }
-        try check(mouth: 4, 5)
+        try check(mouth: 4, 5, shots: ["shot", "next"])
         #expect(throws: PipelineMusicvideoProductionWriterV2.UnsungMouth.self) { try check(mouth: 0.5, 1) }
 
         func reference(_ path: String) -> CanonicalArtifactReferenceV1 { .init(id: path, role: "test", path: path, sha256: track.sha256) }
@@ -243,5 +245,11 @@ struct StoredSongPlanTests {
         _ = try store(JSONEncoder().encode(record), PipelineProductionRenderWriter.recordPath("take"))
         try check(mouth: 0.5, 1)
         #expect(throws: PipelineMusicvideoProductionWriterV2.UnsungMouth.self) { try check(mouth: 0.5, 1, revision: 4) }
+        // The take of one shot frees no other shot of the plan.
+        #expect(throws: PipelineMusicvideoProductionWriterV2.UnsungMouth.self) { try check(mouth: 0.5, 1, shots: ["next"]) }
+        #expect(throws: PipelineMusicvideoProductionWriterV2.UnsungMouth.self) { try check(mouth: 0.5, 1, shots: ["shot", "next"]) }
+        #expect(throws: PipelineMusicvideoProductionWriterV2.UnsungMouth.self) { try check(mouth: 0.5, 1, shots: ["shot", "next"], ordered: "next") }
+        try check(mouth: 0.5, 1, shots: ["shot", "next"], ordered: "shot")
+        try check(mouth: 0.5, 1, shots: ["next"], ordered: "shot")
     }
 }

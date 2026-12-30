@@ -144,6 +144,8 @@ struct AgentDialogCard: View {
             seedDefaults()
             requestInitialFocus()
         }
+        // The answers of a withheld image question arrive while the card stays open.
+        .onChange(of: dialog) { _, _ in seedDefaults() }
         .onDisappear { sourceOperationID = UUID() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(dialog.title)

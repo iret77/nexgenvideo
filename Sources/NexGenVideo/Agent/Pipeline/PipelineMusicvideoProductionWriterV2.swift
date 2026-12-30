@@ -120,20 +120,22 @@ enum PipelineMusicvideoProductionWriterV2 {
         return prepared
     }
 
-    /// A plan stored before the writer checked its sung words is checked before it is approved or paid for. One with a recorded
-    /// take passes, because a new plan would no longer accept that take.
-    nonisolated static func requireSungMouths(projection: ProductionPlanProjectionV1, dataRoot: URL) throws {
+    /// A plan stored before the writer checked its sung words is checked before it is approved or paid for: every phrase, or
+    /// those of the ordered shot. Shots with a recorded take pass, because a new plan would no longer accept that take.
+    nonisolated static func requireSungMouths(projection: ProductionPlanProjectionV1, shotID: String? = nil, dataRoot: URL) throws {
         guard let plan = try PipelineMusicvideoPromptContextV2.current(projection: projection, dataRoot: dataRoot) else { return }
-        try requireSungMouths(plan: plan, dataRoot: dataRoot)
+        try requireSungMouths(plan: plan, shotID: shotID, dataRoot: dataRoot)
     }
 
-    nonisolated static func requireSungMouths(plan: MusicvideoProductionExtensionV2, dataRoot: URL) throws {
+    nonisolated static func requireSungMouths(plan: MusicvideoProductionExtensionV2, shotID: String? = nil, dataRoot: URL) throws {
         let timing = try JSONDecoder().decode(StoryboardTimingV1.self, from: Data(contentsOf:
             ProjectLocalFile.requireHash(plan.storyboardTiming.sha256, at: plan.storyboardTiming.path, dataRoot: dataRoot)))
         for segment in plan.performanceSegments {
-            guard let mouth = try MusicvideoProductionExtensionStoreV2.unsungMouths(segment.draft, analysis: plan.analysis, timing: timing,
+            let shots = segment.draft.shotIDs.filter { shotID == nil || $0 == shotID }
+            guard !shots.isEmpty, let mouth = try MusicvideoProductionExtensionStoreV2.unsungMouths(segment.draft, analysis: plan.analysis, timing: timing,
                                                                                    dataRoot: dataRoot).first else { continue }
-            if try PipelineProductionRenderWriter.hasRecordedTake(planRevision: plan.header.revision, dataRoot: dataRoot) { return }
+            let recorded = try PipelineProductionRenderWriter.shotsWithRecordedTakes(planRevision: plan.header.revision, dataRoot: dataRoot)
+            if recorded.isSuperset(of: shots) { continue }
             throw UnsungMouth(start: mouth.timelineStartSeconds, end: mouth.timelineEndSeconds)
         }
     }

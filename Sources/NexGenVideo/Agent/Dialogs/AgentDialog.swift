@@ -896,11 +896,26 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     /// The media IDs of every image this question offers as an answer.
     var imageChoices: [String] { sections.flatMap { $0.kind.options ?? [] }.compactMap(\.mediaRef) }
 
-    /// What the agent learns when the user closes this card because its images have no current look.
-    func lookDismissal(_ lookRequest: String) -> String {
-        guard generatedImageQuestion == nil else { return dismissalMessage + " " + lookRequest }
-        return "The user closed \u{201C}\(title)\u{201D} because its images have no current visual check. The question is still open and nothing "
-            + "was decided: do not answer it yourself. " + lookRequest + " Then present it again with show_dialog."
+    var showsImages: Bool { generatedImageQuestion != nil || !imageChoices.isEmpty }
+
+    /// The same card without its images and answers, for as long as the images cannot be shown.
+    func withholdingImages(intro: String) -> AgentDialog {
+        AgentDialog(id: id, title: title, symbol: symbol, intro: intro, costHint: nil,
+            confirmLabel: String(localized: "Let AI Check"), textField: nil, sections: [])
+    }
+
+    /// What the agent learns when this question's images need a check before the user can see them.
+    func lookHandover(_ request: String) -> String {
+        if let batchID = generatedImageQuestion?.batchID ?? imageBatchID {
+            return "The image question for batch \(batchID) is still open and nothing was decided: use none of its images as a reference and "
+                + "regenerate none. \(request) Then present show_dialog with that imageBatchID."
+        }
+        let questions = sections.map { section in
+            let options = (section.kind.options ?? []).map { $0.label + ($0.mediaRef.map { " (media \($0))" } ?? "") }
+            return section.label + (options.isEmpty ? "" : " [" + options.joined(separator: "; ") + "]")
+        }
+        return "The question \u{201C}\(title)\u{201D} is still open and nothing was decided: do not answer it yourself. \(request) "
+            + "Then ask it again with show_dialog: " + questions.joined(separator: " ")
     }
 
     /// What the agent learns when the user closes this card without an answer.

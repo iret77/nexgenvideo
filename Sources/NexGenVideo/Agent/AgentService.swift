@@ -653,7 +653,7 @@ final class AgentService {
             dialogChoiceSelections = [:]
             dialogDraft = AgentDialogDraft()
             dialogSubmissionError = nil
-            dialogLookRequest = nil
+            withheldImages = nil
             submittingDialogID = nil
             if pendingDialog == nil { activeIntakeDraftKey = nil }
         }
@@ -835,9 +835,15 @@ final class AgentService {
     }
 
     private(set) var dialogSubmissionError: String?
-    /// What the agent has to look at before the pending image question can be answered.
+    /// The image question behind a card that shows no images yet.
+    private struct WithheldImages {
+        let dialog: AgentDialog
+        /// What the agent has to do first; nil while the app still checks.
+        let request: String?
+        let token = UUID()
+    }
     @ObservationIgnored
-    private var dialogLookRequest: String?
+    private var withheldImages: WithheldImages?
     private(set) var submittingDialogID: String?
 
     @MainActor
@@ -925,55 +931,102 @@ final class AgentService {
             dialogSubmissionError = "Choose one story source: a file or pasted text."
             return
         }
-        guard let editor, dialog.generatedImageQuestion != nil || !dialog.imageChoices.isEmpty else {
+        guard let editor, withheldImages != nil || dialog.showsImages else {
             submitVerifiedDialog(dialog, result: result)
+            return
+        }
+        if withheldImages != nil {
+            // A closed card would leave no way back while the agent cannot be reached.
+            if isStreaming { dialogSubmissionError = String(localized: "Wait for the current task to finish.") }
+            else if let error = runtimeReadinessError { dialogSubmissionError = error.localizedDescription }
+            else { cancelDialog() }
             return
         }
         submittingDialogID = dialog.id
         let context = IdentityIntakeContext(editor: editor, service: self)
         let selected = result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []
         Task { [weak self] in
-            var failure: String?, current: GeneratedImageQuestion?, unchecked: [(title: String, id: String)] = []
-            do {
-                if let question = dialog.generatedImageQuestion {
-                    try await question.validate(editor: editor, selected: selected)
-                    current = try question.rejudged()
-                    unchecked = current?.unchecked ?? []
-                } else {
-                    let assets = dialog.imageChoices.compactMap { id in editor.mediaAssets.first { $0.id == id } }
-                    guard assets.count == dialog.imageChoices.count else {
-                        throw ToolError(String(localized: "An image of this question is no longer in Media. Close the question so the AI can ask again."))
-                    }
-                    unchecked = try await GeneratedImageQuestion.unchecked(assets, editor: editor).map { (title: $0.name, id: $0.id) }
-                }
-            } catch { failure = error.localizedDescription }
+            var checked: CheckedImages?, failure: String?
+            do { checked = try await Self.checkImages(of: dialog, selected: selected, editor: editor) }
+            catch { failure = error.localizedDescription }
             guard let self, self.submittingDialogID == dialog.id else { return }
             let isCurrent = context.matches(self)
             self.submittingDialogID = nil
             guard isCurrent else { return }
-            if let failure { self.dialogSubmissionError = failure; return }
-            var verified = dialog
-            if let current, let shown = dialog.generatedImageQuestion {
-                verified.generatedImageQuestion = current
-                if !unchecked.isEmpty || current.outputs.map(\.mark) != shown.outputs.map(\.mark) {
-                    self.pendingDialog = verified
-                    editor.generatedImageQuestion = current
-                    self.dialogChoiceSelections[GeneratedImageQuestion.selectionKey] = current.carrying(selected, from: shown)
-                    self.dialogSubmissionError = String(localized: "The checks of these images changed. Review the marks and confirm again.")
-                    self.requireLooks(at: unchecked)
-                    return
-                }
+            guard let images = checked, images.unchecked.isEmpty else {
+                self.withholdImages(of: checked?.dialog ?? dialog, unchecked: checked?.unchecked ?? [], failure: failure)
+                return
             }
-            guard unchecked.isEmpty else { self.requireLooks(at: unchecked); return }
-            self.submitVerifiedDialog(verified, result: result)
+            if let current = images.dialog.generatedImageQuestion, let shown = dialog.generatedImageQuestion,
+               current.outputs.map(\.mark) != shown.outputs.map(\.mark) {
+                self.showImages(of: images.dialog, from: dialog)
+                self.dialogSubmissionError = String(localized: "The checks of these images changed. Review the marks and confirm again.")
+                return
+            }
+            self.submitVerifiedDialog(images.dialog, result: result)
         }
     }
 
-    /// An image without a current look cannot be decided; closing the question hands the look to the agent.
-    private func requireLooks(at unchecked: [(title: String, id: String)]) {
-        dialogLookRequest = GeneratedImageQuestion.lookRequest(unchecked)
-        guard dialogLookRequest != nil else { return }
-        dialogSubmissionError = String(localized: "Some images are not checked yet. Close the question so the AI can check them and ask again.")
+    private typealias CheckedImages = (dialog: AgentDialog, unchecked: [(title: String, id: String)])
+
+    /// The question with what the recorded looks say now, and its images no look covers.
+    private static func checkImages(of dialog: AgentDialog, selected: Set<String>, editor: EditorViewModel) async throws -> CheckedImages {
+        if let question = dialog.generatedImageQuestion {
+            try await question.validate(editor: editor, selected: selected)
+            let current = try question.rejudged()
+            var checked = dialog
+            checked.generatedImageQuestion = current
+            return (checked, current.unchecked)
+        }
+        let assets = dialog.imageChoices.compactMap { id in editor.mediaAssets.first { $0.id == id } }
+        guard assets.count == dialog.imageChoices.count else {
+            throw ToolError(String(localized: "An image of this question is no longer in Media."))
+        }
+        return (dialog, try await GeneratedImageQuestion.unchecked(assets, editor: editor).map { (title: $0.name, id: $0.id) })
+    }
+
+    /// Shows a question whose images were just checked; the user's choice stays where a mark is unchanged.
+    private func showImages(of dialog: AgentDialog, from earlier: AgentDialog) {
+        withheldImages = nil
+        pendingDialog = dialog
+        guard let current = dialog.generatedImageQuestion, let shown = earlier.generatedImageQuestion else { return }
+        editor?.generatedImageQuestion = current
+        let key = GeneratedImageQuestion.selectionKey
+        dialogChoiceSelections[key] = current.carrying(dialogChoiceSelections[key] ?? [], from: shown)
+    }
+
+    /// Takes the images off the card; its one action hands the agent what they need first.
+    private func withholdImages(of dialog: AgentDialog, unchecked: [(title: String, id: String)], failure: String?) {
+        pendingDialog = dialog.withholdingImages(intro: String(localized: "The AI has to check these images before you can decide. It asks again after that."))
+        withheldImages = .init(dialog: dialog, request: GeneratedImageQuestion.lookRequest(unchecked)
+            ?? "The app could not check these images: \(failure ?? "unknown reason") Read get_project_state and resolve that first.")
+        editor?.generatedImageQuestion = nil
+        dialogSubmissionError = failure
+    }
+
+    /// A reopened question shows its images only after they were checked against the open project.
+    private func checkRestoredImages(of dialog: AgentDialog, editor: EditorViewModel) {
+        let home = editor.workingRoot
+        var shown = dialog
+        if let home { shown.generatedImageQuestion = dialog.generatedImageQuestion?.rebased(to: home) }
+        let earlier = shown, withheld = WithheldImages(dialog: earlier, request: nil)
+        withheldImages = withheld
+        submittingDialogID = dialog.id
+        editor.generatedImageQuestion = nil
+        Task { [weak self] in
+            await editor.refreshEngineState()
+            var checked: CheckedImages?, failure: String?
+            do { checked = try await Self.checkImages(of: earlier, selected: [], editor: editor) }
+            catch { failure = error.localizedDescription }
+            guard let self, self.withheldImages?.token == withheld.token else { return }
+            guard editor.workingRoot == home else {
+                self.checkRestoredImages(of: earlier, editor: editor)
+                return
+            }
+            self.submittingDialogID = nil
+            if let checked, checked.unchecked.isEmpty { self.showImages(of: checked.dialog, from: earlier) }
+            else { self.withholdImages(of: checked?.dialog ?? earlier, unchecked: checked?.unchecked ?? [], failure: failure) }
+        }
     }
 
     private func submitVerifiedDialog(_ dialog: AgentDialog, result: AgentDialogResult) {
@@ -2269,13 +2322,13 @@ final class AgentService {
         var activity = dialog.flatMap { dialogActivities.removeValue(forKey: $0.id) }
         if dialog?.purpose == .mediaOrganization { activity?.mediaOrganizationFinished = true }
         if dialog?.purpose == .captionRevision { activity?.captionRevisionFinished = true }
-        let lookRequest = dialogLookRequest
+        let withheld = withheldImages
         dialogSubmissionError = nil
         pendingDialog = nil
         if dialog?.purpose == .captionRevision, origin == .direct { return }
         if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision].contains(dialog.purpose) {
             sendDialogTurn(
-                text: lookRequest.map { dialog.lookDismissal($0) }
+                text: withheld.map { images in images.request.map { images.dialog.lookHandover($0) } ?? images.dialog.dismissalMessage }
                     ?? editor.flatMap { $0.pipelineAgentHarness.treatmentDismissal(dialog, editor: $0) } ?? dialog.dismissalMessage,
                 mentions: [],
                 hidden: true,
@@ -5260,7 +5313,8 @@ final class AgentService {
     }
 
     private func persistDecisionDraft() {
-        guard !isRestoringComposer, let dialog = pendingDialog,
+        // The saved question keeps its images while the card withholds them.
+        guard !isRestoringComposer, withheldImages == nil, let dialog = pendingDialog,
               let origin = dialogOrigins[dialog.id],
               let owner = origin.chatSessionID ?? currentSessionId,
               let index = sessions.firstIndex(where: { $0.id == owner }) else { return }
@@ -5293,21 +5347,12 @@ final class AgentService {
         }
         dialogSubmissionError = nil
         suspendToolCalls(from: saved.origin)
-        var restored = saved.dialog.withHostWording
-        var selections = saved.selections
-        if let question = restored.generatedImageQuestion, let home = editor?.workingRoot {
-            let shown = question.rebased(to: home)
-            // Unreadable checks leave the old marks; submitting reads them again and names the reason.
-            let current = (try? shown.rejudged()) ?? shown
-            let key = GeneratedImageQuestion.selectionKey, selected = current.carrying(selections[key] ?? [], from: shown)
-            if selections[key] != nil || !selected.isEmpty { selections[key] = selected }
-            restored.generatedImageQuestion = current
-            editor?.generatedImageQuestion = current
-        }
-        pendingDialog = restored
+        let restored = saved.dialog.withHostWording
+        let imageEditor = restored.showsImages ? editor : nil
+        pendingDialog = imageEditor == nil ? restored : restored.withholdingImages(intro: String(localized: "Checking these images…"))
         dialogDraft = saved.draft
-        dialogChoiceSelections = selections
-        requireLooks(at: restored.generatedImageQuestion?.unchecked ?? [])
+        dialogChoiceSelections = saved.selections
+        if let imageEditor { checkRestoredImages(of: restored, editor: imageEditor) }
         // The workflow contract may still be loading, so the Treatment tab opens directly.
         if restored.workflowDecision == .treatmentVariant { editor?.revealCockpit(.treatment) }
     }
